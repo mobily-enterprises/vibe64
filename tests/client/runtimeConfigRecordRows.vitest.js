@@ -54,6 +54,7 @@ const textOf = (element) => all(element).map((one) => one.text ?? "").join(" ").
 const rowOf = (root, key) => all(root).find((one) => one.tag === "li" && all(one).some((child) => child.text?.trim() === key));
 const named = (root, label) => all(root).find((one) => one.tag === "v-btn" && one.props.ariaLabel === label);
 const editorOf = (row) => all(row).find((one) => one.tag === "v-text-field");
+const classed = (row, name) => all(row).find((one) => String(one.props.class || "").split(" ").includes(name));
 const buttonSaying = (row, text) => all(row).find((one) => one.tag === "v-btn" && textOf(one) === text);
 
 const API_URL = { editable: true, key: "API_URL", scope: "dev", source: "user", value: "https://old.example.test", valuePresent: true };
@@ -67,6 +68,7 @@ let app;
 afterEach(() => {
   app?.unmount();
   app = null;
+  vi.unstubAllGlobals();
 });
 
 async function mountRows(initialProps = {}, { picker = false } = {}) {
@@ -243,4 +245,75 @@ it("marks a value linked to Keys & accounts and keeps the host's picker as its a
   expect(pickers.map((one) => one.props.variable)).toEqual(["API_URL", "STRIPE_KEY"]);
   pickers[1].props.onClick();
   expect(events).toEqual([["saved-value-changed"]]);
+});
+
+it("keeps Reveal on read-only rows, as the system values have, with no picker, Edit or Remove", async () => {
+  const { events, root } = await mountRows({ secretRevealEnabled: true, showActions: false }, { picker: true });
+  expect(all(root).filter((one) => one.tag === "v-btn").map((one) => one.props.ariaLabel)).toEqual(["Reveal API_TOKEN"]);
+  expect(all(root).some((one) => one.tag === "picker")).toBe(false);
+  named(root, "Reveal API_TOKEN").props.onClick();
+  expect(events).toEqual([["reveal-secret", "API_TOKEN"]]);
+});
+
+it("copies a value's name from its row, and shows the full name and value where the row cuts them short", async () => {
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const { props, root } = await mountRows({ secretRevealEnabled: true });
+  const copy = all(rowOf(root, "API_URL")).find((one) => one.tag === "button");
+  await copy.props.onClick();
+  expect(writeText).toHaveBeenCalledWith("API_URL");
+  // The name and value truncate with an ellipsis on a narrow row, so the copy tooltip says the full name and a value
+  // the person may read carries it as its title; a hidden secret carries none.
+  expect(copy.children.find((one) => one.tag === "v-tooltip").props.text).toBe("Copy API_URL");
+  expect(classed(rowOf(root, "API_URL"), "runtime-config-records-table__value").props.title).toBe("https://old.example.test");
+  expect(classed(rowOf(root, "API_TOKEN"), "runtime-config-records-table__value").props.title).toBeUndefined();
+  props.revealedSecrets = { API_TOKEN: "sk-live" };
+  await Vue.nextTick();
+  expect(classed(rowOf(root, "API_TOKEN"), "runtime-config-records-table__value").props.title).toBe("sk-live");
+});
+
+it("labels a linked value without a label as Linked, with its label as the title", async () => {
+  const { root } = await mountRows({ records: [STRIPE_KEY, { ...STRIPE_KEY, key: "MAIL_KEY", label: "" }] });
+  expect(classed(rowOf(root, "STRIPE_KEY"), "runtime-config-records-table__value").props.title).toBe("From Keys & accounts: Stripe");
+  expect(textOf(rowOf(root, "MAIL_KEY"))).toBe("MAIL_KEY Linked Secret");
+});
+
+it("opens a value with line breaks empty, as a one-line field would silently drop them from an edit", async () => {
+  const CERT = { editable: true, key: "CERT", scope: "dev", source: "user", value: "-----BEGIN-----\nabc\r\n-----END-----", valuePresent: true };
+  const { root } = await mountRows({ records: [CERT] });
+  named(root, "Edit CERT").props.onClick();
+  await Vue.nextTick();
+  expect(editorOf(rowOf(root, "CERT")).props.modelValue).toBe("");
+  expect(buttonSaying(rowOf(root, "CERT"), "Save").props.disabled).toBe(true);
+});
+
+it("moves focus into the editor on Edit, and back to that row's Edit button on Cancel, Escape and Save", async () => {
+  const focused = [];
+  vi.stubGlobal("CSS", { escape: (text) => text });
+  vi.stubGlobal("document", { querySelector: (selector) => ({ focus: () => focused.push(selector) }) });
+  const { root } = await mountRows();
+  const editButton = (key) => `[data-edit-for="${named(root, `Edit ${key}`).props.dataEditFor}"]`;
+  const open = async (key) => {
+    named(root, `Edit ${key}`).props.onClick();
+    await Vue.nextTick();
+    expect(editorOf(rowOf(root, key)).props.autofocus).toBe("");
+  };
+
+  await open("API_URL");
+  buttonSaying(rowOf(root, "API_URL"), "Cancel").props.onClick();
+  await Vue.nextTick();
+  expect(focused).toEqual([editButton("API_URL")]);
+
+  await open("API_TOKEN");
+  all(rowOf(root, "API_TOKEN")).find((one) => typeof one.props.onKeydown === "function").props.onKeydown({ key: "Escape" });
+  await Vue.nextTick();
+  expect(focused).toEqual([editButton("API_URL"), editButton("API_TOKEN")]);
+
+  await open("API_URL");
+  editorOf(rowOf(root, "API_URL")).props["onUpdate:modelValue"]("https://new.example.test");
+  await Vue.nextTick();
+  await buttonSaying(rowOf(root, "API_URL"), "Save").props.onClick();
+  await Vue.nextTick();
+  expect(focused).toEqual([editButton("API_URL"), editButton("API_TOKEN"), editButton("API_URL")]);
+  expect(editButton("API_URL")).toBe('[data-edit-for="dev:API_URL"]');
 });

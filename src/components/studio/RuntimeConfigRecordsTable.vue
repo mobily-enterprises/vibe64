@@ -14,7 +14,8 @@
           @click="copyKey(record.key)"
         >
           <span class="runtime-config-records-table__name text-body-medium">{{ record.key }}</span>
-          <v-tooltip activator="parent" location="top" :open-delay="600" text="Copy name" />
+          <!-- The name may be cut short, so the tooltip says it in full. -->
+          <v-tooltip activator="parent" location="top" :open-delay="600" :text="`Copy ${record.key}`" />
         </button>
         <span class="runtime-config-records-table__detail text-body-small">
           <template v-if="recordIsSavedEnvValue(record)">
@@ -25,6 +26,7 @@
             v-else
             class="runtime-config-records-table__value"
             :class="{ 'runtime-config-records-table__value--secret': record.secret && !secretIsRevealed(record) }"
+            :title="record.secret && !secretIsRevealed(record) ? undefined : recordValueLabel(record)"
           >{{ recordValueLabel(record) }}</span>
           <v-chip
             v-if="record.secret"
@@ -256,19 +258,17 @@ function rowEditing(record = {}) {
 }
 
 // What the editor shows: the typed value, else empty for a secret and the current value for a plain one. Save stays
-// off until the person types, and sends only what they typed, as the always-open New value field did.
+// off until the person types, and sends only what they typed, as the always-open New value field did. A value with a
+// line break opens empty too: the one-line field would drop its breaks, so an edit would save it changed.
 function editorValue(record = {}) {
   if (draftTouched(record)) return draftValue(record);
-  return record.secret ? "" : recordValueLabel(record);
+  const current = record.secret ? "" : recordValueLabel(record);
+  return /[\r\n]/u.test(current) ? "" : current;
 }
 
 function dropDraft(key = "") {
   const { [key]: _dropped, ...others } = draftValues.value;
   draftValues.value = others;
-}
-
-function openEdit(record = {}) {
-  editingKey.value = recordKey(record);
 }
 
 function closeEdit(record = {}) {
@@ -293,7 +293,7 @@ function toggleEdit(record = {}) {
   if (rowEditing(record)) {
     cancelEdit(record);
   } else {
-    openEdit(record);
+    editingKey.value = recordKey(record);
   }
 }
 

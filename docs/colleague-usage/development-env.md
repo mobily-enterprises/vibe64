@@ -7,11 +7,12 @@ automatically. Use the host's setup instructions when it provides a managed EB
 launcher. Development Env reaches it through the same command environment as
 other project tools.
 
-Open the project's **Development Env** (Dashboard). Enter the variable name
+Open the project's **Development Env** (Dashboard > **Dev Env**). Enter the variable name
 and value; **Secret** is ticked from the start, so the value stays hidden: untick
 it for a plain setting. Then choose **Add** or **Replace value**, which reads
-**Adding…** or **Replacing…** while it saves. Existing editable rows also offer
-**Save**.
+**Adding…** or **Replacing…** while it saves. Each saved value is one row; its
+**Edit** opens a field on that row, with **Save** and **Cancel** (Escape also
+cancels), and **Remove** removes it.
 Stack defaults are editable fallbacks: saving one creates a project override,
 and removing that override reveals the current declared default again. Defaults
 are user-owned in Env; platform-injected runtime values remain system-owned and

@@ -28,7 +28,7 @@ describe("Env panel", () => {
   it("is the page its guide describes: Development Env, with no tab to select and Secret ticked from the start", () => {
     const guide = readFileSync("docs/colleague-usage/development-env.md", "utf8").replace(/\s+/gu, " ");
 
-    expect(guide).toContain("Open the project's **Development Env** (Dashboard). Enter the variable name and value");
+    expect(guide).toContain("Open the project's **Development Env** (Dashboard > **Dev Env**). Enter the variable name and value");
     expect(guide).toContain("**Secret** is ticked from the start");
     expect(guide).toContain("beside **Refresh** at the top of **Development Env**");
     expect(guide).not.toMatch(/select \*\*Development\*\*|\*\*Env\*\* view|top of \*\*Env\*\*|appears in \*\*Env\*\*/u);
