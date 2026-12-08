@@ -3322,6 +3322,10 @@ the person in a sentence or two which parts failed and whether the evidence
 points to the environment or the code, and asks whether they want the details;
 it fixes nothing, changes nothing the plan's record says, and leaves Fix it and
 Retry to the person. With the chat's "Run full test suite after plan" switch off,
+a host whose runner has a quick check (`runQuickCheck`, such as `jskit check`)
+runs it in Checking instead of the whole Verification, before Save: its failure
+stops the plan as a failed final check does, its pass is no full-suite pass, and
+a project without one is Done with the skip notice. Without that capability,
 `beginPlanCheck` never enters Checking: the plan is Done at once (archived, saved
 as automatic save says, one notice that the suite was off, no full-suite pass
 recorded), and a Retry of a check stopped earlier finishes the same way

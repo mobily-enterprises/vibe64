@@ -205,6 +205,37 @@ test("with the full test suite off, a finished plan is archived and saved with t
   }
 });
 
+// 8 Dec 2026 (the owner: the switch let a plan be saved without jskit check ever running, and a fixed sleep reached main):
+// with the full test suite off, a host whose runner has a quick check (such as jskit check, seconds) runs it before Save.
+// It passes: the plan is Done and saved, with no full-suite pass recorded. It fails: the plan stops with what failed, unsaved.
+test("with the full test suite off, the host's quick check runs before Save: a pass saves the plan, a failure stops it unsaved", async (t) => {
+  for (const exit of [0, 1]) {
+    const runner = countingRunner();
+    runner.quick = 0;
+    runner.runQuickCheck = async ({ onPart }) => {
+      runner.quick += 1;
+      onPart({ label: "jskit check", index: 1, count: 1, checkId: "quick-1" });
+      return { command: "vibe64-helper check -- npx --no jskit check", counts: null, exit, runId: "quick-1",
+        parts: [{ label: "jskit check", command: "vibe64-helper check -- npx --no jskit check", exit, runId: "quick-1", failedFiles: [],
+          ...(exit ? { firstLines: ["tests/a.test.js:3  test/fixed-sleep  waits a fixed time"] } : {}) }] };
+    };
+    const { f, saves } = await finishedPlan(t, SUITE_OFF, PLAN, { checkRunner: runner });
+    for (let tries = 0; tries < 200 && runner.quick === 0; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    await f.service.close();
+    assert.deepEqual([runner.quick, runner.whole], [1, 0], "the quick check, never the full suite");
+    assert.equal(await suitePass(f), null, "a quick check is no full-suite pass");
+    if (exit === 0) {
+      assert.equal(await readWorkPlan(f.context), null, "Done");
+      assert.deepEqual(saves, ["complete"]);
+      continue;
+    }
+    const { state, stopped } = await readPlanState(f.context);
+    assert.deepEqual([state, stopped.reason, stopped.part], ["stopped", "check-failed", "jskit check"]);
+    assert.ok(await readWorkPlan(f.context), "not archived");
+    assert.deepEqual(saves, [], "nothing saved");
+  }
+});
+
 test("with the full test suite and Automatically save changes both off, a finished plan is archived without saving", async (t) => {
   const runner = countingRunner();
   const { f, saves } = await finishedPlan(t, { ...SUITE_OFF, autoSave: false }, PLAN, { checkRunner: runner });

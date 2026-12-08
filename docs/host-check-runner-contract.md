@@ -28,7 +28,7 @@ import {
 - The host's feature **provides** its runner under `TERMINALS_CHECK_RUNNER_TOKEN`.
   The terminals feature takes it as an optional capability and checks it with
   `assertCheckRunner` at setup: an object with the functions `runNamedFiles`
-  and `runWhole`, and optionally `endPlanCheck`, or nothing.
+  and `runWhole`, and optionally `endPlanCheck` and `runQuickCheck`, or nothing.
 - The terminals feature **provides** the check policy under
   `TERMINALS_CHECK_POLICY_TOKEN`. The host's feature requires it (or takes it
   as optional) and calls it from its own `vibe64-helper check` group.
@@ -108,6 +108,16 @@ process ends early never calls it.
 
 A runner without `endPlanCheck` gets no `itemCheck` field, and nothing else
 changes.
+
+### `runQuickCheck(request)`, optional
+
+The project's quick check, which Vibe64 runs instead of the whole
+Verification when the chat's **Run full test suite after plan** is off, before
+the plan is saved. Its `request` is `runWhole`'s, and it answers as `runWhole`
+does (one part, by the check's label), or `{ none: true }` for a project that
+has no quick check: the plan is then Done without one. Its failure stops the
+plan as a failed final check does, for example `jskit check` in a source with
+JSKIT installed. A runner without it: with the switch off, nothing runs.
 
 ### `runWhole(request)`
 

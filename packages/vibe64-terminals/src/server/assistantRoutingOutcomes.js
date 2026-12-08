@@ -361,10 +361,14 @@ function createAssistantRoutingOutcomes({
     if (!run || run.active) return;
     let completed;
     let checking = null;
+    // Whether the request held messages that joined the plan and no turn received yet: only then does anything answer
+    // them after the lock (answerJoined), so an ordinary turn's end takes the routing lock once.
+    let joined = false;
     await exclusiveAtTurnEnd(sessionId, routingOptions, async context => {
       const key = records.keyFor(sessionId, context);
       if (admission.isClosing() || routingState.running.has(key)) return;
       const state = await read(context.runtime.store, sessionId);
+      joined = Boolean(state?.steering?.some((entry) => entry.unanswered));
       // Nothing is decided again at a turn's end but that turn's own request: a step another turn came before waits for
       // the person's Continue. A stopped turn is already paused: it waits for Continue.
       if (!state || state.status !== "working" || state.delivery !== "accepted") return;
@@ -562,7 +566,7 @@ function createAssistantRoutingOutcomes({
     // After the lock: messages that joined the plan and that no turn of it will receive now are answered first
     // (admission's answerJoined), then the plan's final check runs on the host's check runner, and finished work's
     // automatic save runs last, once the turn has ended.
-    await admission.answerJoined(sessionId, routingOptions);
+    if (joined) await admission.answerJoined(sessionId, routingOptions);
     await planChecks.runPlanCheck(sessionId, checking);
     await planFinish.saveFinished(sessionId, completed);
   }

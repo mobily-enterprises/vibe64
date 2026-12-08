@@ -12,11 +12,15 @@ the check stops early (see [Stopped after 20 failures](#stopped-after-20-failure
 
 A suite that takes hours can be turned off for a chat: with **Run full test
 suite after plan** off in [Chat settings](chat-settings.md#run-full-test-suite-after-plan),
-a plan its Review and Deslop completes is **Done** at once, archived and (with
-**Automatically save changes** on) saved, and the chat notes **The full test
-suite is off for this chat: the plan is Done without it.** Each item's own tests
-still run while it is built. **Retry** of a final check stopped earlier, with
-the switch now off, finishes the plan the same way.
+a plan its Review and Deslop completes skips the suite. Where the host has a
+quick check (`jskit check` for a JSKIT project, a few seconds), it runs
+first: passed, the plan is **Done**, archived and (with
+**Automatically save changes** on) saved; failed, the plan stops with what
+failed, unsaved, as a failed suite does. Without one, the plan is **Done** at
+once and the chat notes **The full test suite is off for this chat: the plan
+is Done without it.** Each item's own tests still run while it is built.
+**Retry** of a final check stopped earlier, with the switch now off, finishes
+the plan the same way.
 
 ## Why no other step runs it
 

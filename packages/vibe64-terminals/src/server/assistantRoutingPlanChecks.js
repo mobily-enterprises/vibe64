@@ -133,7 +133,12 @@ function createAssistantRoutingPlanChecks({
       return null;
     }
     // The switch is read here, once: the plan's outcome follows it, whatever the AI's texts said (they may lag a change).
-    if (!runsFullTestSuite(context.session.metadata)) {
+    // Off, a host whose runner has a quick check (such as jskit check, seconds) runs that instead, before Save: a plan is
+    // never saved that no check looked at (8 Dec 2026: a fixed sleep jskit check refuses reached main that way).
+    const fullSuite = runsFullTestSuite(context.session.metadata);
+    // readable-check: allow method-probe - optional operation: a host's runner may offer a quick check (hostChecks.js)
+    const quick = !fullSuite && typeof checkRunner?.runQuickCheck === "function";
+    if (!fullSuite && !quick) {
       // Nothing is left to deliver for this request: a request left sending would read as interrupted (reconcile).
       state.delivery = "accepted";
       await records.writeNotice(context, state, {
@@ -152,11 +157,18 @@ function createAssistantRoutingPlanChecks({
       await records.save(context, state);
       await records.writeNotice(context, state, {
         messageId: `assistant-plan-check:${noticeKey(state)}:${state.planVerification.startedAt}`,
-        text: "The plan is built and reviewed: Vibe64 runs its final check, the project's whole Verification, once."
+        text: quick ? "The plan is built and reviewed: the full test suite is off for this chat, so Vibe64 runs the project's quick " +
+          "check before saving." : "The plan is built and reviewed: Vibe64 runs its final check, the project's whole Verification, once."
       });
       // Its signal aborts when the plan stops while it runs.
       // The request as it is now: the check's end uses it if a message replaced the request meanwhile (E81).
-      return { messageId: state.messageId, request: { ...state }, session: context.session, running: records.startCheck(context) };
+      return {
+        messageId: state.messageId,
+        request: { ...state },
+        session: context.session,
+        running: records.startCheck(context),
+        ...(quick ? { quick: true } : {})
+      };
     }
     Object.assign(state, {
       wholeChecks: { status: "run" },
@@ -194,12 +206,9 @@ function createAssistantRoutingPlanChecks({
     // part where the check stopped (E79, 8 Dec 2026).
     const tree = await treeIdentity(pending.session).catch(() => "");
     try {
-      answer = await checkRunner.runWhole({
-        session: pending.session,
-        signal: pending.running.signal,
-        tree,
-        onPart: (part) => void reportPart(sessionId, part).catch(() => {})
-      });
+      const onPart = (part) => void reportPart(sessionId, part).catch(() => {});
+      const request = { session: pending.session, signal: pending.running.signal, tree, onPart };
+      answer = pending.quick ? await checkRunner.runQuickCheck(request) : await checkRunner.runWhole(request);
     } catch (error) {
       answer = { refusal: { reason: error.message } };
     } finally {
@@ -222,7 +231,16 @@ function createAssistantRoutingPlanChecks({
           const message = "The code changed while the plan's final check ran: Resume runs it on the new code.";
           await records.stopPlan(context, { reason: "message", stoppedIn: "checking", message });
         } else {
-          finished = await checkEnded(context, request, checkStop(answer), answer, { saves: own });
+          // A project with no quick check (`none`) is Done as the switch says; a quick check's pass is no full-suite pass.
+          const run = answer?.none ? null : answer;
+          if (answer?.none) {
+            await records.writeNotice(context, request, {
+              messageId: `assistant-plan-check-skipped:${noticeKey(request)}`,
+              text: "The full test suite is off for this chat: the plan is Done without it."
+            });
+          }
+          const suitePassed = Boolean(run) && !pending.quick;
+          finished = await checkEnded(context, request, checkStop(run || { exit: 0 }), run, { saves: own, suitePassed });
         }
       } catch (error) {
         // Whatever fails as the check ends (its notice, the plan's archive) stops the plan with why: never Checking
