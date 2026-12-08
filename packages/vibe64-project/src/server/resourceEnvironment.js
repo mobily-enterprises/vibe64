@@ -32,27 +32,37 @@ const REDIS_RESOURCE_KIND = "redis";
 // and its own transit key `transitKey` of the transit engine at `transitMount`
 // (encryption as a service: encrypt, decrypt and rewrap with a derived key and
 // a context). The application signs in by AppRole (`roleId` and `secretId`) for
-// a token that reaches its own path and key alone. A host may serve one.
+// a token that reaches its own path and key alone. A store whose TLS uses a
+// private CA also gives `caCertificate`, that CA's certificate as PEM (several
+// lines, not a secret), which the application trusts for `url`; a store on
+// plain http or a public CA's TLS gives none, and the name stays unset. A host
+// may serve one.
 const SECRETS_RESOURCE_KIND = "secrets";
 // What a bucket's optional `driver` binding receives: the API every bucket speaks.
 const BUCKET_STORAGE_DRIVER = "s3";
 // The semantics a kind's preferred alternative binds: every required one, and
 // the optional ones it may add. Other alternatives stay the application's own.
+// `mayStayUnset` are the optional ones a resource is served without, its name
+// then unset: a secrets store's CA, which only a private CA's TLS has (a
+// bucket's driver, once bound, always has its value).
 const RESOURCE_KIND_BINDINGS = Object.freeze({
   [BUCKET_RESOURCE_KIND]: Object.freeze({
     example: "`\"bucket\": \"STORAGE_BUCKET\"`",
+    mayStayUnset: Object.freeze([]),
     optional: Object.freeze(["driver"]),
     required: Object.freeze(["bucket", "region", "endpoint", "accessKeyId", "secretAccessKey"])
   }),
   [REDIS_RESOURCE_KIND]: Object.freeze({
     example: "`\"url\": \"REDIS_URL\"`",
+    mayStayUnset: Object.freeze([]),
     optional: Object.freeze([]),
     required: Object.freeze(["url"])
   }),
   [SECRETS_RESOURCE_KIND]: Object.freeze({
     example: "`\"url\": \"SECRETS_URL\", \"mount\": \"SECRETS_MOUNT\", \"path\": \"SECRETS_PATH\", \"roleId\": \"SECRETS_ROLE_ID\", "
       + "\"secretId\": \"SECRETS_SECRET_ID\", \"transitMount\": \"SECRETS_TRANSIT_MOUNT\", \"transitKey\": \"SECRETS_TRANSIT_KEY\"`",
-    optional: Object.freeze([]),
+    mayStayUnset: Object.freeze(["caCertificate"]),
+    optional: Object.freeze(["caCertificate"]),
     required: Object.freeze(["url", "mount", "path", "roleId", "secretId", "transitMount", "transitKey"])
   })
 });
@@ -66,8 +76,9 @@ const DATABASE_CONNECTION_SEMANTICS = new Set([
 ]);
 const SECRET_RESOURCE_SEMANTICS = new Set(["password", "url", "accessTokenFile", "secretId"]);
 const SECRET_RESOURCE_SEMANTIC_SUFFIX = /[a-z0-9](Secret|Token|Password|Key)$/;
-// A secrets store's transit key is the key's name, never its material, which never leaves the store.
-const PLAIN_RESOURCE_SEMANTICS = new Set(["transitKey"]);
+// A secrets store's transit key is the key's name, never its material, which never leaves the store; its CA
+// certificate is public.
+const PLAIN_RESOURCE_SEMANTICS = new Set(["transitKey", "caCertificate"]);
 const FORBIDDEN_RESOURCE_ENVIRONMENT_NAMES = new Set(["NODE_OPTIONS"]);
 const RESOURCE_PROVIDER_RESULT_KEYS = new Set([
   "contract",
@@ -105,12 +116,22 @@ function assertResourceEnvironmentProvider(provider) {
 /**
  * Whether a resource semantic names a secret value: the fixed connection
  * secrets (a secrets store's `secretId` among them), and any camelCase semantic ending in Secret, Token, Password or Key
- * (clientSecret, registrationToken, refreshToken, apiKey), but a secrets store's `transitKey`, a key's name.
+ * (clientSecret, registrationToken, refreshToken, apiKey), but a secrets store's `transitKey`, a key's name, and its
+ * `caCertificate`, a public certificate.
  */
 function resourceSemanticIsSecret(semantic) {
   const name = typeof semantic === "string" ? semantic : "";
   if (PLAIN_RESOURCE_SEMANTICS.has(name)) return false;
   return SECRET_RESOURCE_SEMANTICS.has(name) || SECRET_RESOURCE_SEMANTIC_SUFFIX.test(name);
+}
+
+/**
+ * Whether a resource of this kind is served without this bound semantic, its name then unset (RESOURCE_KIND_BINDINGS
+ * `mayStayUnset`): an alternative is satisfied, and a host's values complete, without it.
+ * @param {string} kind @param {string} semantic
+ */
+function bindingMayStayUnset(kind = "", semantic = "") {
+  return Object.hasOwn(RESOURCE_KIND_BINDINGS, kind) && RESOURCE_KIND_BINDINGS[kind].mayStayUnset.includes(semantic);
 }
 
 function objectRecord(value) {
@@ -183,9 +204,10 @@ function validateVoiceResource(resource, bindings, values) {
 }
 
 /**
- * A redis, bucket or secrets resource's preferred alternative binds exactly
- * the semantics its kind defines, and none of them takes optional bindings; the
- * refusal names each missing and each unknown semantic.
+ * A redis, bucket or secrets resource's preferred alternative binds every
+ * semantic its kind requires and may bind its optional ones, and none of them
+ * takes optional bindings; the refusal names each missing and each unknown
+ * semantic.
  */
 function validateBindingKind(resource = {}, bindings = {}) {
   const kind = RESOURCE_KIND_BINDINGS[resource.kind];
@@ -296,7 +318,7 @@ function satisfiedAlternative(resource = {}, environment = {}) {
     const bindings = objectRecord(alternative?.bindings);
     const allowEmpty = Array.isArray(alternative?.allowEmpty) ? alternative.allowEmpty : [];
     if (bindings && Object.entries(bindings).every(([semantic, name]) => (
-      bindingValuePresent(environment, semantic, name, allowEmpty)
+      bindingValuePresent(environment, semantic, name, allowEmpty) || bindingMayStayUnset(resource.kind, semantic)
     ))) {
       validateVoiceResource(
         resource,
@@ -541,7 +563,9 @@ function normalizeResourceEnvironment(resources, provided, options = {}) {
     };
     for (const [semantic, name] of Object.entries(bindings)) {
       assertSafeResourceEnvironmentName(name);
-      if (!Object.hasOwn(values, semantic) || (!values[semantic] && !allowEmpty.includes(semantic))) {
+      const unset = bindingMayStayUnset(declaration.resource.kind, semantic);
+      if (unset && !Object.hasOwn(values, semantic)) continue;
+      if (!Object.hasOwn(values, semantic) || (!values[semantic] && !allowEmpty.includes(semantic) && !unset)) {
         throw codedError(
           `The host did not supply ${semantic} for resource ${declaration.resource.id}.`,
           "vibe64_resource_environment_value_missing"
@@ -748,6 +772,7 @@ export {
   RESOURCE_ENVIRONMENT_CONTRACT,
   applicationDatabaseToolEnvironment,
   assertResourceEnvironmentProvider,
+  bindingMayStayUnset,
   bindingValuePresent,
   bucketDeclarations,
   localDatabaseServerDeclarations,

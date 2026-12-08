@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -260,9 +262,12 @@ test("a bucket: a signed HEAD of the bucket passes; a wrong key is refused, an u
   }
 });
 
-/** An OpenBao stand-in: AppRole sign-in, its path's list (or 403 and capabilities-self), and revoke-self, recorded. */
-function openBaoStandIn(state) {
-  return http.createServer((request, response) => {
+/**
+ * An OpenBao stand-in: AppRole sign-in, its path's list (or 403 and capabilities-self), and revoke-self, recorded; over
+ * TLS with `tls`'s key and certificate.
+ */
+function openBaoStandIn(state, tls = null) {
+  const handler = (request, response) => {
     let body = "";
     request.on("data", (chunk) => {
       body += chunk;
@@ -297,8 +302,51 @@ function openBaoStandIn(state) {
       }
       return send(404, { errors: [] });
     });
-  });
+  };
+  return tls ? https.createServer(tls, handler) : http.createServer(handler);
 }
+
+/** A private CA of this test's own and a server certificate it signed for 127.0.0.1, each as PEM, made by openssl. */
+async function privateCa(t) {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "vibe64-probe-ca-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const at = (name) => path.join(folder, name);
+  const openssl = (args) => execFileSync("openssl", args, { cwd: folder, stdio: ["ignore", "ignore", "pipe"] });
+  const ecKey = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"];
+  openssl(["req", "-x509", ...ecKey, "-keyout", at("ca.key"), "-out", at("ca.pem"), "-days", "2", "-subj", "/CN=Probe test CA",
+    "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign"]);
+  openssl(["req", "-new", ...ecKey, "-keyout", at("server.key"), "-out", at("server.csr"), "-subj", "/CN=127.0.0.1"]);
+  await writeFile(at("server.ext"), "subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n");
+  openssl(["x509", "-req", "-in", at("server.csr"), "-CA", at("ca.pem"), "-CAkey", at("ca.key"), "-set_serial", "1", "-days", "2",
+    "-extfile", at("server.ext"), "-out", at("server.pem")]);
+  const [ca, key, cert] = await Promise.all(["ca.pem", "server.key", "server.pem"].map((name) => readFile(at(name), "utf8")));
+  return { ca, key, cert };
+}
+
+test("a secrets store on TLS of its own private CA is trusted through the caCertificate it gives, and refused as untrusted without it", async (t) => {
+  const { ca, key, cert } = await privateCa(t);
+  const state = { calls: [], capabilities: [], list: 404, transit: [] };
+  const server = openBaoStandIn(state, { key, cert });
+  const port = await listen(server);
+  try {
+    const values = { mount: "secret", path: "apps/one", roleId: "role-1", secretId: SECRET_ID, transitMount: "transit", transitKey: "app-one", url: `https://127.0.0.1:${port}` };
+    // allowInternal: this test's own server on loopback, still checked as an outside one, over TLS.
+    const untrusted = await probe({ kind: "secrets", allowInternal: true, values });
+    assert.equal(untrusted.reason, "no_tls", untrusted.words);
+    assert.match(untrusted.words, /has a TLS certificate this check cannot trust/u);
+    assert.deepEqual(state.calls, [], "nothing is asked of a store this check can't trust");
+    const trusted = await probe({ kind: "secrets", allowInternal: true, values: { ...values, caCertificate: ca } });
+    assert.deepEqual(trusted, { ok: true, reason: null, words: `The secrets store at 127.0.0.1:${port} accepted the AppRole sign-in over TLS, its token read its own path, `
+      + "and its transit key app-one encrypted and decrypted a test value." });
+    assert.equal(state.calls.at(-1), "POST /v1/auth/token/revoke-self", "every request went to the store it trusted");
+    // An empty one is none: the system's CAs alone, which don't know this one.
+    assert.equal((await probe({ kind: "secrets", allowInternal: true, values: { ...values, caCertificate: "" } })).reason, "no_tls");
+    const garbled = await probe({ kind: "secrets", allowInternal: true, values: { ...values, caCertificate: "not a certificate" } });
+    assert.deepEqual([garbled.reason, garbled.words], ["invalid", "The secrets store's CA certificate is not a PEM certificate: give its private CA's certificate, or nothing when its TLS has a public CA's."]);
+  } finally {
+    await closed(server);
+  }
+});
 
 test("a secrets store: an AppRole sign-in whose token reads its own path and round-trips a value through its transit key passes, and the token is given back", async () => {
   const state = { calls: [], capabilities: [], list: 404, transit: [] };

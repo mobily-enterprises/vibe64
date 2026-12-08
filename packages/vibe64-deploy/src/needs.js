@@ -8,8 +8,9 @@
 // The resource kinds Production runs, each with the binding semantics a declaration may name (public Vibe64's
 // resourceEnvironment.js): a database (mysql or postgresql), Redis, an S3 bucket and a secrets store (a KV version 2
 // engine's `mount` and the app's own `path` in it at `url`, which the app signs in to by AppRole with `roleId` and
-// `secretId`, and its own transit key `transitKey` of the engine at `transitMount`). Any other kind is refused, naming
-// the fix in genesis/stack.md.
+// `secretId`, and its own transit key `transitKey` of the engine at `transitMount`, with `caCertificate`, the PEM of the
+// private CA its TLS uses, where it has one). Any other kind is refused, naming the fix in genesis/stack.md. A kind's
+// `mayStayUnset` bindings are those it is served without: a store on a public CA's TLS gives no CA.
 const NEED_KINDS = Object.freeze({
   mysql: Object.freeze({ title: "MySQL database", bindings: Object.freeze(["host", "port", "database", "username", "password", "url"]) }),
   postgresql: Object.freeze({ title: "PostgreSQL database", bindings: Object.freeze(["host", "port", "database", "username", "password", "url"]) }),
@@ -17,7 +18,8 @@ const NEED_KINDS = Object.freeze({
   bucket: Object.freeze({ title: "File bucket", bindings: Object.freeze(["bucket", "region", "endpoint", "accessKeyId", "secretAccessKey", "driver"]) }),
   secrets: Object.freeze({
     title: "Secrets store",
-    bindings: Object.freeze(["url", "mount", "path", "roleId", "secretId", "transitMount", "transitKey"])
+    bindings: Object.freeze(["url", "mount", "path", "roleId", "secretId", "transitMount", "transitKey", "caCertificate"]),
+    mayStayUnset: Object.freeze(["caCertificate"])
   })
 });
 // The Deployment grammar's own limits on a service's `- Instances:` and on its services.

@@ -1612,6 +1612,34 @@ test("Env keeps Stack defaults for resource bindings and asks only for the missi
   });
 });
 
+test("Env asks for a secrets store's values but its CA certificate, which it offers without requiring and never as a secret", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const bindings = {
+      url: "SECRETS_URL", mount: "SECRETS_MOUNT", path: "SECRETS_PATH", roleId: "SECRETS_ROLE_ID", secretId: "SECRETS_SECRET_ID",
+      transitMount: "SECRETS_TRANSIT_MOUNT", transitKey: "SECRETS_TRANSIT_KEY", caCertificate: "SECRETS_CA_CERTIFICATE"
+    };
+    const service = project(targetRoot, {
+      inspectEnvironment() {
+        return {
+          components: [],
+          environmentDefaults: [],
+          files: [],
+          resources: [{ component: "project", resource: { id: "vault", kind: "secrets", environmentAlternatives: [{ bindings, preferred: true }] } }],
+          status: "ready"
+        };
+      }
+    });
+
+    const { records } = (await service.readEnv()).env;
+    const record = (key) => records.find((entry) => entry.key === key);
+    for (const name of Object.values(bindings).filter((name) => name !== "SECRETS_CA_CERTIFICATE")) {
+      assert.deepEqual([record(name)?.source, record(name)?.requiredFor], ["genesis-stack:project:vault", ["server"]], name);
+    }
+    const certificate = record("SECRETS_CA_CERTIFICATE");
+    assert.deepEqual([certificate?.source, certificate?.secret, certificate?.requiredFor], ["genesis-stack:project:vault", false, []]);
+  });
+});
+
 test("Genesis Stack defaults remain editable fallbacks for project Env values", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     let fallback = ".host-config/public-source";

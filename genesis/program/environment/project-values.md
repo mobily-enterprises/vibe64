@@ -356,16 +356,21 @@ grammar, checked wherever a declaration's preferred alternative is read. A
 (Valkey, for example), a host's or the person's own, answers at. A `bucket` resource is S3-compatible object storage
 and binds `bucket`, `region`, `endpoint`, `accessKeyId` and `secretAccessKey`,
 and may bind `driver`, which receives `s3`. A `secrets` resource is a
-secrets store, an OpenBao (or Vault) server, and binds exactly `url`,
+secrets store, an OpenBao (or Vault) server, and binds `url`,
 `mount`, `path`, `roleId`, `secretId`, `transitMount` and `transitKey`: the
 server's address, the KV version 2 engine's mount, the application's own path
 in it, its AppRole credential (`secretId` is a secret semantic,
 `resourceSemanticIsSecret`), and the transit engine's mount and the
 application's own derived key, which it encrypts, decrypts and rewraps with
-and never exports or deletes. None of the three kinds takes optional
-bindings; a host that provides a secrets store gives each project and
-environment its own path, key and AppRole, which reach no other's, and every
-environment fills the same seven names
+and never exports or deletes. It may bind `caCertificate`, the PEM of the
+private CA the store's TLS uses: a plain semantic (`PLAIN_RESOURCE_SEMANTICS`),
+of several lines, and the one a resource is served without
+(`bindingMayStayUnset`, the kind's `mayStayUnset`): a host that gives no CA
+(its store on plain http) leaves the name unset, the alternative is satisfied
+without it, and Env offers its row without requiring it. None of the three
+kinds takes optional bindings; a host that provides a secrets store gives each
+project and environment its own path, key and AppRole, which reach no other's,
+and every environment fills the same seven names
 (`docs/colleague-usage/secrets-store.md`). A database resource's optional bindings name only its test databases,
 `testDatabase` bound to `TEST_DB_NAME` and `browserTestDatabase` to
 `BROWSER_TEST_DB_NAME`, the names the test runners read

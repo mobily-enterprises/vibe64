@@ -1,19 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { spawnSync } from "node:child_process";
 import { gzipSync } from "node:zlib";
 
 import { vibe64DeploymentInspection } from "../../packages/vibe64-genesis/src/server/applicationDeployment.js";
 import {
+  bindingMayStayUnset,
   normalizeResourceEnvironment,
   preferredAlternative,
+  requiredAlternative,
   resourceDeclarationDiagnostics,
   resourceKindIsDatabase,
   resourceSemanticIsSecret,
+  satisfiedAlternative,
   SECRETS_RESOURCE_KIND
 } from "../../packages/vibe64-project/src/server/resourceEnvironment.js";
 import { NEED_KINDS, needsProblem } from "../../packages/vibe64-deploy/src/needs.js";
 import { needsOfStack } from "../../packages/vibe64-deploy/src/needsOfStack.js";
 import { declarationNeeds, needFieldOf } from "../../packages/vibe64-deploy/src/adapters/mobilynet/needs.js";
+import { bindingExportLines } from "../../packages/vibe64-deploy/src/image.js";
+import { missingSecrets } from "../../packages/vibe64-deploy/src/secrets.js";
+import { needsWithSources, outsideResources } from "../../packages/vibe64-deploy/src/sources.js";
 import { servicePackages } from "../../packages/vibe64-deploy/src/adapters/mobilynet/declaration.js";
 import { settingsPerService, withRootFile } from "../../packages/vibe64-deploy/src/package.js";
 import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapters/mobilynet/index.js";
@@ -25,13 +32,17 @@ import { MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES } from "../fixtures/deploym
 import { world } from "./vibe64DeployStandInHelpers.js";
 
 // A secrets store (kind `secrets`): an OpenBao KV version 2 engine's mount and the app's own path in it, and the transit
-// engine's mount and the app's own key, at an address, signed in to by AppRole. Every environment binds the same seven
-// names; Production's comes from mobilynet's openbao-2.
+// engine's mount and the app's own key, at an address, signed in to by AppRole, and the private CA its TLS uses where it
+// has one. Every environment binds the same seven names, and may bind the CA's; Production's comes from mobilynet's
+// openbao-2.
 const BINDINGS = Object.freeze({
   url: "SECRETS_URL", mount: "SECRETS_MOUNT", path: "SECRETS_PATH", roleId: "SECRETS_ROLE_ID", secretId: "SECRETS_SECRET_ID",
   transitMount: "SECRETS_TRANSIT_MOUNT", transitKey: "SECRETS_TRANSIT_KEY"
 });
 const SEMANTICS = Object.freeze(["url", "mount", "path", "roleId", "secretId", "transitMount", "transitKey"]);
+// A store whose TLS uses a private CA gives it too (mobilynet's openbao-2 does): a PEM, several lines, never a secret.
+const CA_BINDINGS = Object.freeze({ ...BINDINGS, caCertificate: "SECRETS_CA_CERTIFICATE" });
+const CA_PEM = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUQ2E=\nZXhhbXBsZQ==\n-----END CERTIFICATE-----\n";
 const CONTRACT = "vibe64.resource-environment.v2";
 
 function secretsResource(bindings = BINDINGS, extra = {}) {
@@ -41,13 +52,13 @@ function secretsResource(bindings = BINDINGS, extra = {}) {
   };
 }
 
-test("a secrets resource binds exactly url, mount, path, roleId, secretId, transitMount and transitKey, and the refusal names what is wrong", () => {
+test("a secrets resource binds url, mount, path, roleId, secretId, transitMount and transitKey, may bind caCertificate, and the refusal names what is wrong", () => {
   assert.equal(SECRETS_RESOURCE_KIND, "secrets");
   assert.deepEqual(resourceDeclarationDiagnostics([secretsResource()]), []);
   const { mount: _mount, secretId: _secretId, transitKey: _transitKey, ...partial } = BINDINGS;
   const [refused] = resourceDeclarationDiagnostics([secretsResource({ ...partial, token: "SECRETS_TOKEN" })]);
   assert.equal(refused.code, "vibe64_secrets_resource_bindings_invalid");
-  assert.match(refused.message, /The secrets resource vault binds `url`, `mount`, `path`, `roleId`, `secretId`, `transitMount`, `transitKey` in its preferred alternative/u);
+  assert.match(refused.message, /The secrets resource vault binds `url`, `mount`, `path`, `roleId`, `secretId`, `transitMount`, `transitKey` and may bind `caCertificate` in its preferred alternative/u);
   assert.match(refused.message, /It is missing `mount`, `secretId`, `transitKey`\./u);
   assert.match(refused.message, /It binds `token`, which a secrets resource does not take\./u);
   const [optional] = resourceDeclarationDiagnostics([secretsResource(undefined, { optionalBindings: { namespace: "BAO_NAMESPACE" } })]);
@@ -73,8 +84,62 @@ test("a host serves a secrets store's seven values to the names the Stack binds,
   });
 });
 
-test("Production's needs take a secrets store as a resource it makes, its bindings the kind's seven semantics", () => {
-  assert.deepEqual(NEED_KINDS.secrets.bindings, SEMANTICS);
+test("a secrets resource may bind caCertificate, the store's private CA: not a secret, several lines kept whole, and unset where the store gives none", () => {
+  assert.deepEqual(resourceDeclarationDiagnostics([secretsResource(CA_BINDINGS)]), []);
+  assert.equal(resourceSemanticIsSecret("caCertificate"), false);
+  assert.equal(bindingMayStayUnset("secrets", "caCertificate"), true);
+  assert.deepEqual(SEMANTICS.filter((semantic) => bindingMayStayUnset("secrets", semantic)), [], "every other value is always given");
+  assert.equal(bindingMayStayUnset("bucket", "driver"), false, "a bucket's driver, once bound, is always given");
+  const values = { url: "https://vault.shop.internal:8200", mount: "secret", path: "p", roleId: "r", secretId: "s".repeat(43), transitMount: "transit", transitKey: "p" };
+  const served = (given) => normalizeResourceEnvironment([secretsResource(CA_BINDINGS)], {
+    contract: CONTRACT,
+    resourceValues: [{ declaration: { component: "app", id: "vault", kind: "secrets" }, values: given }]
+  }, { requireDatabaseTool: false });
+  const withCa = served({ ...values, caCertificate: CA_PEM });
+  assert.equal(withCa.environment.SECRETS_CA_CERTIFICATE, CA_PEM, "the PEM reaches the name whole, line ends and all");
+  assert.equal(withCa.secretKeys.has("SECRETS_CA_CERTIFICATE"), false);
+  assert.equal(withCa.sources.SECRETS_CA_CERTIFICATE, "vibe64-host:managed-resource:secrets:vault");
+  // A store on plain http (the workspace's own OpenBao) gives no CA: the name stays unset, never invented.
+  const withoutCa = served(values);
+  assert.equal(Object.hasOwn(withoutCa.environment, "SECRETS_CA_CERTIFICATE"), false);
+  assert.equal(withoutCa.environment.SECRETS_URL, values.url);
+  const { resource } = secretsResource(CA_BINDINGS);
+  assert.ok(satisfiedAlternative(resource, withoutCa.environment), "the store is ready without its CA");
+  assert.equal(requiredAlternative(resource, withoutCa.environment), null);
+  assert.equal(satisfiedAlternative(resource, { ...withoutCa.environment, SECRETS_URL: "" }), null, "every other value is still needed");
+  const { secretId: _secretId, ...withoutSecretId } = values;
+  assert.throws(() => served(withoutSecretId), { code: "vibe64_resource_environment_value_missing" }, "only the CA may be left out");
+});
+
+test("Production takes a secrets store's caCertificate as its link's field of the same name, an outside store's as a setting that may stay empty, and the serve script keeps its lines", async () => {
+  assert.deepEqual(NEED_KINDS.secrets.bindings, [...SEMANTICS, "caCertificate"]);
+  const deployment = vibe64DeploymentInspection({
+    environment: { stackHash: "sha256:stack", resources: [...MEMOBOT_RESOURCES, secretsResource(CA_BINDINGS)] },
+    section: { status: "ready", stackHash: "sha256:stack", lines: [...MEMOBOT_DEPLOYMENT_LINES], components: [], source: "project" }
+  });
+  const { needs } = needsOfStack(deployment, { preferredAlternative, resourceKindIsDatabase });
+  assert.deepEqual(needs.resources.find((one) => one.id === "vault"), { id: "vault", kind: "secrets", bindings: { ...CA_BINDINGS } });
+  assert.equal(needsProblem(needs), "");
+  assert.equal(needFieldOf("secrets", "caCertificate"), "caCertificate");
+  assert.deepEqual(declarationNeeds({ resources: [{ id: "vault", kind: "secrets", bindings: { ...CA_BINDINGS } }] })[0].settings, { ...CA_BINDINGS });
+  // Kept outside, a store on a public CA's TLS gives none: the Deploy waits for every other setting, never for it.
+  const outside = needsWithSources(needs, { vault: { source: "outside" } });
+  const [vault] = outsideResources(outside);
+  assert.deepEqual([vault.settings, vault.allowEmpty], [Object.values(CA_BINDINGS), ["SECRETS_CA_CERTIFICATE"]]);
+  const waited = missingSecrets({ needs: outside, envRecords: [], listed: [] }).map((one) => one.name);
+  assert.deepEqual(waited.filter((name) => name.startsWith("SECRETS_")), Object.values(BINDINGS));
+  // In a container the provider gives the field as V64_VAULT_CA_CERTIFICATE; the serve script exports it whole.
+  const lines = bindingExportLines({ resources: [{ id: "vault", kind: "secrets", bindings: { ...CA_BINDINGS } }] });
+  assert.ok(lines.includes('export SECRETS_CA_CERTIFICATE="${V64_VAULT_CA_CERTIFICATE-}"'), lines.join("\n"));
+  const exported = spawnSync("bash", ["-c", `set -euo pipefail\n${lines.join("\n")}\nprintf %s "$SECRETS_CA_CERTIFICATE"`], {
+    encoding: "utf8", env: { PATH: process.env.PATH, V64_VAULT_CA_CERTIFICATE: CA_PEM }
+  });
+  assert.equal(exported.status, 0, exported.stderr);
+  assert.equal(exported.stdout, CA_PEM);
+});
+
+test("Production's needs take a secrets store as a resource it makes, its bindings the kind's seven semantics and its CA", () => {
+  assert.deepEqual(NEED_KINDS.secrets.bindings, [...SEMANTICS, "caCertificate"]);
   const deployment = vibe64DeploymentInspection({
     environment: { stackHash: "sha256:stack", resources: [...MEMOBOT_RESOURCES, secretsResource()] },
     section: { status: "ready", stackHash: "sha256:stack", lines: [...MEMOBOT_DEPLOYMENT_LINES], components: [], source: "project" }
@@ -97,12 +162,12 @@ test("at mobilynet a secrets store is a need of the secrets interface, each bind
   assert.match(GOOGLE_UNSUPPORTED.secrets, /^Google Cloud runs no OpenBao secrets store/u);
 });
 
-test("a Deploy at mobilynet's stand-in makes openbao-2 for the secrets store, priced in the plan, and every instance gets its seven settings", async () => {
+test("a Deploy at mobilynet's stand-in makes openbao-2 for the secrets store, priced in the plan, and every instance gets its settings, its https address and CA among them", async () => {
   const parts = world();
   parts.standIn.setQuota(parts.projectId, { vcpus: 96, memoryGib: 192 });
   const adapter = createMobilynetAdapter({ client: parts.client, project: parts.projectId, leases: true });
   const deployment = vibe64DeploymentInspection({
-    environment: { stackHash: "sha256:stack", resources: [...MEMOBOT_RESOURCES, secretsResource()] },
+    environment: { stackHash: "sha256:stack", resources: [...MEMOBOT_RESOURCES, secretsResource(CA_BINDINGS)] },
     section: { status: "ready", stackHash: "sha256:stack", lines: [...MEMOBOT_DEPLOYMENT_LINES], components: [], source: "project" }
   });
   const { needs } = needsOfStack(deployment, { preferredAlternative, resourceKindIsDatabase });
@@ -140,7 +205,9 @@ test("a Deploy at mobilynet's stand-in makes openbao-2 for the secrets store, pr
     assert.ok(instances.length > 0);
     for (const instance of instances) {
       const environment = instance.environment;
-      assert.match(environment.SECRETS_URL, /^http:\/\/memobot-vault\.[a-z0-9-]+\.internal:8200$/u);
+      assert.match(environment.SECRETS_URL, /^https:\/\/memobot-vault\.[a-z0-9-]+\.internal:8200$/u, "openbao-2 serves its own TLS");
+      assert.match(environment.SECRETS_CA_CERTIFICATE, /^-----BEGIN CERTIFICATE-----\n[\s\S]+\n-----END CERTIFICATE-----\n$/u, "its private CA, whole");
+      assert.equal(instance.secrets["V64_VAULT.caCertificate"], undefined, "the CA is no secret");
       assert.equal(environment.SECRETS_MOUNT, "secret");
       assert.match(environment.SECRETS_ROLE_ID, /^lnk_[A-Za-z0-9]+$/u);
       assert.match(environment.SECRETS_PATH, /^csm_[a-z2-7]{16}$/u, "the path is its consumer's and need's, not the link's");

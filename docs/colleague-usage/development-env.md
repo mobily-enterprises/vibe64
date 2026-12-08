@@ -39,9 +39,11 @@ last as **Secret**). A **secrets store** (kind `secrets`) is an OpenBao (or
 Vault) server's address, its KV engine's mount, the app's own path in it, its
 AppRole role id and secret id, and its transit engine's mount and own key,
 such as `SECRETS_URL`, `SECRETS_MOUNT`, `SECRETS_PATH`, `SECRETS_ROLE_ID`,
-`SECRETS_SECRET_ID`, `SECRETS_TRANSIT_MOUNT` and `SECRETS_TRANSIT_KEY`; on
-your own computer you run a development OpenBao yourself and enter its seven
-values,
+`SECRETS_SECRET_ID`, `SECRETS_TRANSIT_MOUNT` and `SECRETS_TRANSIT_KEY`, and,
+when the Stack binds it, the certificate of the private CA its TLS uses (such
+as `SECRETS_CA_CERTIFICATE`, several lines, not a secret), which Env offers but
+never waits for; on your own computer you run a development OpenBao yourself
+and enter its seven values,
 the secret id as **Secret** ([A secrets store for your app](secrets-store.md)
 says how). A Stack whose Redis, bucket or secrets store declaration names the
 wrong values is refused with a message naming each one; ask the coding agent to fix

@@ -35,12 +35,13 @@ way `genesis/stack.md` gains one resource in `## Resources`:
 }
 ```
 
-A secrets resource binds exactly these seven semantics, each to the Env name
-your app reads (the names are yours; these are an example), and takes no
-optional bindings. A declaration that misses one or binds another is refused
-with a message naming each, wherever the Stack is read; ask the coding agent to
-fix `## Resources`. Every environment fills the same seven names, so your app's
-code is the same everywhere:
+A secrets resource binds these seven semantics, each to the Env name your app
+reads (the names are yours; these are an example), and may bind an eighth,
+`caCertificate` (for example `"caCertificate": "SECRETS_CA_CERTIFICATE"`); it
+takes no optional bindings. A declaration that misses one of the seven or binds
+another is refused with a message naming each, wherever the Stack is read; ask
+the coding agent to fix `## Resources`. Every environment fills the same seven
+names, so your app's code is the same everywhere:
 
 | Name (semantic) | What it is |
 | --- | --- |
@@ -51,6 +52,15 @@ code is the same everywhere:
 | `secretId` | Its AppRole secret id: a secret, shown masked in Env |
 | `transitMount` | The transit engine's mount, usually `transit` |
 | `transitKey` | Your app's own transit key: derived, so every call gives a context, and never deleted |
+| `caCertificate` (may bind) | The certificate of the private CA the store's TLS uses, as PEM (several lines; not a secret). Only a store with its own TLS gives it; elsewhere the name stays unset |
+
+**Trusting the store's CA.** When `url` is `https://` and the CA certificate's
+name is set, your app trusts that certificate for the store's address (in
+Node, pass it as `ca` to the request's agent; with OpenBao's and Vault's
+clients, it is what `BAO_CACERT` or `VAULT_CACERT` points at, written to a
+file). When the name is unset or empty, the store is on plain `http://` (a
+host's own store on its loopback) or on a public CA's TLS, and the app uses
+the system's CAs. Read the value whole: its line ends are part of it.
 
 ## How your app uses it
 
@@ -87,8 +97,9 @@ the app's output.
 
 ## Where the store comes from
 
-- **On your own computer**, Vibe64 supplies nothing: enter the five values in
-  the **Development** Env, from an OpenBao you run yourself. The quickest is a
+- **On your own computer**, Vibe64 supplies nothing: enter the seven values in
+  the **Development** Env (and the CA certificate only if your server's TLS
+  uses a private CA; Env offers its row but never waits for it), from an OpenBao you run yourself. The quickest is a
   development server, which keeps everything in memory:
   `bao server -dev -dev-root-token-id=<a token of yours>` (it listens on
   `http://127.0.0.1:8200` and mounts a KV version 2 engine at `secret`). Make
@@ -99,7 +110,7 @@ the app's output.
   `transit/rewrap/<key>`, `bao write auth/approle/role/<role> role_id=<role>
   token_policies=<policy>`, and
   `bao write -f auth/approle/role/<role>/secret-id` for its secret id.
-- **Tests** must run without Vibe64 too. When the five values are absent, a
+- **Tests** must run without Vibe64 too. When the seven values are absent, a
   project's own test setup starts its own development server (`bao server -dev`
   on a free port, with a token it generates and passes in the environment,
   never on the command line), makes its AppRole as above, gives the tests the
@@ -109,13 +120,18 @@ the app's output.
 - **A host that provides resources** (Preview, a workspace's Staging) gives the
   project its own path and transit key of an OpenBao it runs, for development
   and for Staging apart, and fills the seven names itself: they show in Env as
-  system values.
+  system values. A host's own store on its loopback is plain `http://`, so a
+  bound CA certificate's name stays unset there.
   Your host's own guide says how.
 - **Production** at mobilynet: **Deploy to production** makes a hosted
   OpenBao (`openbao-2`, mobilynet's `secrets` interface) for the resource,
   priced in the plan with its size, links it to every service of the app and
-  gives each the seven names. Staging's and Production's keys and paths are
-  never the same. AWS and Google Cloud refuse a secrets store in the
+  gives each the seven names, its `url` `https://` with the hosted service's
+  own TLS, and the CA certificate's name when the Stack binds it (bind it:
+  without it your app can't trust that TLS). A store kept outside mobilynet
+  takes the CA certificate as a Production setting the Deploy never waits for,
+  and its check trusts the certificate given. Staging's and Production's keys
+  and paths are never the same. AWS and Google Cloud refuse a secrets store in the
   plan, naming why.
 
 Colleague can explain this, open Env and start Add a service; it never receives

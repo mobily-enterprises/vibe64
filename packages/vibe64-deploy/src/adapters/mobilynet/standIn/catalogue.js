@@ -124,6 +124,14 @@ function previousTagNames(body, query) {
 // credential, or derived from the others by its template (a database's url, environment.js derivedValue).
 const field = (name, title, type, secret, from, more = {}) => Object.freeze({ name, title, type, secret, from, ...more });
 const PASSWORD = Object.freeze({ alphabet: "base64url", length: 43 });
+// What the stand-in's openbao-2 gives as its CA's certificate: a PEM's shape, several lines, of no real key.
+const STAND_IN_CA_CERTIFICATE = [
+  "-----BEGIN CERTIFICATE-----",
+  "TW9iaWx5TmV0IHN0YW5kLWluIENBOiBub3QgYSByZWFsIGNlcnRpZmljYXRlLCBu",
+  "ZXZlciBjaGVja2VkLg==",
+  "-----END CERTIFICATE-----",
+  ""
+].join("\n");
 
 const INTERFACES = Object.freeze([
   Object.freeze({
@@ -186,7 +194,9 @@ const INTERFACES = Object.freeze([
   // A secrets store (mobilynet's apps package, shared/interfaces/secrets.js): a link keeps its app's secrets in the KV
   // version 2 engine at `mount`, under its consumer's own path, encrypts with its consumer's own key of the transit
   // engine at `transitMount`, and signs in by AppRole. The path and key are its consumer's and need's (`make:
-  // "consumer"`), so a consumer linked again finds them.
+  // "consumer"`), so a consumer linked again finds them. Since mobilynet's release after c6af5ca3 the store serves its
+  // own TLS (its `url` https) and the link gives `caCertificate`, the PEM of the hosted service's private CA, which is
+  // no secret.
   Object.freeze({
     id: "secrets",
     title: "Secrets store",
@@ -199,7 +209,8 @@ const INTERFACES = Object.freeze([
       field("roleId", "Role ID", "string", false, "credential", { make: "link" }),
       field("secretId", "Secret ID", "string", true, "credential", { make: PASSWORD }),
       field("transitMount", "Transit engine", "string", false, "provider"),
-      field("transitKey", "Transit key", "string", false, "credential", { make: "consumer" })
+      field("transitKey", "Transit key", "string", false, "credential", { make: "consumer" }),
+      field("caCertificate", "CA certificate", "string", false, "provider")
     ])
   })
 ]);
@@ -324,7 +335,9 @@ const CATALOGUE = Object.freeze([
         large: Object.freeze({ size: "m-4", dataDisk: 40 })
       }),
       settings: { unsealKey: { generate: "unsealKey", alphabet: "hex", length: 64 }, adminSecretId: { generate: "adminSecretId", alphabet: "base64url", length: 43 } },
-      connection: { mount: { literal: "secret" }, transitMount: { literal: "transit" } },
+      // STAND-IN ONLY: every openbao-2 gives this one stand-in CA's certificate, never checked; mobilynet makes each its own.
+      connection: { mount: { literal: "secret" }, transitMount: { literal: "transit" }, caCertificate: { literal: STAND_IN_CA_CERTIFICATE } },
+      scheme: "https",
       metrics: {
         notReady: { label: "Not ready (sealed, uninitialised or not answering)", unit: "count", fail: 1 },
         dataBytes: { label: "Data disk used", unit: "bytes", limit: "dataDiskBytes", warn: 0.8, fail: 0.95 },

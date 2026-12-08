@@ -2,7 +2,8 @@
 // database, a Redis, a bucket or a secrets store anywhere else), Vibe64 checks it from where the application will run,
 // with the kind's own smallest proof. PostgreSQL and MySQL sign in and answer `SELECT 1`, Redis answers `PING`, a
 // bucket answers a signed HEAD, and a secrets store (OpenBao or Vault) takes an AppRole sign-in, lets its token read
-// its own path and round-trips a value through its transit key. Every kind but a plain one is checked over TLS unless the caller says the service is local, and a
+// its own path and round-trips a value through its transit key, trusting the private CA its `caCertificate` gives (the
+// app's own trust) in place of the system's when it gives one. Every kind but a plain one is checked over TLS unless the caller says the service is local, and a
 // service that is not local is never reached at an internal address (internalWhy). The answer is `{ ok, reason, words
 // }`: `reason` one of PROBE_REASONS when it failed, and `words` plain English that names the host and never a
 // credential. It uses Node's built-ins and the engine's own SigV4 signer alone, no package, so
@@ -806,10 +807,11 @@ async function probeRedis(values, session) {
 
 // HTTP, for a bucket and a secrets store: one request, no redirect followed, its answer read up to a small limit.
 
-function request(session, url, { body, headers = {}, method = "GET" } = {}) {
+function request(session, url, { body, ca = "", headers = {}, method = "GET" } = {}) {
   return new Promise((resolve, reject) => {
     const client = url.protocol === "https:" ? https : http;
-    const call = client.request(url, { agent: false, headers, method, signal: session.signal, ...session.reach(hostOf(url)) }, (response) => {
+    const trust = ca && url.protocol === "https:" ? { ca } : {};
+    const call = client.request(url, { agent: false, headers, method, signal: session.signal, ...trust, ...session.reach(hostOf(url)) }, (response) => {
       const chunks = [];
       let size = 0;
       response.on("data", (chunk) => {
@@ -883,10 +885,10 @@ async function probeBucket(values, session) {
  * A secrets store's transit part: a random value encrypted with the transit key, then decrypted to the same bytes,
  * under a test context. A failure says it was the transit part, and which step; neither value is ever said.
  */
-async function transitRoundTrip({ session, api, headers, label, where, transitMount, transitKey }) {
+async function transitRoundTrip({ session, api, ca, headers, label, where, transitMount, transitKey }) {
   const route = (action) => api(`${transitMount.split("/").map(encodeURIComponent).join("/")}/${action}/${encodeURIComponent(transitKey)}`);
   const ask = (action, body) => request(session, route(action), {
-    body: JSON.stringify({ ...body, context: TRANSIT_CONTEXT }), headers: { ...headers, "content-type": "application/json" }, method: "POST"
+    body: JSON.stringify({ ...body, context: TRANSIT_CONTEXT }), ca, headers: { ...headers, "content-type": "application/json" }, method: "POST"
   });
   const refused = (step, answer) => {
     const said = (Array.isArray(answer.json?.errors) ? answer.json.errors.join(" ") : "").toLowerCase();
@@ -922,11 +924,21 @@ async function probeSecrets(values, session) {
   if (!mount || !path || !roleId || !secretId || !transitMount || !transitKey) {
     throw new ProbeFailure("invalid", "A secrets store needs its url, mount, path, role id, secret id, transit mount and transit key.");
   }
+  const ca = typeof values.caCertificate === "string" ? values.caCertificate.trim() : "";
+  if (ca) {
+    try {
+      // Its first certificate read whole, and every one of them taken as a CA (a bundle may hold several).
+      new crypto.X509Certificate(ca);
+      tls.createSecureContext({ ca });
+    } catch {
+      throw new ProbeFailure("invalid", "The secrets store's CA certificate is not a PEM certificate: give its private CA's certificate, or nothing when its TLS has a public CA's.");
+    }
+  }
   const api = (route) => new URL(`${url.pathname.replace(/\/+$/u, "")}/v1/${route}`, url.origin);
   const encodedPath = (route) => route.split("/").map(encodeURIComponent).join("/");
   try {
     const login = await request(session, api("auth/approle/login"), {
-      body: JSON.stringify({ role_id: roleId, secret_id: secretId }), headers: { "content-type": "application/json" }, method: "POST"
+      body: JSON.stringify({ role_id: roleId, secret_id: secretId }), ca, headers: { "content-type": "application/json" }, method: "POST"
     });
     if (login.status === 400 || login.status === 403) throw new ProbeFailure("refused", `${label} at ${where} refused the role id and secret id.`);
     if (login.status === 404) throw new ProbeFailure("not_found", `${label} at ${where} has no AppRole sign-in (auth/approle).`);
@@ -936,11 +948,11 @@ async function probeSecrets(values, session) {
     const headers = { "x-vault-token": token };
     try {
       // The token reads its own path: a list of its secrets there (404 while it holds none yet).
-      const listed = await request(session, api(`${encodedPath(mount)}/metadata/${encodedPath(path)}/?list=true`), { headers });
+      const listed = await request(session, api(`${encodedPath(mount)}/metadata/${encodedPath(path)}/?list=true`), { ca, headers });
       if (listed.status === 403) {
         const probePath = `${mount}/data/${path}/probe`;
         const granted = await request(session, api("sys/capabilities-self"), {
-          body: JSON.stringify({ paths: [probePath] }), headers: { ...headers, "content-type": "application/json" }, method: "POST"
+          body: JSON.stringify({ paths: [probePath] }), ca, headers: { ...headers, "content-type": "application/json" }, method: "POST"
         });
         const capabilities = [granted.json?.[probePath], granted.json?.capabilities, granted.json?.data?.[probePath]].find(Array.isArray) || [];
         if (!capabilities.includes("read") && !capabilities.includes("root")) {
@@ -949,10 +961,10 @@ async function probeSecrets(values, session) {
       } else if (listed.status !== 200 && listed.status !== 404) {
         throw new ProbeFailure(listed.status >= 500 ? "unreachable" : "invalid", `${label} at ${where} answered the read of its path with status ${listed.status}.`);
       }
-      await transitRoundTrip({ session, api, headers, label, where, transitMount, transitKey });
+      await transitRoundTrip({ session, api, ca, headers, label, where, transitMount, transitKey });
     } finally {
       // The probe's token is given back at once, so no probe leaves one behind.
-      await request(session, api("auth/token/revoke-self"), { headers, method: "POST" }).catch(() => undefined);
+      await request(session, api("auth/token/revoke-self"), { ca, headers, method: "POST" }).catch(() => undefined);
     }
     return `${label} at ${where} accepted the AppRole sign-in ${secure ? "over TLS" : "without TLS"}, its token read its own path, and its `
       + `transit key ${transitKey} encrypted and decrypted a test value.`;

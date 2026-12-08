@@ -1,7 +1,7 @@
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { readSessionUpdateFirst } from "@local/vibe64-core/shared";
 import { assertProjectDirectoryUsable } from "@local/vibe64-core/server/studioProjectContext";
-import { bindingValuePresent, requiredAlternative, resourceRequiredInDevelopment } from "./resourceEnvironment.js";
+import { bindingMayStayUnset, bindingValuePresent, requiredAlternative, resourceRequiredInDevelopment } from "./resourceEnvironment.js";
 import { runProjectSourceExclusive } from "./projectSourceMutationLock.js";
 
 /** @typedef {import("./types.js").ProjectSelection} ProjectSelection */
@@ -56,7 +56,8 @@ function createProjectOnboarding({
       for (const { resource } of resourcesToCheck) {
         const alternative = requiredAlternative(resource, resolved.effectiveEnvironment);
         for (const [semantic, name] of Object.entries(alternative?.bindings || {})) {
-          if (!bindingValuePresent(resolved.effectiveEnvironment, semantic, name, alternative.allowEmpty || [])) {
+          if (!bindingValuePresent(resolved.effectiveEnvironment, semantic, name, alternative.allowEmpty || []) &&
+              !bindingMayStayUnset(resource.kind, semantic)) {
             missingKeys.add(name);
           }
         }

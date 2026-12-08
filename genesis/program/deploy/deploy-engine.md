@@ -515,7 +515,12 @@ secrets store takes an AppRole sign-in, its token reads its own path and
 round-trips a random value through its transit key (encrypt, then decrypt to
 the same bytes, under a test context), then gives the token back; a transit
 failure says it was the transit key and which step, and neither value is ever
-said. TLS is required wherever the protocol has it (`rediss://`,
+said. A secrets store that gives `caCertificate` (the PEM of the private CA its
+TLS uses) is trusted through that certificate in place of the system's, as the
+app trusts it; one that is not a PEM certificate is refused as `invalid`
+before anything connects. An outside secrets store's CA certificate is a
+setting the Deploy never waits for (`sources.js`, `allowEmpty` from
+`NEED_KINDS` `mayStayUnset`). TLS is required wherever the protocol has it (`rediss://`,
 `https://`, a database url that turns TLS off is refused). An internal address
 is refused before anything connects: loopback, private, shared (carrier-grade
 NAT), link-local (where clouds answer their metadata), unique-local,
@@ -1494,12 +1499,14 @@ a resource is given (a database's or Redis's URL its derived `url`), or null for
 a bucket's `driver`, which the release fixes. A `secrets` resource is
 mobilynet's `secrets` interface, which its hosted `openbao-2` (OpenBao 2)
 provides: each binding is the link's field of the same name (`url`, `mount`,
-`path`, `roleId`, `secretId`, the one secret field, `transitMount` and
-`transitKey`), so every App Service linked to it gets its own AppRole on the
-store; its path and transit key are its consumer's and need's (`make:
+`path`, `roleId`, `secretId`, the one secret field, `transitMount`,
+`transitKey` and `caCertificate`, the PEM of the hosted service's private CA,
+which the container serve script exports whole), so every App Service linked
+to it gets its own AppRole on the store; its path and transit key are its consumer's and need's (`make:
 "consumer"`, `csm_` and 16 base32), the same for every link of theirs, so a
 service linked again finds them. The stand-in's catalogue holds `openbao-2`
-with its three sizes and `transit` as its transit mount (`tests/server/secretsResource.unit.test.js` deploys one
+with its three sizes, `transit` as its transit mount, an `https://` url and
+one stand-in CA certificate (`tests/server/secretsResource.unit.test.js` deploys one
 through the steps). The stand-in answers a fresh
 hosted service's backups as on with nothing restorable yet, and as a test sets
 them (`hosted.setBackups`).

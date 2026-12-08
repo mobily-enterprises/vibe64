@@ -11,6 +11,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { parseEnv } from "node:util";
 
 import {
   __testables,
@@ -87,6 +88,19 @@ test("project environment files are deterministic shared-workspace Stack project
     ""
   ].join("\n"));
   assert.equal((await lstat(path.join(sourceRoot, ".git", "info", "exclude"))).mode & 0o777, 0o600);
+});
+
+test("a value of several lines, a secrets store's CA certificate, reads back whole from the generated .env", async (t) => {
+  const sourceRoot = await temporarySource(t);
+  const certificate = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIU+/Q=\n-----END CERTIFICATE-----\n";
+  await materializeProjectEnvironmentFiles({
+    environment: { SECRETS_CA_CERTIFICATE: certificate, SECRETS_URL: "https://vault.shop.internal:8200" },
+    files: [{ format: "dotenv", path: ".env" }],
+    sourceRoot
+  });
+  const text = await readFile(path.join(sourceRoot, ".env"), "utf8");
+  assert.equal(text.split("\n").filter((line) => line.startsWith("SECRETS_CA_CERTIFICATE=")).length, 1, "one assignment line");
+  assert.deepEqual({ ...parseEnv(text) }, { SECRETS_CA_CERTIFICATE: certificate, SECRETS_URL: "https://vault.shop.internal:8200" });
 });
 
 test("checking environment readiness does not create files or take ownership of user content", async (t) => {

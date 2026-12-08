@@ -146,7 +146,7 @@ test("development asks for no bucket settings and stays ready without them, whil
   await withTemporaryRoot(async (targetRoot) => {
     let resources = [bucketResource()];
     const service = createService({ ...projectServiceCollaborators(), logger: console, env: {},
-      projectContext: createStudioProjectContext({ env: process.env, explicitTargetRoot: targetRoot, home: path.dirname(targetRoot) }),
+      projectContext: createStudioProjectContext({ env: {}, explicitSystemRoot: path.join(path.dirname(targetRoot), "state"), explicitTargetRoot: targetRoot, home: path.dirname(targetRoot) }),
       inspectEnvironment: () => ({ components: [], environmentDefaults: [], files: [], resources })
     });
     const runtime = await service.createRuntime();

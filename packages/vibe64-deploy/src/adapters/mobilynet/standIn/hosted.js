@@ -71,7 +71,7 @@ function createStandInHosted(world, { services, prices }) {
     const connection = {};
     for (const field of interfaceNamed(one.interface).fields) {
       if (field.from === "mobilynet") {
-        connection[field.name] = { host, port: provides.port, url: `http://${host}:${provides.port}` }[field.value];
+        connection[field.name] = { host, port: provides.port, url: `${provides.scheme ?? "http"}://${host}:${provides.port}` }[field.value];
       } else if (field.from === "provider") {
         const source = provides.connection[field.name];
         connection[field.name] = source && "setting" in source ? one.settings[source.setting] ?? null : source?.literal ?? null;

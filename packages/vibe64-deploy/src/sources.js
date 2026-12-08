@@ -52,9 +52,16 @@ function outsideSettings(resource) {
   return Object.entries(resource.bindings).filter(([semantic]) => !fixed.includes(semantic)).map(([, name]) => name);
 }
 
+/** The settings an outside resource's bindings name that it is served without (NEED_KINDS `mayStayUnset`). */
+function mayStayUnsetSettings(resource) {
+  const unset = NEED_KINDS[resource.kind]?.mayStayUnset ?? [];
+  return Object.entries(resource.bindings).filter(([semantic]) => unset.includes(semantic)).map(([, name]) => name);
+}
+
 /**
  * The needs with each resource the sources keep outside the provider moved to `supplied`: `{ id, kind, settings,
- * allowEmpty: [], outside: true, bindings }`, its settings those the person enters (outsideSettings). The rest stay
+ * allowEmpty, outside: true, bindings }`, its settings those the person enters (outsideSettings), `allowEmpty` those of
+ * them the resource is served without (a secrets store's CA, which a public CA's TLS has none of). The rest stay
  * resources, made or connected. Needs already moved are answered as they are.
  * @param {any} needs needsOfStack's needs
  * @param {Record<string, { source?: string }> | null | undefined} sources each resource's choice, by its id
@@ -68,7 +75,8 @@ function needsWithSources(needs, sources) {
     supplied: [
       ...needs.supplied,
       ...needs.resources.filter((resource) => outside.has(resource.id)).map((resource) => ({
-        id: resource.id, kind: resource.kind, settings: outsideSettings(resource), allowEmpty: [], outside: true, bindings: { ...resource.bindings }
+        id: resource.id, kind: resource.kind, settings: outsideSettings(resource), allowEmpty: mayStayUnsetSettings(resource), outside: true,
+        bindings: { ...resource.bindings }
       }))
     ]
   };

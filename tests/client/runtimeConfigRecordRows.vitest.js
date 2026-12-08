@@ -60,7 +60,7 @@ const buttonSaying = (row, text) => all(row).find((one) => one.tag === "v-btn" &
 const API_URL = { editable: true, key: "API_URL", scope: "dev", source: "user", value: "https://old.example.test", valuePresent: true };
 const API_TOKEN = { editable: true, key: "API_TOKEN", scope: "dev", secret: true, source: "user", value: "", valuePresent: true };
 const STRIPE_KEY = {
-  editable: false, key: "STRIPE_KEY", label: "From Keys & accounts: Stripe", scope: "dev", secret: true,
+  editable: false, key: "STRIPE_KEY", label: "From Saved values: Stripe", scope: "dev", secret: true,
   source: SAVED_ENV_VALUE_SOURCE, valuePresent: true
 };
 
@@ -94,7 +94,7 @@ async function mountRows(initialProps = {}, { picker = false } = {}) {
       emits: ["changed"],
       setup: (pickerProps, { emit }) => () => Vue.h("picker", { variable: pickerProps.variable, onClick: () => emit("changed") })
     });
-    app.provide(VIBE64_SAVED_ENV_VALUES_KEY, { label: "Keys & accounts", component: Picker });
+    app.provide(VIBE64_SAVED_ENV_VALUES_KEY, { label: "Saved values", component: Picker });
   }
   app.mount(root);
   await Vue.nextTick();
@@ -234,10 +234,10 @@ it("keeps the editor open with the failure under the field, and a failed Remove 
   expect(textOf(alert)).toBe("API_TOKEN could not be removed.");
 });
 
-it("marks a value linked to Keys & accounts and keeps the host's picker as its action, with no Edit or Remove", async () => {
+it("marks a value linked to a saved value and keeps the host's picker as its action, with no Edit or Remove", async () => {
   const { events, root } = await mountRows({ records: [API_URL, STRIPE_KEY], secretRevealEnabled: true }, { picker: true });
   const linked = rowOf(root, "STRIPE_KEY");
-  expect(textOf(linked)).toBe("STRIPE_KEY From Keys & accounts: Stripe Secret");
+  expect(textOf(linked)).toBe("STRIPE_KEY From Saved values: Stripe Secret");
   expect(named(linked, "Edit STRIPE_KEY")).toBeUndefined();
   expect(named(linked, "Remove STRIPE_KEY")).toBeUndefined();
   expect(named(linked, "Reveal STRIPE_KEY")).toBeUndefined();
@@ -274,7 +274,7 @@ it("copies a value's name from its row, and shows the full name and value where 
 
 it("labels a linked value without a label as Linked, with its label as the title", async () => {
   const { root } = await mountRows({ records: [STRIPE_KEY, { ...STRIPE_KEY, key: "MAIL_KEY", label: "" }] });
-  expect(classed(rowOf(root, "STRIPE_KEY"), "runtime-config-records-table__value").props.title).toBe("From Keys & accounts: Stripe");
+  expect(classed(rowOf(root, "STRIPE_KEY"), "runtime-config-records-table__value").props.title).toBe("From Saved values: Stripe");
   expect(textOf(rowOf(root, "MAIL_KEY"))).toBe("MAIL_KEY Linked Secret");
 });
 

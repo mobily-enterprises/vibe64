@@ -63,13 +63,14 @@ const FIELD_OF = Object.freeze({
   redis: Object.freeze({}),
   bucket: Object.freeze({ bucket: "bucket", region: "region", endpoint: "endpoint", accessKeyId: "accessKeyId", secretAccessKey: "secretAccessKey" }),
   secrets: Object.freeze({
-    url: "url", mount: "mount", path: "path", roleId: "roleId", secretId: "secretId", transitMount: "transitMount", transitKey: "transitKey"
+    url: "url", mount: "mount", path: "path", roleId: "roleId", secretId: "secretId", transitMount: "transitMount", transitKey: "transitKey",
+    caCertificate: "caCertificate"
   })
 });
 
 /**
  * The serve script's lines that set each setting the app's bindings name from the resource's variables: a field as it
- * is, a URL made of the fields (each part URL-encoded by jq), a bucket's driver as `s3`.
+ * is (double-quoted, so one of several lines, a CA certificate's PEM, is kept whole), a URL made of the fields (each part URL-encoded by jq), a bucket's driver as `s3`.
  * @param {{ resources: Array<{ id: string, kind: string, bindings: Record<string, string> }> }} needs
  */
 function bindingExportLines(needs) {

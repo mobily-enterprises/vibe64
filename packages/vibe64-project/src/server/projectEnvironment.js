@@ -13,6 +13,7 @@ import { readEnvUserValues, saveEnvUserValues } from "@local/vibe64-core/server/
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { materializeProjectEnvironmentFiles } from "./projectEnvironmentFiles.js";
 import {
+  bindingMayStayUnset,
   managesProjectResources,
   normalizeResourceEnvironment,
   requiredAlternative,
@@ -47,7 +48,8 @@ function stackResourceRecords(resources = [], environment = {}, defaults = {}) {
         key,
         materialize: false,
         owner: "user",
-        requiredFor: [RUNTIME_CONFIG_PHASES.SERVER],
+        // One the resource is served without (a secrets store's CA) is offered, never required.
+        requiredFor: bindingMayStayUnset(declaration.resource.kind, semantic) ? [] : [RUNTIME_CONFIG_PHASES.SERVER],
         scope: RUNTIME_CONFIG_SCOPES.DEV,
         secret: resourceSemanticIsSecret(semantic) ? true : undefined,
         source: `genesis-stack:${declaration.component}:${declaration.resource.id}`,

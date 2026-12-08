@@ -82,7 +82,7 @@ async function mountPanel({ records = [], query = {}, saveValues = vi.fn(async (
     emits: ["changed"],
     setup(props, { emit }) {
       pickers.push({ props, change: () => emit("changed") });
-      return () => Vue.h("span", null, "Use from Keys & accounts");
+      return () => Vue.h("span", null, "Use from Saved values");
     }
   });
   mocks.route = Vue.reactive({ query });
@@ -102,7 +102,7 @@ async function mountPanel({ records = [], query = {}, saveValues = vi.fn(async (
   app.config.warnHandler = () => {};
   // The server-compiled setup records its module in the render's context.
   app.provide(Vue.ssrContextKey, { modules: new Set() });
-  app.provide(VIBE64_SAVED_ENV_VALUES_KEY, { label: "Keys & accounts", component: Picker });
+  app.provide(VIBE64_SAVED_ENV_VALUES_KEY, { label: "Saved values", component: Picker });
   app.mount(root);
   await Vue.nextTick();
   const type = async (label, value) => {
@@ -196,7 +196,7 @@ it("offers the host's saved values after Add for the trimmed key, and empties th
   const { pickers, reloadEnv, root, type } = await mountPanel({ records: [{ key: "STRIPE_KEY", valuePresent: true }] });
   await type("Key", " STRIPE_KEY ");
   const row = addButton(root).parent;
-  expect(textOf(row).indexOf("Use from Keys & accounts")).toBeGreaterThan(textOf(row).indexOf("Replace value"));
+  expect(textOf(row).indexOf("Use from Saved values")).toBeGreaterThan(textOf(row).indexOf("Replace value"));
   expect({ ...pickers.at(-1).props }).toEqual({
     environment: "development", hasValue: true, placement: "env-add", projectSlug: "shop", secret: true, variable: "STRIPE_KEY"
   });
