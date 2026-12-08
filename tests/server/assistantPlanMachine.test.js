@@ -170,7 +170,10 @@ test("Retry re-enters the state the plan stopped in: Checking runs the whole fin
   assert.equal(await readWorkPlan(f.context), null);
 });
 
-test("a message while the plan checks is accepted at once: it stops the plan and goes to the AI", async (t) => {
+// E81, 8 Dec 2026 (the owner: "unless the user presses STOP, tests must continue"): a message pauses the AI's work,
+// never a running check; only Stop stops a check. The message goes to the AI, the check runs to its end, and its result
+// is the plan's: a pass makes it Done, a failure stops it with every failure.
+test("a message while the plan checks goes to the AI and the check runs on: its pass makes the plan Done", async (t) => {
   const runner = hostRunner(PASSED);
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner });
   await implement(f);
@@ -183,14 +186,66 @@ test("a message while the plan checks is accepted at once: it stops the plan and
   const answer = await f.service.send("session-1", message("m-2", "Also rename the Save button"), f.context);
   assert.equal(answer.delivered, true);
   assert.match(f.sends.at(-1).input.message, /Also rename the Save button/u);
-  const planState = await readPlanState(f.context);
-  assert.deepEqual(fields(planState.stopped, ["reason", "summary", "stoppedIn"]),
-    { reason: "message", summary: "you sent a message", stoppedIn: "checking" });
-  assert.equal(runner.calls.requests[0].signal.aborted, true, "the running check is stopped");
+  assert.equal((await readPlanState(f.context)).state, "checking", "the check goes on");
+  assert.equal(runner.calls.requests[0].signal.aborted, false, "the running check is not stopped");
   gate.answer(PASSED);
   await ending;
-  assert.equal((await readPlanState(f.context)).state, "stopped", "a check that ends after the stop changes nothing");
-  assert.equal((await readWorkPlan(f.context)).status, "completed");
+  assert.equal(await readWorkPlan(f.context), null, "its pass made the plan Done: archived");
+  assert.equal(f.state().messageId, "m-2", "the message's own request goes on as it was");
+  assert.notEqual(f.state().status, "complete", "the plan's end never ends the message's request");
+});
+
+// E81: a pass counts for the tree it ran on. Where the message's answer changed the code meanwhile, the plan pauses, and
+// Resume runs what the new code needs (E79), never a Done for code the check didn't see.
+test("a check that passed while a message's answer changed the code pauses the plan for Resume, never Done", async (t) => {
+  const runner = hostRunner(PASSED);
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, source: true });
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const gate = runner.hold();
+  const ending = finish(f, "complete");
+  await gate.started;
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("m-2", "Also rename the Save button"), f.context);
+  await writeFile(path.join(f.source.source, "renamed.txt"), "Save is now Keep\n");
+  gate.answer(PASSED);
+  await ending;
+  assert.deepEqual(fields((await readPlanState(f.context)).stopped, ["reason", "stoppedIn"]), { reason: "message", stoppedIn: "checking" });
+  assert.match((await readPlanState(f.context)).stopped.message, /The code changed while the plan's final check ran: Resume runs it on the new code\./u);
+  assert.equal((await readWorkPlan(f.context)).status, "completed", "not archived: no Done for code the check didn't see");
+});
+
+test("a check a message ran beside that fails stops the plan with its failure; Stop during a check stops it", async (t) => {
+  const runner = hostRunner(FAILED);
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner });
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const gate = runner.hold();
+  const ending = finish(f, "complete");
+  await gate.started;
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("m-2", "Also rename the Save button"), f.context);
+  gate.answer(FAILED);
+  await ending;
+  assert.deepEqual(fields((await readPlanState(f.context)).stopped, ["reason", "stoppedIn", "part"]),
+    { reason: "check-failed", stoppedIn: "checking", part: "unit tests" });
+
+  const stopping = hostRunner(PASSED);
+  const g = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: stopping });
+  await implement(g);
+  await tickItems(g);
+  await completePlan(g);
+  const held = stopping.hold();
+  const ended = finish(g, "complete");
+  await held.started;
+  await g.service.stop("session-1", g.context);
+  assert.equal(stopping.calls.requests[0].signal.aborted, true, "Stop stops the check");
+  assert.deepEqual(fields((await readPlanState(g.context)).stopped, ["reason", "stoppedIn"]), { reason: "stop", stoppedIn: "checking" });
+  held.answer(PASSED);
+  await ended;
+  assert.equal((await readPlanState(g.context)).state, "stopped", "a check that ends after Stop changes nothing");
 });
 
 test("a message while the plan builds is accepted at once: it stops the plan and goes to the AI as a normal request", async (t) => {
@@ -337,7 +392,7 @@ test("after the person's Stop, a message is answered as its own request: the pla
 
 // Review findings on the simple plan machine (7 Dec 2026), each the way a plan got stuck or a message was refused.
 
-test("Retry at Checking answers at once; a message while that check runs is accepted, stops the plan and reaches the AI", async (t) => {
+test("Retry at Checking answers at once; a message while that check runs reaches the AI, and the check runs on (E81)", async (t) => {
   const runner = hostRunner(FAILED, PASSED);
   const f = await checked(t, runner);
   const gate = runner.hold();
@@ -349,12 +404,12 @@ test("Retry at Checking answers at once; a message while that check runs is acce
   const sent = await f.service.send("session-1", message("m-2", "Also rename the Save button"), f.context);
   assert.equal(sent.delivered, true, "never refused while the check runs");
   assert.match(f.sends.at(-1).input.message, /Also rename the Save button/u);
-  assert.deepEqual(fields((await readPlanState(f.context)).stopped, ["reason", "stoppedIn"]), { reason: "message", stoppedIn: "checking" });
-  assert.equal(runner.calls.requests[1].signal.aborted, true, "the running check is stopped");
+  assert.equal((await readPlanState(f.context)).state, "checking", "the check goes on");
+  assert.equal(runner.calls.requests[1].signal.aborted, false, "the running check is not stopped");
   gate.answer(PASSED);
   // Routing's close waits for the check's end, as the server's own shutdown does.
   await f.service.close();
-  assert.equal((await readPlanState(f.context)).state, "stopped", "a check that ends after the stop changes nothing");
+  assert.equal(await readWorkPlan(f.context), null, "its pass made the plan Done");
 });
 
 test("an earlier editor's Verification of a plan its Review and Deslop never completed goes to that review after the update, never Done", async (t) => {

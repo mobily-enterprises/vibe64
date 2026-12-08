@@ -55,7 +55,7 @@ function checkStop(answer) {
   const lines = (part) => (Array.isArray(part.firstLines) ? part.firstLines : []);
   return {
     reason: "check-failed",
-    message: `The plan's final check ran every part, and ${failing.length === 1 ? "one" : failing.length} failed: ${each.join(". ")}.${notRun}`,
+    message: `The plan's final check failed in ${failing.length === 1 ? "one part" : `${failing.length} parts`}: ${each.join(". ")}.${notRun}`,
     part: joined(failing.map((part) => part.label)),
     firstLines: failing.length === 1 ? lines(failing[0]) : failing.flatMap((part) => [`${part.label}:`, ...lines(part)]),
     checkId: failing[0].runId || ""
@@ -127,7 +127,8 @@ function createAssistantRoutingPlanChecks({
         text: "The plan is built and reviewed: Vibe64 runs its final check, the project's whole Verification, once."
       });
       // Its signal aborts when the plan stops while it runs.
-      return { messageId: state.messageId, session: context.session, running: records.startCheck(context) };
+      // The request as it is now: the check's end uses it if a message replaced the request meanwhile (E81).
+      return { messageId: state.messageId, request: { ...state }, session: context.session, running: records.startCheck(context) };
     }
     Object.assign(state, {
       wholeChecks: { status: "run" },
@@ -158,10 +159,10 @@ function createAssistantRoutingPlanChecks({
   async function runPlanCheck(sessionId, pending) {
     if (!pending || typeof pending !== "object") return;
     let answer;
+    // The session's tree: a part that passed on the same tree doesn't run again, so Retry or Resume goes on at the
+    // part where the check stopped (E79, 8 Dec 2026).
+    const tree = await treeIdentity(pending.session).catch(() => "");
     try {
-      // The session's tree: a part that passed on the same tree doesn't run again, so Retry or Resume goes on at the
-      // part where the check stopped (E79, 8 Dec 2026).
-      const tree = await treeIdentity(pending.session).catch(() => "");
       answer = await checkRunner.runWhole({
         session: pending.session,
         signal: pending.running.signal,
@@ -175,16 +176,29 @@ function createAssistantRoutingPlanChecks({
     }
     let finished = null;
     await exclusiveAtTurnEnd(sessionId, {}, async context => {
-      const state = await read(context.runtime.store, sessionId);
-      if (state?.messageId !== pending.messageId || state.planVerification?.status !== "running" || state.stopped) return;
+      // The check's end is the plan's while the plan is still Checking (only Stop stops it). A message may have replaced
+      // the check's request meanwhile (E81): then the plan ends with the check's own request as it was, and the
+      // message's request goes on untouched.
       if ((await readPlanState(context))?.state !== "checking") return;
+      const state = await read(context.runtime.store, sessionId);
+      const own = state?.messageId === pending.messageId && state.planVerification?.status === "running" && !state.stopped;
+      const request = own ? state : pending.request;
       try {
-        finished = await checkEnded(context, state, checkStop(answer), answer);
+        // A pass on a tree a message's answer has changed since counts for the tree it ran on only: Resume runs what
+        // the new tree needs.
+        const changed = !own && !checkStop(answer) && tree && await treeIdentity(pending.session).catch(() => "") !== tree;
+        if (changed) {
+          const message = "The code changed while the plan's final check ran: Resume runs it on the new code.";
+          await records.stopPlan(context, { reason: "message", stoppedIn: "checking", message });
+        } else {
+          finished = await checkEnded(context, request, checkStop(answer), answer, { saves: own });
+        }
       } catch (error) {
         // Whatever fails as the check ends (its notice, the plan's archive) stops the plan with why: never Checking
         // with nothing running.
         const message = `The plan's final check ended, but Vibe64 couldn't finish it: ${error.message}`;
-        await stopWithRequest(context, state, { reason: "check-not-run", stoppedIn: "checking", message });
+        if (own) await stopWithRequest(context, state, { reason: "check-not-run", stoppedIn: "checking", message });
+        else await records.stopPlan(context, { reason: "check-not-run", stoppedIn: "checking", message });
       }
     });
     await planFinish.saveFinished(sessionId, finished);
@@ -206,15 +220,16 @@ function createAssistantRoutingPlanChecks({
    * `run`); otherwise it stops with why.
    * @returns {Promise<object | null>} what saveFinished does after the lock
    */
-  async function checkEnded(context, state, stop, run = null) {
+  async function checkEnded(context, state, stop, run = null, { saves = true } = {}) {
     if (stop) {
-      await stopWithRequest(context, state, { ...stop, stoppedIn: "checking" });
+      if (saves) await stopWithRequest(context, state, { ...stop, stoppedIn: "checking" });
+      else await records.stopPlan(context, { ...stop, stoppedIn: "checking" });
       return null;
     }
     const plan = await readWorkPlan(context);
-    if (!plan) {
+    if (!plan || !saves && plan.status === "active") {
       endWithPlan(state);
-      await records.save(context, state);
+      if (saves) await records.save(context, state);
       return null;
     }
     // An earlier editor's AI turn checked a plan its Review and Deslop hadn't completed: that review comes first.
@@ -231,7 +246,7 @@ function createAssistantRoutingPlanChecks({
         text: `The plan's final check passed: ${run.command} (run ${run.runId}).`
       });
     }
-    const finished = await planFinish.finishPlan(context, state, plan);
+    const finished = await planFinish.finishPlan(context, state, plan, { saves });
     // A plan its archive left completed (the request says why) is done all the same: nothing checks it again.
     if (!finished) await records.recordPlanState(context, null);
     return finished;

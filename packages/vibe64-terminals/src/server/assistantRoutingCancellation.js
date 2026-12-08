@@ -132,10 +132,13 @@ function createAssistantRoutingCancellation({
         if (!state) return false;
         const pending = markStopped(state, conversationStopFields(routingOptions));
         // The person's Stop of a request working the plan stops the plan (shared/planState.js), its final check too,
-        // and ends the request: only the plan's Retry or Fix it goes on.
+        // and ends the request: only the plan's Retry or Fix it goes on. A final check the host runs beside a message's
+        // answer (E81) is the plan's: Stop stops it too, as only Stop does.
         if (planBound(state)) {
           await records.stopPlan(context, STOPPED_PLAN);
           endWithPlan(state);
+        } else if (records.checkRunning(context)) {
+          await records.stopPlan(context, STOPPED_PLAN);
         }
         await records.save(context, state);
         if (!task && state.helper) {
@@ -245,7 +248,7 @@ function createAssistantRoutingCancellation({
     });
     if (!state) return false;
     await records.announce(context, state);
-    if (planBound(state)) await records.stopPlan(context, STOPPED_PLAN);
+    if (planBound(state) || records.checkRunning(context)) await records.stopPlan(context, STOPPED_PLAN);
     if (!task && state.helper) {
       const releasing = exclusive(sessionId, routingOptions, async current => {
         const latest = await read(current.runtime.store, sessionId);

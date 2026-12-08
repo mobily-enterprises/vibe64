@@ -126,7 +126,7 @@ Its `request` holds:
 | Field | Type | Meaning |
 |---|---|---|
 | `session` | object | As above. |
-| `signal` | AbortSignal | Aborts when the plan stops while the check runs (the person sent a message or pressed Stop). Stop the run and answer anything (a refusal, say): Vibe64 ignores it. |
+| `signal` | AbortSignal | Aborts when the plan stops while the check runs (the person pressed Stop; a message never stops a running check). Stop the run and answer anything (a refusal, say): Vibe64 ignores it. |
 | `onPart` | function, optional | Call it with `{ label, index, count }` as each part starts (`index` 1-based, `count` the declared parts): the plan bar shows "Plan: final check · part N of M (label)". |
 | `tree` | string | The session's tree as one id (each repository's HEAD and what each changed file holds), "" when it can't be read. A part that passed on the same tree needn't run again: answer its earlier run in `parts` and start at the first part without one, so Retry or Resume goes on where the check stopped; on another tree, run every part. Call `onPart` only for the parts that run. |
 

@@ -510,8 +510,10 @@ again; never reopening a completed plan). Nothing reruns a part or hands a failu
 owner, 7 Dec 2026: "A failure in the tests should stop things, with the correct
 message, and then the retry is up to the user"; docs/design/simple-plan-machine.md).
 A message the person sends while the plan builds or checks, steered into its
-running turn too, is never refused: it stops the plan ("you sent a message", a
-running check with it) and reaches the AI at once, and the line above the message
+running turn too, is never refused: it stops a building plan ("you sent a
+message") and reaches the AI at once; a check the host runs goes on to its end,
+its result the plan's (a message pauses the AI's work, never a running check;
+only Stop stops a check: E81, 8 Dec 2026), and the line above the message
 box reads "Plan is paused. A message was received. Press 'Resume'." with Resume
 alone, which goes on as Retry does and is disabled, with no line, while the answer
 runs (the owner, 8 Dec 2026); a Retry or Fix it sent while

@@ -82,9 +82,12 @@ Once the plan stops, choose:
 - **Retry**: the final check runs again as it is (after a fix of your own, or a
   machine that came back, say).
 
-A message you send while the check runs is never refused: it pauses the plan
-(**Plan is paused. A message was received. Press 'Resume'.**) and stops the running check, and goes
-to the AI at once. **Resume** runs the check again when you want. After the editor's
+A message you send while the check runs is never refused: it goes to the AI at
+once, and the check runs on to its end. A message pauses the AI's work, never a
+running check; only **Stop** stops a check. When the check ends, it passed (the
+plan is done), or the plan stops with every failure; if the AI's answer changed
+the code meanwhile, a pass counts only for the code it checked, and the plan
+waits for **Resume**, which checks the new code. After the editor's
 orderly restart or update the check runs again by itself; after a crash the plan
 stops and waits for your **Retry**.
 

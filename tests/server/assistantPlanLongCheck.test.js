@@ -74,7 +74,7 @@ async function until(condition, what) {
   assert.fail(`timed out waiting for ${what}`);
 }
 
-test("a slow final check that fails at lint: one check at a time, a message stops it and is answered, Continue and Retry start nothing, an orderly restart reruns it once", async (t) => {
+test("a slow final check that fails at lint: one check at a time, a message is answered beside it, Stop stops it, Continue and Retry start nothing, an orderly restart reruns it once", async (t) => {
   const runner = slowRunner();
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
   // A failing assertion leaves no check running behind it.
@@ -104,16 +104,19 @@ test("a slow final check that fails at lint: one check at a time, a message stop
   }
   assert.equal(f.sends.length, aiTurns, "nothing went to the AI");
 
-  // 3b. A message while the check runs is never refused: it stops the check (not a second one beside it) and the AI
-  // answers it.
+  // 3b. A message while the check runs is never refused: the AI answers it, and the check runs on (E81, 8 Dec 2026: a
+  // message pauses the AI's work, never a running check). Only Stop stops the check.
   const answer = await f.service.send("session-1", message("m-1", "Why is this taking so long?"), f.context);
   assert.equal(answer.delivered, true);
   assert.match(f.sends.at(-1).input.message, /Why is this taking so long\?/u);
-  assert.equal(first.request.signal.aborted, true, "the running check is stopped");
+  assert.equal(first.request.signal.aborted, false, "the running check runs on");
+  assert.equal((await readPlanState(f.context)).state, "checking");
+  await f.service.stop("session-1", f.context);
+  assert.equal(first.request.signal.aborted, true, "Stop stops the running check");
   await checking;
   assert.equal(runner.running, 0);
-  const afterMessage = await readPlanState(f.context);
-  assert.deepEqual([afterMessage.state, afterMessage.stopped.reason, afterMessage.stopped.stoppedIn], ["stopped", "message", "checking"]);
+  const afterStop = await readPlanState(f.context);
+  assert.deepEqual([afterStop.state, afterStop.stopped.reason, afterStop.stopped.stoppedIn], ["stopped", "stop", "checking"]);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
 
   // The person's Retry: Checking runs the whole Verification again, from its start.
@@ -139,7 +142,7 @@ test("a slow final check that fails at lint: one check at a time, a message stop
   assert.equal(state, "stopped");
   assert.deepEqual([stopped.reason, stopped.stoppedIn, stopped.part, stopped.firstLines, stopped.log],
     ["check-failed", "checking", "lint", LINT_LINES, "vibe64-helper check follow c-31"]);
-  assert.match(stopped.message, /stopped at its first failing part: lint \(npm run lint\) exited 1/u);
+  assert.match(stopped.message, /failed in one part: lint \(npm run lint\) exited 1/u);
   assert.match(stopped.message, /Not run: unit tests, browser tests/u);
   assert.deepEqual(next.seen.parts, ["lint"]);
   const { current } = await readWorkPlanPage(f.context, { summary: true });

@@ -444,10 +444,14 @@ function createAssistantRoutingAdmission({
         throw Object.assign(failure(running === "checking" ? "The plan's final check is running: Retry goes on once it stops."
           : "The plan is building: Retry goes on once it stops.", "vibe64_assistant_routing_plan_running"), { delivery: "not-sent" });
       }
-      // The chat never refuses a message because of the plan: one while the plan builds or checks (between its turns,
-      // while the host runs its final check, or while Senior changes it) stops the plan ("you sent a message", a running
-      // check with it) and goes to the AI at once as a request of its own. The person's Retry or Fix it goes on with it.
-      if (state?.messageId !== input.messageId && worksPlan(state) && await records.stopPlan(context, MESSAGE_STOP)) {
+      // The chat never refuses a message because of the plan: one while the plan builds (between its turns, or while
+      // Senior changes it) stops the plan ("you sent a message") and goes to the AI at once as a request of its own; the
+      // person's Resume or Fix it goes on with it. A message pauses the AI's work, never a running check: while the host
+      // runs the final check, the message goes to the AI and the check runs on, its end the plan's (E81, 8 Dec 2026, the
+      // owner: "unless the user presses STOP, tests must continue"). Only Stop stops a check. Either way the request that
+      // worked the plan ends.
+      if (state?.messageId !== input.messageId && worksPlan(state) &&
+        (records.checkRunning(context) || await records.stopPlan(context, MESSAGE_STOP))) {
         endWithPlan(state);
         await records.save(context, state);
       }

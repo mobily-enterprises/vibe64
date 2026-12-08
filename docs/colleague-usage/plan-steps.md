@@ -99,8 +99,8 @@ A stopped plan's card is not a row: it is one message, all of it in view, on
 a phone too:
 
 - what stopped it, such as **Plan stopped: unit tests failed**, and in plain
-  words, such as **The plan's final check ran every part, and one failed:
-  unit tests (npm test) exited 1; its log: vibe64-helper check follow c-8.**
+  words, such as **The plan's final check failed in one part: unit tests
+  (npm test) exited 1; its log: vibe64-helper check follow c-8.**
   (with several failing parts, each is named, with its files and log);
 - the failing part's first error lines, in a monospace block (a few lines,
   never the whole log);
@@ -137,9 +137,10 @@ answer is running or your message is sent, the buttons stay greyed out with
 the reason under them, such as **Fix it is available when this answer ends.**
 
 The chat never refuses a message because of the plan: a message you send
-while it builds or checks goes to the AI at once, and the plan pauses with
+while it builds goes to the AI at once, and the plan pauses with
 **Plan is paused. A message was received. Press 'Resume'.**; nothing goes on with it until you press
-**Resume**. A server restart keeps the plan where it
+**Resume**. A message during the final check goes to the AI too, but the check
+runs on to its end: only **Stop** stops a check. A server restart keeps the plan where it
 was: a build goes on with its turn, and a final check runs again from its
 first part.
 

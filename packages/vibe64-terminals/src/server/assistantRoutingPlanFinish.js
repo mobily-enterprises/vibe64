@@ -30,7 +30,7 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, l
    * that cannot be archived leaves the request waiting with the reason.
    * @returns {Promise<boolean>} whether the work may finish
    */
-  async function archiveCompletedPlan(context, state, plan) {
+  async function archiveCompletedPlan(context, state, plan, saves = true) {
     let archived;
     try {
       archived = await manageWorkPlan(context, {
@@ -41,7 +41,7 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, l
     } catch (error) {
       state.status = "waiting";
       state.error = `The work finished, but the plan could not be archived: ${error.message}. Use Plan history recovery after inspecting the saved pair.`;
-      await records.save(context, state);
+      if (saves) await records.save(context, state);
       // The plan view shows the completed plan, which stays current, and whatever the archive left.
       await publish(context.session.sessionId, { reason: "work-plan-changed" });
       return false;
@@ -61,14 +61,16 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, l
    * The plan's Review and Deslop completed it (`plan`, completed): Vibe64 archives it, keeps where its changes started
    * and the commit it left (planReviewCoverage.js), moves the next plan's base to the session's HEAD, and saves the
    * finished work when Automatically save changes is on; the passes its Verification earned are recorded after that.
+   * `saves` false: `state` is the check's own request as it was, which a message has replaced since (E81), so it is
+   * never written over the message's.
    */
-  async function finishPlan(context, state, plan) {
-    if (!await archiveCompletedPlan(context, state, plan)) return null;
+  async function finishPlan(context, state, plan, { saves = true } = {}) {
+    if (!await archiveCompletedPlan(context, state, plan, saves)) return null;
     const base = await afterPlanBase(context.session);
     await rememberCoverage(context.runtime.store, context.session, base);
     await rememberAfterPlanBase(context.runtime.store, context.session);
     endWithPlan(state);
-    await records.save(context, state);
+    if (saves) await records.save(context, state);
     const passes = base && state.planVerification?.status === "passed" ? [...PLAN_REVIEW_PASSES] : [];
     return { context, state, save: savesAutomatically(context.session.metadata), passes };
   }

@@ -3268,8 +3268,14 @@ a crash stops the plan.
 
 The chat never refuses a message because of the plan: one sent while the plan
 builds or checks (`worksPlan`: the replaced request worked it, Senior's
-`resumeImplementation` plan change too) stops it ("you sent a message",
-aborting a running check) and goes to the AI as a request of its own; one
+`resumeImplementation` plan change too) ends that request and goes to the AI as
+a request of its own; a building plan stops ("you sent a message"), but a check
+the host runs (`checkRunning`) goes on to its end: `runPlanCheck` applies its
+result to the plan while it is Checking, with the check's own request as it was
+(`pending.request`, never saved over the message's), and a pass on a tree the
+answer changed pauses the plan for Resume (E81, 8 Dec 2026: a message pauses the
+AI's work, never a running check; only Stop stops a check, and Stop reaches a
+check running beside a message's answer too); one
 steered into the plan's running turn reaches that turn and stops the plan, so the
 turn's report moves nothing on. The stop record names that request (`request`),
 and when its turn ends the request just ends: no review, no check and no
