@@ -94,7 +94,7 @@ const RATE_WAIT_MIN_MS = 100;
 const PACE_IDLE_MS = 10 * 60_000;
 // The reads a client keeps and shares (`keep`): the prices, the hosted catalogue and the regions, which change rarely,
 // for minutes (`sharedMs`), across page loads; and the reads of a project's picture (its App Services, hosted services
-// and their links and backups, domains, routes, quotas and app secrets' names), which every part of the Deploy page
+// and their links and backups, domains, routes, quotas and app secrets' names), which every part of the Production page
 // asks at once, for a moment (`pictureMs`), emptied by any change the client sends. A read asked `fresh` (a Deploy's,
 // between its steps) is always mobilynet's, and kept in its place. The client keeps them when it connects itself; a
 // stand-in's (tests) changes under the test's hand, so a client given one keeps them only when its `keep` is given.

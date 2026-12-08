@@ -63,7 +63,7 @@ function activeSessionMobileSectionLinks(activeSessionNav = null) {
 
 /**
  * The name a Dashboard section's link shows, found by the section's route below the project's dashboard (for
- * example "deploy", the page a host adds for Staging), so text that sends the person there names the page as the
+ * example "staging", the page a host adds for Staging), so text that sends the person there names the page as the
  * Dashboard does; "" when no link leads there.
  * @param {string} section
  */

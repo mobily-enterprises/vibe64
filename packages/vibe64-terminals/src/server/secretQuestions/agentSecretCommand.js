@@ -30,7 +30,7 @@ const SECRET_USAGE = [
   "never copy it into the source. forget deletes the file and the request; ask again for a new value. list shows each",
   "name asked, given or declined, never a value. The files go when the session is archived or renewed.",
   "A value the app reads belongs in its Env instead (the Env panel, or vibe64-helper env set). Production values never",
-  "come this way: the person types them into the Production Env form on the Deploy page."
+  "come this way: the person types them into the Production Env form on the Production page."
 ].join("\n");
 
 /**

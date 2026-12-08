@@ -129,7 +129,7 @@ never answered as done. Nothing reaches Production until the
 person deploys: the host's Plan lists each change first, and the person can
 discard it there. A credential the person holds, such as a payment provider's
 live key, never goes through the chat: the agent names it, and the person types
-it into the Production Env form on the host's Deploy page. The host decides who
+it into the Production Env form on the host's Production page. The host decides who
 may change the Production Env (the people who may deploy); when it refuses, the
 agent reports its message instead of retrying. Colleague can explain this but
 does not change the Production Env.
@@ -141,7 +141,7 @@ APP_KEY at the provider: Vibe64 keeps no copy"), `env status production` lists
 the secret as held by the provider with the time it was set and its services,
 and `env remove production <KEY>` removes it there. Such a secret goes to the
 services the host keeps for it: those `--services` names where the host takes
-them for a secret, else those the person chooses on the host's Deploy page (a
+them for a secret, else those the person chooses on the host's Production page (a
 new one otherwise goes to the public service), and to each service the Stack
 declares it secret on. A generated secret goes to every service and the setup
 code to the public one alone, whatever the host keeps for them. A

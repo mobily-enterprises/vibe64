@@ -362,8 +362,8 @@ describe("Preview project onboarding", () => {
     expect(html).toContain("STORAGE_TOKEN");
     expect(html).toContain('to="/app/project/project-a/dashboard/env"');
     expect(html).toContain("Normal outputs");
-    expect(await render("ready", {}, { missingKeys: [], warning: "" })).not.toContain("Open Env");
-    expect(await render("ready", { archived: true }, setup)).not.toContain("Open Env");
+    expect(await render("ready", {}, { missingKeys: [], warning: "" })).not.toContain("Open Development Env");
+    expect(await render("ready", { archived: true }, setup)).not.toContain("Open Development Env");
   });
   it("offers a starter only for empty projects and disables choices during source work", async () => {
     expect(await render("new")).toContain("Public starter");

@@ -50,7 +50,7 @@
         </details>
       </template>
       <div class="project-preview__warning-actions">
-        <v-btn :to="projectAppPath(projectSlug, '/dashboard/env')" size="small" variant="flat" color="primary">Open Env</v-btn>
+        <v-btn :to="projectAppPath(projectSlug, '/dashboard/env')" size="small" variant="flat" color="primary">Open Development Env</v-btn>
         <v-btn :disabled="!enabled || resource.isFetching.value" size="small" variant="text" @click="resource.reload()">
           {{ resource.isFetching.value ? 'Checking setup…' : 'Recheck setup' }}
         </v-btn>

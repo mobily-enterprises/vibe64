@@ -157,10 +157,14 @@ describe("saving one Env row", () => {
     const { descriptor } = parse(source);
     const markup = descriptor.template.content;
     const script = readFileSync(new URL("../../src/composables/useVibe64ProjectEnv.js", import.meta.url), "utf8");
-    expect(markup).toContain('v-if="projectEnvTabActive && (envInitialLoading || envLoadError)"');
+    expect(markup).toContain('v-if="envInitialLoading || envLoadError"');
     expect(script).toContain("const envInitialLoading = computed(() => envResource.isInitialLoading.value === true);");
     expect(script).not.toContain("isLoading.value");
-    expect(markup).toMatch(/:disabled="!newValue\.key \|\| \(saveBusy && !addBusy\)"\s+:loading="addBusy"/u);
+    // Add is disabled without a key or while another save runs, and pending (not a spinner) while its own add saves: the
+    // shared add row holds the button since 8 Dec 2026 (RuntimeConfigAddForm.vue), the panel what it may do.
+    expect(markup).toMatch(/<RuntimeConfigAddForm[\s\S]*?:busy="addBusy"\s+:disabled="saveBusy && !addBusy"/u);
+    const form = parse(readFileSync(new URL("../../src/components/studio/RuntimeConfigAddForm.vue", import.meta.url), "utf8")).descriptor.template.content;
+    expect(form).toMatch(/v-pending="busy"\s+:disabled="!entry\.key \|\| disabled"/u);
     expect(markup).toMatch(/<v-btn\s+:loading="refreshBusy"\s+prepend-icon="\$refresh"/u);
     expect(markup).toContain('@save-record="saveRecord"');
     expect(markup).toContain('@remove-record="requestRemoveRecord"');

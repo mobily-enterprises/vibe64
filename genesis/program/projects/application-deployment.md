@@ -119,7 +119,7 @@ host and no user name or password, and is at most 2048 of RFC 3986's
 characters, kept exactly as written. The result is `productionManagedBy:
 { name, url }`, only when the Stack says it, and outside the recipe, so the
 recipe's hash and Staging are the same with or without it. The Stack line is
-the one place the name and address live: a host's Deploy page reads them from
+the one place the name and address live: a host's Production page reads them from
 each inspection and links there, and the deploy engine refuses Production
 naming them ([deploy engine](../deploy/deploy-engine.md), Needs). A Deployment
 of the line alone runs nothing on a host, as `- Nothing.` does; beside steps,

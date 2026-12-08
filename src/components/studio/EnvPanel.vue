@@ -1,9 +1,9 @@
 <template>
   <section class="env-panel">
     <Vibe64DashboardPageHeader
-      description="Values supplied to this project's development processes."
+      description="Values supplied to this project's Preview and other development processes."
       icon="$settingsApplications"
-      title="Env"
+      title="Development Env"
     >
       <template #meta>
         <v-chip
@@ -17,48 +17,35 @@
         </v-chip>
       </template>
       <template #actions>
-        <template v-if="projectEnvTabActive">
-          <v-btn
-            :disabled="envInitialLoading"
-            :loading="downloadBusy"
-            prepend-icon="$download"
-            rounded="pill"
-            type="button"
-            variant="tonal"
-            @click="downloadDotenv"
-          >
-            Download .env
-          </v-btn>
-          <v-btn
-            :loading="refreshBusy"
-            prepend-icon="$refresh"
-            rounded="pill"
-            type="button"
-            variant="tonal"
-            @click="refresh"
-          >
-            Refresh
-          </v-btn>
-        </template>
-        <slot
-          name="tab-actions"
-          :active-tab="activeTab"
-        />
+        <v-btn
+          :disabled="envInitialLoading"
+          :loading="downloadBusy"
+          prepend-icon="$download"
+          rounded="pill"
+          type="button"
+          variant="tonal"
+          @click="downloadDotenv"
+        >
+          Download .env
+        </v-btn>
+        <v-btn
+          :loading="refreshBusy"
+          prepend-icon="$refresh"
+          rounded="pill"
+          type="button"
+          variant="tonal"
+          @click="refresh"
+        >
+          Refresh
+        </v-btn>
       </template>
     </Vibe64DashboardPageHeader>
 
-    <v-tabs
-      v-model="activeTab"
-      class="env-panel__tabs"
-      color="primary"
-      density="comfortable"
-    >
-      <v-tab :value="PROJECT_ENV_TAB">Development</v-tab>
-      <slot name="tabs" />
-    </v-tabs>
+    <!-- A host that keeps other Env sets elsewhere links to them here; public fills nothing. -->
+    <slot name="related" />
 
     <Vibe64AsyncModuleState
-      v-if="projectEnvTabActive && (envInitialLoading || envLoadError)"
+      v-if="envInitialLoading || envLoadError"
       label="Env"
       :loading="envInitialLoading"
       :message="envLoadError || 'Loading Env.'"
@@ -67,7 +54,7 @@
       @retry="refresh"
     />
 
-    <template v-else-if="projectEnvTabActive">
+    <template v-else>
       <v-alert
         v-if="downloadError"
         class="env-panel__alert"
@@ -124,43 +111,14 @@
       <v-alert v-if="existingNewValue" type="info" variant="tonal">
         {{ newValue.key }} already has a value. Saving replaces this value in development; other Env values stay unchanged.
       </v-alert>
-      <section class="env-panel__add">
-        <v-text-field
-          v-model="newValue.key"
-          autocomplete="off"
-          density="compact"
-          hide-details
-          label="Key"
-          name="env-key"
-          spellcheck="false"
-          variant="outlined"
-        />
-        <v-text-field
-          v-model="newValue.value"
-          :autocomplete="newValue.secret ? 'new-password' : 'off'"
-          :type="newValue.secret ? 'password' : 'text'"
-          density="compact"
-          hide-details
-          label="Value"
-          spellcheck="false"
-          variant="outlined"
-        />
-        <v-checkbox
-          v-model="newValue.secret"
-          density="compact"
-          hide-details
-          label="Secret"
-        />
-        <v-btn
-          :disabled="!newValue.key || (saveBusy && !addBusy)"
-          :loading="addBusy"
-          color="primary"
-          type="button"
-          variant="flat"
-          @click="saveNewValue"
-        >
-          {{ existingNewValue ? 'Replace value' : 'Add' }}
-        </v-btn>
+      <RuntimeConfigAddForm
+        v-model="newValue"
+        :busy="addBusy"
+        :disabled="saveBusy && !addBusy"
+        :error="addError"
+        :replacing="existingNewValue"
+        @add="saveNewValue"
+      >
         <component
           :is="savedValues.component"
           v-if="savedValues"
@@ -172,10 +130,7 @@
           :variable="String(newValue.key || '').trim()"
           @changed="savedValueChanged"
         />
-        <p v-if="addError" class="env-panel__add-error" role="alert">
-          {{ addError }}
-        </p>
-      </section>
+      </RuntimeConfigAddForm>
 
       <RuntimeConfigRecordsView
         editable-empty-text="No user Env values."
@@ -194,11 +149,6 @@
         @saved-value-changed="reloadEnv"
       />
     </template>
-    <slot
-      v-else
-      name="tab-panel"
-      :active-tab="activeTab"
-    />
 
     <v-dialog
       v-model="removeConfirmOpen"
@@ -249,6 +199,7 @@ import { computed, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import Vibe64AsyncModuleState from "@/components/common/Vibe64AsyncModuleState.vue";
 import Vibe64DashboardPageHeader from "@/components/studio/Vibe64DashboardPageHeader.vue";
+import RuntimeConfigAddForm, { emptyRuntimeConfigEntry } from "@/components/studio/RuntimeConfigAddForm.vue";
 import RuntimeConfigRecordsView from "@/components/studio/RuntimeConfigRecordsView.vue";
 import {
   PROJECT_ENVIRONMENT_LABEL,
@@ -273,9 +224,6 @@ const sessionSelection = useVibe64SessionSelection({
   projectSlug
 });
 const selectedSessionId = sessionSelection.selectedId;
-const PROJECT_ENV_TAB = "dev";
-
-const activeTab = ref(PROJECT_ENV_TAB);
 const savedValues = useVibe64SavedEnvValues();
 const newValue = ref(emptyNewValue());
 const route = useRoute();
@@ -328,17 +276,12 @@ const removeConfirmOpen = computed({
   }
 });
 const pendingRemovalKey = computed(() => String(pendingRemoval.value?.key || ""));
-const projectEnvTabActive = computed(() => activeTab.value === PROJECT_ENV_TAB);
 const existingNewValue = computed(() => records.value.some((record) =>
   record.key === String(newValue.value.key || "").trim() && record.valuePresent === true));
 const environmentLabel = PROJECT_ENVIRONMENT_LABEL;
 
 function emptyNewValue() {
-  return {
-    key: "",
-    secret: true,
-    value: ""
-  };
+  return emptyRuntimeConfigEntry();
 }
 
 function selectExpectedRecord(record = {}) {
@@ -442,66 +385,14 @@ async function savedValueChanged() {
   font-weight: 600;
 }
 
-.env-panel__tabs {
-  border-bottom: 1px solid rgb(var(--v-theme-outline-variant));
-}
-
-.env-panel__tabs :deep(.v-tab) {
-  letter-spacing: 0;
-  text-transform: none;
-}
-
 .env-panel__alert {
   border-radius: var(--v64-shape-md, 12px);
 }
 
-/* M3 filled cards: tonal surfaces instead of hairline boxes. */
-.env-panel__expected,
-.env-panel__add {
-  background: rgb(var(--v-theme-surface-container-low));
-  border: 1px solid rgb(var(--v-theme-outline-variant));
-  border-radius: var(--v64-shape-lg, 16px);
-}
-
-/* Wraps by the pane's width, not the window's: the Dashboard pane is narrow beside the chat. */
-.env-panel__add {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--v64-space-3, 12px);
-  padding: var(--v64-space-4, 16px);
-}
-
-.env-panel__add > .v-text-field:nth-child(1) {
-  flex: 1.1 1 10rem;
-}
-
-.env-panel__add > .v-text-field:nth-child(2) {
-  flex: 1.4 1 12rem;
-}
-
-.env-panel__add > .v-checkbox {
-  flex: 0 0 auto;
-}
-
-.env-panel__add :deep(.v-field) {
-  background: rgb(var(--v-theme-surface));
-  border-radius: var(--v64-shape-sm, 8px);
-}
-
-.env-panel__add-error {
-  color: rgb(var(--v-theme-error));
-  flex: 1 1 100%;
-  font: var(--v64-type-body-sm, 400 0.75rem/1rem system-ui, sans-serif);
-  margin: 0;
-}
-
-.env-panel__add > .v-btn {
-  border-radius: var(--v64-shape-full, 999px);
-  padding-inline: var(--v64-space-5, 24px);
-}
-
+/* M3 filled card: a tonal surface, no hairline box. */
 .env-panel__expected {
+  background: rgb(var(--v-theme-surface-container-low));
+  border-radius: var(--v64-shape-lg, 16px);
   display: grid;
   gap: var(--v64-space-2, 8px);
   min-width: 0;
@@ -532,16 +423,5 @@ async function savedValueChanged() {
   flex-wrap: wrap;
   gap: var(--v64-space-2, 8px);
   padding: 0 var(--v64-space-4, 16px) var(--v64-space-4, 16px);
-}
-
-@media (max-width: 900px) {
-  .env-panel__add {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .env-panel__add > .v-text-field:nth-child(n) {
-    flex: 0 0 auto;
-  }
 }
 </style>

@@ -78,17 +78,17 @@ function usageText() {
     "Generated secrets (for example an application key): produce the value with the framework's own generator and pipe",
     "it to env set <scope> <KEY> --secret. Never write it into the generated .env; Vibe64 regenerates that file from Env.",
     "Production (where the host deploys to production): env set production and env remove production change the",
-    "Production Env, which reaches Production only when the person deploys; the Deploy page's Plan lists each change,",
+    "Production Env, which reaches Production only when the person deploys; the Production page's Plan lists each change,",
     "and the person discards or deploys it. No production value is ever read back: env get and env export read staging",
     "only. Pipe only a value you generate (openssl rand -hex 32 | vibe64-helper env set production APP_KEY --secret)",
     "or a plain setting. Never ask for a live credential (a payment provider's live key, a password) in chat: name it,",
-    "and the person types it into the Production Env form on the Deploy page. --services=<id>,<id> names the services",
+    "and the person types it into the Production Env form on the Production page. --services=<id>,<id> names the services",
     "of genesis/stack.md that get the setting; a new one otherwise goes to the public service, and one the Production",
     "Env holds keeps its services. The host lets only the people who may deploy change it.",
     "A host may keep Production's secrets at the provider Production runs on: a secret set goes straight there and",
     "Vibe64 keeps no copy, env status production lists it as held by the provider with the time it was set and its",
     "services, and it goes to the services the host keeps for it (those --services names where the host takes them for",
-    "a secret, else those the person chooses on the Deploy page; a new one goes to the public service) and to each the",
+    "a secret, else those the person chooses on the Production page; a new one goes to the public service) and to each the",
     "Stack declares it secret on: a generated secret every service, the setup code the public one alone. It still",
     "reaches Production only when the person deploys, except where the host says a Production takes a secret at once.",
     "When the host offers saved values, env saved lists their names, descriptions and fields (* marks a secret), never",
@@ -271,7 +271,7 @@ function validateParsedCommand(parsed = {}, request = {}) {
   if ((parsed.command === "get" || parsed.command === "export") && parsed.scope === ENV_SCOPE_PRODUCTION) {
     return commandLineFailure(
       "Production values are never read back: the Production Env takes values in, and only the person sees them, on " +
-        "the Deploy page. env get and env export read staging only.",
+        "the Production page. env get and env export read staging only.",
       "vibe64_agent_env_command_production_unreadable",
       { exitCode: 2 }
     );
@@ -325,7 +325,7 @@ function statusRecord(record, scope, isUserValueRecord) {
     key: toText(record.key),
     ...(linked ? { label: toText(record.label), linked: true } : {}),
     // The services a production setting goes to, and its change since the last Deploy to production (added, changed,
-    // replaced, services or removed), which the Deploy page's Plan lists for the person.
+    // replaced, services or removed), which the Production page's Plan lists for the person.
     ...(production ? {
       change: toText(record.change),
       services: Array.isArray(record.services) ? record.services.map(toText).filter(Boolean) : [],
@@ -434,7 +434,7 @@ function mutationStdout({
   const label = SCOPE_LABELS[scope] || "development";
   // Nothing reaches Production until the person deploys, from the Plan that lists the change.
   const waits = scope === ENV_SCOPE_PRODUCTION
-    ? "It reaches Production only when the person deploys to production; the Deploy page's Plan lists the change.\n"
+    ? "It reaches Production only when the person deploys to production; the Production page's Plan lists the change.\n"
     : "";
   // A secret the host keeps at its provider: set or removed there, with no copy at Vibe64.
   if (heldBy === "provider") {

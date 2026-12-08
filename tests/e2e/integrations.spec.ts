@@ -971,7 +971,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           }));
           const setupGuide = panel.getByRole("button", { name: "Set up Google Calendar", exact: true });
           await expandPanel(setupGuide);
-          await panel.getByRole("link", { name: "Open Env", exact: true }).click();
+          await panel.getByRole("link", { name: "Open Development Env", exact: true }).click();
           await expect(page.locator(".env-panel")).toBeVisible();
           await page.goBack();
           await expect(panel.getByRole("textbox", { name: "Display name", exact: true })).toHaveValue("Unsaved form draft");
@@ -2059,7 +2059,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await model.press("Escape"); await model.blur();
         expect((await read()).integrations.ai.settings.model).toBe("opencode/mimo-v2.5-free");
         await panel.getByRole("button", { name: "Set up AI", exact: true }).click();
-        await expect(panel.getByRole("link", { name: "Open Env", exact: true })).toBeVisible();
+        await expect(panel.getByRole("link", { name: "Open Development Env", exact: true })).toBeVisible();
         const modelFieldHeight = () => model.locator("xpath=ancestor::*[contains(@class,'v-field')][1]").evaluate((element) => element.getBoundingClientRect().height);
         expect(await modelFieldHeight()).toBeGreaterThanOrEqual(48);
         await page.screenshot({ path: `/tmp/vibe64-integrations-dev/ai-${viewport.name}.png`, fullPage: true });
@@ -5000,7 +5000,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await expect(spreadsheet).toBeVisible();
         await expect(panel.getByRole("button", { name: "Connect account", exact: true })).toBeEnabled();
         await spreadsheet.fill("sheet-check-only-123");
-        await openCompactDashboardSection(page, "Env");
+        await openCompactDashboardSection(page, "Development Env");
         await expect(env).toBeVisible();
         await openCompactDashboardSection(page, "Integrations");
         await expect(spreadsheet).toHaveValue("sheet-check-only-123");
@@ -5038,7 +5038,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await page.evaluate(() => window.dispatchEvent(new Event("focus")));
         const accountLabel = panel.getByText("Connected account: business@example.test", { exact: true });
         await expect(accountLabel).toBeVisible();
-        await openCompactDashboardSection(page, "Env");
+        await openCompactDashboardSection(page, "Development Env");
         await expect(env).toBeVisible();
         await openCompactDashboardSection(page, "Integrations");
         await expect(accountLabel).toBeVisible();

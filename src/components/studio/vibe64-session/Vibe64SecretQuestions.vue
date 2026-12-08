@@ -78,7 +78,7 @@ async function run(kind, name) {
         <p class="text-body-medium">{{ question.label }}</p>
         <p class="text-body-small vibe64-secret-question__muted">
           It goes to a private file for the AI, never into the chat. Never give a Production value here: type it into
-          the Production Env form on the Deploy page.
+          the Production Env form on the Production page.
         </p>
         <v-text-field
           v-model="values[question.name]"

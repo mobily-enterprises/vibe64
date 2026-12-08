@@ -18,7 +18,7 @@ import { deploy } from "../../packages/vibe64-deploy/src/steps.js";
 import { MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES } from "../fixtures/deploymentServices.js";
 import { AT, SHOP, needOf, refused, settle, upload } from "./vibe64DeployStandInHelpers.js";
 
-// What one load of the Deploy page asks mobilynet, counted at mobilynet's stand-in. On 1 Dec one workspace sent 149
+// What one load of the Production page asks mobilynet, counted at mobilynet's stand-in. On 1 Dec one workspace sent 149
 // requests in a minute as the page loaded (32 lists of one hosted service's links, 10 each of the prices and the
 // catalogue): every part of the page (the card's state, the plan, the resources, the secrets) read the whole picture on
 // its own, and each card the links of every project's hosted services. The project's picture is now read once and
@@ -76,7 +76,7 @@ async function productions(count, { overview = true } = {}) {
 }
 
 /**
- * One load of a project's Deploy page, as a host's Production card reads it (its engine's read and snapshot, the
+ * One load of a project's Production page, as a host's Production card reads it (its engine's read and snapshot, the
  * domain, the resources and the service settings), all at once.
  * @param {{ adapter: any, calls: any }} editor @param {{ app: string, resources: string[] }} shown
  */
@@ -122,7 +122,7 @@ const SHARED = ["GET /v1/prices", "GET /v1/hosted-services/catalogue", "GET /v1/
 const RARE = { "GET /v1/hosted-services/catalogue": 1, "GET /v1/prices": 1, "GET /v1/regions": 1 };
 
 for (const { overview, words } of MOBILYNETS) {
-  test(`one load of a project's Deploy page (1 App Service, 2 hosted services, 1 domain) at ${words} reads its picture once: a second load within moments reads nothing`, async (t) => {
+  test(`one load of a project's Production page (1 App Service, 2 hosted services, 1 domain) at ${words} reads its picture once: a second load within moments reads nothing`, async (t) => {
     const { standIn, shown: [shop] } = await productions(1, { overview });
     const editor = editorOf(standIn);
     const before = standIn.requests().length;
@@ -152,7 +152,7 @@ for (const { overview, words } of MOBILYNETS) {
   });
 
   for (const count of [2, 12]) {
-    test(`the Deploy pages of ${count} projects at once in one mobilynet project at ${words} read its picture once: what grows is each project's own backups (and, before the overview, links and secrets)`, async (t) => {
+    test(`the Production pages of ${count} projects at once in one mobilynet project at ${words} read its picture once: what grows is each project's own backups (and, before the overview, links and secrets)`, async (t) => {
       const { standIn, shown } = await productions(count, { overview });
       const editor = editorOf(standIn);
       const before = standIn.requests().length;

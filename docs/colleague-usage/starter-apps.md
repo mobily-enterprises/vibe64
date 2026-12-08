@@ -20,7 +20,7 @@ app**.
 When the installation does not supply their database itself, Preview stops at
 **Set up your project's environment** and names the missing value: `DB_NAME`
 for Django and Next.js, `DB_DATABASE` for Rails and Express, the `DB_*` server
-values for Spring Boot. Choose **Open Env**, enter an absolute SQLite file path
+values for Spring Boot. Choose **Open Development Env**, enter an absolute SQLite file path
 outside the project (or the MySQL/MariaDB details) and **Save**; preparation
 then continues and the app starts.
 

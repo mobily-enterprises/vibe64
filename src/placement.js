@@ -202,7 +202,7 @@ addPlacement({
     surfaces: ["app"],
     order: 300,
     props: {
-      label: "Env",
+      label: "Development Env",
       icon: "$settingsApplications",
       surface: "app",
       scopedSuffix: "/project/[slug]/dashboard/env",

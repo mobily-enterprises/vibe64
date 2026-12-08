@@ -20,7 +20,7 @@ import { removeSecretFile, secretFilePath, writeSecretFile } from "./secretFiles
 
 const CHANGED = Object.freeze({ reason: "secret-questions-changed", payload: Object.freeze({ clientRefresh: Object.freeze({ includeList: true }) }) });
 const PRODUCTION_FORM = "Production values never come through a session: name the value, and the person types it into the "
-  + "Production Env form on the Deploy page.";
+  + "Production Env form on the Production page.";
 
 /** @typedef {import("../../shared/secretQuestions.js").SecretQuestion} SecretQuestion */
 

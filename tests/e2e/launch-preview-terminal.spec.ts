@@ -89,7 +89,7 @@ for (const kind of ["web", "terminal", "finite", "none"]) {
       environmentSetup: { missingKeys: configured ? [] : ["OBJECT_STORE_TOKEN"], warning: "" }
     }));
     const heading = page.getByRole("heading", { name: "Set up your project's environment" });
-    const env = page.getByRole("link", { name: "Open Env", exact: true });
+    const env = page.getByRole("link", { name: "Open Development Env", exact: true });
     const requiredConfiguration = page.getByText("Required configuration", { exact: true });
     const recheck = page.getByRole("button", { name: "Recheck setup", exact: true });
     const open = async (at: Width) => {
@@ -1753,9 +1753,9 @@ for (const width of [390, 720, 768, 1280]) {
     if (width <= 760) {
       await page.locator(".v-select").filter({ has: page.getByRole("combobox", { name: "Dashboard section" }) }).click();
       await page.getByRole("combobox", { name: "Dashboard section" }).press("Home");
-      await openMenu(page).getByRole("option", { name: "Env", exact: true }).click();
+      await openMenu(page).getByRole("option", { name: "Development Env", exact: true }).click();
     } else {
-      await page.getByRole("navigation", { name: "Dashboard sections" }).getByRole("link", { name: "Env", exact: true }).click();
+      await page.getByRole("navigation", { name: "Dashboard sections" }).getByRole("link", { name: "Development Env", exact: true }).click();
     }
     await expect(page).toHaveURL(new RegExp(`${DASHBOARD_PATH}/env(?:\\?|$)`));
     await page.screenshot({ path: testInfo.outputPath("dashboard-restored.png") });
@@ -1787,7 +1787,7 @@ for (const route of ["session", "repository", "changes", "files", "database", "s
     }
     await page.locator(".v-select").filter({ has: page.getByRole("combobox", { name: "Dashboard section" }) }).click();
     await page.getByRole("combobox", { name: "Dashboard section" }).press("Home");
-    await openMenu(page).getByRole("option", { name: route === "settings" ? "Env" : "Project settings", exact: true }).click();
+    await openMenu(page).getByRole("option", { name: route === "settings" ? "Development Env" : "Project settings", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${DASHBOARD_PATH}/${route === "settings" ? "env" : "settings"}(?:\\?|$)`));
   });
 }

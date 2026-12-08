@@ -65,7 +65,7 @@ function createSecretQuestionsActions({ secretQuestions }) {
             + "work (a password, token or key): name (as Env names a value) and label (what it is and what the AI needs "
             + "it for). The person types it into a masked field or declines; the coding AI is told the private file that "
             + "holds it. You never see the value: never ask anyone to paste it into a chat. A value the app reads belongs "
-            + "in its Env, and Production values only in the Production Env form on the Deploy page.",
+            + "in its Env, and Production values only in the Production Env form on the Production page.",
           output: secretAskOutput
         },
         vibe64: PROJECT_OPERATION

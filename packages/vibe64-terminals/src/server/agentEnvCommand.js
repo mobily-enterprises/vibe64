@@ -286,7 +286,7 @@ function createAgentEnvCommandService({
       return commandLineFailure(
         `A Production secret needs a value, and stdin was empty, so ${key} was not changed. Pipe a value you generate ` +
           `(openssl rand -hex 32 | vibe64-helper env set production ${key} --secret); a credential the person holds, ` +
-          "they type into the Production Env form on the Deploy page.",
+          "they type into the Production Env form on the Production page.",
         "vibe64_agent_env_command_production_secret_empty"
       );
     }

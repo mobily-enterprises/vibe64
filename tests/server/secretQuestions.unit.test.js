@@ -227,7 +227,7 @@ test("vibe64-helper secret refuses each option, argument and stdin an operation 
   }
   const failures = [
     [["secret", "ask", "production", "STRIPE_LIVE_KEY", "--label", "The live key"],
-      "Production values never come through a session: name the value, and the person types it into the Production Env form on the Deploy page."],
+      "Production values never come through a session: name the value, and the person types it into the Production Env form on the Production page."],
     [["secret", "ask", "VIBE64_TOKEN", "--label", "A token"], "VIBE64_TOKEN starts with VIBE64_, which Vibe64 keeps for its own values: name it another way."],
     [["secret", "ask", "1PASSWORD", "--label", "A token"], /^A secret's name is named as Env names a value/u],
     [["secret", "ask", "../../etc/passwd", "--label", "A token"], /^A secret's name is named as Env names a value/u],

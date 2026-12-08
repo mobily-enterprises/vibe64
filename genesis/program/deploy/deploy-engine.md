@@ -903,7 +903,7 @@ editor keeps per key also keeps its reads (`KEPT_READS`): the prices, the hosted
 catalogue and the regions for 5 minutes, and the project's picture (App
 Services, hosted services and their links and backups, domains, routes, quotas
 and app secrets' names) for 10 seconds, joined while one goes on and emptied by
-any change it sends, so every part of the Deploy page reads it once. The read
+any change it sends, so every part of the Production page reads it once. The read
 at the top of each step, and Take offline's between its deletes, asks
 mobilynet again (`inventory({ fresh: true })`). On 1 Dec one load of the page
 had sent 149 requests in a minute and met the limit; one project's page then

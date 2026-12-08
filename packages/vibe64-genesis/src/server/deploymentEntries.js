@@ -44,7 +44,7 @@ const INSTANCES_PREFIX = "- Instances: up to ";
 const INSTANCES_MAX = 100;
 // Who deploys the application's Production when a host's Deploy to production doesn't (the project's own release
 // tooling, say): the name a person knows it by and the https address where its Production is deployed, kept only here.
-// A host's Deploy page shows it with a link there and its deploy engine refuses Production, naming it; Staging reads the
+// A host's Production page shows it with a link there and its deploy engine refuses Production, naming it; Staging reads the
 // rest of the section as before. A service's own `- Production: `N` instances` is another line, under its heading.
 const PRODUCTION_PREFIX = "- Production: ";
 const PRODUCTION_MANAGED_LINE = /^- Production: managed by `([^`\r\n]*)` at `([^`\r\n]*)`$/u;

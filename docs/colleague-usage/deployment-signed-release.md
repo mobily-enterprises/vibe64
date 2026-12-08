@@ -48,7 +48,7 @@ Review the change and **Save** the session as usual.
 
 A signed release sends the app's **plain settings** with it, signed with the
 same key as the rest of the release. They are the project's **Production
-Env**, which the host's Deploy page shows on the signed release's card: the
+Env**, which the host's Production page shows on the signed release's card: the
 release's command writes each into the release's own declaration as its value,
 so the provider takes it as the release's alone (for mobilynet, no settings
 call may change it), and a later release sends them again.
@@ -165,4 +165,4 @@ downloaded.
 ## To deploy from Vibe64 again
 
 Remove the line in a session, **Save**, then use **Deploy to production** on
-the Deploy page.
+the Production page.

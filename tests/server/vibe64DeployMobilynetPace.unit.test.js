@@ -10,7 +10,7 @@ const { MobilynetError, createMobilynetClient } = mobilynetClient;
 
 // The mobilynet client's pace per key and its wait at mobilynet's rate limit. mobilynet allows each API key 20 requests
 // a second and 600 a minute, each counted in a fixed window of its own clock, and answers past them `429 rate_limited`
-// with Retry-After (its keyAuthentication.js takeRate, customerErrors.js rateLimited): on 1 Dec the Deploy page's reads at
+// with Retry-After (its keyAuthentication.js takeRate, customerErrors.js rateLimited): on 1 Dec the Production page's reads at
 // once met it, and the owner's Retry met it again.
 
 const PER_SECOND = 20;

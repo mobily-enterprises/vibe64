@@ -52,11 +52,11 @@ const integrationContext = computed(() => ({
 const { adsResult, adsError, runAdsOperation, paymentResult, paymentError, paymentOperation, runPaymentOperation, registrationCommand, registrationError, registrationNeedsReview, registerOAuthClient, discoveryCommand, discoveryError, discoverN8n, stagingReleaseId, connection, connectionError, continuing, verificationInput, setupCommand, runSetup, refreshConnection, configuration, dirty, resource, command, fieldErrors, error, changedElsewhere, save, discard } =
   useVibe64Integrations(integrationContext, selectedId);
 const projectSlug = useVibe64ProjectSlug();
-// Staging Env lives on the page a host adds at /dashboard/deploy, named here as its Dashboard link names it.
-const stagingEnvPageName = dashboardSectionLabel("deploy");
+// Staging Env lives on the page a host adds at /dashboard/staging, named here as its Dashboard link names it.
+const stagingEnvPageName = dashboardSectionLabel("staging");
 const stagingEnvPage = stagingEnvPageName ? `on the ${stagingEnvPageName} page` : "where the host publishes to staging";
 function openPaymentEnv({ key, value, secret }) {
-  return router.push({ path: projectAppPath(projectSlug.value, staging.value ? "/dashboard/deploy" : "/dashboard/env"),
+  return router.push({ path: projectAppPath(projectSlug.value, staging.value ? "/dashboard/staging" : "/dashboard/env"),
     query: { prefillKey: key, ...(secret ? { prefillSecret: "true" } : {}), ...(value === undefined ? {} : { prefillValue: value }) } });
 }
 const { navigationKey, staging, search } = useIntegrationsPanelNavigation({
@@ -441,7 +441,7 @@ onUnmounted(() => window.removeEventListener("beforeunload", warnBeforeUnload));
               <div class="integrations-panel__credential-actions">
                 <v-btn
                   v-if="!credentialLinked(credential.key)" variant="text" :disabled="dirty || disabled" :to="{
-                    path: projectAppPath(projectSlug, staging ? '/dashboard/deploy' : '/dashboard/env'),
+                    path: projectAppPath(projectSlug, staging ? '/dashboard/staging' : '/dashboard/env'),
                     query: { prefillKey: credential.key, prefillSecret: 'true' }
                   }"
                 >
@@ -475,7 +475,7 @@ onUnmounted(() => window.removeEventListener("beforeunload", warnBeforeUnload));
               <p v-if="setupCopyMessage" role="status">{{ setupCopyMessage }}</p>
               <v-btn
                 variant="text" :disabled="!callbackUrl" :to="{
-                  path: projectAppPath(projectSlug, staging ? '/dashboard/deploy' : '/dashboard/env'),
+                  path: projectAppPath(projectSlug, staging ? '/dashboard/staging' : '/dashboard/env'),
                   query: { prefillKey: callbackKey, prefillValue: callbackUrl }
                 }"
               >
@@ -511,7 +511,7 @@ onUnmounted(() => window.removeEventListener("beforeunload", warnBeforeUnload));
                     <p>Send the request once. Copy client_id from a successful response into Client ID, then save configuration. Store client_secret in the project's Env using {{ registration.clientSecretRef }}. Store the exact registered callback using {{ registration.callbackUrlRef }}. The fields here contain Env references, not the secret itself.</p>
                     <p>Keep the response private. Missing credentials, an error response or a different returned redirect URI is not a completed registration. A timeout may leave a client created: investigate before retrying. Copying this request does not send it or connect an account; user consent happens later.</p>
                   </section>
-                  <v-btn class="mt-3" :to="projectAppPath(projectSlug, staging ? '/dashboard/deploy' : '/dashboard/env')" variant="text">Open Env</v-btn>
+                  <v-btn class="mt-3" :to="projectAppPath(projectSlug, staging ? '/dashboard/staging' : '/dashboard/env')" variant="text">{{ staging ? "Open Staging Env" : "Open Development Env" }}</v-btn>
                   <v-btn :href="integrationSetupUrl(provider, selected)" target="_blank" rel="noopener" variant="text">Provider setup guide</v-btn>
                 </v-expansion-panel-text>
               </v-expansion-panel>

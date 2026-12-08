@@ -8,9 +8,9 @@ import {
 describe("useVibe64DashboardPage", () => {
   it("names a Dashboard section as its link does, and nothing where no link leads", () => {
     expect(dashboardSectionLabel("packages")).toBe("Packages");
-    expect(dashboardSectionLabel("env")).toBe("Env");
-    // Public adds no page for Staging: a composed host's own link names /dashboard/deploy.
-    expect(dashboardSectionLabel("deploy")).toBe("");
+    expect(dashboardSectionLabel("env")).toBe("Development Env");
+    // Public adds no page for Staging: a composed host's own link names /dashboard/staging.
+    expect(dashboardSectionLabel("staging")).toBe("");
   });
 
   it("includes selected-session tools in mobile dashboard navigation", () => {

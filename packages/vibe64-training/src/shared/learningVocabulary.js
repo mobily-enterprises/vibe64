@@ -145,7 +145,7 @@ const BUILT_IN_PLACES = [
   { id: "ai-setup", label: "AI setup", scope: "studio", open: null, steps: [ACCOUNT_MENU, pathStep("ai-setup", "AI setup")] }
 ];
 /**
- * Add a service's place: its control is on a page a host adds (a Deploy page),
+ * Add a service's place: its control is on a page a host adds (a Production page),
  * so the host registers it with that page, named as the page's Dashboard link
  * names it, and marks the control `data-vibe64-guide="add-service"`. The ring
  * follows Dashboard, the page, then the control.

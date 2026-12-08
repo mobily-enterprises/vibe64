@@ -37,7 +37,7 @@ staging:
   service's own `- Production: \`2\` instances` line is something else: how many
   instances Production starts that service with.
 - The line is the only place the name and address are kept. Change them in
-  `genesis/stack.md` and **Save**; the Deploy page shows the new ones at its
+  `genesis/stack.md` and **Save**; the Production page shows the new ones at its
   next read.
 
 ## Who writes it
@@ -55,7 +55,7 @@ line itself is written in a session.
 
 | Where | What happens |
 | --- | --- |
-| A host's Deploy page, Production card | It says "Production is managed by Example Console", shows the address, and offers **Open Example Console**, which opens the address in a new tab. It shows no **Deploy to production** button, no plan and no Production Env. |
+| A host's Production page, Production card | It says "Production is managed by Example Console", shows the address, and offers **Open Example Console**, which opens the address in a new tab. It shows no **Deploy to production** button, no plan and no Production Env. |
 | Deploy to production | Refused before anything is sent: "genesis/stack.md says Example Console manages this app's Production, at https://console.example.com/deployments, so Vibe64 doesn't deploy it to production…". |
 | Publish to staging | Unchanged. With steps, the app publishes to staging as before; with the line alone, there is nothing to publish, as with `- Nothing.`. |
 | Development and Preview | Unchanged. |
@@ -67,12 +67,12 @@ link.
 ## To deploy from Vibe64 again
 
 Remove the line in a session, **Save**, then use **Deploy to production** on
-the Deploy page.
+the Production page.
 
 ## When the line is refused
 
 A line Vibe64 can't read is refused with its line number in the section and
-the fix, and the Deploy page shows that refusal:
+the fix, and the Production page shows that refusal:
 
 - "Deployment Production says who deploys Production instead of a host, such
   as …": write the line as `- Production: managed by \`name\` at \`https://…\``.

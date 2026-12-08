@@ -30,7 +30,7 @@ A value holds up to 16 KiB, on one line. An empty value is refused: decline
 instead. If a send fails, the field keeps what you typed, to try again.
 
 **Never give a Production value here.** Production values go only into the
-Production Env form on the Deploy page. A value the application itself reads
+Production Env form on the Production page. A value the application itself reads
 (in development or Staging) belongs in its Env: see
 [Development Env](development-env.md).
 

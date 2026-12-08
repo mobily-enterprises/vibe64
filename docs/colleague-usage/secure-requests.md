@@ -38,11 +38,11 @@ asker is told you declined.
 Where a value goes is the asker's choice, shown on the card:
 
 - **Development Env**: the project's Development Env, as a secret value (masked
-  on the Env page, as every secret is).
+  on the Development Env page, as every secret is).
 - **Staging Env**: the project's Staging Env, as a secret value. A host may let
   only its workspace owner change Staging Env.
 - **Production secrets**: Production's secrets at the host's provider, the same
-  place the Production Env form on the Deploy page keeps them. Only a person who
+  place the Production Env form on the Production page keeps them. Only a person who
   may change Production can set one.
 - **this session's AI (a private file)**: the session AI's private file, as a
   [private value a session asks for](secret-questions.md). That session's own

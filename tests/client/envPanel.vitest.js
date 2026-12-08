@@ -10,6 +10,21 @@ function componentSource(file) {
 }
 
 describe("Env panel", () => {
+  it("is titled Development Env, with no lone tab, and offers a related slot under its header", () => {
+    const source = componentSource("src/components/studio/EnvPanel.vue");
+    const { descriptor } = parse(source);
+    const markup = descriptor.template.content;
+
+    expect(markup).toContain('title="Development Env"');
+    expect(markup).toContain("description=\"Values supplied to this project's Preview and other development processes.\"");
+    // One Env set is shown, so no tab row suggests others; a host links to its other sets through the slot.
+    expect(markup).not.toContain("<v-tabs");
+    expect(markup).not.toContain("<v-tab");
+    expect(markup).not.toMatch(/name="tabs?"|name="tab-panel"|name="tab-actions"/u);
+    expect(markup).toMatch(/<\/Vibe64DashboardPageHeader>\s+(?:<!--[^]*?-->\s+)?<slot name="related" \/>/u);
+    expect(markup).not.toMatch(/Staging|Production/u);
+  });
+
   it("confirms before removing a user-owned Env value", () => {
     const source = componentSource("src/components/studio/EnvPanel.vue");
 

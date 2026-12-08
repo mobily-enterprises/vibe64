@@ -94,7 +94,7 @@ it("masks each value in a field no saved sign-in fills, and says Production valu
   const source = readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64SecretQuestions.vue", import.meta.url), "utf8")
     .replace(/\s+/gu, " ");
   expect(source).toMatch(/type="password" autocomplete="new-password"/u);
-  expect(source).toContain("Never give a Production value here: type it into the Production Env form on the Deploy page.");
+  expect(source).toContain("Never give a Production value here: type it into the Production Env form on the Production page.");
   expect(source).toContain("never into the chat");
 });
 
