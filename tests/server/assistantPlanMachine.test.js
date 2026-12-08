@@ -188,6 +188,13 @@ test("a message while the plan checks goes to the AI and the check runs on: its 
   assert.match(f.sends.at(-1).input.message, /Also rename the Save button/u);
   assert.equal((await readPlanState(f.context)).state, "checking", "the check goes on");
   assert.equal(runner.calls.requests[0].signal.aborted, false, "the running check is not stopped");
+  // 8 Dec 2026 (Katie's plan): the bar stayed at the part running when the message came, "part 2 of 9 (lint)", for the
+  // rest of the check. The bar shows the part actually running, whatever messages arrive.
+  runner.calls.requests[0].onPart({ label: "database tests", index: 3, count: 9 });
+  for (let tries = 0; tries < 100 && (await readPlanState(f.context))?.part?.index !== 3; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual((await readPlanState(f.context)).part, { index: 3, count: 9, label: "database tests" });
   gate.answer(PASSED);
   await ending;
   assert.equal(await readWorkPlan(f.context), null, "its pass made the plan Done: archived");

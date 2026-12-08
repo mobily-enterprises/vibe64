@@ -167,7 +167,7 @@ function createAssistantRoutingPlanChecks({
         session: pending.session,
         signal: pending.running.signal,
         tree,
-        onPart: (part) => void reportPart(sessionId, pending, part).catch(() => {})
+        onPart: (part) => void reportPart(sessionId, part).catch(() => {})
       });
     } catch (error) {
       answer = { refusal: { reason: error.message } };
@@ -204,11 +204,14 @@ function createAssistantRoutingPlanChecks({
     await planFinish.saveFinished(sessionId, finished);
   }
 
-  /** The part the host starts now, for the plan bar: "Plan: final check · part N of M (name)". */
-  async function reportPart(sessionId, pending, { label, index, count }) {
+  /**
+   * The part the host starts now, for the plan bar: "Plan: final check · part N of M (name)", while the plan is
+   * Checking, whatever request a message made meanwhile (8 Dec 2026: Katie's bar stayed at the part her message came
+   * during, part 2 of 9, while the check ran on; E81 keeps a check running past a message).
+   */
+  async function reportPart(sessionId, { label, index, count }) {
     await exclusiveAtTurnEnd(sessionId, {}, async context => {
-      const state = await read(context.runtime.store, sessionId);
-      if (state?.messageId !== pending.messageId || (await readPlanState(context))?.state !== "checking") return;
+      if ((await readPlanState(context))?.state !== "checking") return;
       if (Number.isSafeInteger(index) && Number.isSafeInteger(count) && typeof label === "string") {
         await records.recordPlanState(context, { state: "checking", part: { index, count, label } });
       }

@@ -3240,7 +3240,8 @@ Checking (`assistantRoutingPlanChecks.js`) follows the Review and Deslop's
 completion: the host's check runner (the optional
 `vibe64.terminals.check-runner` capability; [host contract](../../../docs/host-check-runner-contract.md))
 runs the whole Verification after the lock (`runWhole`, with an abort `signal`,
-an `onPart` callback for "part N of M" and the session's `tree`, `treeIdentity`,
+an `onPart` callback for "part N of M", which the plan bar shows while the plan is
+Checking whatever request a message made meanwhile (`reportPart`), and the session's `tree`, `treeIdentity`,
 on which a part that passed doesn't run again, so Retry or Resume goes on at the
 part where the check stopped: E79, 8 Dec 2026), running every part and reporting
 every failing part, which the plan's one stop names with each part's files, first
