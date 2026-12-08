@@ -29,7 +29,7 @@ each document under the name it reads it by (the Plan as `text`, Progress as
 `progressText`); a write under any other name is refused, saying the names the
 command takes, so a misnamed Progress is never saved empty or reported as saved. Junior updates Progress and the marks of existing checklist
 items as the work goes: a half tick once an item is built, a full tick once
-the plan's Review and Deslop proves it (see [Checklist marks](#checklist-marks)); Senior
+the plan's Review and Deslop proves it (see [Checklist marks](#checklist-marks-and-item-statuses)); Senior
 owns agreed Plan scope changes. Creating,
 reopening, archiving and completing a plan still require Senior. In **Auto**, a
 plan request is always Senior's: one that reached Junior is handed over without

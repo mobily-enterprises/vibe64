@@ -372,7 +372,7 @@ Examples:
 ```js
 {
   actor: "daemon",
-  purpose: "setup"
+  purpose: "source"
 }
 ```
 
@@ -402,36 +402,29 @@ person's own computer has no staging accounts and refuses the fields.
 ### `purpose`
 
 `purpose` describes why the command is running. It drives defaults and policy.
+The values are `VIBE64_COMMAND_PURPOSES` in `request.js`:
 
 ```js
 "account"
+"assistant"
 "terminal"
 "codex"
 "github"
+"github-api"
 "source-editor"
 "preview"
+"output"
 "staging"
 "health"
+"workspace-cache"
 "source"
 ```
 
-Interactive purposes default to the broad runtime pack set:
-
-```js
-[
-  "operator-clis",
-  "node26",
-  "git",
-  "gh",
-  "mysql",
-  "mariadb",
-  "ripgrep",
-  "bubblewrap",
-  "php",
-  "composer",
-  "playwright"
-]
-```
+The interactive purposes (`assistant`, `codex`, `staging`, `output`,
+`preview`, `source` and `terminal`, `DEFAULT_INTERACTIVE_RUNTIME_PURPOSES`)
+default to the broad runtime pack set, `VIBE64_INTERACTIVE_RUNTIME_PACKS` in
+`runtime/runtimePacks.js`: the operator CLIs, Node, Git and `gh`, the database
+clients, ripgrep, bubblewrap, every language runtime and Playwright.
 
 ### `mode`
 
@@ -450,7 +443,7 @@ await runVibe64Command({
   args: ["status", "--short"],
   cwd: "/home/merc/projects/app",
   mode: "capture",
-  purpose: "setup",
+  purpose: "source",
   runtimes: ["git"]
 });
 ```
@@ -927,7 +920,7 @@ Failure:
 
 ### Managed agent and application processes
 
-`packages/vibe64-terminals/src/server/codexTerminal.js` and
+`packages/vibe64-terminals/src/server/codexInteractiveTerminals.js` and
 `packages/vibe64-terminals/src/server/outputTargetTerminal.js`
 
 Vibe64 owns the execution environment for direct agent turns and declared

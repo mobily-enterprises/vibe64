@@ -199,16 +199,13 @@ command or **Open in Learning**), the learner's own hiding of Courses
 other app navigation leave the app visible.
 In Learn mode, while an attempt is not ended, Colleague's header row (`useColleagueLearning.js`; drawer,
 phone dialog, voice inside the same panel; not when minimised) shows a compact
-**Step N/M** button (school icon, check once passed; name "Current lesson step:
-<title>") read from the Learning controller only; Develop shows none. It opens
-`Vibe64LearningStepDialog`: only the current step through the shared
-`Vibe64LearningStep` (the reader's step body), **Previous step**/**Next step**
-(Next enabled once passed or not required; on the last step of a complete
-lesson **Finish lesson** opens the Lesson finished screen instead) and **Open
-in Learning**; a full-screen dialog over Colleague's on a phone. Show me and
-Teach me close it first; a place that cannot be shown reopens it with the
-reason. Every action is a Learning controller call, so Courses, focus and tabs
-stay in step; it has no server coupling. The Learn protocol makes Colleague
+**Step N/M** button (school icon, check once passed; name "Show the current
+lesson step: <title>", title "Current lesson step: <title>") read from the
+Learning controller only; Develop shows none. It shows the Lesson pane at that
+step through the Learning controller (`showLearningStep`); on a phone, which
+shows one surface, Colleague's full-screen dialog minimises first and the
+avatar brings it back. Every action is a Learning controller call, so Courses,
+focus and tabs stay in step; it has no server coupling. The Learn protocol makes Colleague
 read the lesson with `lesson.read`, read and rewrite the learner's private notes
 (`learner-notes.read`/`learner-notes.update`), report `step.check.run` results
 as diagnostics, never claim a pass and never reveal a choice answer, tell the

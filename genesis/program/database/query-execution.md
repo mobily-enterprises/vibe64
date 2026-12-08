@@ -287,8 +287,9 @@ that pending manual query from subsequently executing.
 
 ## Implementation map
 
-`executeSessionQuery()` resolves the current session query map when SQL starts,
-including SQL requested after a Copilot provider turn. `executeDatabaseQuery()`
+`createSessionQueries()` (`sessionQueries.js`) resolves the current session
+query map when SQL starts (its `execute`), including SQL requested after a
+Copilot provider turn, and releases it when the query ends. `executeDatabaseQuery()`
 owns reservation, connection acquisition, transaction cleanup and connection
 release. The reservation gains its cancellation callback only after acquisition;
 it does not retain a second copy of connection metadata.

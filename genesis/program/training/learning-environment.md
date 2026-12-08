@@ -307,7 +307,8 @@ A change of viewer resets every part.
 - `complete` is true when every required step of a version 2 lesson passed.
   A learner's own Done, answer, Check now or Preview press result that makes
   the lesson complete (`finishedBy`) calls `showFinished()`, which shows L's
-  lesson surface with `finished` set; `closeFinished()` returns to the steps.
+  lesson surface with `finished` set; showing another surface or lesson
+(`show`, `openLesson`) leaves the finished screen.
 - Notes: `readNotes`, `saveNotes(text)` (1 to 4000 characters, refused when the
   notes changed since they were read) and `clearNotes` call the learner-notes
   routes for the signed-in person only.

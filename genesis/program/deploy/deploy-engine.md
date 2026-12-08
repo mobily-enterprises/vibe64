@@ -369,7 +369,7 @@ Containerfile names its own packages and serve script, so two services of one
 source upload two images, and Google Cloud's and AWS's adapters read each
 service's health path, reach and machine features from its own declaration and
 upload in their own `releaseService`. One image per build, as mobilynet's one
-app per build, is not built for them yet ([the plan](../../../docs/deployment-adapters.md)).
+app per build, is not built for them yet ([vibe64#63](https://github.com/mobily-enterprises/vibe64/issues/63)).
 
 ## The Plan
 

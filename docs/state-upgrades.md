@@ -1082,11 +1082,10 @@ check, stop all writers, apply and verify the upgrade, and confirm the installed
 Plan/Progress and native review lifecycle.
 
 
-## Independent provider credentials (prepared)
+## Independent provider credentials
 
-`20261009-independent-provider-credentials` is a new explicit reset boundary,
-prepared for review and later authorized execution. It has not been applied to
-existing installations. Run the candidate command's read-only check first;
+`20261009-independent-provider-credentials` is an explicit reset boundary.
+Run the candidate command's read-only check first;
 stop all editor services and native terminal/helper writers before apply.
 
 The new reset appends after the existing assistant-workflow boundary. An installation
@@ -1120,14 +1119,12 @@ Saved routing and OpenCode's preferred destination remain selected but unavailab
 until that exact orchestrator/provider is reconnected. Access controls are not
 broadened; regular GLM and Coding Plan billing remain separate.
 
-## Retained original native continuity (prepared)
+## Retained original native continuity
 
 `20261009-colleague-native-continuity` follows the earlier Colleague schema and
 native-delivery upgrades and appends after the locally committed Codex tool-policy
-row. The separately prepared provider-credential reset is not registered by this
-composition and is not a prerequisite; this operation never clears credentials.
-It is prepared and focused-tested, not applied to live
-installations. Run the candidate command as the original daemon with its original
+row. It does not depend on the provider-credential reset and never clears
+credentials. Run the candidate command as the original daemon with its original
 HOME/configuration; stop all services and native writers before apply.
 
 Only a current, settled original supported native chat with unchanged
@@ -1190,13 +1187,12 @@ the ledger, force a new account pin or start an older candidate against partial
 state. Fresh native account validation still runs before subsequent work.
 
 
-## Known old Colleague Codex tool policy (prepared)
+## Known old Colleague Codex tool policy
 
 `20261010-colleague-codex-completed-policy` appends to the published registry.
-Neither the separately prepared independent-credential reset nor native-Claude
-continuity is a prerequisite. Review the candidate's complete ordered registry
-before any apply; preparing this correction does not authorize clearing saved
-credentials. It is not a request-time repair.
+Neither the independent-credential reset nor native-Claude continuity is a
+prerequisite. Review the candidate's complete ordered registry before any apply.
+It is not a request-time repair.
 
 Only a current Colleague binding with the exact original three-tool discovery
 manifest is retired. Current empty/inert bindings, other engines and previous
@@ -3215,7 +3211,7 @@ conversation gained since. `owed: true` marks a step a planned restart paused,
 a restart cut off or its AI account refused: the request waits with its step
 unsent, and the server decides it again once, when the restart window ends, at
 its recovery when an earlier server left it, or once an AI account the person
-can use is set, never at a later turn's end (`assistantRoutingOwedSteps.js`). A
+can use is set, never at a later turn's end (the former `assistantRoutingOwedSteps.js`). A
 step any other turn or message came before is not owed: it waits for the
 person's Continue.
 

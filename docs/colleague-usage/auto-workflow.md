@@ -283,7 +283,7 @@ a plan completed.
 Executing the current plan requires it to be Active. A missing or Completed plan
 is explained without reviving an old task. Independent work does not need a plan.
 Junior updates Progress and existing checklist marks as work goes: a half tick once an item is built, a full tick once
-the plan's Review and Deslop proves it (see [Checklist marks](plans.md#checklist-marks)). Only Senior can manage the plan’s
+the plan's Review and Deslop proves it (see [Checklist marks](plans.md#checklist-marks-and-item-statuses)). Only Senior can manage the plan’s
 lifecycle, and only the plan's Review and Deslop marks it Completed, after verifying the evidence, once every item is proven.
 
 

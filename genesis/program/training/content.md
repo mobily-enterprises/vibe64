@@ -124,8 +124,9 @@ Lessons are authored in format 3: format 2's steps plus a required `stage`
 (`project` or `studio`); a project lesson needs its exercise. Formats 1 and 2
 are retired for authoring and starting, and still validate as installed
 snapshots. A step may check a `fact` (`check.kind: "fact"` naming a fact
-reader such as the built-in `ai-ready`); a host registers its own readers with
-`registerLearningFact` (`./server/learning-facts`). A reader gets `{ actor,
+reader such as the built-in `ai-ready`); a host provides its own readers through
+the optional `vibe64.training.learning-facts` token, which Training passes with
+its built-in ones to `createLearningFacts` (`./server/learning-facts`). A reader gets `{ actor,
 projectSlug, context }` and reads through ordinary actions with that check's
 action `context`, so the learner's access and Learn rule apply; an owner
 usually shares one reader with its Colleague watch source, and a topic declares the host names its lessons use in

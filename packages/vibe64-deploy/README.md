@@ -13,5 +13,4 @@ It is plain Node ESM with no editor or JSKIT dependency; its record is written b
 folder that keeps the record and the prices; it knows no host. Nothing here holds a key or a value of the Production Env
 beyond the call that uses it.
 
-What is left to build, and what an earlier plan asked that was built or replaced:
-[docs/deployment-adapters.md](../../docs/deployment-adapters.md).
+What is left to build: [vibe64#63](https://github.com/mobily-enterprises/vibe64/issues/63).

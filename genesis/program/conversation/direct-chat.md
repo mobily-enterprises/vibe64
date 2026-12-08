@@ -3333,42 +3333,44 @@ runs as an ordinary request of its own. The one automatic turn after
 implementation is the plan's Review and Deslop.
 
 The next step above the composer (`assistantNextStep`) is the one place that
-decides whether something waits and what continues it, so the chat shows one
-Continue for one waiting thing, always that word, also when Vibe64 resumes the
-work by itself shortly. Precedence, top wins: a decision (the person's answer
-to the questions the chat shows or a request awaiting their answer, "Needs
-you: …" ("The assistant needs you" without a stage), with Stop while a request waits for that reply or to go on; Implement plan, "Plan ready" with View plan; the full test
-suite's Yes and No); a step a planned restart owes ("After the restart: Review
-and Deslop", "It starts by itself.", with Don't start it); a
-delivery left unconfirmed ("Did the AI get …?", Check delivery); a request
-waiting for an AI account (`assistantAwaitsAccount`: "Waits for an AI
-account: …", "It continues by itself once an AI account you can use is set in AI
-Accounts.", with Stop while the account can't be used, the chat's own Go to AI
-Accounts being the way there, and "Stopped at 13:32: …", "The AI account can be
-used again.", with Continue once it can); a request waiting to go on (the
-person's Stop: "Paused: …", "Stopped by Ann at 13:32. Continue carries it on, or
-send a message to do something else." (`turnStopSentence` names who stopped it,
-never "you"), at the plan's Review and Deslop "Paused: Review
-and Deslop"; a `resumeAt`: "Stopped: …", "Vibe64 continues it at 13:35.";
-otherwise "Stopped at 13:32: …" with the interruption's reason, or "Waits for
-you: …"), with Stop while it is unsent; a goal waiting for Continue
+decides whether something waits and what continues it. Nothing that stopped
+starts again by itself (the owner, 7 Dec 2026: "A failure in the tests should
+stop things, with the correct message, and then the retry is up to the user"),
+except a goal at its usage limit, which Vibe64 continues once the limit resets.
+Precedence, top wins: a decision (questions the chat shows, or a request
+awaiting the person's answer: "Needs you: …" ("The assistant needs you" without
+a stage), "It asked 2 questions. Answer below; your reply goes back to it.",
+with Stop while the work waits for that reply or to go on); a plan not yet
+started ("Plan ready: 3 items", or "Plan ready: 2 of 6 built", "Implement plan
+starts …", with Implement plan and View plan); a stopped plan (`workPlanState`:
+one a message paused reads "Plan is paused. A message was received. Press
+'Resume'." with Resume, which goes on as Retry does; any other reads "Plan
+stopped: …" with its message, first error lines and log, and Fix it with Retry
+beside it where something failed (`check-failed`, `check-not-run`, `stalled`),
+else Retry alone; the actions show only where Main chat can go on with a plan,
+`planContinues`); the chat's routing request when it shows: a delivery left
+unconfirmed ("Did the AI get …?", Check delivery), a request the person stopped
+("Paused: …", "Stopped by Ann at 13:32. Continue carries it on, or send a
+message to do something else.": `turnStopSentence` names who stopped it, never
+"you"), any other waiting request ("Stopped at 13:32: …" with the
+interruption's reason, "Plan: …" naming the items that wait on the person, or
+"Waits for you: …", each "Continue carries it on.", with Stop while it is
+unsent), or a request shown only for its error; a goal waiting for Continue
 (`assistantGoalWaits`: paused, blocked or `usageLimited`, the server's
-`RESUMABLE_GOAL_STATUSES`; in Auto "Choose Senior or Junior to continue it."
-and no action); what runs (the plan's line), with Stop; the progress Vibe64
-lost track of ("Vibe64 lost track of the assistant"); a built plan's Review and
-Deslop ready with no request working or waiting, when the plan's Continue can
-start it (`planContinues`: the owner's Main chat, a lesson's and Fix it with
-AI's too, no goal; "Plan built: ready for Review and Deslop", "Continue starts it.": the
-request that built the plan ended without reporting it finished, or a new
-message replaced it; the owner, 29 Nov 2026: "I realise that it should start
-automatically but I still think we need a 'start' button there -- what if the
-user stops it?"); and the plan's line or "Plan finished". The work is named as
+`RESUMABLE_GOAL_STATUSES`: "Goal paused", "Goal blocked", "Goal out of credit"
+or "Goal waits for the usage limit", with "Continue starts its next turn." or,
+for a usage limit that resets, "Vibe64 continues it at 13:35."; in Auto
+"Choose Senior or Junior to continue it." and no action); what runs (the plan's
+line), with Stop; the progress Vibe64 lost track of ("Vibe64 lost track of the
+assistant", "Continue sends “Continue.” as your message."); a plan not running
+with items built or at its Review and Deslop (an earlier editor's half-built
+plan), its line with Retry; otherwise the plan's line, or "Plan done". The work is named as
 the plan names it (`workPlanWork`: the item, Review and Deslop, or changing the
 plan). Continue's kind says what it carries on: `continue`, the waiting
 request's own (`reviewAction: "retry"`); `goal` (`changeGoal("resume")`);
 a stopped plan's `fix` (`planFix` in `useVibe64Passes.js`: "Fix what stopped the
-plan.", `passAction: "fix"`) and `retry` (`planRetry`: "Retry the plan.",
-`passAction: "continue"`), each the person's own message; and `lost`
+plan.", `passAction: "fix"`) and `retry` (`planRetry`: "Resume the plan where it
+stopped.", `passAction: "continue"`), each the person's own message; and `lost`
 (`continueConversation`, which sends "Continue." as the person's message, or
 keeps a draft or attachments for review instead). The
 secondary action stops the waiting work: Stop (`skip-review`); a stopped
@@ -3524,7 +3526,8 @@ helper cleanup remain authoritative. Delivery has routing/pending/sending/uncert
 accepted/failed states; workflow stage is never encoded into delivery. Saved receipts
 win over interrupted transport errors. Retry only inspects the same receipt.
 A restart never re-sends a message that may have gone out (uncertain delivery keeps Check delivery); a next step
-it left unsent, owed or with its scheduling cut off, is decided at recovery (Owed automatic steps, below). The
+whose scheduling it cut off is decided once at recovery, and any other step it left unsent waits for the person's
+Continue (Refused automatic steps, below). The
 next step's Continue carries on the retained stage, which its headline names (the
 button is Continue for every stage), and uses the existing retry/Stop actions;
 uncertain delivery keeps Check delivery. Explanations remain
@@ -5464,15 +5467,15 @@ these account-setup operations do not create a conversation runner.
 - `runCodexAuthPreflight()` recreates the private volatile runtime directory
   before using it, so a shared Codex service can start normally after a host
   reboot has cleared that directory.
-- `withCodexAppServerProviderLifecycle()` serializes provider attachment,
+- JSKIT's Codex runtime owners (`codexProviderOwner.js` and
+  `codexRuntimeLifecycle.js` in assistant-core) serialize provider attachment,
   replacement, and final-runtime shutdown so concurrent session closes make
   one authoritative last-owner decision.
 - `stopOwnedCodexAppServerExecution()` stops the exact managed Codex execution
   scope and can prove that scope empty after its ordinary resource-history
   record expires, without treating an unrelated process as the provider.
-- `ensureSharedProcess()` supplies authorized inputs to JSKIT's shared runtime;
-  `stopProcessRecord()` finishes application cleanup before releasing its native
-  handle. Established session targets and pending starts both retain that
+- `prepareSharedProcess()` (`openCodeHostPreparation.js`) supplies authorized
+  inputs to JSKIT's shared runtime. Established session targets and pending starts both retain that
   process; directory-scoped clients and `Vibe64SessionEnvironment` preserve
   each session's working and command boundary. The shared process receives
   only Vibe64's bundled Genesis executable path; the environment plugin adds
@@ -5809,13 +5812,11 @@ message admission, ownership conflict, canonical completion and shared-process
 owners remain in charge. Ordinary workspace branches keep their existing source,
 Git actor, Genesis and managed-command rules.
 
-For that validated learning runtime only, native system instructions come from
-`getLearningInstructions`, while `renderPrompt` preserves the actual user request.
-Codex carries the trusted runtime only in its private host options, strips it
-before supplying native parameters, and validates before reading instructions.
-Claude uses the same native system-instruction boundary; OpenCode records a
-learning instruction snapshot through its existing private environment registry
-and plugin. Learning is durable Main context, never an ephemeral or Helper scope.
+A learning session's turns carry no teaching instructions of their own: Learning
+v2 retired the Main lesson teacher and its instructions in the runtime and the
+Codex, Claude and OpenCode adapters (20 Oct 2026), and `renderPrompt` preserves
+the actual user request. Learning is durable Main context, never an ephemeral or
+Helper scope.
 No workspace Git/Env/database/Preview command wrappers are fabricated.
 
 The bounded Codex native descriptor reads original metadata/status/run files
