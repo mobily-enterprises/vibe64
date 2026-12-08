@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, rmdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -44,6 +44,16 @@ const ADA = Object.freeze({ uid: 7, username: "ada", role: "member" });
 const ASKED_AT = "2026-11-30T10:00:00.000Z";
 // A value no file, record or log holds by chance.
 const SENTINEL = "s3ntinel-6c1f0e9b-never-anywhere-else";
+
+// The editor's TMPDIR, which holds the sessions' temporary folders: a short folder of its own under /tmp, as every test
+// holding a socket keeps it (agentSessionCommand.unit.test.js). One below the fixture's root would leave the sessions'
+// sockets no room under a long TMPDIR, such as a Vibe64 session's own, and be refused
+// (vibe64_session_temp_folder_too_long).
+async function shortEditorTemp(t) {
+  const editorTemp = await realpath(await mkdtemp("/tmp/v64-sq-"));
+  t.after(() => rm(editorTemp, { force: true, recursive: true }));
+  return editorTemp;
+}
 
 async function fixture(t, { noteMainChat } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-secret-"));
@@ -411,8 +421,7 @@ test("a given value reaches only its file: never the metadata, the chat, the tim
 test("under the managed creation rules the secrets folder stays 0700 and each file 0600, which preparing the folder again leaves alone, and a link or folder in their place is refused", async (t) => {
   const f = await fixture(t);
   // The workspace's temporary folder, the editor's TMPDIR: setgid 2770 with the group's default ACL where setfacl exists.
-  const editorTemp = path.join(f.root, "tmp");
-  await mkdir(editorTemp);
+  const editorTemp = await shortEditorTemp(t);
   await chmod(editorTemp, 0o2770);
   const gid = process.getgid();
   const acl = await execFileAsync("setfacl", ["-m", `g:${gid}:rwx,d:g:${gid}:rwx,d:m::rwx`, editorTemp]).then(() => true, () => false);
@@ -493,9 +502,7 @@ test("under the managed creation rules the secrets folder stays 0700 and each fi
 // real systemd.
 test("a given value is kept in the sessions' secrets folder, never in the session's temporary folder, and goes with that folder", async (t) => {
   const f = await fixture(t);
-  const workspace = path.join(f.root, "workspace");
-  const editorTemp = path.join(workspace, "tmp");
-  await mkdir(editorTemp, { recursive: true });
+  const editorTemp = await shortEditorTemp(t);
   await chmod(editorTemp, 0o2770);
   const previousTemp = process.env.TMPDIR;
   process.env.TMPDIR = editorTemp;
