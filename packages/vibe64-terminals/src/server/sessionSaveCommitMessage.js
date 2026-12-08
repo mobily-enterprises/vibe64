@@ -11,6 +11,10 @@ import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
 const MAX_COMMIT_SUBJECT_LENGTH = 72;
+// Room for a fix's symptom word for word, its cause and its class: what else could fail the same way, and what was checked.
+const MAX_COMMIT_BODY_LENGTH = 6000;
+// The session metadata value holding the commit message its AI recorded for the next Save.
+const SESSION_SAVE_MESSAGE_METADATA = "session_save_message";
 const MAX_PROMPT_FILES = 40;
 const MAX_PROMPT_PATH_LENGTH = 180;
 const MAX_PROMPT_STATUS_LENGTH = 32;
@@ -96,32 +100,96 @@ function parseSessionSaveCommitMessage(value = "") {
   return normalizeSessionSaveCommitMessage(envelope.subject);
 }
 
-function normalizeSessionSaveCommitMessage(value = "") {
-  const subject = normalizeText(value);
-  const hasControlCharacters = [...subject].some((character) => {
-    const codePoint = character.codePointAt(0);
-    return codePoint <= 31 || codePoint === 127;
-  });
+const hasControlCharacters = text => [...text].some((character) => {
+  const codePoint = character.codePointAt(0);
+  return codePoint <= 31 || codePoint === 127;
+});
+
+/** Why a commit subject is refused, as an error code suffix, or "" when it may be used. */
+function subjectProblem(subject) {
   if (
     !subject ||
     subject.length > MAX_COMMIT_SUBJECT_LENGTH ||
-    hasControlCharacters ||
+    hasControlCharacters(subject) ||
     /^([`'"]|[-*#]\s)/u.test(subject) ||
     /([`'"])$/u.test(subject) ||
     /\.$/u.test(subject)
-  ) {
+  ) return "subject_invalid";
+  return /^(save( vibe64)? work|update files|changes)$/iu.test(subject) ? "generic" : "";
+}
+
+function normalizeSessionSaveCommitMessage(value = "") {
+  const subject = normalizeText(value);
+  const problem = subjectProblem(subject);
+  if (problem === "subject_invalid") {
     throw commitMessageError(
       "The assistant did not return one valid commit subject. Save was not started.",
       "vibe64_session_save_message_subject_invalid"
     );
   }
-  if (/^(save( vibe64)? work|update files|changes)$/iu.test(subject)) {
+  if (problem === "generic") {
     throw commitMessageError(
       "The assistant returned a generic commit subject. Save was not started.",
       "vibe64_session_save_message_generic"
     );
   }
   return subject;
+}
+
+/**
+ * The commit message the session's AI records for the next Save (`vibe64-helper session save-message`), trimmed:
+ * a subject line held to the Helper's rules, then optionally a blank line and a body of at most
+ * MAX_COMMIT_BODY_LENGTH characters whose only control characters are line breaks. Refused with the Helper's codes.
+ * @param {unknown} value
+ */
+function sessionSaveStory(value) {
+  const text = typeof value === "string" ? value.replace(/\r\n/gu, "\n").trim() : "";
+  const [subject = "", separator, ...bodyLines] = text.split("\n");
+  const body = bodyLines.join("\n").trim();
+  const problem = subjectProblem(subject.trim());
+  if (problem === "generic") {
+    throw commitMessageError(
+      "The commit message's subject is generic: say what changed. Nothing was recorded.",
+      "vibe64_session_save_message_generic"
+    );
+  }
+  if (problem || subject !== subject.trim()) {
+    throw commitMessageError(
+      `The commit message's first line must be its subject: one line of at most ${MAX_COMMIT_SUBJECT_LENGTH} ` +
+        "characters, without quotes, a list or heading mark, or a trailing full stop. Nothing was recorded.",
+      "vibe64_session_save_message_subject_invalid"
+    );
+  }
+  if (separator !== undefined && (separator.trim() || !body || body.length > MAX_COMMIT_BODY_LENGTH ||
+    hasControlCharacters(body.replace(/\n/gu, "")))) {
+    throw commitMessageError(
+      "After the subject, the commit message needs one blank line, then a body of at most " +
+        `${MAX_COMMIT_BODY_LENGTH} characters without control characters other than line breaks. Nothing was recorded.`,
+      "vibe64_session_save_message_body_invalid"
+    );
+  }
+  return body ? `${subject}\n\n${body}` : subject;
+}
+
+/**
+ * The message one Save commits: the one a caller in this process gives, else the one the session's AI recorded since
+ * the last Save, else "" (the Helper names each commit). `spend` passes Save's result through once it saved, deleting
+ * the recorded message it used unless the AI recorded a newer one while Save ran.
+ * @param {{ readMetadataValue: Function, deleteMetadataValue: Function }} store the session's store
+ * @param {string} sessionId
+ * @param {string} [callerMessage]
+ */
+async function sessionSaveMessage(store, sessionId, callerMessage = "") {
+  const recorded = callerMessage ? "" : await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA);
+  return {
+    message: callerMessage || recorded,
+    spend: async (result) => {
+      if (recorded && await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA) === recorded) {
+        await store.deleteMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA);
+      }
+      return result;
+    }
+  };
 }
 
 function cleanupSessionSaveCommitMessage({ agent, agentContext = {} } = {}) {
@@ -188,8 +256,11 @@ async function nameSessionSave(prepared, { agent, agentContext, logger, onProgre
 const __testables = Object.freeze({ normalizeSessionSaveCommitMessage, sessionSaveCommitMessagePrompt });
 
 export {
+  SESSION_SAVE_MESSAGE_METADATA,
   cleanupSessionSaveCommitMessage,
   generateSessionSaveCommitMessage,
   nameSessionSave,
+  sessionSaveMessage,
+  sessionSaveStory,
   __testables
 };

@@ -16,6 +16,7 @@ import { createAgentSecretCommand, secretCommandSource } from "./secretQuestions
 import { loadProjectExecutionEnv } from "./projectExecutionEnv.js";
 import { readAgentSessionStatus } from "./agentSessionStatus.js";
 import { runAgentSessionSave } from "./agentSessionSave.js";
+import { SESSION_SAVE_MESSAGE_METADATA, sessionSaveStory } from "./sessionSaveCommitMessage.js";
 import { agentSessionUpdateAnswer } from "./agentSessionUpdate.js";
 import {
   WORKSPACE_SETUP_METADATA_NAME,
@@ -121,6 +122,7 @@ const commandServers = createSessionCommandServers({
     "/agent-session-command/status": controlRoute("sessionStatus"),
     "/agent-session-command/update": controlRoute("updateSession"),
     "/agent-session-command/save": controlRoute("saveSession"),
+    "/agent-session-command/save-message": controlRoute("saveMessage"),
     "/agent-session-command/plan": controlRoute("managePlan"),
     "/agent-session-command/raise-problem": controlRoute("raiseProblem"),
     "/agent-session-command/secret": controlRoute("manageSecrets"),
@@ -432,6 +434,23 @@ function createAgentSessionCommandService({
   }
 
   /**
+   * `vibe64-helper session save-message`: records the commit message every Save of the session uses until one saves,
+   * checked as Save's Helper subject is, or answers the one recorded when no message is given.
+   * @param {string} sessionId
+   * @param {{ message?: string }} input
+   */
+  function saveMessage(sessionId, input = {}) {
+    return runSessionCommand(sessionId, "saveMessage", input, async ({ store }) => {
+      if (input.message === undefined) {
+        return { ok: true, sessionId, message: await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA) };
+      }
+      const message = sessionSaveStory(input.message);
+      await store.writeMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA, message);
+      return { ok: true, sessionId, message };
+    });
+  }
+
+  /**
    * `vibe64-helper session save`: the session's own Save, for the main chat's AI while its Automatically save
    * changes is on (`runAgentSessionSave` decides whose command it is).
    * @param {string} sessionId
@@ -733,6 +752,7 @@ function createAgentSessionCommandService({
     sessionStatus,
     retrySetup,
     updateSession,
+    saveMessage,
     saveSession,
     managePlan,
     raiseProblem,

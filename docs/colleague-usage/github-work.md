@@ -98,15 +98,36 @@ Save or Update after the fix regenerates the diagrams. Colleague can explain the
 note; the coding agent performs the source repair. These steps apply on desktop
 and mobile.
 
-If assistant naming is unavailable, Save uses a checkpoint-based version name
-and continues. A successful Save clears that nonfatal diagnostic from its current
+### The commit message
+
+Each Save's commit carries the message the session's AI recorded for it. When the
+AI finishes a piece of work it records, with `vibe64-helper session
+save-message`, one message covering all the work since the last Save: a subject
+of at most 72 characters saying what changed, then a blank line and a body. For
+a fix the body gives `Symptom:` (the exact error text, word for word, so a later
+search of the project's history finds it), `Cause:`, `Class:` (what else could
+fail the same way, and what was checked) and `Guard:` when a check now catches
+it. Whichever way Save starts (the **Save** button, the AI's own save or
+automatic save), it commits that message word for word, in the session's own
+repository and in each [connected repository](connected-repositories.md) it
+saves with it, and the message is then used up. A message recorded while a Save
+runs waits for the next Save. The AI refuses itself a generic subject (such as
+**Update files**), a subject with control characters, quotes, a list mark or a
+trailing full stop, a subject longer than 72 characters, a body not set apart
+by a blank line or longer than 6000 characters, or a body with control
+characters other than line breaks: nothing is recorded, and it writes the
+message again. Save does not keep the message of a commit the AI makes itself.
+
+When no message is recorded, such as for your own edits, Save's Helper names
+the commit from the changed files' names alone, as before. If assistant naming
+is unavailable, Save uses a checkpoint-based version name and continues. A successful Save clears that nonfatal diagnostic from its current
 failure status; the fallback notice remains in its progress history. Check the
 final Save result and the session's **All work is saved** indicator rather than
 treating the naming notice as a failed push.
 
 A Save that the server itself starts, rather than a person or the coding agent,
-can carry the version name it was given; no assistant writes one then. The
-Save button and the coding agent's save always use assistant naming.
+can carry the version name it was given; no assistant writes one then, and the
+session AI's recorded message waits for the next Save.
 
 If a push loses its response, Vibe64 checks the exact prepared commit on the
 remote before treating it as failed. If the remote cannot be read, restore access

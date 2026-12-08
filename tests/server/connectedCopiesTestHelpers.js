@@ -81,7 +81,8 @@ async function fixture(t, { sessionWorkChild = false } = {}) {
   const store = {
     mutateSession: (_sessionId, operation) => operation(),
     readMetadataValue: async (_sessionId, name) => session.metadata[name] || "",
-    writeMetadataValue: async (_sessionId, name, value) => { session.metadata[name] = value; }
+    writeMetadataValue: async (_sessionId, name, value) => { session.metadata[name] = value; },
+    deleteMetadataValue: async (_sessionId, name) => { delete session.metadata[name]; }
   };
   const github = runnerWith(githubConfig);
   return {

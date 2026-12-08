@@ -14,7 +14,7 @@ const execFileAsync = promisify(execFile);
  * The bound project the session command runs in, and the session store it reads: the session's source
  * descriptor and the store's own reads (its stored values, and for Save the session and its chats).
  * @param {{ sessionId: string, sourcePath: string, metadata: object }} session
- * @param {{ readMetadataValue: Function, readSession?: Function, listSessionConversations?: Function }} store
+ * @param {{ readMetadataValue: Function, readSession?: Function, listSessionConversations?: Function, writeMetadataValue?: Function }} store
  */
 function sessionCommandProject(session, store) {
   return {
@@ -23,6 +23,7 @@ function sessionCommandProject(session, store) {
         listSessionConversations: store.listSessionConversations,
         readMetadataValue: store.readMetadataValue,
         readSession: store.readSession,
+        writeMetadataValue: store.writeMetadataValue,
         readSessionSourceDescriptor: async () => session
       };
     },
@@ -33,7 +34,7 @@ function sessionCommandProject(session, store) {
 
 /**
  * Binds the session's command socket and answers a function that runs `vibe64-helper session <args>` in the
- * session's source, resolving to its exit code, stdout and stderr.
+ * session's source, with `stdin` as its input, resolving to its exit code, stdout and stderr.
  * @param {import("node:test").TestContext} t
  * @param {object} commandService a session command service over sessionCommandProject(session, ...)
  * @param {{ sessionId: string, sourcePath: string }} session
@@ -45,13 +46,17 @@ async function sessionHelper(t, commandService, session) {
     await commandService.closeAllForSession(session.sessionId);
     await rm(wrapperHostDir, { force: true, recursive: true });
   });
-  return (args) => execFileAsync(path.join(wrapperHostDir, "vibe64-session"), args, {
-    cwd: session.sourcePath,
-    env: { ...process.env, ...prepared.env }
-  }).then(
-    ({ stderr, stdout }) => ({ code: 0, stderr, stdout }),
-    (error) => ({ code: error.code, stderr: error.stderr, stdout: error.stdout })
-  );
+  return (args, stdin = "") => {
+    const run = execFileAsync(path.join(wrapperHostDir, "vibe64-session"), args, {
+      cwd: session.sourcePath,
+      env: { ...process.env, ...prepared.env }
+    });
+    run.child.stdin.end(stdin);
+    return run.then(
+      ({ stderr, stdout }) => ({ code: 0, stderr, stdout }),
+      (error) => ({ code: error.code, stderr: error.stderr, stdout: error.stdout })
+    );
+  };
 }
 
 export { sessionCommandProject, sessionHelper };

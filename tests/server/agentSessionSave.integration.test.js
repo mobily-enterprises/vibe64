@@ -122,7 +122,8 @@ async function twoSessions(t, { first = "alpha", sessionAgent = {} } = {}) {
     readSessionSourceDescriptor: async sessionId => sessions[sessionId],
     runSessionExclusive: records.runSessionExclusive,
     writeBackgroundTaskEvent: records.writeBackgroundTaskEvent,
-    writeMetadataValue: async (sessionId, name, value) => { sessions[sessionId].metadata[name] = value; }
+    writeMetadataValue: async (sessionId, name, value) => { sessions[sessionId].metadata[name] = value; },
+    deleteMetadataValue: async (sessionId, name) => { delete sessions[sessionId].metadata[name]; }
   };
   // The project's runtime state root, where Save records which session saved each version.
   const runtime = {
@@ -217,8 +218,8 @@ async function twoSessions(t, { first = "alpha", sessionAgent = {} } = {}) {
   const helpers = {};
   for (const session of Object.values(sessions)) {
     const run = await sessionHelper(t, agentSessionCommand, session);
-    helpers[session.sessionId] = async (args) => {
-      const answer = await bounded(run(args), `${session.sessionId}: vibe64-helper session ${args.join(" ")}`);
+    helpers[session.sessionId] = async (args, stdin) => {
+      const answer = await bounded(run(args, stdin), `${session.sessionId}: vibe64-helper session ${args.join(" ")}`);
       return { ...answer, json: args.includes("--json") && answer.stdout ? JSON.parse(answer.stdout) : null };
     };
   }
@@ -349,6 +350,61 @@ test("a Save an in-process caller names is committed with exactly its message an
   const unnamed = await bounded(p.work.saveToCurrentDestination("alpha", { vibe64User: PERSON }), "the unnamed Save");
   assert.equal(unnamed.ok, true, unnamed.error);
   assert.notEqual(asked.length, 0, "without a message Save asks its AI to name it");
+  assert.match(await p.canonicalMessage("main"), /^Save work [0-9a-f]{12}$/u);
+});
+
+// The session's AI, which found and fixed what it saves, records the commit's story with `vibe64-helper session
+// save-message`; whichever way Save then starts, it commits that message word for word and no Helper names it. A
+// generic or malformed message is refused as the Helper's subject is, and records nothing. Once saved, the message is
+// spent: the next Save, of work with no message (a person's own edit), falls back to the Helper.
+test("a Save after the session's AI recorded its message commits it word for word; without one the Helper names it", async (t) => {
+  const asked = [];
+  const sessionAgent = new Proxy({}, { get: (_agent, name) => {
+    if (typeof name === "string") asked.push(name);
+    return undefined;
+  } });
+  const p = await twoSessions(t, { sessionAgent });
+  const { alpha } = p.sessions;
+  for (const [message, pattern] of [
+    ["Save work", /subject is generic/u],
+    ["Update files\n\nSymptom: none.", /subject is generic/u],
+    ["Fix the helper's PATH\nSymptom: no blank line.", /one blank line/u],
+    ["Fix the helper's PATH\n\nSymptom: \u0007 bell.", /without control characters/u],
+    ["\"Fix the helper's PATH\"", /first line must be its subject/u],
+    ["x".repeat(73), /at most 72/u]
+  ]) {
+    const refused = await p.helpers.alpha(["save-message"], message);
+    assert.equal(refused.code, 1, message);
+    assert.match(refused.stderr, pattern, message);
+  }
+  assert.equal(alpha.metadata.session_save_message, undefined, "a refused message records nothing");
+  assert.match((await p.helpers.alpha(["save-message", "--show"])).stdout, /^No commit message is recorded/u);
+
+  const story = [
+    "Give commands started through the session helper the session's tool PATH",
+    "",
+    "Symptom: tests fail with \"Command failed with ENOENT: git ... diff --name-only\".",
+    "Cause: the test machine's PATH lacked the session's git, so spawning it failed.",
+    "Class: every command started through the same helper; all now take the session",
+    "PATH, and a search found no other place that builds its own.",
+    "Guard: a test starts the helper with a stripped PATH and fails if git is missing."
+  ].join("\n");
+  const recorded = await p.helpers.alpha(["save-message"], `\n${story}\n\n`);
+  assert.equal(recorded.code, 0, recorded.stderr);
+  assert.equal((await p.helpers.alpha(["save-message", "--show"])).stdout, `${story}\n`);
+
+  const shared = path.join(alpha.sourcePath, "shared.txt");
+  await writeFile(shared, "fixed by the session's AI\n");
+  const saved = await bounded(p.work.saveToCurrentDestination("alpha", { vibe64User: PERSON }), "the Save of the AI's message");
+  assert.equal(saved.ok, true, saved.error);
+  assert.equal(await p.canonicalMessage("main"), story);
+  assert.deepEqual(asked, [], "no Helper was asked to name it");
+  assert.equal(alpha.metadata.session_save_message, undefined, "the message is spent once saved");
+
+  await writeFile(shared, "a person's own edit\n");
+  const unnamed = await bounded(p.work.saveToCurrentDestination("alpha", { vibe64User: PERSON }), "the Save without a message");
+  assert.equal(unnamed.ok, true, unnamed.error);
+  assert.notEqual(asked.length, 0, "without a message Save asks its Helper to name it");
   assert.match(await p.canonicalMessage("main"), /^Save work [0-9a-f]{12}$/u);
 });
 

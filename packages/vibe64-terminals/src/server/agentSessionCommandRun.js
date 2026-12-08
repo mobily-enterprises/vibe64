@@ -31,7 +31,8 @@ const SESSION_COMMAND_FIELDS = Object.freeze({
   retrySetup: { operation: "session setup retry", fields: [] },
   sessionStatus: { operation: "session status", fields: [] },
   updateSession: { operation: "session update", fields: ["reviewedConflictId"] },
-  saveSession: { operation: "session save", fields: [] }
+  saveSession: { operation: "session save", fields: [] },
+  saveMessage: { operation: "session save-message", fields: ["message"] }
 });
 
 const AGENT_SESSION_COMMAND_CONTRACT_VERSION = "1";
@@ -214,12 +215,18 @@ ${agentControlIdentitySource(controlFilePath)}
 const args = process.argv.slice(2);
 const usage = [
   'Usage: vibe64-helper session status [--json] | setup retry | rename "Name" | list-project <project> [--json]',
-  "  | update [--resolved <review-id>] [--json] | save [--json]",
+  "  | update [--resolved <review-id>] [--json] | save [--json] | save-message [--show]",
   "  | message-project <project> [--session <session-id-or-name>] <message> [message-id: letters, digits, _ or -]",
   "  | project-preview <project> [--session <session-id-or-name>]",
   "update runs this session's Update (rebase onto its saved version), as its Update button does; it never saves.",
   "save runs this session's Save, as its Save button does, only in the main chat with Automatically save changes on;",
   "elsewhere it refuses and says why. Save a finished, checked piece of work, never mid-edit.",
+  "save-message records, from stdin, the commit message every Save uses until one saves (the Save button's, save's and",
+  "automatic save's), in this session's repository and each connected one: a subject of at most 72 characters saying",
+  "what changed, then a blank line and a body covering all the work since the last Save. For a fix the body has",
+  "Symptom: (the exact error text, word for word), Cause:, Class: (what else could fail the same way, and what was",
+  "checked) and Guard: when a check now catches it. Each one replaces the last; --show prints the one recorded.",
+  "Without one, Save's Helper names the commit from the changed files alone.",
   "Without --session, the project's selected session is addressed; in your own project that is often your own session.",
   "To reach another session (by name, or \\"the other session\\"), first run list-project <project>, then pass its ID or name to --session.",
   "If exactly one other active session is listed, use it; ask the person only when several could be meant."
@@ -247,11 +254,12 @@ const update = args[0] === "update" && updateArgs.length === (updateJson ? 1 : 0
   (resolvedAt < 0 || Boolean(reviewedConflictId) && !reviewedConflictId.startsWith("-"));
 const save = args[0] === "save" && (args.length === 1 || args.length === 2 && args[1] === "--json");
 const saveJson = save && args[1] === "--json";
-if (!status && !setupRetry && !listProject && !messageProject && !projectPreview && !update && !save && (args[0] !== "rename" || args.length !== 2 || !args[1].trim())) {
+const saveMessage = args[0] === "save-message" && (args.length === 1 || args.length === 2 && args[1] === "--show");
+if (!status && !setupRetry && !listProject && !messageProject && !projectPreview && !update && !save && !saveMessage && (args[0] !== "rename" || args.length !== 2 || !args[1].trim())) {
   console.error(usage);
   process.exit(2);
 }
-const route = listProject ? "list-project" : messageProject ? "message-project" : projectPreview ? "project-preview" : status ? "status" : setupRetry ? "setup-retry" : update ? "update" : save ? "save" : "rename";
+const route = listProject ? "list-project" : messageProject ? "message-project" : projectPreview ? "project-preview" : status ? "status" : setupRetry ? "setup-retry" : update ? "update" : save ? "save" : saveMessage ? "save-message" : "rename";
 try {
   const control = sessionControlIdentity(JSON.parse(process.env.${SESSION_RENAME_CONTROL_ENV} || "null") || {});
   if (!control?.socketPath || !control.token || !control.sessionId || !control.generationId) {
@@ -264,6 +272,7 @@ try {
     ...(messageProject ? { message: args[messageIndex], messageId: args[messageIndex + 1] } : {}),
     ...(explicitSession ? { destinationSessionId: args[3] } : {}),
     ...(reviewedConflictId ? { reviewedConflictId } : {}),
+    ...(saveMessage && args[1] !== "--show" ? { message: readFileSync(0, "utf8") } : {}),
     token: control.token, sessionId: control.sessionId, generationId: control.generationId
   });
   // Update and Save fetch, rebase or push every repository of the session, so they wait as long as a session command runs.
@@ -302,6 +311,10 @@ try {
     if (!result.sessions.some((session) => !session.own)) {
       console.log("No other active session of " + result.projectSlug + " can receive a message.");
     }
+  } else if (saveMessage) {
+    console.log(args[1] === "--show"
+      ? result.message || "No commit message is recorded since the last Save: Save's Helper would name the commit."
+      : "Recorded. Every Save uses this commit message until one saves; run save-message again to replace it.");
   } else {
     console.log(projectPreview ? result.url : JSON.stringify(status || setupRetry || messageProject || listProject ? result : { sessionName: result.sessionName }));
   }

@@ -68,6 +68,7 @@ const OPERATIONS = [
   { name: "session status", fields: [], send: session("sessionStatus") },
   { name: "session update", fields: ["reviewedConflictId"], send: session("updateSession") },
   { name: "session save", fields: [], send: session("saveSession") },
+  { name: "session save-message", fields: ["message"], send: session("saveMessage") },
   { name: "raise-problem", fields: ["title", "details"], required: ["title", "details"],
     base: { title: "The database is locked", details: "It stays locked; I need it cleared." }, send: raiseProblem },
   // The command line's own options, arguments and stdin are refused by name in secretQuestions.unit.test.js.

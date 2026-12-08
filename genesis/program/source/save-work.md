@@ -614,10 +614,29 @@ Code in the server's own process may name the commit itself: the sessions'
 characters once trimmed and without NUL (`callerCommitMessage` in
 `sessionWork.js` refuses anything else with
 `vibe64_session_save_commit_message_invalid` before Save starts). The commit
-carries exactly that message and no Quick helper is asked; the commits of the
-session's connected copies are still named as before. Save's action input,
+carries exactly that message and no Quick helper is asked. Save's action input,
 which its route and the assistant's tool go through, has no such field and
 refuses it.
+The session's AI, which holds the story of the work, records the message
+instead with `vibe64-helper session save-message` (stdin; `--show` answers the
+recorded one), held in the session's `session_save_message` metadata
+(`SESSION_SAVE_MESSAGE_METADATA`). `sessionSaveStory`
+(`sessionSaveCommitMessage.js`) checks it before anything is recorded: a subject
+held to the Quick helper's rules (at most 72 characters, no control characters,
+quotes, list or heading mark or trailing full stop, generic wording refused with
+`vibe64_session_save_message_generic`), then optionally a blank line and a body
+of at most 6000 characters whose only control characters are line breaks
+(`vibe64_session_save_message_body_invalid`). Every Save, whether its button,
+`vibe64-helper session save` or automatic save starts it, reads it when no
+in-process caller named the commit, commits it word for word in the session's
+own repository and in each connected copy it saves, and asks no Quick helper;
+once saved it deletes the record unless a newer one replaced it while Save ran.
+Without either message, each commit is named by the Quick helper as before. The
+main chat's context tells the AI to record one covering all the work since the
+last Save, with `Symptom:`, `Cause:`, `Class:` and `Guard:` for a fix
+(`promptContext.js`). Sources: `tests/server/sessionSaveCommitMessage.unit.test.js`,
+`tests/server/agentSessionSave.integration.test.js` and
+`tests/server/vibe64ConnectedCopies.unit.test.js`.
 Members can Save when the main chat's current connection is personal-only.
 Repository Save and manual pull-request creation do not require AI access;
 their source-operation and GitHub permissions still apply.

@@ -1680,7 +1680,13 @@ readable and its plain text draft can be saved. Assistant sends, model or attach
 lifecycle actions still use source coordination. A lost Update response remains
 unconfirmed until the saved operation identity and status resolve it; reload
 does not turn an uncertain result into a failure or start another Update.
-Save can proceed
+Each Save's commit tells what the session's AI learned: the AI records a commit
+message for the work since the last Save, saying what changed and, for a fix,
+the symptom word for word, its cause and what else could fail the same way, and
+every Save, whether the person's, the AI's or automatic, commits it word for
+word in the session's repository and each connected one. A generic or malformed
+message is refused before it is recorded. Without one, such as for a person's
+own edits, Quick helper names the commit as before. Save can proceed
 without assistant naming, using a checkpoint-based version name and a visible
 notice when naming is unavailable. Members can Save and create pull requests
 when the main chat uses a personal connection. Optional naming uses effective

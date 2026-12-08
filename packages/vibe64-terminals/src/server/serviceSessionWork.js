@@ -30,7 +30,7 @@ import {
   retireSessionWorkSave as retireManagedSessionWorkSave,
   saveSessionWork as saveManagedSessionWork
 } from "./sessionWorkSave.js";
-import { nameSessionSave } from "./sessionSaveCommitMessage.js";
+import { nameSessionSave, sessionSaveMessage } from "./sessionSaveCommitMessage.js";
 import { recordSessionGitCommandActor as writeSessionGitCommandActor } from "./sessionGitCommandActor.js";
 import { createSessionSource as createManagedSessionSource } from "./sessionSource.js";
 import { GENESIS_DERIVED_ARTIFACT_PATHS } from "@local/vibe64-genesis/server";
@@ -144,6 +144,8 @@ function createServiceSessionWork({
       "session-save",
       { createsCommits: true }
     );
+    // Every repository this Save commits gets this message word for word; without one, the Helper names each commit.
+    const { message: commitMessage, spend } = await sessionSaveMessage(runtime.store, normalizedSessionId, input.commitMessage);
     const projectRecord = await project.readCurrentProject();
     const destination = assertSessionRepositoryReview(projectRecord, session, input.destinationReview);
     const assertWorkflow = async () => {
@@ -205,7 +207,7 @@ function createServiceSessionWork({
       copies,
       derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
       ...operations,
-      nameSave: async (prepared) => (await nameSave(prepared, {
+      nameSave: async (prepared) => commitMessage || (await nameSave(prepared, {
         agentContext,
         operationId: input.operationId,
         sessionId: normalizedSessionId
@@ -222,8 +224,8 @@ function createServiceSessionWork({
     const recorded = connectedLines.length ? { connectedLines } : {};
     ownUnsaved = ownUnsaved || await ownWork();
     // A Save of copies alone: the release changed nothing in the session's own source.
-    if (!ownUnsaved) return { connected, ...recorded, ok: true, operationId: input.operationId, reconciled: true, status: "saved" };
-    return release.finishing(connected, async () => {
+    if (!ownUnsaved) return spend({ connected, ...recorded, ok: true, operationId: input.operationId, reconciled: true, status: "saved" });
+    return spend(await release.finishing(connected, async () => {
       const saveMessageInput = await prepareManagedSessionWorkSaveMessage({
         commandOptions: execution.commandOptions,
         derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
@@ -237,13 +239,11 @@ function createServiceSessionWork({
         checkpointCommit: saveMessageInput.checkpoint.checkpointCommit,
         checkpointTree: saveMessageInput.checkpoint.checkpointTree,
         kind: "message",
-        message: input.commitMessage ? "Using the version name this Save was given." : "Writing a concise name for this work.",
+        message: commitMessage ? "Using the commit message this Save was given." : "Writing a concise name for this work.",
         sessionHead: saveMessageInput.checkpoint.sessionHead,
         stage: "message-writing"
       });
-      // A caller in the server's own process may name this Save (the sessions' `saveSessionWork` checks it); its
-      // connected copies' commits are still named as before.
-      const commitTitle = input.commitMessage ? { subject: input.commitMessage } : await nameSave(saveMessageInput, {
+      const commitTitle = commitMessage ? { subject: commitMessage } : await nameSave(saveMessageInput, {
         agentContext,
         onProgress,
         operationId: input.operationId,
@@ -279,7 +279,7 @@ function createServiceSessionWork({
         ...(connected.length ? { connected } : {}),
         ...recorded
       };
-    });
+    }));
   }
 
   /**

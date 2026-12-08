@@ -7,7 +7,8 @@ import path from "node:path";
 import {
   __testables,
   cleanupSessionSaveCommitMessage,
-  generateSessionSaveCommitMessage
+  generateSessionSaveCommitMessage,
+  sessionSaveStory
 } from "../../packages/vibe64-terminals/src/server/sessionSaveCommitMessage.js";
 
 const { normalizeSessionSaveCommitMessage, sessionSaveCommitMessagePrompt } = __testables;
@@ -195,4 +196,25 @@ test("Save keeps cleanup paths usable when clearing durable helper ownership fai
   await cleanupSessionSaveCommitMessage({ agent: f.agent, agentContext: f.context });
   assert.equal(f.task.assistantHelper, null);
   await assert.rejects(access(scope.runtimeRoot), { code: "ENOENT" });
+});
+
+test("the session's AI's commit message is a subject, then a blank line and a body long enough for its story", () => {
+  const body = `Symptom: "${"x".repeat(2000)}".\nCause: ${"c".repeat(1500)}.\nClass: ${"k".repeat(1500)}.`;
+  assert.equal(sessionSaveStory(`  Fix the helper's PATH\r\n\r\n${body}\n\n`), `Fix the helper's PATH\n\n${body}`);
+  assert.equal(sessionSaveStory("Fix the helper's PATH"), "Fix the helper's PATH");
+  for (const [message, code] of [
+    ["Save Vibe64 work", "vibe64_session_save_message_generic"],
+    ["Changes\n\nSymptom: none.", "vibe64_session_save_message_generic"],
+    ["", "vibe64_session_save_message_subject_invalid"],
+    [42, "vibe64_session_save_message_subject_invalid"],
+    ["Fix the PATH.", "vibe64_session_save_message_subject_invalid"],
+    ["Fix the\u0007PATH", "vibe64_session_save_message_subject_invalid"],
+    ["x".repeat(73), "vibe64_session_save_message_subject_invalid"],
+    ["Fix the PATH\nSymptom: no blank line.", "vibe64_session_save_message_body_invalid"],
+    ["Fix the PATH\n\nSymptom: a\u0000b.", "vibe64_session_save_message_body_invalid"],
+    ["Fix the PATH\n\nSymptom: a\tb.", "vibe64_session_save_message_body_invalid"],
+    [`Fix the PATH\n\n${"x".repeat(6001)}`, "vibe64_session_save_message_body_invalid"]
+  ]) {
+    assert.throws(() => sessionSaveStory(message), { code }, JSON.stringify(message));
+  }
 });

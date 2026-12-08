@@ -93,17 +93,22 @@ function assistantContinuationInstruction(request) {
   return "When you report continue or handoff, this piece of work continues automatically after your turn: end your final reply with what you changed and what you verified, and don't use it to ask the person to try, publish or deploy the work or to offer next steps.";
 }
 
+// Every Save commits the message the session's AI records, so its commit tells what the AI learned.
+const SAVE_MESSAGE_INSTRUCTION = " Whenever you finish a piece of work, and before `vibe64-helper session save`, record its commit message with `vibe64-helper session save-message` (the message on stdin), covering all the work since the last Save: every Save, the person's included, commits it word for word in this session's repository and each connected one, and keeps no message of a commit you make yourself. Its subject says what changed; for a fix its body gives `Symptom:` (the exact error text, word for word), `Cause:`, `Class:` (what else could fail the same way, and what was checked) and `Guard:` when a check now catches it.";
+
 /**
  * What every workflow turn tells its agent about saving: with the chat's
  * Automatically save changes on, Vibe64 saves the finished work after its last
  * turn, and the agent saves each finished, checked stage before then itself, so
  * the project's other sessions can update onto it; with it off, the person saves.
+ * Either way, the agent records the commit message Save uses.
  * @param {boolean} autoSave
  */
 function assistantSaveInstruction(autoSave) {
-  return autoSave
+  return (autoSave
     ? "Vibe64 saves this work automatically once it is finished, after the plan's Review and Deslop. Before then, save each finished and checked stage of a plan, or a finished piece of work, yourself with `vibe64-helper session save`, never mid-edit, running `vibe64-helper session update` first when session status says this session is behind; once it has saved, tell the other sessions you are working with, so they update before building on the old code. After your complete reply, say what you saved or that the work will be saved automatically, as a note that never replaces the reply, since the person reads only your final response; never ask the person to press Save."
-    : "This chat's settings turn automatic save off: the person saves finished work with the Save button, and `vibe64-helper session save` refuses in this chat.";
+    : "This chat's settings turn automatic save off: the person saves finished work with the Save button, and `vibe64-helper session save` refuses in this chat.") +
+    SAVE_MESSAGE_INSTRUCTION;
 }
 
 /**

@@ -603,6 +603,24 @@ test("Save of copies alone pushes them without the session's own pull request ru
   assert.equal(f.session.metadata.canonical_commit, service.own.base);
 });
 
+test("a Save of the session and a copy gives both commits the message the session's AI recorded, word for word", async (t) => {
+  const f = await fixture(t);
+  const library = await githubRepository(f, "library");
+  await prepare(f, ["library"]);
+  const service = await sessionService(f);
+  await writeFile(path.join(copyPath(f, "library"), "work.txt"), "library work\n");
+  await writeFile(path.join(f.session.sourcePath, "own.txt"), "own work\n");
+  const story = "Fix the library's retry and its caller together\n\nSymptom: \"retry: undefined\".\nCause: the caller passed no options.\nClass: every caller; all pass them now.";
+  f.session.metadata.session_save_message = story;
+
+  const saved = await service.work.saveSessionWork(SESSION_ID, { destinationReview: service.destinationReview, operationId: "save-1" });
+
+  assert.equal(saved.status, "saved");
+  assert.equal(await git(library.bare, ["log", "-1", "--format=%B", saved.connected[0].saveCommit]), story);
+  assert.equal(await git(service.own.bare, ["log", "-1", "--format=%B", saved.saveCommit]), story);
+  assert.equal(f.session.metadata.session_save_message, undefined, "the message is spent once saved");
+});
+
 test("Save refuses before any copy is pushed while the session's own repository, which has work, is behind its main", async (t) => {
   const f = await fixture(t);
   const library = await githubRepository(f, "library");
