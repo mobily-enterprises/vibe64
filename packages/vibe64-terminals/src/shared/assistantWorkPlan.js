@@ -357,6 +357,24 @@ function workPlanWaitingWork(step) {
   return workPlanProgress(step, "working on: ", "waits for you on: ");
 }
 
+// The plan machine's states in one word each, as the plan panel shows the current plan.
+const PLAN_STATE_WORDS = Object.freeze({ building: "Building", checking: "Checking", done: "Done", stopped: "Stopped" });
+
+/**
+ * The current plan's state in one word, as the plan panel shows it: Building, Checking (with the part that runs), Done or
+ * Stopped. A plan its Review and Deslop completed reads Checking while its final check runs, never Completed (E79, 8 Dec
+ * 2026: Katie's panel said "Completed" while the bar said "final check · part 2 of 9", and a stopped "completed" plan
+ * read as no plan at all). "" before the plan has a state (one not started).
+ * @param {object | null} step the plan's step, with its planState
+ */
+function workPlanStateWord(step) {
+  const current = step?.planState ? workPlanState(step) : null;
+  if (current?.state === "checking" && current.part) {
+    return `Checking · part ${current.part.index} of ${current.part.count} (${current.part.label})`;
+  }
+  return PLAN_STATE_WORDS[current?.state] || "";
+}
+
 function workPlanStepLine(step, request) {
   if (!step) return "";
   const current = workPlanState(step, request);
@@ -385,6 +403,7 @@ export {
   workPlanStartNote,
   workPlanTitles,
   workPlanFreshness,
+  workPlanStateWord,
   workPlanStatusLine,
   workPlanStep,
   workPlanTitleInText,

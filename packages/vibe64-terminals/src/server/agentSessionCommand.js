@@ -495,8 +495,11 @@ function createAgentSessionCommandService({
       } catch (error) {
         throw await refusedPlanChange({ sessionId, request, input, error, handPlanToSenior, logger });
       }
-      // A plan becoming current marks where its changes start, unless a base is recorded.
-      if (["new", "reopen"].includes(input.operation)) await rememberAfterPlanBase(store, { ...descriptor, sessionId }, { onlyWhenUnset: true });
+      // A new plan's changes start at the session's HEAD now, whatever an earlier plan recorded (E71, 8 Dec 2026: a base
+      // from 29 Nov stayed a new plan's after 258 saved commits came in by Update, and its Review read them all); a plan
+      // reopened goes on from the base recorded for it, or HEAD where none is.
+      if (input.operation === "new") await rememberAfterPlanBase(store, { ...descriptor, sessionId });
+      if (input.operation === "reopen") await rememberAfterPlanBase(store, { ...descriptor, sessionId }, { onlyWhenUnset: true });
       if (!["read", "history"].includes(input.operation)) await publishSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice || "" } });
       // A read's first page carries the deep run's counts, computed by Vibe64.
       if (input.operation === "read" && !input.archiveId && !(Number(input.offset) > 0) && result.available) {

@@ -103,7 +103,7 @@ for (const viewport of [{ width: 390, phone: true }, { width: 1280, phone: false
         expect(sent[0]).toMatchObject({ message: "Fix what stopped the plan.", passAction: "fix" });
         await retry.click();
         await expect.poll(() => sent.length).toBe(2);
-        expect(sent[1]).toMatchObject({ message: "Retry the plan.", passAction: "continue" });
+        expect(sent[1]).toMatchObject({ message: "Resume the plan where it stopped.", passAction: "continue" });
         expect(errors).toEqual([]);
       } finally {
         await page.close();

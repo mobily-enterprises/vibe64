@@ -141,8 +141,11 @@ result, never starting a second one.
 What an item's check guarantees:
 
 - **"Before" is where the plan began.** The run before the plan's changes
-  uses the commit the session was at when the plan started, even after a
-  Save has moved the plan's work onto main.
+  uses the commit the session was at when the plan was made (after an
+  Update, the updated code, never where an earlier plan began), even after a
+  Save has moved the plan's work onto main. Its copy of that code is made in
+  the session's own folder, beside the project, and removed after, so your
+  project's lint and tests never see it.
 - **Both runs go by today's Stack.** The run on the code before the plan uses
   the session's `## Test files` and Verification commands, even when the plan
   added them, so a plan that sets up its own test parts can still prove its
@@ -176,9 +179,9 @@ that does has its report refused, naming the command.
 
 No item is the full test suite: Vibe64 runs it once, as the plan's final check,
 after the plan's Review and Deslop (see [The plan's final check](full-test-suite.md)).
-It runs part by part and stops at the first part that fails. Then the plan stops
-with one message: the part that failed, its first error lines, and where its
-full log is (`vibe64-helper check follow <id>`). Nothing runs again by itself:
+It runs every part, even after one fails. Then the plan stops once with one
+message: every part that failed, their first error lines, and where each full
+log is (`vibe64-helper check follow <id>`). Nothing runs again by itself:
 choose **Fix it** (the AI is told what failed, fixes it, and the Review and
 Deslop and the final check run again) or **Retry** (the final check runs again).
 While the plan is building, the whole Verification is refused to the AI: Vibe64

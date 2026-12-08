@@ -262,7 +262,7 @@
 
 <script setup>
 import { assistantGoalIsActive, assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
-import { assistantNextStep } from "@local/vibe64-terminals/shared/assistantNextStep";
+import { assistantNextStep, typedNextStepAction } from "@local/vibe64-terminals/shared/assistantNextStep";
 import { workPlanStatusLine } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 import { vibe64AssistantSelectionLabel } from "@local/vibe64-runtime/shared";
 import { computed, nextTick, ref, useId, watch } from "vue";
@@ -502,6 +502,13 @@ async function sendComposerMessage() {
     return false;
   }
   stopTypingOnSubmit();
+  // A message that is only a stopped plan's button's words (Resume, Fix it, Retry) presses that button (E68).
+  const typed = composerAttachments.value.length ? "" : typedNextStepAction(composerDraft.value, nextStep.value);
+  if (typed) {
+    const pressed = await sendRoutingAction(typed);
+    if (pressed !== false) composerDraft.value = "";
+    return pressed;
+  }
   return submitComposerMessage();
 }
 

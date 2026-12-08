@@ -114,7 +114,8 @@ changes.
 Runs the project's whole Verification once, as the plan's final check (its
 Checking state): every `- Verify` entry of the Stack, each through its own
 command, in the Stack's order, as one whole run of `vibe64-helper check` does,
-**stopping at the first part that fails**. Vibe64 calls it once the plan's
+**running every part even after one fails**, so the plan stops once with every
+failure. Vibe64 calls it once the plan's
 Review and Deslop has completed the plan, and again only when the person
 chooses Retry, or after an orderly restart (a planned stop or an update) while
 it ran; never after a crash, and never for a part or an item's files after a
@@ -127,6 +128,7 @@ Its `request` holds:
 | `session` | object | As above. |
 | `signal` | AbortSignal | Aborts when the plan stops while the check runs (the person sent a message or pressed Stop). Stop the run and answer anything (a refusal, say): Vibe64 ignores it. |
 | `onPart` | function, optional | Call it with `{ label, index, count }` as each part starts (`index` 1-based, `count` the declared parts): the plan bar shows "Plan: final check · part N of M (label)". |
+| `tree` | string | The session's tree as one id (each repository's HEAD and what each changed file holds), "" when it can't be read. A part that passed on the same tree needn't run again: answer its earlier run in `parts` and start at the first part without one, so Retry or Resume goes on where the check stopped; on another tree, run every part. Call `onPart` only for the parts that run. |
 
 It answers one of:
 
@@ -144,10 +146,10 @@ It answers one of:
   lost, stopped by a time limit): `part` the part it was in, `runId` the run to
   follow.
 
-Vibe64 reads only the first failing part (or the refusal): the plan stops with
-one message naming that part, its command and exit, the files its output named,
-its `firstLines`, the parts `notRun`, and `vibe64-helper check follow <runId>`
-(the part's `runId`) for the full log. A pass finishes the plan.
+Vibe64 reads every failing part (or the refusal): the plan stops with one
+message naming each failing part, its command and exit, the files its output
+named and `vibe64-helper check follow <runId>` (the part's `runId`) for its full
+log, with their `firstLines`, and any parts `notRun`. A pass finishes the plan.
 
 ### Timeouts and cancellation
 

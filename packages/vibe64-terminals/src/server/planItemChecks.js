@@ -2,7 +2,8 @@
 // item's Tests line names, through the runner the Stack declares for them (the Verification command, or its `## Test
 // files` entry: namedFilesPlan, the runner's own listing first), on the host's check runner. An item that adds
 // behaviour runs red first: the same files on a worktree of the commit the plan's changes start from (the after-plan
-// base), inside the source under .worktrees/<name>, Git-ignored and removed after, with the session's Stack so both runs
+// base), in the session's folder beside its source (check-copies/<name>, sessionCheckCopiesPath), never inside the
+// project, and removed after, with the session's Stack so both runs
 // route alike, and the session's installed dependencies, never changed, where they must fail; a file new in the plan
 // fails there without a run. Green runs first, on the
 // session's tree. A red run that ran nothing says why on the item. Only that record makes the item "Built, tests pass";
@@ -20,7 +21,7 @@ import { inspectGenesisVerification, inspectVibe64TestFiles, namedFilesPlan } fr
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
-import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
+import { sessionCheckCopiesPath, sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { readItemChecks, readPlanState, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
 import { commitNamed, planStartCommit, sourceGit } from "./afterPlanBase.js";
@@ -34,7 +35,6 @@ import { turnSourceStart } from "./planSourceChanges.js";
 const TERMINALS_CHECK_RUNNER_TOKEN = "vibe64.terminals.check-runner";
 const NO_CHECK_RUNNER = null;
 const NAMED_CHECKS_KEPT = 200;
-const WORKTREES = ".worktrees";
 
 /**
  * Checks a host's check runner when it is received.
@@ -162,15 +162,6 @@ async function runNamed(runner, session, runs, files, cwd, red) {
   };
 }
 
-/** Makes sure Git ignores the source's helper worktrees (`/.worktrees/` in its info/exclude). */
-async function ignoreWorktrees(sourceRoot) {
-  const found = await sourceGit(sourceRoot, ["rev-parse", "--git-path", "info/exclude"]);
-  if (!found.ok) throw new Error("Git could not find the session source's exclude file.");
-  const exclude = path.resolve(sourceRoot, found.stdout.trim());
-  const text = await readFile(exclude, "utf8").catch(() => "");
-  if (!text.split("\n").includes(`/${WORKTREES}/`)) await writeFileAtomic(exclude, `${text}${text && !text.endsWith("\n") ? "\n" : ""}/${WORKTREES}/\n`);
-}
-
 // The Stack as the session has it now, which routes the red run as it does the green (7 Dec 2026: a base older than its
 // `## Test files` section refused every red run, so no item could ever count as tested).
 const CURRENT_STACK = ["genesis/stack.md", "genesis/version"];
@@ -257,13 +248,14 @@ function newPartFiles(green, current, based) {
 }
 
 /**
- * Runs `run` in a worktree of `base` inside the source (.worktrees/<name>, Git-ignored) that holds the item's test files
+ * Runs `run` in a worktree of `base` beside the source (the session's check-copies/<name>) that holds the item's test files
  * and the Stack as the session has them now, and removes it after. The files reach it through Git's own objects, so it
  * holds exactly their content, made as every worktree file is.
  */
 async function withPreChangeWorktree(sourceRoot, base, files, run, readStack) {
-  await ignoreWorktrees(sourceRoot);
-  const folder = path.join(sourceRoot, WORKTREES, `plan-check-${randomUUID().slice(0, 8)}`);
+  const copies = sessionCheckCopiesPath(sourceRoot);
+  await mkdir(copies, { recursive: true });
+  const folder = path.join(copies, `plan-check-${randomUUID().slice(0, 8)}`);
   const added = await sourceGit(sourceRoot, ["worktree", "add", "--detach", folder, base]);
   if (!added.ok) throw new Error(`Git could not make a worktree of ${base}: ${added.stdout}`.trim());
   // Only what the source holds: a runner's name for another checkout's file is that runner's to find.
@@ -469,5 +461,5 @@ async function recordNamedCheck(context, session, check) {
 
 export {
   NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, namedCheckRecord, plannedRuns, readStackChecks,
-  recordNamedCheck, redFailed, runNamed, wholeCheckRefusal
+  recordNamedCheck, redFailed, runNamed, treeIdentity, wholeCheckRefusal
 };

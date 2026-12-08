@@ -93,6 +93,21 @@ function sessionTempPath(sourcePath = "") {
   return path.join(sessionTempRoot(), `${SESSION_TEMP_FOLDER_PREFIX}${key}`);
 }
 
+// A session's copies of its project at other commits that Vibe64 makes for a check (a plan item's red run on the
+// commit the plan starts from), in its session folder beside its source: outside the project, so nothing that walks
+// the project's tree (its lint, its tests) ever reads one (E61, 8 Dec 2026: whs2's final check linted a copy left in
+// .worktrees/ inside the source, 377 errors not its own).
+const SESSION_CHECK_COPIES_FOLDER = "check-copies";
+
+/**
+ * The folder of the session's check copies, beside its managed source (`sessions/active/<id>/check-copies`), or "".
+ * @param {string} sourcePath the session's managed source
+ */
+function sessionCheckCopiesPath(sourcePath = "") {
+  const normalizedSourcePath = normalizedSessionPath(sourcePath);
+  return normalizedSourcePath ? path.join(path.dirname(normalizedSourcePath), SESSION_CHECK_COPIES_FOLDER) : "";
+}
+
 // The project's setup cache, beside its sessions in the folder that holds their
 // sources: the VIBE64_SETUP_CACHE_DIR of its Workspace setup steps, which
 // outlives every session, on the filesystem where their programs run. Nothing
@@ -115,9 +130,11 @@ export {
   managedSessionSourcePath,
   PROJECT_SETUP_CACHE_FOLDER,
   projectSetupCachePath,
+  SESSION_CHECK_COPIES_FOLDER,
   SESSION_SOURCE_PATH_AUTHORITY_MANAGED,
   SESSION_TEMP_FOLDER_KEY_LENGTH,
   SESSION_TEMP_FOLDER_PREFIX,
+  sessionCheckCopiesPath,
   sessionHasSource,
   sessionSourcePath,
   sessionTempPath,

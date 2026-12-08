@@ -84,6 +84,9 @@ test("Retry after Stop resumes the implementation from the plan as it now is", a
   assert.equal(f.sends.length, 2);
   assert.deepEqual([f.state().status, f.state().stage], ["working", "implementation"]);
   assert.equal(f.state().input.planRevision, (await readWorkPlan(f.context)).revision);
+  // E75, 8 Dec 2026: resumed after a message, the AI took it for the fix of a failed check. A resume at Building
+  // follows a stop that is no failure, and says so.
+  assert.match(f.sends.at(-1).input.message, /The person resumed the plan where it stopped; nothing failed\. Continue implementing the plan/u);
 });
 
 test("the plan stays in Implementation until every item is built: Junior's handoff to Senior's review is refused before", async (t) => {

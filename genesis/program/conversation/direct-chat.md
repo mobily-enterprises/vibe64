@@ -2499,6 +2499,12 @@ stopped message, the failing part's first error lines (at most six, in a `<pre>`
 that keeps the browser's monospace and wraps), "Full log:" with the command that
 follows it (`Vibe64CopyCommand`, "vibe64-helper check follow <id>"), and Retry (text)
 beside Fix it (filled), all in view, with no More, Details, Stop or Report a problem.
+A message that is only a stopped plan's button's words (Resume, Fix it, Retry,
+any case, quoted or with a full stop) presses that button instead of going to the AI
+(`typedNextStepAction`; E68, 8 Dec 2026). A plan a message paused (reason `message`) shows one line instead, "Plan is paused. A
+message was received. Press 'Resume'.", with Resume alone (the `retry` kind, sent
+through `planRetry`), disabled while the answer runs with no line under it (the
+owner, 8 Dec 2026; `tests/client/vibe64OneContinue.vitest.js`).
 Its buttons emit the step's own kinds (`press`); the chat sends Fix it through
 `planFix` and Retry through `planRetry` (`useVibe64Passes.js`), and a pressed
 secondary Retry keeps its focus (`pendingAction`, `v-pending`). It has at most one filled action (Implement plan, Continue, Check
@@ -2787,8 +2793,9 @@ check runs once with its own files, and a file no check lists is refused as "no 
 <file>", pointing to `## Test files` and `vibe64-helper spec test-files`)
 and, unless the item is a refactor, red on a worktree of the
 commit the plan began at (`planStartCommit`: the recorded after-plan base while the source holds it, even once a Save
-rebased past it) under `.worktrees/<name>` (Git-ignored through `info/exclude`,
-the session's `genesis/stack.md` and `genesis/version` and the item's test files
+rebased past it) in the session's folder beside its source, `check-copies/<name>`
+(`sessionCheckCopiesPath`; never inside the project, whose lint and tests walked a
+copy left in `.worktrees/`: E61, 8 Dec 2026), with the session's `genesis/stack.md` and `genesis/version` and the item's test files
 the source holds put there through Git's own objects, removed after, so both runs
 route by the session's Stack; the session's `node_modules` mirrored there as hard
 links, never changed, with `red.dependencies` saying when the base's lockfile differs), and records the run per item in the plan's
@@ -3149,9 +3156,11 @@ still holds it, else the merge base of HEAD with the session's canonical
 commit. A Save that reconciles, or an Update, rebases the session's work and
 leaves a recorded commit outside that history, where a diff from it would hold
 others' changes too; after a Save the canonical commit is the save commit. The
-base is recorded when a plan becomes current with none recorded (`new` or
-`reopen`, through the plan command or Vibe64's own plan writes) and when a plan
-finishes. A direct chat's routing reads the plan only when the request may
+base is the session's HEAD when a plan is made (`new`, whatever an earlier plan
+recorded: E71, 8 Dec 2026, a base from 29 Nov stayed a new plan's after 258 saved
+commits came in by Update, and its Review read them all), is recorded when a plan
+is reopened with none recorded (through the plan command or Vibe64's own restore),
+and when a plan finishes. A direct chat's routing reads the plan only when the request may
 report it finished, so an unreadable plan counts as none there; Auto still
 refuses one. When that Save answers `vibe64_session_save_update_required`
 (newer saved work under the session or a connected copy), the handler
@@ -3230,10 +3239,18 @@ request (`stopWithRequest`), so nothing continues it but the plan's actions.
 Checking (`assistantRoutingPlanChecks.js`) follows the Review and Deslop's
 completion: the host's check runner (the optional
 `vibe64.terminals.check-runner` capability; [host contract](../../../docs/host-check-runner-contract.md))
-runs the whole Verification after the lock (`runWhole`, with an abort `signal`
-and an `onPart` callback for "part N of M"), stopping at its first failing part;
+runs the whole Verification after the lock (`runWhole`, with an abort `signal`,
+an `onPart` callback for "part N of M" and the session's `tree`, `treeIdentity`,
+on which a part that passed doesn't run again, so Retry or Resume goes on at the
+part where the check stopped: E79, 8 Dec 2026), running every part and reporting
+every failing part, which the plan's one stop names with each part's files, first
+lines and log (`checkStop`; E80, 8 Dec 2026: stopping at the first failing part
+made one Fix it round per failure);
+the plan panel names the plan's state in one word (`workPlanStateWord`: Building,
+Checking with its part, Done or Stopped; never "Completed" while its final check
+runs), and Retry's message reads "Resume the plan where it stopped.";
 without a runner one AI turn runs it (`wholeChecks: { status: "run" }`, the
-`checks` intent: it runs each entry, stops at the first failure, fixes nothing)
+`checks` intent: it runs every entry, reports every failure, fixes nothing)
 and its `complete` is the pass, anything else the failure. Only a plan its
 Review and Deslop completed is checked: one an earlier editor sent to its check
 while still active goes to that review first (`reviewFirst`), from
@@ -3261,9 +3278,14 @@ checks starts nothing (`vibe64_assistant_routing_plan_running`): never a second
 final check beside the running one (7 Dec 2026). While the
 plan is stopped, a message's turn hears so (`PLAN_STOPPED_NOTE`) and its report
 moves nothing of the plan. The person's plan actions are the existing
-`passAction`: `continue` is **Retry**, re-entering the state it stopped in (the
-check again on a plan its Review and Deslop completed, else its Review and
-Deslop or its implementation), and `fix` is **Fix it**, Building with the
+`passAction`: `continue` is **Retry** (**Resume** after a message), which
+continues the step the plan was in: the final check on a plan its Review and
+Deslop completed, however it stopped and never reopening it (E75, 8 Dec 2026: a
+message paused Katie's plan in its Review and Deslop, which then completed it, and
+Retry reopened it as "Continue implementing", each report starting another Review
+and Deslop), else its Review and Deslop once every item is built, else its
+implementation, told "The person resumed the plan where it stopped; nothing
+failed.", and `fix` is **Fix it**, Building with the
 stopped message, first lines and log told to the AI (`planActionStep`,
 `fixRequest`); a plan its Review completed opens again for the fix, whose
 finished report goes through the Review and Deslop to the check again. They are

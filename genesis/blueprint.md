@@ -493,7 +493,8 @@ report starts a fresh Review and Deslop. When it can't start by itself (a lesson
 a goal holding the chat, or a refused delivery) the plan stops there, and the
 person's Retry starts it: Deslop never rewrites a learner's code without the
 learner's Retry. Once it is Done, the plan is Checking: the project's whole
-Verification runs once, part by part, and stops at its first failing part. No
+Verification runs once, every part of it, and the plan stops once with every
+failing part (E80, 8 Dec 2026). No
 other step of a plan runs the whole-project checks (such as one whole run of
 the test suite). Where the host runs checks (its check runner, a capability a
 host provides; see docs/host-check-runner-contract.md) the host runs it;
@@ -503,13 +504,17 @@ saved. A failure, or a check that couldn't run, stops the plan with one
 message: the failing part, its first error lines and where its full log is
 (`vibe64-helper check follow <id>`), with Fix it (Building again, the AI told
 what failed; its finished report goes through the Review and Deslop and the
-final check again) and Retry (the state it stopped in: Checking runs the whole
-check again). Nothing reruns a part or hands a failure to the AI by itself (the
+final check again) and Retry, or Resume after a message (the step the plan was
+in: Checking, or a plan its Review and Deslop completed, runs the whole check
+again; never reopening a completed plan). Nothing reruns a part or hands a failure to the AI by itself (the
 owner, 7 Dec 2026: "A failure in the tests should stop things, with the correct
 message, and then the retry is up to the user"; docs/design/simple-plan-machine.md).
 A message the person sends while the plan builds or checks, steered into its
 running turn too, is never refused: it stops the plan ("you sent a message", a
-running check with it) and reaches the AI at once; a Retry or Fix it sent while
+running check with it) and reaches the AI at once, and the line above the message
+box reads "Plan is paused. A message was received. Press 'Resume'." with Resume
+alone, which goes on as Retry does and is disabled, with no line, while the answer
+runs (the owner, 8 Dec 2026); a Retry or Fix it sent while
 the plan runs starts nothing. Nothing asks the person about the check, and a
 question an earlier release left in a chat ("Run the full test suite?") is no
 longer shown or answered. When the final check passed on the host's runner and the plan
@@ -1729,8 +1734,9 @@ them with the plan. Only Vibe64 runs them: `vibe64-helper plan check --item N`
 runs exactly those files with the runner the Stack declares for them (its
 Verification command, or its `## Test files` entry, the runner listing them
 first), on the host's check runner. For an item that adds behaviour they run red
-first, on a worktree of the commit the plan's changes start from (inside the
-source under `.worktrees/<name>`, Git-ignored and removed after), where they must
+first, on a worktree of the commit the plan's changes start from (in the
+session's folder beside its source, `check-copies/<name>`, never inside the
+project, and removed after), where they must
 fail, then green on the session's tree; Vibe64 records the command, counts, exit
 status, run id and the tree, and only that record shows the item as Built, tests
 pass. A test that passes before the change proves nothing and the item says so;

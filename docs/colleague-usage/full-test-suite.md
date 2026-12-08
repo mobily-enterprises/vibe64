@@ -4,9 +4,10 @@ A plan runs the project's full test suite once, by itself, at its end: once
 every item is built, the implementing turn reports the plan finished and the
 plan's **Review and Deslop** has completed it, Vibe64 runs the plan's final
 check, its **Verification**, so the check proves the reviewed code. Nothing asks
-you about it. It runs part by part and stops at the first part that fails: then
-the plan stops, and nothing runs again until you choose **Fix it** or **Retry**
-above the message box.
+you about it. It runs every part, even after one fails, and reports every
+failure: then the plan stops once, listing each failing part, and nothing runs
+again until you choose **Fix it** or **Retry** above the message box. A part
+that already passed on the same code isn't run again.
 
 ## Why no other step runs it
 
@@ -67,7 +68,7 @@ is the runner's ordinary command.
     why.
 - **Where the host runs no checks**, one AI turn on Senior (**Run the plan's
   final check.**, labelled **The plan's final check**) runs each entry of the
-  project's Verification once, in order, stops at the first one that fails,
+  project's Verification once, in order, every entry even after one fails,
   fixes nothing, and reports: each check, its command, whether it passed and
   its counts, and the failing one's first error lines. It never calls a failure
   pre-existing or environmental. Its pass finishes the plan; a failure stops
@@ -81,9 +82,9 @@ Once the plan stops, choose:
 - **Retry**: the final check runs again as it is (after a fix of your own, or a
   machine that came back, say).
 
-A message you send while the check runs is never refused: it stops the plan
-(**Plan stopped: you sent a message**) and the running check, and goes to the
-AI at once. **Retry** runs the check again when you want. After the editor's
+A message you send while the check runs is never refused: it pauses the plan
+(**Plan is paused. A message was received. Press 'Resume'.**) and stops the running check, and goes
+to the AI at once. **Resume** runs the check again when you want. After the editor's
 orderly restart or update the check runs again by itself; after a crash the plan
 stops and waits for your **Retry**.
 

@@ -187,15 +187,47 @@ it("Implement plan after an ordinary reply sends the current plan's revision, fr
   expect(props.sendAgentMessage).toHaveBeenCalledWith(expect.objectContaining({ planRevision: "plan-rev-7" }));
 });
 
-it("a plan stopped by the person's message says so, with Retry alone", async () => {
+// E68, 8 Dec 2026: a typed "Fix it" went to the AI, which said typing doesn't press it. A message that is only the
+// stopped plan's button's words presses the button, and nothing goes to the AI.
+it("a message that is only a stopped plan's button's words presses that button instead of going to the AI", async () => {
+  const { chat, props, passes } = await renderChat({ step: STOPPED });
+  chat.composerDraft = "Fix it";
+  await chat.sendComposerMessage();
+  expect(passes.planFix).toHaveBeenCalledOnce();
+  expect(props.sendAgentMessage).not.toHaveBeenCalled();
+  expect(chat.composerDraft).toBe("");
+  chat.composerDraft = "retry.";
+  await chat.sendComposerMessage();
+  expect(passes.planRetry).toHaveBeenCalledOnce();
+  const paused = await renderChat({ step: { ...BUILDING, planState: { state: "stopped", at: "2026-12-07T09:40:00.000Z", stopped: {
+    reason: "message", summary: "you sent a message", stoppedIn: "building", message: "", firstLines: [] } } } });
+  paused.chat.composerDraft = "Resume";
+  await paused.chat.sendComposerMessage();
+  expect(paused.passes.planRetry).toHaveBeenCalledOnce();
+  expect(paused.props.sendAgentMessage).not.toHaveBeenCalled();
+});
+
+// The owner, 8 Dec 2026: a plan a message paused says so in one line, and Resume goes on with it, as Retry did; while
+// the answer runs Resume is disabled, with no line saying why. Other stops keep their words (a failed check, Fix it).
+it("a plan paused by a message says so in one line, with Resume alone, disabled while the answer runs", async () => {
   const step = { ...BUILDING, planState: { state: "stopped", at: "2026-12-07T09:40:00.000Z", stopped: { reason: "message",
     summary: "you sent a message", stoppedIn: "building", message: "Your message went to the AI at once.", firstLines: [] } } };
   const { html, buttons, chat, passes } = await renderChat({ step });
-  expect(plain(html)).toContain("Plan stopped: you sent a message");
-  expect(buttons).toContain("Retry");
+  expect(chat.nextStep.headline).toBe("Plan is paused. A message was received. Press 'Resume'.");
+  expect([chat.nextStep.supporting, chat.nextStep.next]).toEqual(["", ""]);
+  expect(plain(html)).toContain("Plan is paused. A message was received. Press 'Resume'.");
+  expect(plain(html)).not.toContain("Plan stopped");
+  expect(plain(html)).not.toContain("Your message went to the AI");
+  expect(buttons).toContain("Resume");
+  expect(buttons).not.toContain("Retry");
   expect(buttons).not.toContain("Fix it");
   await chat.sendRoutingAction("retry");
   expect(passes.planRetry).toHaveBeenCalledOnce();
+
+  const running = await renderChat({ step, running: true });
+  expect(running.chat.nextStep.primary).toMatchObject({ label: "Resume", enabled: false, waits: "" });
+  expect(running.html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Resume/u);
+  expect(plain(running.html)).not.toContain("available when this answer ends");
 });
 
 it("the plan bar says Building, Checking with the part running, Done and Stopped in the plan's own words", async () => {

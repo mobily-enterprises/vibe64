@@ -80,9 +80,9 @@ const MESSAGE_STOP = Object.freeze({ reason: "message", message: "You sent a mes
 const worksPlan = (request) => planBound(request) || request?.resumeImplementation === true;
 
 /**
- * What the person's Retry or Fix it starts (shared/planState.js). Retry re-enters the state the plan stopped in:
- * Checking runs the final check again, on a plan its Review and Deslop completed; Building goes on with the plan's next
- * turn (its Review and Deslop once every item is built, else its implementation). Fix it is Building, the AI told what
+ * What the person's Retry or Fix it starts (shared/planState.js). Retry (Resume after a message) continues the step the
+ * plan was in: a plan its Review and Deslop completed goes to its final check, however it stopped; else its Review and
+ * Deslop once every item is built, else its implementation. Fix it is Building, the AI told what
  * stopped the plan; a plan its Review and Deslop completed opens again for the fix. Refused only where nothing can go
  * on: no plan, one done, one not approved yet (Implement plan starts it), Fix it at a plan that didn't stop, a
  * Custom chat's implementation (its one model only reads a plan), or an implementation outside Auto in a chat whose
@@ -105,13 +105,17 @@ async function planActionStep(context, action, mode, request, reviewsPlan) {
     throw refuse("This plan hasn't started: Implement plan starts it.", "vibe64_assistant_routing_plan_not_approved");
   }
   if (action === "fix" && current.state !== "stopped") throw refuse("Fix it goes on with a plan that stopped.", "vibe64_assistant_routing_plan_not_stopped");
-  const stoppedIn = current.state === "stopped" ? current.stopped.stoppedIn : current.state;
-  if (action === "continue" && plan.status === "completed" && stoppedIn !== "building") return { kind: "check" };
+  // Resume (Retry) continues the step the plan was in: a completed plan's next step is its final check (E75, 8 Dec
+  // 2026: a message paused Katie's plan in its Review and Deslop, which then completed it; Resume reopened it as
+  // "Continue implementing", and each report started another Review and Deslop), every item built is its Review and
+  // Deslop, and otherwise it builds.
+  if (action === "continue" && plan.status === "completed") return { kind: "check" };
   if (action === "continue" && step.step === "review") return { kind: "review" };
   if (["custom", "fix"].includes(mode)) {
     throw refuse("A Custom chat's model only reads a plan: choose Auto, Senior or Junior to go on with it.", "vibe64_assistant_routing_plan_requires_role");
   }
   if (!reviewsPlan && mode !== "auto") throw refuse("This chat's plan goes on in Auto: choose Auto to go on with it.", "vibe64_assistant_routing_plan_requires_auto");
+  // Fix it sends a completed plan back to building.
   if (plan.status === "completed") {
     await manageWorkPlan(context, { operation: "reopen", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "senior");
     plan = await readWorkPlan(context);
@@ -146,7 +150,10 @@ function fixRequest(stopped, mode, plan) {
  */
 function implementationContinued(step, mode, plan) {
   return {
-    message: `Continue implementing the plan${step?.step === "implementation" ? ` (${workPlanWork(step)})` : ""}: read Plan and ` +
+    // Retry reaches building only after a stop that is no failure (a message, Stop, a question, an ended turn): a failed
+    // check reruns on Retry and Fix it says what failed. The AI read a resume as a failure's fix (E75).
+    message: "The person resumed the plan where it stopped; nothing failed. " +
+      `Continue implementing the plan${step?.step === "implementation" ? ` (${workPlanWork(step)})` : ""}: read Plan and ` +
       `Progress again and work its remaining items. ${PLAN_ITEMS_TOGETHER} Preserve completed work and do not reduce scope.`,
     displayMessage: "Continue implementing the plan.",
     ...(mode === "auto" ? { planRevision: plan.revision } : {})

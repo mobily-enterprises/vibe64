@@ -480,19 +480,18 @@ it("a stopped plan's Fix it and Retry tell the chat which was pressed, and a pre
   expect(fixing).toContain("Starting…");
 });
 
-it("a plan stopped by the person's message says so, with Retry alone, and no error lines or log", async () => {
-  const step = stoppedStep({ reason: "message", headline: "Plan stopped: you sent a message", primary: { kind: "retry", label: "Retry" },
-    secondary: null, message: "Your message went to the AI at once. Retry carries the plan on.", firstLines: [], log: "" });
+it("a plan paused by a message says so in one line, with Resume alone, and no error lines or log", async () => {
+  const step = stoppedStep({ reason: "message", headline: "Plan is paused. A message was received. Press 'Resume'.",
+    primary: { kind: "retry", label: "Resume" }, secondary: null, message: "", firstLines: [], log: "" });
   for (const width of [390, 1280]) {
     const html = await renderStopped(step, {}, width);
-    expect(text(html)).toContain("Plan stopped: you sent a message");
-    // What it says is in view, not behind More.
-    expect(text(html)).toContain(step.stopped.message);
+    expect(text(html)).toContain("Plan is paused. A message was received. Press 'Resume'.");
     expect(html).not.toContain("display:none");
     expect(html).not.toContain("vibe64-next-step__lines");
     expect(html).not.toContain("Full log");
     expect(text(html)).not.toContain("Fix it");
-    expect(html).toMatch(/<button[^>]*v-btn--variant-flat[^>]*>[\s\S]*?Retry/u);
+    expect(text(html)).not.toContain("Retry");
+    expect(html).toMatch(/<button[^>]*v-btn--variant-flat[^>]*>[\s\S]*?Resume/u);
   }
 });
 

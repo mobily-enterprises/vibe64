@@ -1,14 +1,16 @@
 // A plan's Checking (shared/planState.js), its one final check: once its Review and Deslop has completed the plan,
-// the project's whole Verification runs once, part by part, and stops at its first failing part. The host's check
+// the project's whole Verification runs once, every part of it, and reports every failing part (E80, 8 Dec 2026: it
+// stopped at the first, so each Fix it found only the next failure and the whole check ran again). The host's check
 // runner runs it after the turn's lock (runWhole); a host without one gives it to one AI turn, which runs it and
 // reports pass or fail: the same state. A pass is Done (the plan is archived and the work saved, as
 // assistantRoutingPlanFinish.js does); a failure, or a check that couldn't run, stops the plan with one message: the
-// failing part, its first error lines and where its full log is. Nothing reruns a part or hands the failure to the AI
+// failing parts, their first error lines and where their full logs are. Nothing reruns a part or hands the failure to the AI
 // by itself: the person's Fix it or Retry does (assistantRoutingAdmission.js). Replaced 7 Dec 2026: per-item reruns
 // and attribution after a failed run, and the automatic hand-back, which the owner found too complicated.
 import { assistantRoutingOutcomeNotice } from "@local/vibe64-runtime/shared/assistantRouting";
 import { ASSISTANT_PLAN_CHECK_MESSAGE } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
+import { treeIdentity } from "./planItemChecks.js";
 import { endWithPlan, noticeKey, read } from "./assistantRoutingRequests.js";
 
 /** A part of a run, as the plan keeps it. */
@@ -23,10 +25,14 @@ const runFacts = (run) => ({
   ...(Array.isArray(run.parts) ? { parts: run.parts.map(partFacts) } : {})
 });
 
+/** Labels as words read them: "a", "a and b", "a, b and c". */
+const joined = (labels) => (labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`);
+
 /**
- * Why a final check stopped the plan, from the runner's answer: its first failing part (or the run, from a host that
- * names no parts), the files its output named, its first error lines, the parts it never ran and the run to follow
- * for the full log; or, for a refusal, why it couldn't run. Null when it passed.
+ * Why a final check stopped the plan, from the runner's answer: every failing part (or the run, from a host that names
+ * no parts), each with its command and exit, the files its output named and the run to follow for its full log, their
+ * first error lines (each part's under its label when several failed), and any parts a host never ran; or, for a
+ * refusal, why it couldn't run. Null when it passed.
  * @param {{ refusal?: { reason: string, part?: string, runId?: string }, command?: string, exit?: number, runId?: string,
  *   parts?: object[], notRun?: string[] }} answer
  * @returns {{ reason: string, message: string, part?: string, firstLines?: string[], checkId?: string } | null}
@@ -37,17 +43,22 @@ function checkStop(answer) {
     return { reason: "check-not-run", part, checkId: runId, message: `The plan's final check couldn't run${part ? ` (${part})` : ""}: ${reason}.` };
   }
   if (answer?.exit === 0) return null;
-  const part = (Array.isArray(answer?.parts) ? answer.parts : []).find((entry) => entry.exit !== 0) || null;
-  const failed = part?.failedFiles?.length ? ` Its output names ${part.failedFiles.join(", ")}.` : "";
+  const failing = (Array.isArray(answer?.parts) ? answer.parts : []).filter((entry) => entry.exit !== 0);
   const notRun = Array.isArray(answer?.notRun) && answer.notRun.length ? ` Not run: ${answer.notRun.join(", ")}.` : "";
-  const ran = part ? `stopped at its first failing part: ${part.label} (${part.command}) exited ${part.exit}`
-    : `failed: ${answer?.command || "its Verification"} exited ${answer?.exit ?? "without an exit status"}`;
+  if (failing.length === 0) {
+    const message = `The plan's final check failed: ${answer?.command || "its Verification"} exited ${answer?.exit ?? "without an exit status"}.${notRun}`;
+    return { reason: "check-failed", message, firstLines: [], checkId: String(answer?.runId || "").split(" ").at(-1) || "" };
+  }
+  const each = failing.map((part) => `${part.label} (${part.command}) exited ${part.exit}`
+    + (part.failedFiles?.length ? `, its output naming ${part.failedFiles.join(", ")}` : "")
+    + (part.runId ? `; its log: vibe64-helper check follow ${part.runId}` : ""));
+  const lines = (part) => (Array.isArray(part.firstLines) ? part.firstLines : []);
   return {
     reason: "check-failed",
-    message: `The plan's final check ${ran}.${failed}${notRun}`,
-    ...(part?.label ? { part: part.label } : {}),
-    firstLines: Array.isArray(part?.firstLines) ? part.firstLines : [],
-    checkId: part?.runId || String(answer?.runId || "").split(" ").at(-1) || ""
+    message: `The plan's final check ran every part, and ${failing.length === 1 ? "one" : failing.length} failed: ${each.join(". ")}.${notRun}`,
+    part: joined(failing.map((part) => part.label)),
+    firstLines: failing.length === 1 ? lines(failing[0]) : failing.flatMap((part) => [`${part.label}:`, ...lines(part)]),
+    checkId: failing[0].runId || ""
   };
 }
 
@@ -138,7 +149,7 @@ function createAssistantRoutingPlanChecks({
   }
 
   /**
-   * After the lock: the host's runner runs the whole Verification, stopping at its first failing part, then, under the
+   * After the lock: the host's runner runs the whole Verification, every part, then, under the
    * lock, the plan is Done or Stopped. A plan stopped meanwhile (the person's message or Stop, which also abort the
    * runner's signal) or a request replaced is left as it is.
    * @param {string} sessionId
@@ -148,9 +159,13 @@ function createAssistantRoutingPlanChecks({
     if (!pending || typeof pending !== "object") return;
     let answer;
     try {
+      // The session's tree: a part that passed on the same tree doesn't run again, so Retry or Resume goes on at the
+      // part where the check stopped (E79, 8 Dec 2026).
+      const tree = await treeIdentity(pending.session).catch(() => "");
       answer = await checkRunner.runWhole({
         session: pending.session,
         signal: pending.running.signal,
+        tree,
         onPart: (part) => void reportPart(sessionId, pending, part).catch(() => {})
       });
     } catch (error) {

@@ -19,12 +19,12 @@ const WHOLE_CHECKS_LABEL = "The plan's final check";
 const ASSISTANT_PLAN_CHECK_MESSAGE = "The plan is built and reviewed: run its final check now, once (this host has no check runner).";
 
 /**
- * What the AI turn that runs the plan's final check is told: run the project's Verification once, part by part, stop
- * at the first part that fails, fix nothing, and report what ran.
+ * What the AI turn that runs the plan's final check is told: run the project's Verification once, every part of it,
+ * report every failure (E80, 8 Dec 2026), fix nothing, and report what ran.
  */
 const ASSISTANT_WHOLE_CHECKS_INSTRUCTION = [
   "Run each entry of the project's Verification once, in the order its Stack declares them (the checks it declares there, such as one whole run of the test suite), each through its own command, in this session, never detached to outlive it.",
-  "Stop at the first entry that fails: don't run the rest.",
+  "Run every entry, even after one fails, and report every failure.",
   "Fix nothing and change no file: this is the plan's final check. A failure stops the plan, and the person chooses to have it fixed.",
   "Explain every failure plainly; never call one pre-existing or environmental: a missing tool or an environment's refusal is what failed, reported with what is missing.",
   "Do not commit, push or deploy."

@@ -72,8 +72,10 @@ desktop and mobile.
   numbered questions (**Needs you**), or hands substantial rework back to the
   implementation. Once it completes the plan, Vibe64 runs the plan's final
   check (the full test suite) once; no other step runs it. If the review
-  can't start then (a goal, a lesson), or a question or a message of yours
-  stops the plan, **Retry** above the message box starts it again. Junior and
+  can't start then (a goal, a lesson), or a question of yours stops the plan,
+  **Retry** above the message box starts it again; when a message pauses it,
+  the line above the message box reads **Plan is paused. A message was received. Press 'Resume'.** and
+  **Resume** goes on with it. Junior and
   Custom never complete a plan themselves. Once the final check passes, Vibe64
   archives the plan and **Save** runs last; when it fails, the plan stops until
   you choose **Fix it** or **Retry**. See [A plan's steps](plan-steps.md#a-plans-steps).

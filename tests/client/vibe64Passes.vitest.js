@@ -309,7 +309,7 @@ it("no pass runs after a plan: the menu has no After a plan or Deeply, and a sto
   expect(Object.keys(menu).filter((key) => /afterPlan|deeply|planLine|plansPasses/iu.test(key))).toEqual([]);
   // Retry: the plan goes back to the state it stopped in. Fix it: the AI gets what stopped it and builds again.
   await state.planRetry();
-  expect(send).toHaveBeenLastCalledWith({ message: "Retry the plan.", passAction: "continue", submissionKind: "send" });
+  expect(send).toHaveBeenLastCalledWith({ message: "Resume the plan where it stopped.", passAction: "continue", submissionKind: "send" });
   await state.planFix();
   expect(send).toHaveBeenLastCalledWith({ message: "Fix what stopped the plan.", passAction: "fix", submissionKind: "send" });
   expect(state.planContinue, "the plan's only Continue is Retry").toBeUndefined();

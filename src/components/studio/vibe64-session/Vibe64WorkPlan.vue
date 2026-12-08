@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, unref, watch, watchEffect } from "vue";
 import { useShellWebErrorRuntime } from "@jskit-ai/shell-web/client/error";
 import { parseLongTextReviewBlocks } from "@jskit-ai/assistant-core/shared/conversation";
-import { parseWorkPlanLines, workPlanFreshness, workPlanItems } from "@local/vibe64-terminals/shared/assistantWorkPlan";
+import { parseWorkPlanLines, workPlanFreshness, workPlanItems, workPlanStateWord } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import { useRealtimeEvent } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
@@ -107,6 +107,9 @@ function showPlan(requestedView = "default") {
 }
 // The current plan's step, read from the plan on each change, for the chat's status line.
 const step = computed(() => overview.value?.current?.step || null);
+// The current plan's state in the plan machine's word (Building, Checking, Done or Stopped), never "Completed" while its
+// final check runs; an archived plan keeps Completed or Unfinished.
+const planStateWord = computed(() => (archiveId.value ? "" : workPlanStateWord(step.value)));
 // When the AI last brought the active plan up to date and how many files changed since: the facts that keep a plan
 // behind its work from looking current. The minutes move on with the clock; the count with each change event.
 const now = ref(Date.now());
@@ -344,6 +347,14 @@ watch(() => props.active, (active) => {
         <template v-else-if="plan?.available && selectedPlanReady">
           <div class="d-flex align-center flex-wrap ga-3 mb-5" role="status">
             <v-chip
+              v-if="planStateWord"
+              :color="planStateWord === 'Done' ? 'success' : planStateWord === 'Stopped' ? 'error' : 'warning'" variant="tonal" size="small"
+              :prepend-icon="planStateWord === 'Done' ? '$checkCircle' : undefined"
+            >
+              <span class="text-high-emphasis">{{ planStateWord }}</span>
+            </v-chip>
+            <v-chip
+              v-else
               :color="plan.status === 'completed' ? 'success' : 'warning'" variant="tonal" size="small"
               :prepend-icon="plan.status === 'completed' ? '$checkCircle' : undefined"
             >

@@ -43,7 +43,7 @@ runs after it: run passes from [Passes](passes.md) when you want them.
     implementation, whose next finished report starts a fresh Review and
     Deslop. Fix it with AI and lessons never start it by themselves.
 - **Checking**: the plan's final check, the project's whole Verification, runs
-  once, part by part, and stops at the first part that fails (see [The plan's
+  once, every part of it, and reports every part that fails (see [The plan's
   final check](full-test-suite.md)).
 - **Done**: the final check passed. Vibe64 archives the plan and saves the work
   when **Automatically save changes** is on; nothing asks you anything more.
@@ -86,9 +86,9 @@ one line, and **More** shows the whole of it.
 |---|---|---|
 | **Plan ready: 6 items** and **Implement plan starts Replies join their thread and Credit grants.** | **Implement plan**, **View plan** | Senior made the plan; it waits for your go-ahead, also after other messages you send meanwhile: nothing builds it before you approve it |
 | **Plan: building · 2 of 6 built** | **Stop**, while the AI's turn runs | The AI builds the plan's items, then runs its Review and Deslop. It goes on from turn to turn by itself |
-| **Plan: final check · part 2 of 4 (unit tests)** (or **Plan: final check**, when the host doesn't say which part runs) | none | Vibe64 runs the project's whole Verification, one part after another, and stops at the first part that fails; see [The plan's Verification](full-test-suite.md) |
+| **Plan: final check · part 2 of 4 (unit tests)** (or **Plan: final check**, when the host doesn't say which part runs) | none | Vibe64 runs the project's whole Verification, one part after another, every part, and reports every part that fails; see [The plan's Verification](full-test-suite.md) |
 | **Plan stopped: unit tests failed** | **Fix it**, **Retry** | Something stopped the plan; the card is the one message below |
-| **Plan stopped: you sent a message** | **Retry** | You sent a message while the plan was building or checking: it went to the AI at once, and the plan stopped. **Retry** carries the plan on from where it stopped |
+| **Plan is paused. A message was received. Press 'Resume'.** | **Resume** | A message arrived (yours, or one another session or the orchestrator sent) while the plan was building or checking: it went to the AI at once, and the plan paused. **Resume** carries the plan on from where it paused, as **Retry** does for other stops; while the AI's answer runs it is greyed out, with no line under it |
 | **Needs you: 1 of 6 built, 0 tested · Replies join their thread** and **It asked 2 questions. Answer below; your reply goes back to it.** | **Stop**, while the work waits for your reply | The AI asked you something; your reply goes back to it |
 | **Did the AI get …?** | **Check delivery** | Vibe64 couldn't confirm the AI got the step; **Check delivery** asks again without sending it twice |
 | **Plan done** | none | The plan passed its final check and is completed |
@@ -99,8 +99,9 @@ A stopped plan's card is not a row: it is one message, all of it in view, on
 a phone too:
 
 - what stopped it, such as **Plan stopped: unit tests failed**, and in plain
-  words, such as **The plan's final check stopped at its first failing part:
-  unit tests (npm test) exited 1.**;
+  words, such as **The plan's final check ran every part, and one failed:
+  unit tests (npm test) exited 1; its log: vibe64-helper check follow c-8.**
+  (with several failing parts, each is named, with its files and log);
 - the failing part's first error lines, in a monospace block (a few lines,
   never the whole log);
 - where the full log is: **Full log:** and the command that follows it, such
@@ -109,17 +110,25 @@ a phone too:
 - **Retry** and **Fix it**, the one filled button. Nothing else is offered.
 
 What stops a plan, each with its own words after **Plan stopped:**: a part of
-the final check failed; the check couldn't run; you sent a message; you
+the final check failed; the check couldn't run; you
 pressed **Stop**; the AI asked you something; the AI ended its turn without
 finishing; 2 turns went by without progress; or the AI's turn was interrupted
-(a lost connection, a usage limit, a sign-out).
+(a lost connection, a usage limit, a sign-out). A message that arrives pauses
+it instead, and its card is the one line **Plan is paused. A message was received. Press 'Resume'.** with
+**Resume** alone.
 
 - **Fix it** sends the plan back to building, and the AI is told what stopped
   it: the message, the first error lines and where the full log is. The chat
   shows **Fix what stopped the plan.** as your message.
-- **Retry** goes back to the state the plan stopped in: a stopped final check
-  runs the whole Verification again; a stopped build starts the AI's next
-  turn. The chat shows **Retry the plan.** as your message.
+- **Retry** (and **Resume**, after a message) continues the step the plan
+  was in: a stopped final check, or a plan its Review and Deslop already
+  completed, runs the whole Verification again; a plan with every item built
+  goes on with its Review and Deslop; otherwise the AI goes on building, told
+  that nothing failed. It never reopens a completed plan. The chat shows **Resume the plan where it stopped.** as your message.
+
+Typing a button's words as your whole message (**Fix it**, **Retry**,
+**Resume**, in any case, with or without a full stop) does what the button
+does: nothing goes to the AI. Any other message goes to the AI as usual.
 
 Pressed, the button keeps its place and says **Starting…** until Vibe64
 takes it; refused (the plan isn't stopped any more, say), the
@@ -128,8 +137,9 @@ answer is running or your message is sent, the buttons stay greyed out with
 the reason under them, such as **Fix it is available when this answer ends.**
 
 The chat never refuses a message because of the plan: a message you send
-while it builds or checks goes to the AI at once, and the plan stops with
-**Plan stopped: you sent a message**. A server restart keeps the plan where it
+while it builds or checks goes to the AI at once, and the plan pauses with
+**Plan is paused. A message was received. Press 'Resume'.**; nothing goes on with it until you press
+**Resume**. A server restart keeps the plan where it
 was: a build goes on with its turn, and a final check runs again from its
 first part.
 

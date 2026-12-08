@@ -318,8 +318,11 @@ test("the installed plan command uses the admitted role, emits live changes and 
     "-c", "user.email=vibe64@example.test", ...args])).stdout.trim();
   await git("init", "--quiet");
   const commit = async () => { await git("commit", "--quiet", "--allow-empty", "-m", "Session work"); return git("rev-parse", "HEAD"); };
+  // E71, 8 Dec 2026: a base an earlier plan recorded (whs2's, 29 Nov, 258 saved commits behind the session's HEAD after
+  // its Update) stayed the new plan's, so its Review read nine days of others' work. A new plan starts at HEAD.
+  const staleBase = await commit();
   const startHead = await commit();
-  const metadata = new Map();
+  const metadata = new Map([["after_plan_base", staleBase]]);
   const store = { ...f.context.runtime.store,
     readMetadataValue: async (_id, name) => name === "assistant_routing_request" ? JSON.stringify(request) : metadata.get(name),
     writeMetadataValue: async (_id, name, value) => { metadata.set(name, value); },
@@ -341,7 +344,7 @@ test("the installed plan command uses the admitted role, emits live changes and 
     { env: { ...process.env, ...prepared.env }, timeout: 5000 }, (error, stdout) => error ? reject(error) : resolve(stdout)));
   assert.match(help, /progress-write requires progressText: the whole new Progress, under the name read returns it\./u);
   const first = await command("new", { text: openText });
-  assert.equal(metadata.get("after_plan_base"), startHead, "a new plan records where its changes start, which its Review and Deslop reads");
+  assert.equal(metadata.get("after_plan_base"), startHead, "a new plan records where its changes start, the session's HEAD, which its Review and Deslop reads");
   assert.equal(first.status, "active");
   request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "junior" };
   await assert.rejects(command("complete", { role: "senior", expectedRevision: first.revision }), /Only Senior/);

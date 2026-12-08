@@ -95,6 +95,25 @@ test("the final check stops at its first failing part: the plan is Stopped with 
   assert.equal(current.step.planState.stopped.summary, "unit tests failed");
 });
 
+// E80, 8 Dec 2026: Katie's final check stopped at its first failing part (unit tests), with six parts not run, so each
+// Fix it found only the next failure and the whole check ran again each time. The final check runs every part and
+// reports every failure: the plan stops once, naming each failing part with its files, first lines and log.
+test("the plan stops once with every failing part of its final check, each with its files, first lines and log", async (t) => {
+  const BOTH = { command: "npm run lint; npm test; npm run test:e2e", counts: { passed: 4, failed: 2 }, exit: 1, runId: "c-7 c-8 c-9",
+    parts: [{ label: "lint", command: "npm run lint", exit: 1, runId: "c-7", failedFiles: ["src/form.js"], firstLines: ["src/form.js: 'x' is unused"] },
+      { label: "unit tests", command: "npm test", exit: 1, runId: "c-8", failedFiles: ["tests/form.test.js"], firstLines: ["✖ rejects a blank name"] },
+      { label: "browser tests", command: "npm run test:e2e", exit: 0, runId: "c-9", failedFiles: [] }] };
+  const f = await checked(t, hostRunner(BOTH));
+  const { stopped } = await readPlanState(f.context);
+  assert.deepEqual(fields(stopped, ["reason", "summary", "part", "firstLines", "checkId"]), {
+    reason: "check-failed", summary: "lint and unit tests failed", part: "lint and unit tests",
+    firstLines: ["lint:", "src/form.js: 'x' is unused", "unit tests:", "✖ rejects a blank name"], checkId: "c-7"
+  });
+  for (const said of [/lint \(npm run lint\) exited 1/u, /unit tests \(npm test\) exited 1/u, /src\/form\.js/u, /tests\/form\.test\.js/u,
+    /vibe64-helper check follow c-7/u, /vibe64-helper check follow c-8/u]) assert.match(stopped.message, said);
+  assert.doesNotMatch(stopped.message, /browser tests/u, "a part that passed is not a failure");
+});
+
 test("a check that couldn't run stops the plan too, saying why and naming the part", async (t) => {
   const runner = hostRunner({ refusal: { reason: "check c-9 was lost, so it ended without its tests' exit status", fix: "", part: "unit tests", runId: "c-9" } });
   const f = await checked(t, runner);
@@ -138,12 +157,15 @@ test("Fix it goes back to Building, telling the AI what failed; its finished rep
 test("Retry re-enters the state the plan stopped in: Checking runs the whole final check again", async (t) => {
   const runner = hostRunner(FAILED, PASSED);
   const f = await checked(t, runner);
+  // E79: each run names the session's tree, on which the host skips the parts that passed there.
+  assert.match(runner.calls.requests[0].tree, /^[a-f0-9]{64}$/u);
   const sends = f.sends.length;
   const answer = await f.service.send("session-1", message("retry-1", "Retry the plan.", { passAction: "continue" }), f.context);
   assert.equal(answer.verification, "running");
   // The check runs after the delivery lock; wait for its end.
   for (let tries = 0; tries < 100 && await readWorkPlan(f.context); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(runner.calls.whole, 2);
+  assert.equal(runner.calls.requests[1].tree, runner.calls.requests[0].tree, "the same tree: the host goes on where it stopped");
   assert.equal(f.sends.length, sends, "no AI turn: the host ran the check");
   assert.equal(await readWorkPlan(f.context), null);
 });
@@ -423,4 +445,14 @@ test("a message steered into the plan's running turn reaches it and stops the pl
   assert.equal(runner.calls.whole, 0, "no final check");
   assert.equal((await readPlanState(f.context)).state, "stopped");
   assert.equal((await readWorkPlan(f.context)).status, "completed", "nothing archived it");
+  // E75, 8 Dec 2026 (Katie's plan): Resume here reopened the completed plan and sent "Continue implementing", whose
+  // report started a second Review and Deslop, and again a third. Resume continues the step the plan was in: a
+  // completed plan's next step is its final check, and nothing goes to the AI.
+  const sent = f.sends.length;
+  await f.service.send("session-1", message("resume-1", "Retry the plan.", { passAction: "continue" }), f.context);
+  // The check runs after the delivery lock; wait for its end.
+  for (let tries = 0; tries < 100 && await readWorkPlan(f.context); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(runner.calls.whole, 1, "its final check ran");
+  assert.equal(f.sends.length, sent, "no turn: no Continue implementing, no Review and Deslop");
+  assert.equal(await readWorkPlan(f.context), null, "its final check passed: the plan is done and archived");
 });

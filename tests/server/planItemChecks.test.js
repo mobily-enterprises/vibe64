@@ -36,7 +36,7 @@ function fakeRunner({ always = null } = {}) {
       }
       const form = await readFile(path.join(cwd, "form.js"), "utf8");
       for (const file of files) await readFile(path.join(cwd, file), "utf8");
-      runs.push({ runArgv, listArgv, red, worktree: cwd.includes(`${path.sep}.worktrees${path.sep}`) });
+      runs.push({ runArgv, listArgv, red, cwd, worktree: cwd.includes(`${path.sep}check-copies${path.sep}`) });
       const passes = always ?? form.includes("required");
       return { command: runArgv.join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: `run-${runs.length}` };
     },
@@ -91,9 +91,13 @@ test("plan check runs the item's test files red on the commit before the plan's 
     [[false, false, "node --test tests/form.test.js"], [true, true, "node --test tests/form.test.js"]]);
   assert.deepEqual([result.check.exit, result.check.red.exit, result.check.runId, result.check.label], [0, 1, "run-1", "unit"]);
   assert.match(result.check.tree, /^[a-f0-9]{64}$/u);
-  // The worktree was made inside the source, Git-ignored, and is gone.
+  // E61, 8 Dec 2026: the copy is beside the source, in the session's check-copies, never inside the project, where its
+  // lint and tests walked it (whs2's final check, 377 lint errors not its own), and it is gone.
+  const red = runner.runs.find((run) => run.red);
+  assert.equal(path.dirname(path.dirname(red.cwd)), path.dirname(f.source.source), red.cwd);
+  assert.equal(path.relative(f.source.source, red.cwd).startsWith(".."), true, `${red.cwd} is outside ${f.source.source}`);
   assert.deepEqual(await readdir(path.join(f.source.source, ".worktrees")).catch(() => []), []);
-  assert.match(await readFile(path.join(f.source.source, ".git", "info", "exclude"), "utf8"), /^\/\.worktrees\/$/mu);
+  assert.deepEqual(await readdir(path.join(path.dirname(f.source.source), "check-copies")), []);
   const page = await readWorkPlanPage(f.context);
   assert.equal(page.current.step.tested, 1);
   assert.deepEqual(page.itemChecks.map((entry) => [entry.item, entry.passed]), [[1, true]]);
@@ -195,7 +199,7 @@ test("a file whose part the base's Stack doesn't declare fails there without a r
   const unit = { label: "unit", argv: ["node", "--test"] };
   const browser = { label: "browser", argv: ["npx", "playwright", "test"] };
   let based = [unit];
-  const stack = (root) => ({ verification: root.includes(`${path.sep}.worktrees${path.sep}`) ? based : [unit, browser], testFiles: [], scripts: {} });
+  const stack = (root) => ({ verification: root.includes(`${path.sep}check-copies${path.sep}`) ? based : [unit, browser], testFiles: [], scripts: {} });
   const base = fakeRunner();
   const owns = { unit: (file) => file.endsWith(".test.js"), browser: (file) => file.endsWith(".spec.js") };
   const runner = { runs: base.runs, runWhole: base.runWhole, async runNamedFiles(request) {

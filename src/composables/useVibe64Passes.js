@@ -146,9 +146,13 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     return sendPasses(`series:${runId}`, { message: seriesMessage(titles, runId), passes: ids, passRun: runId }, "The passes did not start.");
   }
 
-  /** A stopped plan's Retry: the plan goes back to the state it stopped in (its turn, or its whole final check). */
+  /**
+   * A stopped plan's Retry (Resume after a message): the plan goes on with the step it was in (its turn, or its final
+   * check from the part where it stopped). The person's message says that, never "Retry the plan" (E79, 8 Dec 2026: a
+   * plan whose items were all done and reviewed read as no plan to retry).
+   */
   function planRetry() {
-    return sendPasses("plan:retry", { message: "Retry the plan.", passAction: "continue" }, "The plan did not start again.");
+    return sendPasses("plan:retry", { message: "Resume the plan where it stopped.", passAction: "continue" }, "The plan did not start again.");
   }
 
   /** A stopped plan's Fix it: the plan builds again, and the AI is told what stopped it. */

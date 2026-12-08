@@ -123,9 +123,11 @@ test("an item that asks for the whole run, in a plan made before this rule: Seni
 
 // The simple plan machine (7 Dec 2026): the AI's turn is the same Checking as the host's runner: it stops at the first
 // failing part, fixes nothing, and reports pass or fail.
-test("the AI's final check turn runs it in the session, stops at the first failure, fixes nothing, and reports pass or fail", () => {
+test("the AI's final check turn runs it in the session, every entry, reports every failure, fixes nothing, and reports pass or fail", () => {
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /through its own command, in this session, never detached to outlive it\./u);
-  assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Stop at the first entry that fails: don't run the rest\./u);
+  // E80, 8 Dec 2026: stopping at the first failure meant one Fix it round per failing part.
+  assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Run every entry, even after one fails, and report every failure\./u);
+  assert.doesNotMatch(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Stop at the first/u);
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Fix nothing and change no file/u);
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /never call one pre-existing or environmental/u);
   const instructions = assistantWholeChecksInstructions();

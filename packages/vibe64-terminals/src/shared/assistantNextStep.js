@@ -28,6 +28,8 @@ const STOP = Object.freeze({ kind: "stop", label: "Stop" });
 // The reasons a plan stops where something failed for the AI to fix: there Fix it comes first, with Retry beside it;
 // for every other reason (the person's message or Stop, a question, a turn that ended or was interrupted) Retry alone.
 const FIXABLE_STOPS = Object.freeze(["check-failed", "check-not-run", "stalled"]);
+// The one line of a plan a message paused.
+const MESSAGE_PAUSE = "Plan is paused. A message was received. Press 'Resume'.";
 // The goal statuses that wait for Continue, which resumes them (the server's RESUMABLE_GOAL_STATUSES).
 const GOAL_WAITS = Object.freeze(["paused", "blocked", "usageLimited"]);
 
@@ -197,6 +199,15 @@ function assistantNextStep({
   const planNow = step ? workPlanState(step, request) : null;
   if (planNow?.state === "stopped") {
     const { reason, summary, message = "", part = "", firstLines = [], log = "" } = planNow.stopped;
+    // A message paused it (the owner, 8 Dec 2026: one line and Resume, which goes on as Retry does). Resume is held
+    // while the answer runs, with no line saying so.
+    if (reason === "message") {
+      return {
+        ...facts("stopped", "$pending", MESSAGE_PAUSE, ""),
+        primary: planContinues ? { ...hold("retry", "Resume", options), waits: "" } : null,
+        stopped: { message: "", part: "", firstLines: [], log: "" }
+      };
+    }
     const fixable = FIXABLE_STOPS.includes(reason);
     return {
       ...facts("stopped", "$stopCircle", `Plan stopped: ${summary}`, message, behindLine(freshness)),
@@ -261,4 +272,21 @@ function assistantNextStep({
   return facts("finished", "$checkCircleFilled", "Plan done", "");
 }
 
-export { assistantGoalWaits, assistantNextStep };
+/**
+ * The stopped or paused plan's action a message names, when the whole message is a button's words (Resume, Fix it or
+ * Retry, any case, quoted or ending in a full stop or "!"): the person typed the button instead of pressing it (E68,
+ * 8 Dec 2026: a typed "Fix it" went to the AI, which said typing doesn't press it, and once started building the wrong
+ * thing). "" for any other message, or a button that can't be pressed now.
+ * @param {string} message the whole message
+ * @param {ReturnType<typeof assistantNextStep>} step the next step the chat shows
+ * @returns {"" | "fix" | "retry"}
+ */
+function typedNextStepAction(message, step) {
+  const words = String(message || "").trim().replace(/^["'“‘]+|["'”’.!]+$/gu, "").replace(/\s+/gu, " ").toLowerCase();
+  if (!words || step?.state !== "stopped") return "";
+  const button = [step.primary, step.secondary].find((action) => ["fix", "retry"].includes(action?.kind)
+    && action.label.toLowerCase() === words);
+  return button && button.enabled !== false ? button.kind : "";
+}
+
+export { assistantGoalWaits, assistantNextStep, typedNextStepAction };

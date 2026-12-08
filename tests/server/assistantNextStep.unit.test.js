@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
+import { assistantNextStep, typedNextStepAction } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
 
 const request = (stage, delivery, fields = {}) => ({ messageId: "workflow", status: "waiting", stage, workflow: true, delivery,
   resolvedMode: "senior", followup: { messageId: "followup" }, assignments: {}, ...fields });
@@ -226,6 +226,40 @@ test("every card that shows work running or waiting has a Stop: the plan's Revie
 });
 
 // The owner's simple model (7 Dec 2026): a plan stops with one message, and the person's Fix it or Retry goes on.
+// E68, 8 Dec 2026: the person typed "Fix it" and the AI answered that typing doesn't press it; once, a typed "Fix it"
+// started building the wrong thing. A message that is only a stopped plan's button's words presses that button.
+test("a message that is only a stopped plan's button's words names that button; any other message names none", () => {
+  const failed = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "check-failed", summary: "unit tests failed", message: "" } } },
+    planContinues: true });
+  const paused = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "message", summary: "you sent a message", message: "" } } },
+    planContinues: true });
+  assert.deepEqual(["Fix it", "fix it.", " FIX IT! ", "\"Fix it\"", "Retry", "retry."].map((typed) => typedNextStepAction(typed, failed)),
+    ["fix", "fix", "fix", "fix", "retry", "retry"]);
+  assert.deepEqual(["Resume", "resume.", "Retry", "Fix it"].map((typed) => typedNextStepAction(typed, paused)), ["retry", "retry", "", ""],
+    "only the buttons shown");
+  for (const typed of ["Fix it please", "fix the tests", "Retry it later", "", "Continue"]) assert.equal(typedNextStepAction(typed, failed), "", typed);
+  const held = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "message", summary: "", message: "" } } },
+    planContinues: true, running: true, busy: "turn" });
+  assert.equal(typedNextStepAction("Resume", held), "", "a button that can't be pressed now is a message");
+  assert.equal(typedNextStepAction("Retry", next({ step: built, planContinues: true })), "", "with no stopped plan, a message");
+});
+
+// The owner, 8 Dec 2026: a plan a message paused says so in one line and goes on with Resume, which does what Retry
+// does; while the answer runs Resume is disabled with no line saying so. Nothing else of the card changes.
+test("a plan a message paused is one line with Resume alone, disabled without a line while the answer runs", () => {
+  const paused = { ...built, planState: { state: "stopped", stopped: { reason: "message", summary: "you sent a message",
+    message: "Your message went to the AI at once." } } };
+  const card = next({ step: paused, planContinues: true });
+  assert.deepEqual([card.state, card.headline, card.supporting, card.next],
+    ["stopped", "Plan is paused. A message was received. Press 'Resume'.", "", ""]);
+  assert.deepEqual(card.primary, { kind: "retry", label: "Resume", enabled: true, waits: "", progress: "" });
+  assert.equal(card.secondary, null);
+  assert.deepEqual(card.stopped, { message: "", part: "", firstLines: [], log: "" });
+  const running = next({ step: paused, planContinues: true, running: true, busy: "turn" });
+  assert.deepEqual([running.primary.label, running.primary.enabled, running.primary.waits], ["Resume", false, ""]);
+  assert.equal(next({ step: paused }).primary, null, "where Main chat can't go on with a plan, it only says so");
+});
+
 test("a stopped plan offers Fix it and Retry, with its one message, first error lines and log; nothing goes on by itself", () => {
   const message = "The plan's final check stopped at its first failing part: unit tests (npm test) exited 1.";
   const stopped = { ...built, planState: { state: "stopped", stopped: { reason: "check-failed", summary: "unit tests failed", message,
@@ -238,8 +272,8 @@ test("a stopped plan offers Fix it and Retry, with its one message, first error 
   // While the answer to the message that stopped it runs, both wait for it.
   assert.equal(next({ step: stopped, planContinues: true, running: true, busy: "turn" }).primary.waits, "available when this answer ends");
   assert.equal(next({ step: stopped, planContinues: true, pendingAction: "retry" }).secondary.progress, "Retrying…");
-  // Where nothing failed for the AI to fix (the person's message or Stop, a question, a turn that ended), Retry alone.
-  for (const reason of ["message", "stop", "question", "ended", "interrupted"]) {
+  // Where nothing failed for the AI to fix (the person's Stop, a question, a turn that ended), Retry alone.
+  for (const reason of ["stop", "question", "ended", "interrupted"]) {
     const card = next({ step: { ...built, planState: { state: "stopped", stopped: { reason, summary: reason, message: "" } } }, planContinues: true });
     assert.deepEqual([card.primary.kind, card.primary.label, card.secondary], ["retry", "Retry", null], reason);
   }
