@@ -108,7 +108,7 @@ function submit() {
 }
 
 /* M3 filled card: a tonal surface, no hairline box. Narrow: Key, Value, then Secret, Add and the host's extras on one
-   short line; nothing stretches to full width but the fields. */
+   short line (wrapping only if they cannot fit); nothing stretches to full width but the fields. */
 .runtime-config-add-form__row {
   align-items: center;
   background: rgb(var(--v-theme-surface-container-low));
@@ -117,7 +117,7 @@ function submit() {
   gap: var(--v64-space-2, 8px) var(--v64-space-3, 12px);
   grid-template-areas: "key" "value" "controls";
   grid-template-columns: minmax(0, 1fr);
-  padding: var(--v64-space-3, 12px);
+  padding: var(--v64-space-2, 8px) var(--v64-space-3, 12px);
 }
 
 .runtime-config-add-form__row > .v-text-field:nth-child(1) {
@@ -151,8 +151,8 @@ function submit() {
   margin: 0;
 }
 
-/* From 32rem, Key and Value side by side above Secret and Add. */
-@container runtime-config-add (min-width: 32rem) {
+/* From 26rem, Key and Value side by side above Secret, Add and the host's extras. */
+@container runtime-config-add (min-width: 26rem) {
   .runtime-config-add-form__row {
     grid-template-areas: "key value" "controls controls";
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);

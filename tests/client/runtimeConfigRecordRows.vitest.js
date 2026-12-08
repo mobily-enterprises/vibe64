@@ -50,7 +50,7 @@ function treeRenderer() {
 }
 
 const all = (root) => [root, ...root.children.flatMap(all)];
-const textOf = (element) => all(element).map((one) => one.text ?? "").join("").replace(/\s+/gu, " ").trim();
+const textOf = (element) => all(element).map((one) => one.text ?? "").join(" ").replace(/\s+/gu, " ").trim();
 const rowOf = (root, key) => all(root).find((one) => one.tag === "li" && all(one).some((child) => child.text?.trim() === key));
 const named = (root, label) => all(root).find((one) => one.tag === "v-btn" && one.props.ariaLabel === label);
 const editorOf = (row) => all(row).find((one) => one.tag === "v-text-field");
@@ -155,7 +155,7 @@ it("opens the editor on that row alone: empty for a secret, the current value fo
   expect(editorOf(rowOf(root, "API_URL"))).toBeUndefined();
   const secretField = editorOf(rowOf(root, "API_TOKEN"));
   expect(secretField.props).toMatchObject({
-    autocomplete: "new-password", autofocus: true, label: "New value", modelValue: "", type: "password"
+    autocomplete: "new-password", autofocus: "", label: "New value", modelValue: "", type: "password"
   });
   expect(named(root, "Edit API_TOKEN").props.ariaExpanded).toBe(true);
   expect(buttonSaying(rowOf(root, "API_TOKEN"), "Save").props.disabled).toBe(true);

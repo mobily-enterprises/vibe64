@@ -93,11 +93,13 @@ it("is one compact row on a wide pane and two short lines on a narrow one, never
   // Secret, Add and the host's extras keep one line together, wherever the fields sit.
   expect(markup).toMatch(/<div class="runtime-config-add-form__controls">\s+<v-checkbox[\s\S]*?<v-btn[\s\S]*?<\/v-btn>\s+<slot \/>\s+<\/div>/u);
   expect(style).toContain("container: runtime-config-add / inline-size;");
-  // Narrow: Key, Value, then Secret and Add; from 32rem Key and Value side by side; from 48rem all on one row
+  // Narrow: Key, Value, then Secret and Add; from 26rem Key and Value side by side; from 48rem all on one row
   // (60rem when the host adds its extras, which need the room).
   expect(style).toContain('grid-template-areas: "key" "value" "controls";');
-  expect(style).toMatch(/@container runtime-config-add \(min-width: 32rem\) \{[^@]*grid-template-areas: "key value" "controls controls";/u);
+  expect(style).toMatch(/@container runtime-config-add \(min-width: 26rem\) \{[^@]*grid-template-areas: "key value" "controls controls";/u);
   expect(style).toMatch(/@container runtime-config-add \(min-width: 48rem\) \{[^@]*\.runtime-config-add-form__row:not\(:has\(\.runtime-config-add-form__controls > :nth-child\(3\)\)\) \{[^}]*grid-template-areas: "key value controls";/u);
   expect(style).toMatch(/@container runtime-config-add \(min-width: 60rem\) \{[^@]*grid-template-areas: "key value controls";/u);
   expect(style).not.toMatch(/align-items: stretch|flex-direction: column|@media/u);
+  // Two 40px lines and tight padding: about 104px tall in a 510px pane.
+  expect(style).toMatch(/\.runtime-config-add-form__row \{[^}]*padding: var\(--v64-space-2, 8px\) var\(--v64-space-3, 12px\);/u);
 });
