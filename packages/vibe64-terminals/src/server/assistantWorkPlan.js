@@ -227,6 +227,8 @@ function parsePairRecord(source, id = "") {
  * The current plan's mark, or null when none is kept (a plan the AI has not updated or checked since it became current).
  * @returns {Promise<{ at: string, how: "updated" | "checked", source: object | null } | null>}
  */
+/** A mark's carried files (carryWorkPlanMark): a list of paths. */
+const validCarried = (carried) => Array.isArray(carried?.files) && carried.files.every((file) => typeof file === "string");
 async function readMark(context) {
   const invalid = () => planError("The plan's update record is invalid. Inspect it before continuing.", "vibe64_work_plan_mark_invalid");
   const source = await readPlanFile(markPath(context), { plainText: true, limit: MARK_LIMIT }).catch((error) => {
@@ -241,13 +243,20 @@ async function readMark(context) {
     mark = null;
   }
   if (!mark || mark.schemaVersion !== 1 || !Number.isFinite(Date.parse(mark.at)) || !MARK_HOWS.includes(mark.how) ||
-      (mark.source !== null && (typeof mark.source !== "object" || !Array.isArray(mark.source.repositories)))) {
+      (mark.source !== null && (typeof mark.source !== "object" || !Array.isArray(mark.source.repositories))) ||
+      (mark.carried !== undefined && !validCarried(mark.carried))) {
     throw invalid();
   }
-  return { at: mark.at, how: mark.how, source: mark.source };
+  return { at: mark.at, how: mark.how, source: mark.source, ...(mark.carried ? { carried: mark.carried } : {}) };
 }
-async function writeMark(context, how, source) {
-  const mark = { schemaVersion: 1, at: source?.at || new Date().toISOString(), how, source: source || null };
+/**
+ * The mark's own `at` and `how`, with `carried` (the files the session changed before an Update moved its source on,
+ * carryPlanMarkOverUpdate) and the source the count goes on from.
+ */
+async function writeMark(context, how, source, { at = "", carried = null } = {}) {
+  const mark = {
+    schemaVersion: 1, at: at || source?.at || new Date().toISOString(), how, source: source || null, ...(carried ? { carried } : {})
+  };
   let text = JSON.stringify(mark) + "\n";
   // A source too large to record keeps only when: the plan view then counts no files since.
   if (Buffer.byteLength(text) > MARK_LIMIT) text = JSON.stringify({ ...mark, source: null }) + "\n";
@@ -893,6 +902,21 @@ function readWorkPlanMark(context) {
   return withWorkPlan(context, () => readMark(context));
 }
 
+/**
+ * Moves the mark Update found on to the source after it (planSourceChanges.js carryPlanMarkOverUpdate), in the plan's
+ * queue: a mark the AI wrote meanwhile (another `at`) is the newer, and stays.
+ * @param {object} context
+ * @param {{ at: string, how: string }} found the mark as Update found it
+ * @param {object} source the session's source after Update
+ * @param {{ files: string[], more?: boolean }} carried the session's own changes since the mark, before Update
+ */
+function carryWorkPlanMark(context, found, source, carried) {
+  return withWorkPlan(context, async () => {
+    if ((await readMark(context).catch(() => null))?.at !== found.at) return;
+    await writeMark(context, found.how, source, { at: found.at, carried });
+  });
+}
+
 export {
   acceptDeepRunPartAsIs,
   currentItemChecks,
@@ -906,6 +930,7 @@ export {
   readDeepRunStatus,
   readWorkPlan,
   readWorkPlanMark,
+  carryWorkPlanMark,
   readWorkPlanPage,
   manageWorkPlan,
   planProgressUpgradeChanges,

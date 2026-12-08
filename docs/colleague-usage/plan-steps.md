@@ -96,7 +96,8 @@ one line, and **More** shows the whole of it.
 | The card says | Its actions | When |
 |---|---|---|
 | **Plan ready: 6 items** and **Implement plan starts Replies join their thread and Credit grants.** | **Implement plan**, **View plan** | Senior made the plan; it waits for your go-ahead, also after other messages you send meanwhile: nothing builds it before you approve it |
-| **Plan: building · 2 of 6 built** | **Stop**, while the AI's turn runs | The AI builds the plan's items, then runs its Review and Deslop. It goes on from turn to turn by itself |
+| **Plan: building · 2 of 6 built** | **Stop**, while the AI's turn runs | The AI builds the plan's items. It goes on from turn to turn by itself |
+| **Plan: building · Review and Deslop** | **Stop**, while the AI's turn runs | Every item is built: the plan's Review and Deslop runs |
 | **Plan: waiting on background commands · the full test suite, part 2 of 4 (unit tests)** (or **Plan: waiting on background commands · the full test suite**, when the host doesn't say which part runs) ▶ and **Stop**, with or without an AI turn | Vibe64 runs the project's whole Verification, one part after another, every part, and reports every part that fails; **Stop** stops it and reports no failure. See [The plan's final check](full-test-suite.md) |
 | **Plan stopped: unit tests failed** | **Fix it**, **Retry** | Something stopped the plan; the card is the one message below |
 | **Plan waiting: the AI asked you something** | none | The AI asked you something and the plan waits: your answer in chat carries it on, with no **Retry** |
@@ -185,5 +186,6 @@ tests)**.
 The card updates as items are built. While files changed since the AI last
 brought the plan up to date, it adds that count, such as **Plan: building · 0
 of 10 built · 12 files changed since the plan's last update**: a plan behind
-its work never looks current. A plan with no checklist items shows no card for
+its work never looks current. Only the session's own changes count: files an
+Update brings in from main never do. A plan with no checklist items shows no card for
 the plan.

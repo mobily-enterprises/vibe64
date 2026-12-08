@@ -38,7 +38,9 @@ test("the plan bar gives four texts: building, waiting on background commands, d
   const implementing = workPlanStep(plan(work));
   const building = { ...implementing, planState: { state: "building" } };
   assert.equal(workPlanStatusLine(building), "Plan: building · 1 of 3 built");
-  assert.equal(workPlanStatusLine({ step: "review", items: 3, planState: { state: "building" } }), "Plan: building · 3 of 3 built");
+  // Every item built: its Review and Deslop runs, and the bar names it (8 Dec 2026, the owner: "12 of 12 built"
+  // should say "Review and Deslop").
+  assert.equal(workPlanStatusLine({ step: "review", items: 3, planState: { state: "building" } }), "Plan: building · Review and Deslop");
   // Its Review and Deslop has completed the plan while its turn still runs (7 Dec 2026: "undefined of undefined built").
   assert.equal(workPlanStatusLine({ step: "completed", planState: { state: "building" } }), "Plan: building · Review and Deslop");
   // Its full test suite runs in the background: the one wording for background work, with the part once one runs.

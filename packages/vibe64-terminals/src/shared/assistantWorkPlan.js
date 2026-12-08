@@ -407,8 +407,8 @@ function workPlanStepLine(step, request, running = false) {
   if (current.state === "checking") {
     return `Plan: ${BACKGROUND_WORK_WORDS} · ${workPlanBackgroundWork(step)}${current.part ? ` (${current.part.label})` : ""}`;
   }
-  // A plan its Review and Deslop completed while that turn still runs has no items left to count.
-  if (current.state === "building" && step.step === "completed") return `Plan: building · ${REVIEW_NAME}`;
+  // Every item built: its Review and Deslop runs (and may have completed the plan while its turn still runs).
+  if (current.state === "building" && ["review", "completed"].includes(step.step)) return `Plan: building · ${REVIEW_NAME}`;
   const built = step.step === "review" ? step.items : step.built;
   if (current.state === "building") return `Plan: building · ${built} of ${step.items} built`;
   // Not running: it starts once the person approves it (Implement plan, or asking in chat).

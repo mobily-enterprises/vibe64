@@ -7,7 +7,7 @@ import process from "node:process";
 import test from "node:test";
 import { promisify } from "node:util";
 import {
-  parseStatus, planChangesSinceMark, readSourceState, sourceChangesSince, turnChangedFiles, turnSourceStart
+  carryPlanMarkOverUpdate, parseStatus, planChangesSinceMark, readSourceState, sourceChangesSince, turnChangedFiles, turnSourceStart
 } from "../../packages/vibe64-terminals/src/server/planSourceChanges.js";
 import { manageWorkPlan, readWorkPlan, readWorkPlanMark, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { recordChildProcessStarts } from "./childProcessStarts.js";
@@ -202,6 +202,38 @@ test("the plan's update record: each AI change records when and the source then;
   // Archiving the plan drops its record: the next plan starts without one.
   await manageWorkPlan(f.context, { operation: "archive", ...await revisions() }, "senior");
   assert.equal(await readWorkPlanMark(f.context), null);
+});
+
+// 8 Dec 2026 (the owner: "2881 files changed since the plan's last update"): Update brought in main's commits, which
+// the count took for the session's own work. Update carries the record over itself: what the session changed before it
+// stays counted, and what Update brought in is not.
+test("Update carries the plan's record over: the count keeps the session's own changes and never counts what Update brought in", async (t) => {
+  const f = await session(t);
+  const sourceState = () => readSourceState(f.session);
+  await manageWorkPlan(f.context, { operation: "new", text: PLAN }, "senior");
+  const { revision, progressRevision } = await readWorkPlan(f.context);
+  await manageWorkPlan(f.context, { operation: "write", text: PLAN.replace("threads\n-", "threads (kept)\n-"),
+    expectedRevision: revision, expectedProgressRevision: progressRevision || "" }, "senior", { sourceState });
+  // The session's own work since: one file in the source.
+  await write(f.source, "src/threads.js", "export const threads = [];\n");
+  // Update: main's commits arrive (here, three files committed under HEAD, as a fast-forward leaves them).
+  const { git } = f.repositories.source;
+  const result = await carryPlanMarkOverUpdate(f.context, async () => {
+    await git("stash", "--include-untracked", "--quiet");
+    for (const file of ["docs/a.md", "docs/b.md", "docs/c.md"]) await write(f.source, file, "from main\n");
+    await git("add", "-A");
+    await git("commit", "--quiet", "-m", "Another session's work");
+    await git("stash", "pop", "--quiet");
+    return { status: "updated" };
+  });
+  assert.deepEqual(result, { status: "updated" }, "Update's own answer");
+  // Work after Update counts too, beside what was carried; main's three files never do.
+  await write(f.source, "src/list.js", "export const list = [];\n");
+  assert.deepEqual(await planChangesSinceMark(f.context), { files: 2, more: false }, "the session's own two files");
+  // An Update that fails moves nothing.
+  const before = await readWorkPlanMark(f.context);
+  await assert.rejects(carryPlanMarkOverUpdate(f.context, async () => { throw new Error("conflict"); }), /conflict/u);
+  assert.deepEqual(await readWorkPlanMark(f.context), before);
 });
 
 test("a turn's own changes are files whose content changed during it: never what a Save committed, nor HEAD moved by Save or Update", async (t) => {

@@ -19,6 +19,8 @@ import {
 } from "./serviceSessionConnectedCopies.js";
 import { saveError } from "./sessionWorkCommands.js";
 import { throwIfUpdateCancelled, updateSessionWork as updateManagedSessionWork } from "./sessionWorkUpdate.js";
+// Update's files are main's: the plan's count of changed files goes on from after it.
+import { carryPlanMarkOverUpdate } from "./planSourceChanges.js";
 import { recoverSessionWorkUpdate as recoverManagedSessionWorkUpdate } from "./sessionWorkUpdateRecovery.js";
 import {
   inspectSessionWork as inspectManagedSessionWork,
@@ -557,50 +559,52 @@ function createServiceSessionWork({
     }, { operation: "update-session-work", whileAssistantWorks: true }, async (context) => {
       await waitForRunningPreparation(workspacePreparation, sessionId, context, input);
       const { execution, runtime, session } = await sessionWorkExecution(sessionId, context, "session-update", { createsCommits: true });
-      const projectRecord = await project.readCurrentProject();
-      const beforeSourceChange = () => workspacePreparation.invalidateWorkspaceSetup(context, { sourceChange: true });
-      const runProjectSourceExclusive = project.runProjectSourceExclusive.bind(project);
-      const copies = sessionConnectedCopies(session);
-      if (copies.length) {
-        await (input.onProgress || doNothing)({ kind: "connected", message: "Updating connected repositories.", stage: "connected-updating" });
-      }
-      const review = conflictReviewFor(input);
-      // Each copy updates on its own: one that cannot leaves the others and this session's own update to proceed.
-      const connected = await updateConnectedCopies({
-        ...review.connected,
-        beforeSourceChange,
-        copies,
-        derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
-        ...connectedCopyOperations({ codexGitCommand, env, runtime, session }, {
-          createsCommits: true,
-          reason: "session-update",
-          runtime,
-          vibe64User: input.vibe64User || null
-        }),
-        onProgress: input.onProgress,
-        operationId: input.operationId,
-        project: projectRecord,
-        runProjectSourceExclusive,
-        session,
-        signal
+      return carryPlanMarkOverUpdate({ runtime, session }, async () => {
+        const projectRecord = await project.readCurrentProject();
+        const beforeSourceChange = () => workspacePreparation.invalidateWorkspaceSetup(context, { sourceChange: true });
+        const runProjectSourceExclusive = project.runProjectSourceExclusive.bind(project);
+        const copies = sessionConnectedCopies(session);
+        if (copies.length) {
+          await (input.onProgress || doNothing)({ kind: "connected", message: "Updating connected repositories.", stage: "connected-updating" });
+        }
+        const review = conflictReviewFor(input);
+        // Each copy updates on its own: one that cannot leaves the others and this session's own update to proceed.
+        const connected = await updateConnectedCopies({
+          ...review.connected,
+          beforeSourceChange,
+          copies,
+          derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
+          ...connectedCopyOperations({ codexGitCommand, env, runtime, session }, {
+            createsCommits: true,
+            reason: "session-update",
+            runtime,
+            vibe64User: input.vibe64User || null
+          }),
+          onProgress: input.onProgress,
+          operationId: input.operationId,
+          project: projectRecord,
+          runProjectSourceExclusive,
+          session,
+          signal
+        });
+        if (copies.length) await connectedRelease.restoreUnsavedConnectionsLock(session, execution);
+        const updated = await updateManagedSessionWork({
+          ...review.own,
+          beforeSourceChange,
+          commandOptions: execution.commandOptions,
+          historyReview: input.historyReview,
+          onProgress: input.onProgress,
+          operationId: input.operationId,
+          project: projectRecord,
+          derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
+          runCommand: execution.runCommand,
+          runProjectSourceExclusive,
+          session,
+          signal
+        });
+        logDerivedArtifactsKept(logger, updated, "update", input.operationId, sessionId);
+        return connected.length ? { ...updated, connected } : updated;
       });
-      if (copies.length) await connectedRelease.restoreUnsavedConnectionsLock(session, execution);
-      const updated = await updateManagedSessionWork({
-        ...review.own,
-        beforeSourceChange,
-        commandOptions: execution.commandOptions,
-        historyReview: input.historyReview,
-        onProgress: input.onProgress,
-        operationId: input.operationId,
-        project: projectRecord,
-        derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
-        runCommand: execution.runCommand,
-        runProjectSourceExclusive,
-        session,
-        signal
-      });
-      logDerivedArtifactsKept(logger, updated, "update", input.operationId, sessionId);
-      return connected.length ? { ...updated, connected } : updated;
     }));
   }
 

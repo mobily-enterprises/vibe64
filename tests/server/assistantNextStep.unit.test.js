@@ -147,7 +147,7 @@ test("decisions come first: questions and Implement plan; a finished plan asks n
 
 test("with nothing waiting, a plan's line is a fact with no action; a goal waits for Continue; lost progress offers Continue", () => {
   const building = next({ step: { ...built, planState: { state: "building" } }, planContinues: true });
-  assert.deepEqual([building.state, building.headline, building.primary], ["plan", "Plan: building · 3 of 3 built", null]);
+  assert.deepEqual([building.state, building.headline, building.primary], ["plan", "Plan: building · Review and Deslop", null]);
   const finished = next({ step: { step: "completed" } });
   assert.deepEqual([finished.state, finished.headline, finished.supporting, finished.primary], ["finished", "Plan done", "", null]);
   const goal = next({ goal: { status: "paused", objective: "Ship the threads report" } });
@@ -184,7 +184,7 @@ test("a plan not running with items built offers Retry, which goes on with it; o
 test("what runs is a fact whose only action is Stop, and the precedence keeps one step: decision, request, goal, running, lost, plan", () => {
   const running = next({ request: { status: "working", stage: "review", planReview: true }, step: { ...built, planState: { state: "building" } }, running: true });
   assert.deepEqual([running.state, running.headline, running.supporting, running.primary, running.secondary],
-    ["running", "Plan: building · 3 of 3 built", "", null, { kind: "stop", label: "Stop" }]);
+    ["running", "Plan: building · Review and Deslop", "", null, { kind: "stop", label: "Stop" }]);
   assert.equal(next({ request: { status: "working", stage: "implementation" }, step: { ...implementing, planState: { state: "building" } }, running: true }).headline,
     "Plan: building · 1 of 3 built");
   assert.equal(next({ running: true }), null, "a plain chat's answer has the message box's own status");

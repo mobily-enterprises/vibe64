@@ -10,7 +10,7 @@ import path from "node:path";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
-import { readWorkPlanMark } from "./assistantWorkPlan.js";
+import { carryWorkPlanMark, readWorkPlanMark } from "./assistantWorkPlan.js";
 
 const GIT_TIMEOUT_MS = 15_000;
 const STATUS_BUFFER_BYTES = 16 * 1024 * 1024;
@@ -304,18 +304,48 @@ const planChangesRead = new Map();
 async function planChangesSinceMark(context) {
   const mark = await readWorkPlanMark(context);
   if (!mark?.source) return null;
-  const key = [context.runtime.stateRoot || "", context.session.sessionId, context.routingConversationId || "", mark.at].join("\0");
+  const key = [context.runtime.stateRoot || "", context.session.sessionId, context.routingConversationId || "", mark.at, mark.source.at]
+    .join("\0");
   const kept = planChangesRead.get(key);
   if (kept && kept.until > Date.now()) return kept.read;
-  const read = sourceChangesSince(mark.source, context.session)
-    .then((changes) => changes && { files: changes.files.length, more: changes.more });
+  const carried = mark.carried?.files || [];
+  const read = sourceChangesSince(mark.source, context.session).then((changes) => changes && {
+    files: new Set([...carried, ...changes.files]).size,
+    more: changes.more || Boolean(mark.carried?.more)
+  });
   planChangesRead.set(key, { until: Date.now() + PLAN_CHANGES_TTL_MS, read });
   read.catch(() => planChangesRead.delete(key));
   while (planChangesRead.size > PLAN_CHANGES_KEPT) planChangesRead.delete(planChangesRead.keys().next().value);
   return read;
 }
 
+/**
+ * Update brings main's commits into the session, which are no work of the session's: the plan's count of files changed
+ * since its last update must not take them for the session's (8 Dec 2026: "2881 files changed since the plan's last
+ * update", nearly all from another session's save). Runs `update`; once it succeeds, the Main chat plan's mark goes on
+ * from the source Update left, carrying the files the session itself had changed since the mark before it. An Update
+ * that fails, or a mark the AI wrote meanwhile, moves nothing. Never fails Update for the count's sake.
+ * @param {{ runtime: object, session: { sessionId: string, metadata?: Record<string, string> } }} context
+ * @param {() => Promise<T>} update
+ * @returns {Promise<T>} what `update` answers
+ * @template T
+ */
+async function carryPlanMarkOverUpdate(context, update) {
+  const mark = await readWorkPlanMark(context).catch(() => null);
+  const own = mark?.source ? await sourceChangesSince(mark.source, context.session).catch(() => null) : null;
+  const result = await update();
+  if (own) {
+    const carried = {
+      files: [...new Set([...(mark.carried?.files || []), ...own.files])].sort(),
+      more: own.more || Boolean(mark.carried?.more)
+    };
+    const after = await readSourceState(context.session).catch(() => null);
+    if (after) await carryWorkPlanMark(context, mark, after, carried).catch(() => {});
+  }
+  return result;
+}
+
 export {
-  parseStatus, planChangesSinceMark, readSourceState, repositoryState, sessionSourceState, sourceChangesSince, turnChangedFiles,
-  turnSourceStart
+  carryPlanMarkOverUpdate, parseStatus, planChangesSinceMark, readSourceState, repositoryState, sessionSourceState, sourceChangesSince,
+  turnChangedFiles, turnSourceStart
 };

@@ -1384,7 +1384,9 @@ reads nothing, unless it moved the session's base, which the detail shows. A pla
 plan lives in the session's plans folder, which only the chat's plan view
 reads, on this reason, with the payload's `planNotice`, and on a turn's
 checkpoint (`session-turn-checkpoint-updated` or `-failed`), since its summary
-counts the session's files changed since the plan was last brought up to date;
+counts the session's files changed since the plan was last brought up to date
+(Update carries that record over, `carryPlanMarkOverUpdate`, so what Update brings
+in from main never counts);
 every plan write announces itself, a completed plan that cannot be archived
 included, and no routing save changes the plan. A change of the plan's state
 (entering Checking, Stopped, Done, or the record dropped by an archive or a
