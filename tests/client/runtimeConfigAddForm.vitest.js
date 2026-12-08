@@ -83,3 +83,21 @@ it("renders the host's extras after Add and the last error as an alert", async (
   expect(html.indexOf("host-extra")).toBeGreaterThan(html.indexOf("Add"));
   expect(html).toMatch(/role="alert"[^>]*>\s*API_TOKEN could not be saved\.\s*</u);
 });
+
+it("is one compact row on a wide pane and two short lines on a narrow one, never a full-width Add", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { parse } = await import("@vue/compiler-sfc");
+  const { descriptor } = parse(readFileSync(new URL("../../src/components/studio/RuntimeConfigAddForm.vue", import.meta.url), "utf8"));
+  const markup = descriptor.template.content;
+  const style = descriptor.styles[0].content;
+  // Secret, Add and the host's extras keep one line together, wherever the fields sit.
+  expect(markup).toMatch(/<div class="runtime-config-add-form__controls">\s+<v-checkbox[\s\S]*?<v-btn[\s\S]*?<\/v-btn>\s+<slot \/>\s+<\/div>/u);
+  expect(style).toContain("container: runtime-config-add / inline-size;");
+  // Narrow: Key, Value, then Secret and Add; from 32rem Key and Value side by side; from 48rem all on one row
+  // (60rem when the host adds its extras, which need the room).
+  expect(style).toContain('grid-template-areas: "key" "value" "controls";');
+  expect(style).toMatch(/@container runtime-config-add \(min-width: 32rem\) \{[^@]*grid-template-areas: "key value" "controls controls";/u);
+  expect(style).toMatch(/@container runtime-config-add \(min-width: 48rem\) \{[^@]*\.runtime-config-add-form__row:not\(:has\(\.runtime-config-add-form__controls > :nth-child\(3\)\)\) \{[^}]*grid-template-areas: "key value controls";/u);
+  expect(style).toMatch(/@container runtime-config-add \(min-width: 60rem\) \{[^@]*grid-template-areas: "key value controls";/u);
+  expect(style).not.toMatch(/align-items: stretch|flex-direction: column|@media/u);
+});

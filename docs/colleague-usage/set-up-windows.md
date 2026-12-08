@@ -64,7 +64,7 @@ to Windows. See [Running Vibe64 on your computer](running-vibe64-on-your-compute
 
 Install and start them inside Ubuntu, with the Ubuntu lines in
 [Set up Linux](set-up-linux.md#databases). A database server installed on the
-Windows side also works: put its address in the project's **Env** (from inside
+Windows side also works: put its address in the project's **Development Env** (from inside
 WSL, Windows is not always reachable at `localhost`, so this is the harder
 route).
 

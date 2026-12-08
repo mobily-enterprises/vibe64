@@ -39,7 +39,7 @@ leave something half done:
 - **Workspace preparation**;
 - adding, archiving or removing a project;
 - creating or archiving a session;
-- saving **Env** values;
+- saving **Development Env** values;
 - the AI's own Git commit, push and rebase;
 - a host's own lasting operations, such as **Publish to staging** and
   **Deploy to production**.

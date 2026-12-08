@@ -8,7 +8,7 @@ import {
 describe("useVibe64DashboardPage", () => {
   it("names a Dashboard section as its link does, and nothing where no link leads", () => {
     expect(dashboardSectionLabel("packages")).toBe("Packages");
-    expect(dashboardSectionLabel("env")).toBe("Development Env");
+    expect(dashboardSectionLabel("env")).toBe("Dev Env");
     // Public adds no page for Staging: a composed host's own link names /dashboard/staging.
     expect(dashboardSectionLabel("staging")).toBe("");
   });

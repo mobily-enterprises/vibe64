@@ -124,7 +124,7 @@ test("the deploy engine's Plan refuses a Production the Stack releases as a sign
   const expected = {
     code: "production_signed_release",
     message: `genesis/stack.md releases this app's Production as one signed release (${NAME}) of an app a provider's machine `
-      + "already runs, so Vibe64 makes no App Services for it: build it, sign it and hand it over from the Production card. "
+      + "already runs, so Vibe64 makes no App Services for it: build it, sign it and hand it over from the Production page. "
       + "To deploy it as App Services instead, remove the Signed release line from genesis/stack.md's Deployment section "
       + "(the coding agent can do this), Save, then deploy to production.",
     signedRelease: { name: NAME }

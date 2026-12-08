@@ -1,5 +1,5 @@
 <template>
-  <!-- Wraps by its own width, not the window's: a Dashboard pane is narrow beside the chat. -->
+  <!-- Lays out by its own width, not the window's: a Dashboard pane is narrow beside the chat. -->
   <div class="runtime-config-add-form">
     <section class="runtime-config-add-form__row" aria-label="Add a value">
       <v-text-field
@@ -24,26 +24,28 @@
         variant="outlined"
         @update:model-value="update('value', $event)"
       />
-      <v-checkbox
-        :model-value="entry.secret"
-        density="compact"
-        hide-details
-        label="Secret"
-        @update:model-value="update('secret', $event === true)"
-      />
-      <!-- Pending while its own add saves (keeps focus, ignores a second press); disabled when it cannot run. -->
-      <v-btn
-        v-pending="busy"
-        :disabled="!entry.key || disabled"
-        color="primary"
-        rounded="pill"
-        type="button"
-        variant="flat"
-        @click="submit"
-      >
-        {{ buttonLabel }}
-      </v-btn>
-      <slot />
+      <div class="runtime-config-add-form__controls">
+        <v-checkbox
+          :model-value="entry.secret"
+          density="compact"
+          hide-details
+          label="Secret"
+          @update:model-value="update('secret', $event === true)"
+        />
+        <!-- Pending while its own add saves (keeps focus, ignores a second press); disabled when it cannot run. -->
+        <v-btn
+          v-pending="busy"
+          :disabled="!entry.key || disabled"
+          color="primary"
+          rounded="pill"
+          type="button"
+          variant="flat"
+          @click="submit"
+        >
+          {{ buttonLabel }}
+        </v-btn>
+        <slot />
+      </div>
       <p v-if="error" class="runtime-config-add-form__error text-body-small text-error" role="alert">
         {{ error }}
       </p>
@@ -101,30 +103,41 @@ function submit() {
 
 <style scoped>
 .runtime-config-add-form {
-  container-type: inline-size;
+  container: runtime-config-add / inline-size;
   min-width: 0;
 }
 
-/* M3 filled card: a tonal surface, no hairline box. */
+/* M3 filled card: a tonal surface, no hairline box. Narrow: Key, Value, then Secret, Add and the host's extras on one
+   short line; nothing stretches to full width but the fields. */
 .runtime-config-add-form__row {
   align-items: center;
   background: rgb(var(--v-theme-surface-container-low));
-  border-radius: var(--v64-shape-lg, 16px);
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--v64-space-3, 12px);
-  padding: var(--v64-space-4, 16px);
+  border-radius: var(--v64-shape-md, 12px);
+  display: grid;
+  gap: var(--v64-space-2, 8px) var(--v64-space-3, 12px);
+  grid-template-areas: "key" "value" "controls";
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--v64-space-3, 12px);
 }
 
 .runtime-config-add-form__row > .v-text-field:nth-child(1) {
-  flex: 1.1 1 10rem;
+  grid-area: key;
 }
 
 .runtime-config-add-form__row > .v-text-field:nth-child(2) {
-  flex: 1.4 1 12rem;
+  grid-area: value;
 }
 
-.runtime-config-add-form__row > .v-checkbox {
+.runtime-config-add-form__controls {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--v64-space-2, 8px);
+  grid-area: controls;
+  min-width: 0;
+}
+
+.runtime-config-add-form__controls > .v-checkbox {
   flex: 0 0 auto;
 }
 
@@ -134,19 +147,34 @@ function submit() {
 }
 
 .runtime-config-add-form__error {
-  flex: 1 1 100%;
+  grid-column: 1 / -1;
   margin: 0;
 }
 
-/* Narrow (a phone, or the Dashboard pane beside the chat): one field per line, full width. */
-@container (max-width: 40rem) {
+/* From 32rem, Key and Value side by side above Secret and Add. */
+@container runtime-config-add (min-width: 32rem) {
   .runtime-config-add-form__row {
-    align-items: stretch;
-    flex-direction: column;
+    grid-template-areas: "key value" "controls controls";
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  }
+}
+
+/* From 48rem, everything on one row; with the host's extras beside Add, from 60rem. */
+@container runtime-config-add (min-width: 48rem) {
+  .runtime-config-add-form__row:not(:has(.runtime-config-add-form__controls > :nth-child(3))) {
+    grid-template-areas: "key value controls";
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  }
+}
+
+@container runtime-config-add (min-width: 60rem) {
+  .runtime-config-add-form__row {
+    grid-template-areas: "key value controls";
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
   }
 
-  .runtime-config-add-form__row > .v-text-field:nth-child(n) {
-    flex: 0 0 auto;
+  .runtime-config-add-form__controls {
+    flex-wrap: nowrap;
   }
 }
 </style>

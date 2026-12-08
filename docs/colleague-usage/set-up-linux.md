@@ -207,7 +207,7 @@ Then choose **Save and check**. When the panel says connected, choose
 **Retry**. See [Workspace preparation](workspace-preparation.md).
 
 If you already run Oracle MySQL, keep it: put its host, port, user and password
-in the panel or in **Env**. Don't install MariaDB next to it; the two replace
+in the panel or in **Development Env**. Don't install MariaDB next to it; the two replace
 each other's packages.
 
 ## Extras
@@ -245,10 +245,10 @@ means. It can also do the safe parts for you, when you ask:
 - check whether a tool runs now (“is Ruby installed?”), or run all of
   **Health**;
 - check the project's database server with the current values, and save the
-  host, port, database name and user name you tell it into **Env**;
-- retry the session's **Preparing workspace**, and open **Health** or **Env**.
+  host, port, database name and user name you tell it into **Development Env**;
+- retry the session's **Preparing workspace**, and open **Health** or **Development Env**.
 
 You run the install commands yourself, in your own terminal: Colleague never
 uses `sudo`, never edits your shell files and never installs anything. Never
 type a password into chat; enter it in the panel's password field or in
-**Env**.
+**Development Env**.

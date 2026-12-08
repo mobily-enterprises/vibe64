@@ -7,9 +7,11 @@ automatically. Use the host's setup instructions when it provides a managed EB
 launcher. Development Env reaches it through the same command environment as
 other project tools.
 
-Open the project's **Env** view and select **Development**. Enter the variable
-name and value, enable **Secret** for credentials, then choose **Add** or
-**Replace value**. Existing editable rows also offer **Save**.
+Open the project's **Development Env** (Dashboard). Enter the variable name
+and value; **Secret** is ticked from the start, so the value stays hidden: untick
+it for a plain setting. Then choose **Add** or **Replace value**, which reads
+**Adding…** or **Replacing…** while it saves. Existing editable rows also offer
+**Save**.
 Stack defaults are editable fallbacks: saving one creates a project override,
 and removing that override reveals the current declared default again. Defaults
 are user-owned in Env; platform-injected runtime values remain system-owned and
@@ -45,8 +47,8 @@ wrong values is refused with a message naming each one; ask the coding agent to 
 the Stack's Resources. Colleague can explain this and open Env; it never
 receives the values.
 
-**Download .env**, beside **Refresh** at the top of **Env**, saves every
-Development value, secrets included, as one plain file named
+**Download .env**, beside **Refresh** at the top of **Development Env**, saves
+every Development value, secrets included, as one plain file named
 `<project>-development.env`. It starts with comments naming the project, the
 environment and the download time, then lists **User values** (including linked
 rows) and **System values** as `KEY=value` lines; a variable without a value is
@@ -81,7 +83,8 @@ When the application needs a generated secret, such as an application key, the
 coding agent generates it with the framework's own command and stores it as a
 **Secret** Development value through `vibe64-helper env set`. It never writes the
 value into a generated `.env` file: Vibe64 rewrites that file from Env, so an
-edit there would be lost. The key then appears in **Env** with its value hidden.
+edit there would be lost. The key then appears in **Development Env** with its
+value hidden.
 `vibe64-helper env set`, in Development and Staging alike, stores what is
 piped to it without its one final line break, the one `echo` or a generator
 such as `openssl rand` prints, so `echo "$KEY" |` stores exactly the key. Every

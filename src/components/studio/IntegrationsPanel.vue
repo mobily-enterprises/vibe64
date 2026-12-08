@@ -62,6 +62,11 @@ function openPaymentEnv({ key, value, secret }) {
 const { navigationKey, staging, search } = useIntegrationsPanelNavigation({
   dashboardContext: () => props.dashboardContext, environment, projectSlug, selectedId
 });
+// Where Open Env leads: Development Env, or the Staging Env card (the host's #staging-env) on its Staging page, which
+// holds more than Staging Env. A link that prefills a value lands on the card as the host opens it for the value.
+const envPage = computed(() => (staging.value
+  ? { hash: "#staging-env", path: projectAppPath(projectSlug.value, "/dashboard/staging") }
+  : { path: projectAppPath(projectSlug.value, "/dashboard/env") }));
 const requestedIntegration = computed(() => {
   const id = typeof route.query.integration === "string" && route.query.integration.length <= 200 ? route.query.integration : "";
   const target = route.query.integrationEnvironment === "staging" ? "staging" : "development";
@@ -511,7 +516,7 @@ onUnmounted(() => window.removeEventListener("beforeunload", warnBeforeUnload));
                     <p>Send the request once. Copy client_id from a successful response into Client ID, then save configuration. Store client_secret in the project's Env using {{ registration.clientSecretRef }}. Store the exact registered callback using {{ registration.callbackUrlRef }}. The fields here contain Env references, not the secret itself.</p>
                     <p>Keep the response private. Missing credentials, an error response or a different returned redirect URI is not a completed registration. A timeout may leave a client created: investigate before retrying. Copying this request does not send it or connect an account; user consent happens later.</p>
                   </section>
-                  <v-btn class="mt-3" :to="projectAppPath(projectSlug, staging ? '/dashboard/staging' : '/dashboard/env')" variant="text">{{ staging ? "Open Staging Env" : "Open Development Env" }}</v-btn>
+                  <v-btn class="mt-3" :to="envPage" variant="text">{{ staging ? "Open Staging Env" : "Open Development Env" }}</v-btn>
                   <v-btn :href="integrationSetupUrl(provider, selected)" target="_blank" rel="noopener" variant="text">Provider setup guide</v-btn>
                 </v-expansion-panel-text>
               </v-expansion-panel>

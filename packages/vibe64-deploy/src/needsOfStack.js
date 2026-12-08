@@ -54,7 +54,7 @@ function needsOfStack(deployment, { preferredAlternative, resourceKindIsDatabase
       problem: {
         ...problem("production_signed_release", `genesis/stack.md releases this app's Production as one signed release (${name}) `
           + "of an app a provider's machine already runs, so Vibe64 makes no App Services for it: build it, sign it and hand "
-          + "it over from the Production card. To deploy it as App Services instead, remove the Signed release line from "
+          + "it over from the Production page. To deploy it as App Services instead, remove the Signed release line from "
           + "genesis/stack.md's Deployment section (the coding agent can do this), Save, then deploy to production."),
         signedRelease: { name }
       }

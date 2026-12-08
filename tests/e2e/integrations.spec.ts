@@ -5000,7 +5000,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await expect(spreadsheet).toBeVisible();
         await expect(panel.getByRole("button", { name: "Connect account", exact: true })).toBeEnabled();
         await spreadsheet.fill("sheet-check-only-123");
-        await openCompactDashboardSection(page, "Development Env");
+        await openCompactDashboardSection(page, "Dev Env");
         await expect(env).toBeVisible();
         await openCompactDashboardSection(page, "Integrations");
         await expect(spreadsheet).toHaveValue("sheet-check-only-123");
@@ -5038,7 +5038,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await page.evaluate(() => window.dispatchEvent(new Event("focus")));
         const accountLabel = panel.getByText("Connected account: business@example.test", { exact: true });
         await expect(accountLabel).toBeVisible();
-        await openCompactDashboardSection(page, "Development Env");
+        await openCompactDashboardSection(page, "Dev Env");
         await expect(env).toBeVisible();
         await openCompactDashboardSection(page, "Integrations");
         await expect(accountLabel).toBeVisible();

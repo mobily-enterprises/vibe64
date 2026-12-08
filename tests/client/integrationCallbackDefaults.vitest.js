@@ -248,3 +248,16 @@ it("applies a staging link when its host API becomes available after mount", asy
     expect(form.selectedId.value).toBe("calendar");
   } finally { scope.stop(); }
 });
+
+it("opens Development Env, or the Staging Env card itself on the host's Staging page", async () => {
+  const scope = effectScope();
+  const props = reactive({ dashboardContext: { sessionId: "session-1", stagingIntegrationsApiPath: "/staging/integrations" } });
+  const form = runInShellContext(() => scope.run(() => IntegrationsPanel.setup(props, { expose() {} }))).result;
+  try {
+    expect(form.envPage.value).toEqual({ path: "/app/project/shop/dashboard/env" });
+    form.environment.value = "staging";
+    await nextTick();
+    // The Staging page holds more than Staging Env: without its card's anchor the link lands at the page's top.
+    expect(form.envPage.value).toEqual({ hash: "#staging-env", path: "/app/project/shop/dashboard/staging" });
+  } finally { scope.stop(); }
+});

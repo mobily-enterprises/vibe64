@@ -25,6 +25,15 @@ describe("Env panel", () => {
     expect(markup).not.toMatch(/Staging|Production/u);
   });
 
+  it("is the page its guide describes: Development Env, with no tab to select and Secret ticked from the start", () => {
+    const guide = readFileSync("docs/colleague-usage/development-env.md", "utf8").replace(/\s+/gu, " ");
+
+    expect(guide).toContain("Open the project's **Development Env** (Dashboard). Enter the variable name and value");
+    expect(guide).toContain("**Secret** is ticked from the start");
+    expect(guide).toContain("beside **Refresh** at the top of **Development Env**");
+    expect(guide).not.toMatch(/select \*\*Development\*\*|\*\*Env\*\* view|top of \*\*Env\*\*|appears in \*\*Env\*\*/u);
+  });
+
   it("confirms before removing a user-owned Env value", () => {
     const source = componentSource("src/components/studio/EnvPanel.vue");
 
@@ -32,6 +41,10 @@ describe("Env panel", () => {
     expect(source).toContain('@remove-record="requestRemoveRecord"');
     expect(source).toContain("async function confirmRemoveRecord()");
     expect(source).toMatch(/\[record\.key\]:\s*\{\s*remove:\s*true/u);
+    // The dialog's Remove says Removing… while it runs and keeps its focus; Cancel waits.
+    expect(source).toMatch(/<v-btn\s+:disabled="saveBusy"\s+type="button"\s+variant="text"\s+@click="cancelRemoveRecord"/u);
+    expect(source).toMatch(/<v-btn\s+v-pending="saveBusy"\s+color="error"\s+type="button"\s+variant="flat"\s+@click="confirmRemoveRecord"\s+>\s+\{\{ saveBusy \? "Removing…" : "Remove" \}\}\s+<\/v-btn>/u);
+    expect(parse(source).descriptor.template.content).not.toMatch(/<v-btn[^>]*?:loading=/u);
   });
 
   it("drops a final line ending from the added value, as the agent's env set does", () => {
@@ -79,25 +92,28 @@ describe("Env panel", () => {
     expect(source).not.toContain(':loading="collaborationSaving"');
   });
 
-  it("uses a compact table without redundant source and status columns", () => {
+  it("lists the values as one dense Material 3 list, not a table or a card per value", () => {
     const source = componentSource("src/components/studio/RuntimeConfigRecordsTable.vue");
+    const markup = parse(source).descriptor.template.content;
 
-    expect(source).not.toContain("<th>Source</th>");
-    expect(source).not.toContain("<th>Status</th>");
-    expect(source).toMatch(/table-layout:\s*fixed/u);
-    expect(source).toMatch(/runtime-config-records-table__edit \{[^}]*flex-wrap:\s*wrap/u);
-    expect(source).toMatch(/runtime-config-records-table__linked-label \{[^}]*overflow-wrap:\s*anywhere/u);
+    expect(markup).not.toMatch(/<v-table|<table|<th>/u);
+    expect(markup).toMatch(/<ul class="runtime-config-records-table">\s+<li\s+v-for="record in records"/u);
+    expect(markup).toContain('<span class="runtime-config-records-table__name text-body-medium">{{ record.key }}</span>');
+    expect(source).toMatch(/\.runtime-config-records-table \{[^}]*background: rgb\(var\(--v-theme-surface-container\)\);/u);
+    expect(source).toMatch(/\.runtime-config-records-table__row \+ \.runtime-config-records-table__row \{[^}]*border-top: 1px solid rgb\(var\(--v-theme-outline-variant\)\);/u);
   });
 
-  it("reveals every present secret through the shared record view with row loading", () => {
+  it("reveals every present secret through the shared record view, pending on its own row", () => {
     const panel = componentSource("src/components/studio/EnvPanel.vue");
     const table = componentSource("src/components/studio/RuntimeConfigRecordsTable.vue");
 
     expect(panel).toContain("secret-reveal-enabled");
     expect(panel).toContain(':secret-reveal-busy-key="secretRevealBusyKey"');
     expect(panel).toContain('@reveal-secret="revealSecret"');
-    expect(table).toContain("v-if=\"secretRevealEnabled && record.valuePresent\"");
-    expect(table).toContain(':loading="secretRevealBusyKey === record.key"');
+    expect(table).toMatch(/v-if="secretRevealable\(record\)"\s+v-pending="secretRevealBusyKey === record\.key"\s+:aria-label="secretVisibilityLabel\(record\)"\s+:disabled="Boolean\(secretRevealBusyKey\) && secretRevealBusyKey !== record\.key"/u);
+    // A present secret the person may reveal, never one filled from a saved value.
+    expect(table).toContain("return props.secretRevealEnabled && record.secret === true && record.valuePresent === true && !recordIsSavedEnvValue(record);");
+    expect(table).not.toContain(":loading=");
   });
 
   it("keeps the dashboard rail compact", () => {

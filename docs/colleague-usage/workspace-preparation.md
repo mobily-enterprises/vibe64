@@ -336,7 +336,7 @@ otherwise as wildcards, so one on `shop_dev` would also reach `shopxdev`. A
 name a grant can't hold escaped, more than 64 characters with each of those
 counting as two, gets no command; the panel says which value to shorten
 instead: the database field (such as `DB_NAME`), or the declared test database
-(such as `TEST_DB_NAME`) in **Env**. A user made by an older command also keeps
+(such as `TEST_DB_NAME`) in **Development Env**. A user made by an older command also keeps
 its grants that named its databases as they are: `SHOW GRANTS FOR 'shop'@'%';`
 lists them, and ``REVOKE ALL PRIVILEGES ON `shop_dev`.* FROM 'shop'@'%';``
 removes each one with a `_` in its name and no `\`. **Suggest a user and password**

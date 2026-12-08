@@ -254,11 +254,11 @@ verification.
   (**Publish to staging**) from its Vibe64-owned Deployment contract;
   Production is a host's **Deploy to production**, run by this repository's
   Deploy engine (`@local/vibe64-deploy`). A person reads Staging and Production
-  for the environments, never for a page: the host's page that holds both
-  actions is **Deploy**, and the editor's page for phone apps and installable
+  for the environments; the host's pages for those actions are **Staging** and
+  **Production**, and the editor's page for phone apps and installable
   packages is **Packages**. Each page's name lives in one constant
   (`@local/vibe64-core/shared/pageNames` for Packages; the host's own for
-  Deploy), and text naming a host's page reads its Dashboard link. Genesis
+  Staging and Production), and text naming a host's page reads its Dashboard link. Genesis
   composes and returns that Stack section as opaque text; it does not define
   deployment.
 - Names follow the environments, in code, routes, panes, stored state and text

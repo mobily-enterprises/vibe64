@@ -32,7 +32,7 @@ describe("Vibe64 dashboard placements", () => {
     expect(labels).toHaveLength(11);
     expect(labels).toEqual(expect.arrayContaining([
       "App access",
-      "Development Env",
+      "Dev Env",
       "Health",
       "Integrations",
       "Issues/PR",
@@ -52,7 +52,7 @@ describe("Vibe64 dashboard placements", () => {
     expect(labels).not.toContain("Session info");
     expect(dashboardLinks.map((placement) => [placement.props.label, placement.props.icon])).toEqual(expect.arrayContaining([
       ["App access", "$passkey"],
-      ["Development Env", "$settingsApplications"],
+      ["Dev Env", "$settingsApplications"],
       ["Health", "$monitorHeart"],
       ["Integrations", "$cable"],
       ["Project settings", "$settings"],
@@ -162,6 +162,6 @@ describe("Project files placement", () => {
     expect(files.props.scopedSuffix).toBe("/project/[slug]/dashboard/project-files");
     const order = (label) => links.find((placement) => placement.props.label === label).order;
     expect(order("Git log")).toBeLessThan(files.order);
-    expect(files.order).toBeLessThan(order("Development Env"));
+    expect(files.order).toBeLessThan(order("Dev Env"));
   });
 });

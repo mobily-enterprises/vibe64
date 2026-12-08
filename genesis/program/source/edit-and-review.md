@@ -372,8 +372,9 @@ keyboard-focus change. The request is discarded if its selected slot, project,
 session or environment changes; connection updates do not keep scrolling it.
 
 Integrations is a typed form over the selected session's `integrations.json`.
-A provider's setup guide keeps its title height as it opens, so Open Env and the
-provider link do not move under a pointer that has just reached them.
+A provider's setup guide keeps its title height as it opens, so Open
+Development Env (Open Staging Env) and the provider link do not move under a
+pointer that has just reached them.
 Provider setup instructions can vary with the selected authentication method.
 For Granola, API-key steps explain key creation and Env storage; OAuth steps
 explain MCP client registration, callback and consent. The OAuth registration
@@ -1305,8 +1306,9 @@ chosen environment and slot are remembered per project; live connection state
 is reread. Release changes invalidate old command responses and dismiss dialogs.
 Every setup request requires its selected slot to exist in the current configuration;
 a release that removes that slot clears its displayed connection without probing it.
-Staging Env links lead to the host's page at `/dashboard/deploy` with no
-development prefill; the panel names that page as its Dashboard link does
+Staging Env links lead to the host's page at `/dashboard/staging` with no
+development prefill, its plain Open Staging Env to the Staging Env card
+(`#staging-env`); the panel names that page as its Dashboard link does
 (`dashboardSectionLabel`) and explains that Env changes must be published to
 staging to affect the running staging release.
 

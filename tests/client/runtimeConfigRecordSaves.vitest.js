@@ -27,11 +27,11 @@ function mountRows(initialProps) {
   return { props, rows: app._instance.subTree.component.setupState };
 }
 
-// The row's Save and Remove bindings, evaluated for one record.
+// The row's Save and Remove bindings (:disabled and v-pending), evaluated for one record.
 function buttons(rows, record) {
   return {
-    remove: { disabled: rows.writeBusy && !rows.rowPending(record, "remove"), loading: rows.rowPending(record, "remove") },
-    save: { disabled: !rows.draftTouched(record) || (rows.writeBusy && !rows.rowPending(record, "save")), loading: rows.rowPending(record, "save") }
+    remove: { disabled: rows.writeBusy && !rows.rowPending(record, "remove"), pending: rows.rowPending(record, "remove") },
+    save: { disabled: !rows.draftTouched(record) || (rows.writeBusy && !rows.rowPending(record, "save")), pending: rows.rowPending(record, "save") }
   };
 }
 
@@ -45,13 +45,13 @@ describe("saving one Env row", () => {
     const { props, rows } = mountRows({ onSaveRecord, records: [API_URL, SHOP_NAME] });
     rows.setDraftValue(API_URL, "https://new.example.test");
     rows.setDraftValue(SHOP_NAME, "Books & more");
-    expect(buttons(rows, SHOP_NAME).save).toEqual({ disabled: false, loading: false });
+    expect(buttons(rows, SHOP_NAME).save).toEqual({ disabled: false, pending: false });
 
     const saving = rows.saveRecord(API_URL);
     await nextTick();
     expect(onSaveRecord).toHaveBeenCalledWith({ record: API_URL, value: "https://new.example.test" });
-    expect(buttons(rows, API_URL)).toEqual({ remove: { disabled: true, loading: false }, save: { disabled: false, loading: true } });
-    expect(buttons(rows, SHOP_NAME)).toEqual({ remove: { disabled: true, loading: false }, save: { disabled: true, loading: false } });
+    expect(buttons(rows, API_URL)).toEqual({ remove: { disabled: true, pending: false }, save: { disabled: false, pending: true } });
+    expect(buttons(rows, SHOP_NAME)).toEqual({ remove: { disabled: true, pending: false }, save: { disabled: true, pending: false } });
     expect(rows.draftValue(API_URL)).toBe("https://new.example.test");
     expect(await rows.saveRecord(SHOP_NAME)).toBe(false);
     expect(onSaveRecord).toHaveBeenCalledTimes(1);
@@ -60,11 +60,11 @@ describe("saving one Env row", () => {
     // quiet refresh swaps in new records while the rows stay mounted.
     finish();
     expect(await saving).toBe(true);
-    expect(buttons(rows, API_URL)).toEqual({ remove: { disabled: false, loading: false }, save: { disabled: true, loading: false } });
+    expect(buttons(rows, API_URL)).toEqual({ remove: { disabled: false, pending: false }, save: { disabled: true, pending: false } });
     expect(rows.draftTouched(API_URL)).toBe(false);
     expect(rows.recordValueLabel(API_URL)).toBe("https://new.example.test");
     expect(rows.draftValue(SHOP_NAME)).toBe("Books & more");
-    expect(buttons(rows, SHOP_NAME).save).toEqual({ disabled: false, loading: false });
+    expect(buttons(rows, SHOP_NAME).save).toEqual({ disabled: false, pending: false });
 
     props.records = [{ ...API_URL, value: "https://refreshed.example.test" }, { ...SHOP_NAME }];
     await nextTick();
@@ -78,7 +78,7 @@ describe("saving one Env row", () => {
     expect(rows.recordValueLabel(TOKEN)).toBe("");
     rows.setDraftValue(TOKEN, "sk-new");
     expect(await rows.saveRecord(TOKEN)).toBe(true);
-    expect(rows.recordValueLabel(TOKEN)).toBe("********");
+    expect(rows.recordValueLabel(TOKEN)).toBe("••••••••");
   });
 
   it("keeps the typed value and shows the failure inline on that row only", async () => {
@@ -92,7 +92,7 @@ describe("saving one Env row", () => {
     expect(rows.draftValue(API_URL)).toBe("not a url");
     expect(rows.rowError(API_URL)).toBe("API_URL must be a URL.");
     expect(rows.rowError(SHOP_NAME)).toBe("");
-    expect(buttons(rows, API_URL).save).toEqual({ disabled: false, loading: false });
+    expect(buttons(rows, API_URL).save).toEqual({ disabled: false, pending: false });
     rows.setDraftValue(API_URL, "https://fixed.example.test");
     expect(rows.rowError(API_URL)).toBe("");
   });
@@ -117,8 +117,8 @@ describe("saving one Env row", () => {
     const removing = rows.removeRecord(SHOP_NAME);
     await nextTick();
     expect(onRemoveRecord).toHaveBeenCalledWith(SHOP_NAME);
-    expect(buttons(rows, SHOP_NAME).remove).toEqual({ disabled: false, loading: true });
-    expect(buttons(rows, API_URL)).toEqual({ remove: { disabled: true, loading: false }, save: { disabled: true, loading: false } });
+    expect(buttons(rows, SHOP_NAME).remove).toEqual({ disabled: false, pending: true });
+    expect(buttons(rows, API_URL)).toEqual({ remove: { disabled: true, pending: false }, save: { disabled: true, pending: false } });
     fail(new Error("SHOP_NAME could not be removed."));
     expect(await removing).toBe(false);
     expect(rows.rowError(SHOP_NAME)).toBe("SHOP_NAME could not be removed.");
@@ -127,10 +127,26 @@ describe("saving one Env row", () => {
     props.saveBusy = true;
     await nextTick();
     for (const record of [API_URL, SHOP_NAME]) {
-      expect(buttons(rows, record).remove).toEqual({ disabled: true, loading: false });
-      expect(buttons(rows, record).save.loading).toBe(false);
+      expect(buttons(rows, record).remove).toEqual({ disabled: true, pending: false });
+      expect(buttons(rows, record).save.pending).toBe(false);
       expect(buttons(rows, record).save.disabled).toBe(true);
     }
+  });
+
+  it("says Revealing… on the secret being revealed, by its visible label and its accessible name", async () => {
+    const TOKEN = { editable: true, key: "API_TOKEN", scope: "dev", secret: true, source: "user", value: "", valuePresent: true };
+    const { props, rows } = mountRows({ records: [TOKEN], secretRevealBusyKey: "API_TOKEN", secretRevealEnabled: true });
+    expect(rows.secretVisibilityAction(TOKEN)).toBe("Revealing…");
+    expect(rows.secretVisibilityLabel(TOKEN)).toBe("Revealing API_TOKEN…");
+
+    props.secretRevealBusyKey = "";
+    await nextTick();
+    expect(rows.secretVisibilityAction(TOKEN)).toBe("Reveal");
+    expect(rows.secretVisibilityLabel(TOKEN)).toBe("Reveal API_TOKEN");
+    props.revealedSecrets = { API_TOKEN: "sk-live" };
+    await nextTick();
+    expect(rows.secretVisibilityAction(TOKEN)).toBe("Hide");
+    expect(rows.secretVisibilityLabel(TOKEN)).toBe("Hide API_TOKEN");
   });
 
   it("binds each row's progress and inline error to that row, never to the panel-wide flag", () => {
@@ -138,18 +154,23 @@ describe("saving one Env row", () => {
     const markup = parse(source).descriptor.template.content;
     expect(markup).not.toContain('"saveBusy"');
     expect(markup).toMatch(/<v-text-field\s+:error-messages="rowError\(record\)"\s+:hide-details="!rowError\(record\)"/u);
-    expect(markup).toMatch(/<v-btn\s+:disabled="!draftTouched\(record\) \|\| \(writeBusy && !rowPending\(record, 'save'\)\)"\s+:loading="rowPending\(record, 'save'\)"[\s\S]*?@click="saveRecord\(record\)"/u);
-    expect(markup).toMatch(/<v-btn\s+:disabled="writeBusy && !rowPending\(record, 'remove'\)"\s+:loading="rowPending\(record, 'remove'\)"[\s\S]*?@click="removeRecord\(record\)"/u);
+    // Pending (stays focusable, says what it is doing), never a spinner: the JSKIT Material 3 contract.
+    expect(markup).toMatch(/<v-btn\s+v-pending="rowPending\(record, 'save'\)"\s+:disabled="!draftTouched\(record\) \|\| \(writeBusy && !rowPending\(record, 'save'\)\)"[\s\S]*?@click="saveRecord\(record\)"\s+>\s+\{\{ rowPending\(record, 'save'\) \? "Saving…" : "Save" \}\}\s+<\/v-btn>/u);
+    // Remove is an icon button: its accessible name and tooltip say Removing… while it runs.
+    expect(markup).toMatch(/<v-btn\s+v-pending="rowPending\(record, 'remove'\)"\s+:aria-label="rowPending\(record, 'remove'\) \? `Removing \$\{record\.key\}…` : `Remove \$\{record\.key\}`"\s+:disabled="writeBusy && !rowPending\(record, 'remove'\)"[\s\S]*?@click="removeRecord\(record\)"\s+>\s+<v-icon icon="\$delete" \/>\s+<v-tooltip activator="parent" location="top" :text="rowPending\(record, 'remove'\) \? 'Removing…' : 'Remove'" \/>\s+<\/v-btn>/u);
+    expect(markup).not.toContain(":loading=");
   });
 
-  it("lays rows out by the table's own width, as cards when three columns do not fit", () => {
+  it("lays rows out by the list's own width: the value wraps under the name only in a very narrow pane", () => {
     const source = readFileSync(new URL("../../src/components/studio/RuntimeConfigRecordsTable.vue", import.meta.url), "utf8");
     const style = parse(source).descriptor.styles[0].content;
     expect(style).toContain("container: runtime-config-records / inline-size;");
-    expect(style).toContain("@container runtime-config-records (max-width: 40rem) {");
-    expect(style).toContain("@container runtime-config-records (max-width: 56rem) {");
+    expect(style).toContain("@container runtime-config-records (max-width: 24rem) {");
     expect(style).not.toContain("@media");
-    expect(style).not.toMatch(/min-width: 40rem/u);
+    expect(style).not.toContain("table-layout");
+    // One line per value: the name and value truncate rather than push the actions off the row.
+    expect(style).toMatch(/\.runtime-config-records-table__name \{[^}]*text-overflow: ellipsis;/u);
+    expect(style).toMatch(/\.runtime-config-records-table__value \{[^}]*text-overflow: ellipsis;/u);
   });
 
   it("refreshes the Env panel quietly: only the first load replaces the list", () => {
@@ -165,7 +186,10 @@ describe("saving one Env row", () => {
     expect(markup).toMatch(/<RuntimeConfigAddForm[\s\S]*?:busy="addBusy"\s+:disabled="saveBusy && !addBusy"/u);
     const form = parse(readFileSync(new URL("../../src/components/studio/RuntimeConfigAddForm.vue", import.meta.url), "utf8")).descriptor.template.content;
     expect(form).toMatch(/v-pending="busy"\s+:disabled="!entry\.key \|\| disabled"/u);
-    expect(markup).toMatch(/<v-btn\s+:loading="refreshBusy"\s+prepend-icon="\$refresh"/u);
+    expect(markup).toMatch(/<v-btn\s+v-pending="refreshBusy"\s+prepend-icon="\$refresh"[\s\S]*?@click="refresh"\s+>\s+\{\{ refreshBusy \? "Refreshing…" : "Refresh" \}\}\s+<\/v-btn>/u);
+    // The first load's skeleton keeps its loading state; no button draws a spinner.
+    expect(markup).toMatch(/<Vibe64AsyncModuleState[^>]*?:loading="envInitialLoading"/u);
+    expect(markup).not.toMatch(/<v-btn[^>]*?:loading=/u);
     expect(markup).toContain('@save-record="saveRecord"');
     expect(markup).toContain('@remove-record="requestRemoveRecord"');
   });

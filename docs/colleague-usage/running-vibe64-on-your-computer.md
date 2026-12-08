@@ -135,6 +135,6 @@ see [When Vibe64 is updated](vibe64-updates.md).
 Colleague can explain where Vibe64 keeps things, which tools it uses and every
 step of the setup guides. It can run **Health**, check whether a named tool runs
 now, check a project's database server and save non-secret connection values
-in **Env** when you ask. Installing tools, editing shell files, moving folders
+in **Development Env** when you ask. Installing tools, editing shell files, moving folders
 and restarting Vibe64 happen in your own terminal; Colleague cannot run them for
 you and never uses `sudo`.

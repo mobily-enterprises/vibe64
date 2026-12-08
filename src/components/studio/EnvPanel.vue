@@ -18,25 +18,25 @@
       </template>
       <template #actions>
         <v-btn
+          v-pending="downloadBusy"
           :disabled="envInitialLoading"
-          :loading="downloadBusy"
           prepend-icon="$download"
           rounded="pill"
           type="button"
           variant="tonal"
           @click="downloadDotenv"
         >
-          Download .env
+          {{ downloadBusy ? "Downloading .env…" : "Download .env" }}
         </v-btn>
         <v-btn
-          :loading="refreshBusy"
+          v-pending="refreshBusy"
           prepend-icon="$refresh"
           rounded="pill"
           type="button"
           variant="tonal"
           @click="refresh"
         >
-          Refresh
+          {{ refreshBusy ? "Refreshing…" : "Refresh" }}
         </v-btn>
       </template>
     </Vibe64DashboardPageHeader>
@@ -180,13 +180,13 @@
             Cancel
           </v-btn>
           <v-btn
+            v-pending="saveBusy"
             color="error"
-            :loading="saveBusy"
             type="button"
             variant="flat"
             @click="confirmRemoveRecord"
           >
-            Remove
+            {{ saveBusy ? "Removing…" : "Remove" }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -197,6 +197,7 @@
 <script setup>
 import { computed, ref, watch } from "vue";
 import { useRoute } from "vue-router";
+import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import Vibe64AsyncModuleState from "@/components/common/Vibe64AsyncModuleState.vue";
 import Vibe64DashboardPageHeader from "@/components/studio/Vibe64DashboardPageHeader.vue";
 import RuntimeConfigAddForm, { emptyRuntimeConfigEntry } from "@/components/studio/RuntimeConfigAddForm.vue";
@@ -225,7 +226,7 @@ const sessionSelection = useVibe64SessionSelection({
 });
 const selectedSessionId = sessionSelection.selectedId;
 const savedValues = useVibe64SavedEnvValues();
-const newValue = ref(emptyNewValue());
+const newValue = ref(emptyRuntimeConfigEntry());
 const route = useRoute();
 watch(() => [route.query.prefillKey, route.query.prefillValue, route.query.prefillSecret], ([key, value, secret]) => {
   if (typeof key !== "string" || !/^[A-Z_][A-Z0-9_]*$/u.test(key) || key.length > 200) return;
@@ -279,10 +280,6 @@ const pendingRemovalKey = computed(() => String(pendingRemoval.value?.key || "")
 const existingNewValue = computed(() => records.value.some((record) =>
   record.key === String(newValue.value.key || "").trim() && record.valuePresent === true));
 const environmentLabel = PROJECT_ENVIRONMENT_LABEL;
-
-function emptyNewValue() {
-  return emptyRuntimeConfigEntry();
-}
 
 function selectExpectedRecord(record = {}) {
   const key = String(record.key || "").trim();
@@ -360,7 +357,7 @@ async function saveNewValue() {
         value: envValueWithoutFinalLineEnding(newValue.value.value)
       }
     });
-    newValue.value = emptyNewValue();
+    newValue.value = emptyRuntimeConfigEntry();
   } catch (error) {
     addError.value = String(error?.message || `${key} could not be saved.`);
   } finally {
@@ -369,7 +366,7 @@ async function saveNewValue() {
 }
 
 async function savedValueChanged() {
-  newValue.value = emptyNewValue();
+  newValue.value = emptyRuntimeConfigEntry();
   await reloadEnv();
 }
 </script>
