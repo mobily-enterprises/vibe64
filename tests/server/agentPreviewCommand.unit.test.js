@@ -190,6 +190,11 @@ function fakeBrowserSignalsRoot(runtimeRoot) {
   return path.join(runtimeRoot, "browser-signals");
 }
 
+/** A file whose presence makes the fake browser's next navigation fail, once. */
+function fakeNavigationFailurePath(runtimeRoot) {
+  return path.join(runtimeRoot, "fail-next-navigation");
+}
+
 async function createFakePlaywrightRuntime(runtimeRoot) {
   const nodePath = path.join(runtimeRoot, "node26", "bin", "node");
   const npmPath = path.join(runtimeRoot, "node26", "bin", "npm");
@@ -210,7 +215,7 @@ async function createFakePlaywrightRuntime(runtimeRoot) {
   await writeFile(path.join(playwrightRoot, "runtime.env"), "playwright_version=1.50.1\n", "utf8");
   await writeFile(path.join(playwrightModule, "index.js"), `
 const { spawn } = require("node:child_process");
-const { readFileSync } = require("node:fs");
+const { existsSync, readFileSync, rmSync } = require("node:fs");
 function processState(pid) {
   try {
     const stat = readFileSync("/proc/" + pid + "/stat", "utf8");
@@ -227,8 +232,11 @@ const browserSignalsRoot = ${JSON.stringify(fakeBrowserSignalsRoot(runtimeRoot))
 const browserSource = "process.on('SIGTERM', () => { " +
   "require('node:fs').writeFileSync(require('node:path').join(process.argv[1], String(process.pid)), 'SIGTERM'); " +
   "process.exit(0); }); setInterval(() => {}, 1000);";
-function identityRequestContext() {
-  let selectedIdentity = null;
+const navigationFailurePath = ${JSON.stringify(fakeNavigationFailurePath(runtimeRoot))};
+// A context created with a storage state holding the app's session cookie starts signed in as that user.
+function identityRequestContext(storageState = null) {
+  const restored = storageState?.cookies?.find((cookie) => cookie.name === "app_session")?.value || "";
+  let selectedIdentity = restored ? { [restored.includes("@") ? "email" : "login"]: restored } : null;
   return {
     async dispose() {},
     async get() {},
@@ -317,9 +325,10 @@ exports.chromium = {
         try { browserChild.kill("SIGKILL"); } catch {}
         for (const page of pages) page.closed = true;
       },
-      async newContext() {
-        const identityRequest = identityRequestContext();
+      async newContext(options = {}) {
+        const identityRequest = identityRequestContext(options.storageState);
         const context = {
+          createdWith: JSON.parse(JSON.stringify(options)),
           async close() {},
           request: identityRequest,
           pages() { return [...pages]; },
@@ -335,6 +344,10 @@ exports.chromium = {
               async goto(url, options) {
                 if (options?.waitUntil !== "load") {
                   throw new Error("Managed preview navigation did not wait for page load.");
+                }
+                if (existsSync(navigationFailurePath)) {
+                  rmSync(navigationFailurePath, { force: true });
+                  throw new Error("net::ERR_CONNECTION_REFUSED");
                 }
                 this.currentUrl = url;
                 this.loadState = "load";
@@ -1633,6 +1646,102 @@ test("managed preview browser selects configured identities and retains signed-o
         mode: "identity"
       },
       sessionId
+    });
+  } finally {
+    await commandService.closeAllForSession(sessionId);
+    await rm(root, {
+      force: true,
+      recursive: true
+    });
+  }
+});
+
+test("managed preview browser keeps its sign-in through a Preview restart, an idle exit and a reconnect, until reset", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-sign-in-"));
+  const runtimeRoot = path.join(root, "runtime-packs");
+  const sessionId = "browser-sign-in-session";
+  let terminalId = "launch-terminal-1";
+  const commandService = createReadyPreviewCommandService({
+    previewUrl: "https://preview.example.test/home?vibe64_preview_token=sign-in-token",
+    terminalId: () => terminalId,
+    async selectPreviewIdentity() {
+      return {
+        grant: "grant:ada@example.com",
+        ok: true,
+        requestedIdentity: { mode: "identity", name: "admin", selector: { type: "email", value: "ada@example.com" } }
+      };
+    }
+  });
+  try {
+    await createFakePlaywrightRuntime(runtimeRoot);
+    const prepared = await prepareAgentPreviewCommand({
+      // Longer than the gap between this test's commands, so only the wait for it below ends the worker.
+      browserIdleTimeoutMs: 3000,
+      commandService,
+      env: packEnv(runtimeRoot),
+      sessionId,
+      wrapperHostDir: root
+    });
+    const env = { ...process.env, ...prepared.env };
+    const signInPath = `${prepared.hostBrowserMetadataPath}.sign-in.json`;
+    // The browser as one command finds it: the launch in its worker, the app cookies its context was created with
+    // and holds now, its identity in status, and its worker.
+    const browserView = async () => {
+      const { result } = JSON.parse((await execWithInput(prepared.hostWrapperPath, ["browser", "eval"], {
+        env,
+        input: `const names = (cookies = []) => cookies.map(({ name, value }) => name + "=" + value);
+return {
+  launchId: browser.launchId,
+  restored: names(context.createdWith.storageState?.cookies),
+  session: names((await context.storageState()).cookies)
+};`
+      })).stdout);
+      const status = JSON.parse((await execFileAsync(prepared.hostWrapperPath, ["browser", "status"], { env })).stdout);
+      return { pid: status.pid, view: { ...result, identity: status.applicationIdentity?.email ?? null } };
+    };
+
+    const signedIn = JSON.parse((await execFileAsync(prepared.hostWrapperPath, ["browser", "identity", "default"], {
+      env
+    })).stdout);
+    assert.equal(signedIn.identity.email, "ada@example.com");
+    const first = await browserView();
+
+    // A Preview restart is a new instance: the same worker opens a new browser.
+    terminalId = "launch-terminal-2";
+    const afterRestart = await browserView();
+    const keptMode = await stat(signInPath).then((kept) => kept.mode & 0o777, () => null);
+
+    // Once idle, the worker exits; the next command starts another.
+    await eventually(() => !processRunning(afterRestart.pid), "the idle browser worker exits", { timeoutMs: 15_000 });
+    const afterIdleExit = await browserView();
+
+    // The new instance's first navigation fails, so the wrapper reconnects: a new browser again.
+    terminalId = "launch-terminal-3";
+    await writeFile(fakeNavigationFailurePath(runtimeRoot), "");
+    const afterReconnect = await browserView();
+
+    await execFileAsync(prepared.hostWrapperPath, ["browser", "reset"], { env });
+    const keptAfterReset = existsSync(signInPath);
+    const afterReset = await browserView();
+
+    const ada = ["app_session=ada@example.com"];
+    assert.deepEqual({
+      first: first.view,
+      afterRestart: { ...afterRestart.view, sameWorker: afterRestart.pid === first.pid },
+      keptMode,
+      afterIdleExit: { ...afterIdleExit.view, newWorker: afterIdleExit.pid !== afterRestart.pid },
+      afterReconnect: afterReconnect.view,
+      keptAfterReset,
+      afterReset: afterReset.view
+    }, {
+      first: { identity: "ada@example.com", launchId: 1, restored: [], session: ada },
+      afterRestart: { identity: "ada@example.com", launchId: 2, restored: ada, session: ada, sameWorker: true },
+      keptMode: 0o600,
+      afterIdleExit: { identity: "ada@example.com", launchId: 1, restored: ada, session: ada, newWorker: true },
+      // Launch 2 failed its navigation; launch 3 is the reconnect's.
+      afterReconnect: { identity: "ada@example.com", launchId: 3, restored: ada, session: ada },
+      keptAfterReset: false,
+      afterReset: { identity: null, launchId: 4, restored: [], session: [] }
     });
   } finally {
     await commandService.closeAllForSession(sessionId);

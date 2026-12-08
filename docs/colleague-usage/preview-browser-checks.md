@@ -14,9 +14,10 @@ and uses no processor time until the agent's next browser command: its
 animations, timers and background requests resume with that command, and an
 application's live connection may reconnect then.
 Five minutes after the agent's last browser command the browser closes, and the
-next command opens a fresh page. That fresh page, stopping Preview, closing the
-session, resetting the managed browser or losing its editor connection can
-require login again. If it repeatedly loses login during ordinary checks, ask
+next command opens a fresh page. The browser keeps its login through that close,
+a Preview restart or stop and a lost editor connection; resetting the managed
+browser or archiving the session ends it, and the application can still sign it
+out. If it repeatedly loses login during ordinary checks, ask
 the coding agent to inspect browser lifecycle errors; shortening waits is not a
 recovery for a stopped browser.
 If a check reports **Launch preview token is missing or invalid**, use the

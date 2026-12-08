@@ -1004,6 +1004,9 @@ The reusable managed browser belongs to the session’s registered control gener
 not to the tool command that first opened it. Subsequent commands reuse its page
 and identity. Session/Preview close and control-generation replacement retain
 exact-owner cleanup; the worker still exits on idle expiry or loss of control health.
+A closing browser keeps its sign-in (storage state and selected identity) beside the
+worker's metadata, mode 0600, and the next browser starts with it, so a new Preview
+instance, `close` and the worker's exit keep the agent signed in; only `reset` forgets it.
 The browser keeps running for 30 seconds after a browser command, so a short
 wait outside the browser before the next check still sees the page's own work.
 After that grace period the worker stops its recorded browser process groups

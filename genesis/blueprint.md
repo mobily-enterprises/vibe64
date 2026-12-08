@@ -871,7 +871,8 @@ through the browser's ordinary permission controls, on HTTPS or localhost.
 Local Preview preserves the editor's loopback hostname through application login
 and live connections.
 The coding agent’s managed browser retains its page and login between tool
-commands, until its session, Preview or browser lifecycle ends.
+commands; its login carries over to the next browser after a Preview restart or
+the browser's close, until a browser reset or the session's end.
 Managed browser navigation uses the current launch access without exposing its
 token, and managed browser-test setup includes Git for repository fixtures.
 Managed test suites restore Preview's prior running or stopped state.

@@ -235,6 +235,7 @@ async function runBrowserCommand(command, input = {}) {
       delete state[key];
     }
     return ensureBrowser(input.previewUrl, {
+      forgetSignIn: true,
       instance: input.previewInstance,
       reset: true
     });

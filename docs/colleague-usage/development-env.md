@@ -341,7 +341,8 @@ to ask the coding agent to configure it; it cannot run a shell command itself.
 Long-running processes retain their startup values. After changing credentials, ask the
 coding agent to close its managed browser with `vibe64-helper preview browser
 close` before retrying; its next browser command starts a fresh process with the
-current values. This also ends that browser's existing login session. Each new
+current values and keeps that browser's login; `vibe64-helper preview browser
+reset` ends the login too. Each new
 Playwright command reads current values. Saving Env does not restart applications
 or existing agent processes.
 

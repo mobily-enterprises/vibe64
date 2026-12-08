@@ -1,6 +1,7 @@
 // The browser worker program's state: its browser, the process groups it
-// started and tracks, its metadata file and the browser's lifecycle. Text of
-// the program agentPreviewBrowserWorkerSource writes, not code run here.
+// started and tracks, its metadata file, the sign-in it keeps and the
+// browser's lifecycle. Text of the program agentPreviewBrowserWorkerSource
+// writes, not code run here.
 import { writeFileAtomic } from "@local/vibe64-atomic-file";
 import { embeddedFunctions } from "../../shared/embeddedFunctions.js";
 import { linuxProcessStat, processEnded } from "./processEnded.js";
@@ -19,6 +20,10 @@ let suspendTimer = null;
 let controlHealthFailures = 0;
 let shutdownPromise = null;
 let browserProcessGroups = [];
+// The browser's sign-in: its cookies and storage, and the application identity selected in it. A closing browser
+// keeps it beside the worker's metadata and the next browser starts with it, so a new Preview instance (each Preview
+// restart is one), close and the worker's exit leave the agent signed in. Only reset forgets it.
+const signInPath = metadataPath + ".sign-in.json";
 
 function safeUrl(value = "") {
   try {
@@ -370,9 +375,24 @@ function signalBrowserProcessGroups(signal) {
   }
 }
 
-async function closeBrowser() {
+// A browser that can no longer answer leaves the sign-in kept last.
+async function keepSignIn() {
+  const storageState = context ? await context.storageState().catch(() => null) : null;
+  if (!storageState) return;
+  await writeFileAtomic(signInPath, JSON.stringify({ applicationIdentity, storageState }) + "\\n",
+    { createDirectory: false, durable: false, createMode: 0o600 }).catch(() => null);
+}
+
+async function keptSignIn() {
+  const kept = await readFile(signInPath, "utf8").then(JSON.parse).catch(() => null);
+  return kept?.storageState && typeof kept.storageState === "object" ? kept : null;
+}
+
+async function closeBrowser({ forgetSignIn = false } = {}) {
   // A stopped browser cannot answer Playwright's close request.
   signalBrowserProcessGroups("SIGCONT");
+  if (forgetSignIn) await rm(signInPath, { force: true }).catch(() => null);
+  else await keepSignIn();
   const currentBrowser = browser;
   page = null;
   context = null;
@@ -387,6 +407,7 @@ async function closeBrowser() {
 }
 
 async function ensureBrowser(url = "", {
+  forgetSignIn = false,
   instance = "",
   reset = false
 } = {}) {
@@ -403,12 +424,14 @@ async function ensureBrowser(url = "", {
     page.isClosed() ||
     (requestedInstance && previewInstance && requestedInstance !== previewInstance)
   ) {
-    await closeBrowser();
+    await closeBrowser({ forgetSignIn });
     try {
+      const kept = await keptSignIn();
       browser = await chromium.launch({ headless: true });
       browserProcessGroups = normalizedBrowserProcessGroups([...browserProcessGroups, ...descendantBrowserProcessGroups()]);
       await writeWorkerMetadata();
-      context = await browser.newContext();
+      context = await browser.newContext(kept ? { storageState: kept.storageState } : {});
+      applicationIdentity = kept?.applicationIdentity || null;
       page = await context.newPage();
       previewUrl = requestedUrl;
       previewInstance = requestedInstance;
