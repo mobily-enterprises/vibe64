@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { workPlanFreshness, workPlanStatusLine, workPlanStep } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
+import {
+  BACKGROUND_WORK_SHORT, workPlanBackgroundWork, workPlanFreshness, workPlanStateWord, workPlanStatusLine, workPlanStep
+} from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { planStopRecord, workPlanState } from "../../packages/vibe64-terminals/src/shared/planState.js";
 
 const plan = (items, status = "active") => ({
@@ -32,23 +34,36 @@ test("a plan's step is read from the plan: its items not built, its Review and D
 
 // The owner's simple model (7 Dec 2026): the plan bar says one of four things once the plan runs, read from the
 // plan's state record (step.planState) or, for an earlier editor's request, from what that request says.
-test("the plan bar gives four texts: building, final check, done and stopped", () => {
+test("the plan bar gives four texts: building, waiting on background commands, done and stopped", () => {
   const implementing = workPlanStep(plan(work));
   const building = { ...implementing, planState: { state: "building" } };
   assert.equal(workPlanStatusLine(building), "Plan: building · 1 of 3 built");
   assert.equal(workPlanStatusLine({ step: "review", items: 3, planState: { state: "building" } }), "Plan: building · 3 of 3 built");
   // Its Review and Deslop has completed the plan while its turn still runs (7 Dec 2026: "undefined of undefined built").
   assert.equal(workPlanStatusLine({ step: "completed", planState: { state: "building" } }), "Plan: building · Review and Deslop");
-  assert.equal(workPlanStatusLine({ step: "completed", planState: { state: "checking" } }), "Plan: final check");
+  // Its full test suite runs in the background: the one wording for background work, with the part once one runs.
+  assert.equal(workPlanStatusLine({ step: "completed", planState: { state: "checking" } }), "Plan: waiting on background commands · the full test suite");
   assert.equal(workPlanStatusLine({ step: "completed", planState: { state: "checking", part: { index: 2, count: 4, label: "unit tests" } } }),
-    "Plan: final check · part 2 of 4 (unit tests)");
+    "Plan: waiting on background commands · the full test suite, part 2 of 4 (unit tests)");
+  // The plan view's chip: the short wording and the part, without its label, so it doesn't wrap.
+  assert.equal(workPlanStateWord({ step: "completed", planState: { state: "checking" } }), "Waiting on background commands");
+  assert.equal(workPlanStateWord({ step: "completed", planState: { state: "checking", part: { index: 2, count: 4, label: "unit tests" } } }),
+    "Waiting on background commands · part 2 of 4");
+  assert.equal(BACKGROUND_WORK_SHORT, "Waiting on background commands");
+  // The detail the chat's working line names: "" when nothing runs in the background.
+  assert.equal(workPlanBackgroundWork({ step: "completed", planState: { state: "checking", part: { index: 2, count: 4, label: "unit tests" } } }),
+    "the full test suite, part 2 of 4");
+  assert.equal(workPlanBackgroundWork({ step: "completed", planState: { state: "checking" } }), "the full test suite");
+  assert.equal(workPlanBackgroundWork({ step: "completed", planState: { state: "building" } }), "");
+  assert.equal(workPlanBackgroundWork(null), "");
   assert.equal(workPlanStatusLine({ step: "completed" }), "Plan done");
   const stopped = (fields) => ({ ...implementing, planState: { state: "stopped", stopped: planStopRecord({ message: "", ...fields }) } });
   assert.equal(workPlanStatusLine(stopped({ reason: "check-failed", part: "unit tests", stoppedIn: "checking" })), "Plan stopped: unit tests failed");
   assert.equal(workPlanStatusLine(stopped({ reason: "check-not-run" })), "Plan stopped: the final check couldn't run");
   assert.equal(workPlanStatusLine(stopped({ reason: "message" })), "Plan stopped: you sent a message");
   assert.equal(workPlanStatusLine(stopped({ reason: "stop" })), "Plan stopped: you pressed Stop");
-  assert.equal(workPlanStatusLine(stopped({ reason: "question" })), "Plan stopped: the AI asked you something");
+  // Item 33: a question's plan waits for the answer, which carries it on.
+  assert.equal(workPlanStatusLine(stopped({ reason: "question" })), "Plan waiting: the AI asked you something");
   assert.equal(workPlanStatusLine(stopped({ reason: "ended" })), "Plan stopped: the AI ended its turn without finishing");
   assert.equal(workPlanStatusLine(stopped({ reason: "stalled" })), "Plan stopped: 2 turns without progress");
   assert.equal(workPlanStatusLine(stopped({ reason: "interrupted", summary: "the connection was lost" })), "Plan stopped: the connection was lost");

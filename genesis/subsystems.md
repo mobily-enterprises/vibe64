@@ -848,9 +848,13 @@ the shared rules in Session runtime's `assistantRouting.js` and
 outcomes, the plan's simple state (`shared/planState.js`: Building with its Review and
 Deslop last, Checking, Done, or Stopped until the person's Retry or Fix it), the
 plan's finish (`assistantRoutingPlanFinish.js`: archive, automatic save) and its
-final check after the Review and Deslop (`assistantRoutingPlanChecks.js`). Owns the chat's Passes list (`projectPasses.js`:
-Genesis's passes and runs, each run an ordinary request; the suggestion's Later
-and Dismiss in the project's `settings/pass-suggestions.json`; Mark done) and the
+final check after the Review and Deslop (`assistantRoutingPlanChecks.js`; skipped, the plan Done at once, when the
+chat's "Run full test suite after plan" is off; after a failed check, one report-only turn). Owns when the project's full
+test suite last passed (`fullTestSuiteRecord.js`, the project's `settings/full-test-suite.json`, written by a passing
+final check and, through the host check policy's `recordWholeRun` in `hostChecks.js`, by a whole run that passed every
+Verification entry on one tree). Owns the chat's Passes list (`projectPasses.js`:
+Genesis's passes and runs, each run an ordinary request, and the "Full test suite is due" reminder beside them; the
+suggestion's Later and Dismiss in the project's `settings/pass-suggestions.json`; Mark done) and the
 Git proof (`planReviewCoverage.js`, kept in the session's `plan_review_coverage`
 metadata through the Runtime session store) from which Vibe64 records a finished
 plan's Review and Deslop as completed through Genesis's own pass record, which

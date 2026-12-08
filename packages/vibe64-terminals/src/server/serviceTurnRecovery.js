@@ -13,6 +13,7 @@ import { VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore
 import { sessionIsClosing } from "@local/vibe64-runtime/server/sessionLifecycle";
 import { openProjectRuntimeRecords } from "./serviceSessionAccess.js";
 import { sessionHasActiveAgentRun } from "./serviceSessionRecords.js";
+import { planChecking } from "./assistantWorkPlan.js";
 
 // How long the recovery waits before its one more try of the chats its first try could not settle: at boot the AI
 // engine may not be ready yet, or the server before still stopping (7 Dec 2026: one failed try after an orderly
@@ -185,7 +186,10 @@ function createServiceTurnRecovery({
     };
     // One chat at work is reconciled, which resumes or stops its turn; any other is left as it is.
     const settle = (chat, request, working, reconcile) => (working ? recover(chat, request, reconcile) : undefined);
-    await settle("main", assistantRoutingRequestForDisplay(session.metadata), sessionWasWorking(session), async actor => {
+    // A plan left Checking is visited too, whatever its request says: a message may have replaced the check's request
+    // (E81), and the chat's reconcile stops a check nothing runs or resumes any more.
+    const mainWorking = sessionWasWorking(session) || await planChecking(context);
+    await settle("main", assistantRoutingRequestForDisplay(session.metadata), mainWorking, async actor => {
       const result = await ensureAgentSession(sessionId, actor ? { vibe64User: actor } : {});
       if (result?.ok === false) {
         throw Object.assign(new Error(result.error || "The session's AI could not be reconciled."), { code: result.code });

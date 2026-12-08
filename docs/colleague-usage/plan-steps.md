@@ -43,21 +43,32 @@ runs after it: run passes from [Passes](passes.md) when you want them.
     implementation, whose next finished report starts a fresh Review and
     Deslop. Fix it with AI and lessons never start it by themselves.
 - **Checking**: the plan's final check, the project's whole Verification, runs
-  once, every part of it, and reports every part that fails (see [The plan's
-  final check](full-test-suite.md)).
-- **Done**: the final check passed. Vibe64 archives the plan and saves the work
+  once, every part of it, and reports every part that fails; once 20 tests
+  have failed, no further part starts (see [The plan's final
+  check](full-test-suite.md)). While it runs, the session is waiting on
+  background commands, and says so wherever its state shows. With **Run full
+  test suite after plan** off in [Chat settings](chat-settings.md#run-full-test-suite-after-plan),
+  there is no Checking: the plan is Done as soon as its Review and Deslop
+  completes it.
+- **Done**: the final check passed (or was off for this chat). Vibe64 archives the plan and saves the work
   when **Automatically save changes** is on; nothing asks you anything more.
   Where the host runs checks, Vibe64 records Review and Deslop as completed in
   Genesis, but only when it can prove the plan's review covered exactly what
   Genesis's own **Since last** runs would have; see [Mark Review and Deslop done
   after a plan](passes.md#mark-review-and-deslop-done-after-a-plan).
 - **Stopped**: a part of the final check failed, the check couldn't run, you
-  sent a message, you pressed **Stop**, the AI asked you something, the AI ended
-  its turn without finishing, two turns made no progress, or the AI's turn was
-  interrupted (a lost connection, a usage limit, a sign-in, the editor stopping
-  unexpectedly). **Retry** goes back to where it stopped: the final check runs
+  pressed **Stop**, the AI asked you something, the AI ended its turn without
+  finishing, two turns made no progress, or the AI's turn was interrupted (a
+  lost connection, a usage limit, a sign-in, the editor stopping unexpectedly).
+  Your messages never stop a plan that is being built; only **Stop** does (see
+  [Talking to the AI while a plan is built](plans.md#talking-to-the-ai-while-a-plan-is-built)).
+  When the AI asked you something, your answer carries the plan on. Otherwise
+  **Retry** goes back to where it stopped: the final check runs
   again, or Building's next turn. Where something failed, **Fix it** goes back
-  to Building with the AI told what failed.
+  to Building with the AI told what failed. When the full test suite failed on
+  the host, the AI also gets one short turn of its own, **What failed in the
+  full test suite?**, described in [The plan's final
+  check](full-test-suite.md#when-it-fails).
 
 ### The next step above the message box
 
@@ -86,40 +97,46 @@ one line, and **More** shows the whole of it.
 |---|---|---|
 | **Plan ready: 6 items** and **Implement plan starts Replies join their thread and Credit grants.** | **Implement plan**, **View plan** | Senior made the plan; it waits for your go-ahead, also after other messages you send meanwhile: nothing builds it before you approve it |
 | **Plan: building · 2 of 6 built** | **Stop**, while the AI's turn runs | The AI builds the plan's items, then runs its Review and Deslop. It goes on from turn to turn by itself |
-| **Plan: final check · part 2 of 4 (unit tests)** (or **Plan: final check**, when the host doesn't say which part runs) | none | Vibe64 runs the project's whole Verification, one part after another, every part, and reports every part that fails; see [The plan's Verification](full-test-suite.md) |
+| **Plan: waiting on background commands · the full test suite, part 2 of 4 (unit tests)** (or **Plan: waiting on background commands · the full test suite**, when the host doesn't say which part runs) ▶ and **Stop**, with or without an AI turn | Vibe64 runs the project's whole Verification, one part after another, every part, and reports every part that fails; **Stop** stops it and reports no failure. See [The plan's final check](full-test-suite.md) |
 | **Plan stopped: unit tests failed** | **Fix it**, **Retry** | Something stopped the plan; the card is the one message below |
-| **Plan is paused. A message was received. Press 'Resume'.** | **Resume** | A message arrived (yours, or one another session or the orchestrator sent) while the plan was building or checking: it went to the AI at once, and the plan paused. **Resume** carries the plan on from where it paused, as **Retry** does for other stops; while the AI's answer runs it is greyed out, with no line under it |
+| **Plan waiting: the AI asked you something** | none | The AI asked you something and the plan waits: your answer in chat carries it on, with no **Retry** |
+| **Plan is paused. A message was received. Press 'Resume'.** | **Resume** | Your message arrived while the final check ran in an AI turn rather than on the host's check runner, between that check's turns: it went to the AI at once, and the plan paused. **Resume** carries the plan on from where it paused, as **Retry** does for other stops; while the AI's answer runs it is greyed out, with no line under it. A plan being built never pauses for a message |
 | **Needs you: 1 of 6 built, 0 tested · Replies join their thread** and **It asked 2 questions. Answer below; your reply goes back to it.** | **Stop**, while the work waits for your reply | The AI asked you something; your reply goes back to it |
 | **Did the AI get …?** | **Check delivery** | Vibe64 couldn't confirm the AI got the step; **Check delivery** asks again without sending it twice |
 | **Plan done** | none | The plan passed its final check and is completed |
 
 #### When the plan stops
 
-A stopped plan's card is not a row: it is one message, all of it in view, on
-a phone too:
+A stopped plan's card is its headline and its actions, all in view, on a
+phone too:
 
-- what stopped it, such as **Plan stopped: unit tests failed**, and in plain
-  words, such as **The plan's final check failed in one part: unit tests
-  (npm test) exited 1; its log: vibe64-helper check follow c-8.**
-  (with several failing parts, each is named, with its files and log);
-- the failing part's first error lines, in a monospace block (a few lines,
-  never the whole log);
-- where the full log is: **Full log:** and the command that follows it, such
-  as `vibe64-helper check follow c-1234`, with a copy button (run it in the
-  session's terminal);
+- what stopped it, such as **Plan stopped: unit tests failed** (with several
+  failing parts, each is named);
 - **Retry** and **Fix it**, the one filled button. Nothing else is offered.
+
+A failed check's commands, check ids, file lists and error lines are not on
+the card: the plan keeps them for the AI, which **Fix it** tells, and which
+you can ask about in chat. Whatever stopped the plan, the card is one row: the
+headline (two lines at most; its tooltip shows all of it) and the buttons. A
+button that waits for the AI's answer says why in its tooltip.
 
 What stops a plan, each with its own words after **Plan stopped:**: a part of
 the final check failed; the check couldn't run; you
-pressed **Stop**; the AI asked you something; the AI ended its turn without
+pressed **Stop**; the AI ended its turn without
 finishing; 2 turns went by without progress; or the AI's turn was interrupted
-(a lost connection, a usage limit, a sign-out). A message that arrives pauses
-it instead, and its card is the one line **Plan is paused. A message was received. Press 'Resume'.** with
-**Resume** alone.
+(a lost connection, a usage limit, a sign-out). When the AI asked you
+something, the card is **Plan waiting: the AI asked you something** with no
+buttons: answer in chat and the plan carries on. A message of yours never
+stops or pauses a plan that is being built. Only while the final check runs in
+an AI turn (not on the host's check runner) does a message sent between that
+check's turns pause it, and its card is the one line **Plan is paused. A
+message was received. Press 'Resume'.** with **Resume** alone.
 
 - **Fix it** sends the plan back to building, and the AI is told what stopped
-  it: the message, the first error lines and where the full log is. The chat
-  shows **Fix what stopped the plan.** as your message.
+  it: the message, the first error lines and where the full log is, and to look
+  at the environment the checks ran in before the code, so failures the
+  machine caused don't send it chasing bugs in the app. The chat shows **Fix
+  what stopped the plan.** as your message.
 - **Retry** (and **Resume**, after a message) continues the step the plan
   was in: a stopped final check, or a plan its Review and Deslop already
   completed, runs the whole Verification again; a plan with every item built
@@ -133,20 +150,37 @@ does: nothing goes to the AI. Any other message goes to the AI as usual.
 Pressed, the button keeps its place and says **Starting…** until Vibe64
 takes it; refused (the plan isn't stopped any more, say), the
 reason shows beside the buttons and at the bottom of the screen. While an
-answer is running or your message is sent, the buttons stay greyed out with
-the reason under them, such as **Fix it is available when this answer ends.**
+answer is running or your message is sent, the buttons stay greyed out, and
+pointing at one (or reaching it with Tab) shows why, such as **Fix it is
+available when this answer ends.**; screen readers read it too. A stopped plan
+never stops you talking: the message box stays in view, and whatever you send
+is answered as a conversation of its own, without moving the plan, except your
+answer to a question the AI asked, which carries the plan on.
 
-The chat never refuses a message because of the plan: a message you send
-while it builds goes to the AI at once, and the plan pauses with
-**Plan is paused. A message was received. Press 'Resume'.**; nothing goes on with it until you press
-**Resume**. A message during the final check goes to the AI too, but the check
-runs on to its end: only **Stop** stops a check. A server restart keeps the plan where it
-was: a build goes on with its turn, and a final check runs again from its
-first part.
+A message you send while the plan is built never stops or pauses it: it joins
+the AI's running turn, or, between turns, the plan's next turn (where the plan
+waits for **Continue**, it is that Continue). If the plan ends, stops or starts
+its final check before a turn received it, the AI answers it as a request of
+your own, shown as **Answer my message above.** Asking to change the plan
+mid-build hands the turn over to Senior, who changes the plan, and the build
+carries on by itself. Between the plan's turns a message with attachments, or a
+named pass, is refused unsent and says when to send it. A message during the
+final check goes to the AI as a request of its own, and the check runs on to
+its end: only **Stop** stops a plan. A message from another
+session (such as "please update") never starts, continues, pauses or stops
+your plan: it is answered as a request of its own, and between two of the
+plan's turns it isn't sent, and says so, until the plan's next turn runs or the
+plan stops. An orderly restart or update of the editor keeps the plan where it
+was: a build goes on with its turn, and a final check runs again (parts that
+already passed on the same code aren't run again). After a crash, a plan whose
+check nothing runs any more stops (**Plan stopped: Vibe64 restarted during the
+final check**), also when the restarted editor answered a message first, and
+**Retry** runs it again.
 
 The newest **Workflow details** in the chat (the closed note under an AI turn)
 also say where the plan is now, in the same words as the card, such as **Plan:
-final check · part 2 of 4 (unit tests)**.
+waiting on background commands · the full test suite, part 2 of 4 (unit
+tests)**.
 
 The card updates as items are built. While files changed since the AI last
 brought the plan up to date, it adds that count, such as **Plan: building · 0

@@ -25,6 +25,17 @@ While the dot pulses, that tab's green **All work is saved** tick turns grey,
 because the assistant can still change files; see
 [Review, Save and work with GitHub](github-work.md).
 
+The dot is busy too while the session waits on background commands with no AI
+turn running, such as a plan's full test suite (see [The plan's final
+check](full-test-suite.md)): the tab's tooltip then reads **Waiting on
+background commands** instead of **Working**, and screen readers hear it in the
+tab's name. With animations off (your system's reduced motion setting), a busy
+dot doesn't pulse: it shows as a still ring, so it never looks like an idle
+one. The chat's working line reads **Still working · waiting on background
+commands…**, with what it waits on when Vibe64 knows (**the full test suite,
+part 2 of 9**), the same words it uses when an AI turn waits on commands it
+started. An idle project isn't closed while a session's full test suite runs.
+
 **Loading assistant…** means the initial assistant connection is being prepared,
 including after you select a different assistant. Checking an already healthy
 connection keeps its current activity visible. A failed check or disconnected

@@ -6,8 +6,9 @@ import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
 import { touchTarget } from "./support/touch-target";
 
 // The owner's simple plan machine (7 Dec 2026): "A failure in the tests should stop things, with the correct message,
-// and then the retry is up to the user." A plan whose final check failed shows one message where the next step is:
-// what stopped it, the failing part's first error lines, where the full log is, and Fix it and Retry. Nothing else.
+// and then the retry is up to the user." A plan whose full test suite failed shows its headline where the next step is,
+// and Fix it and Retry. Nothing else: the failure's message, first error lines and log stay in the plan's record, for
+// the AI (8 Dec 2026).
 const owner = "plan-stopped-owner";
 const session = `/vibe64/sessions/${directChatSessionId}`;
 const idlePreview = { available: false, disabledReason: "Run an output target first.", href: "", kind: "url" };
@@ -58,7 +59,7 @@ for (const viewport of [{ width: 390, phone: true }, { width: 1280, phone: false
   test.describe(`a stopped plan at ${viewport.width}px`, () => {
     test.use({ viewport: { width: viewport.width, height: 844 }, hasTouch: viewport.phone, isMobile: viewport.phone });
 
-    test("@plan-stopped shows one message with the first error lines, the log command, Fix it and Retry, each sending the plan's own action", async ({ page }, info) => {
+    test("@plan-stopped shows one row, its headline with Fix it and Retry, and no message, error lines or log, each sending the plan's own action", async ({ page }, info) => {
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await mockDirectChatSession(page);
@@ -75,14 +76,13 @@ for (const viewport of [{ width: 390, phone: true }, { width: 1280, phone: false
         const card = page.getByTestId("vibe64-next-step");
         await expect(card).toHaveAttribute("data-state", "stopped");
         await expect(card.getByText("Plan stopped: unit tests failed", { exact: true })).toBeVisible();
-        await expect(card.getByText(STOPPED.stopped.message, { exact: true })).toBeVisible();
-        // The first error lines, monospace, wrapped inside the card; the full log's command with its copy button.
-        const lines = card.locator("pre.vibe64-next-step__lines");
-        await expect(lines).toBeVisible();
-        await expect(lines).toContainText(FIRST_LINES[1]);
-        expect(await lines.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(/mono/iu);
-        await expect(card.getByText("vibe64-helper check follow c-1234", { exact: true })).toBeVisible();
-        await expect(card.getByRole("button", { name: "Copy the log command" })).toBeVisible();
+        // The record's message, first error lines and log never reach the card.
+        await expect(card.getByText(STOPPED.stopped.message, { exact: true })).toHaveCount(0);
+        await expect(card.locator("pre")).toHaveCount(0);
+        await expect(card).not.toContainText(FIRST_LINES[1]);
+        await expect(card).not.toContainText("vibe64-helper");
+        await expect(card).not.toContainText("Full log");
+        await expect(card.getByRole("button", { name: "Copy the log command" })).toHaveCount(0);
         // Fix it, the one filled button, and Retry: nothing else, and no Continue or Stop anywhere above the message box.
         const fix = card.getByRole("button", { name: "Fix it", exact: true });
         const retry = card.getByRole("button", { name: "Retry", exact: true });
@@ -90,6 +90,15 @@ for (const viewport of [{ width: 390, phone: true }, { width: 1280, phone: false
         await expect(retry).toBeVisible();
         await expect(card.locator(".v-btn--variant-flat")).toHaveCount(1);
         await expect(card.getByRole("button", { name: /^(Continue|Stop|Show more)$/u })).toHaveCount(0);
+        // One compact row (8 Dec 2026): the headline is the card's one line of text, with no stop's message or line
+        // saying why an action waits under it, and on a computer the actions sit beside it.
+        await expect(card.locator("p")).toHaveCount(1);
+        await expect(card).not.toContainText("available when this answer ends");
+        if (!viewport.phone) {
+          const headline = await card.getByText("Plan stopped: unit tests failed", { exact: true }).boundingBox();
+          const fixBox = await fix.boundingBox();
+          expect(headline && fixBox && fixBox.y < headline.y + headline.height && headline.y < fixBox.y + fixBox.height).toBe(true);
+        }
         if (viewport.phone) {
           for (const button of [fix, retry]) expect((await touchTarget(button)).height).toBeGreaterThanOrEqual(48);
         }

@@ -1,0 +1,91 @@
+import fs from "node:fs";
+import path from "node:path";
+import { compile } from "@vue/compiler-dom";
+import { compileScript, parse } from "@vue/compiler-sfc";
+import * as VueRuntime from "vue";
+import { createSSRApp, defineComponent, h } from "vue";
+import { renderToString } from "@vue/server-renderer";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("vuetify/components/VBtn", () => ({ VBtn: passthroughComponent("button") }));
+vi.mock("vuetify/components/VIcon", () => ({ VIcon: passthroughComponent("span") }));
+vi.mock("vuetify/components/VChip", () => ({ VChip: passthroughComponent("button") }));
+vi.mock("vuetify/components/VProgressCircular", () => ({ VProgressCircular: passthroughComponent("span") }));
+vi.mock("vuetify/components/VTooltip", () => ({ VTooltip: passthroughComponent("aside") }));
+vi.mock("@/components/studio/vibe64-session/Vibe64AssistantSessionDialog.vue", () => ({
+  default: defineComponent({ setup: () => () => null })
+}));
+
+import Vibe64SessionToolbar from "../../src/components/studio/vibe64-session/Vibe64SessionToolbar.vue";
+import { createVibe64SessionTooltipState, VIBE64_SESSION_TOOLTIP_KEY } from "../../src/lib/vibe64SessionTooltip.js";
+import { BACKGROUND_WORK_SHORT } from "../../src/lib/vibe64BackgroundWorkLabel.js";
+
+const toolbarPath = path.resolve("src/components/studio/vibe64-session/Vibe64SessionToolbar.vue");
+const { descriptor } = parse(fs.readFileSync(toolbarPath, "utf8"), { filename: toolbarPath });
+const script = compileScript(descriptor, { id: "vibe64-session-toolbar-checking-test" });
+const template = compile(descriptor.template.content, {
+  bindingMetadata: script.bindings,
+  mode: "function",
+  prefixIdentifiers: true
+});
+Vibe64SessionToolbar.render = new Function("Vue", template.code)(VueRuntime);
+
+function passthroughComponent(element) {
+  return defineComponent({
+    inheritAttrs: false,
+    setup(_props, { attrs, slots }) {
+      return () => h(element, attrs, slots.default?.());
+    }
+  });
+}
+
+async function renderTab(session) {
+  const app = createSSRApp(Vibe64SessionToolbar, {
+    selectedSessionId: session.sessionId,
+    archive: { command: { isRunning: false } },
+    toolbar: {
+      canCreateSession: true,
+      createSession: vi.fn(),
+      createSessionRunning: false,
+      createSessionTitle: "Create a new Vibe64 session",
+      sessionsApiPath: "",
+      sessions: [session]
+    }
+  });
+  app.provide(VIBE64_SESSION_TOOLTIP_KEY, createVibe64SessionTooltipState());
+  const html = await renderToString(app);
+  const tab = html.match(/<button[^>]*class="studio-ai-sessions__tab[ "][^>]*>/u)?.[0] || "";
+  return {
+    ariaLabel: tab.match(/aria-label="([^"]*)"/u)?.[1] || "",
+    classes: (tab.match(/class="([^"]*)"/u)?.[1] || "").split(/\s+/u),
+    status: html.match(/<dt[^>]*>Status<\/dt><dd[^>]*>([^<]*)<\/dd>/u)?.[1] || ""
+  };
+}
+
+const base = { sessionId: "session-1", status: "idle", title: "Tidy the login" };
+
+describe("session tab while the plan's suite runs in the background", () => {
+  it("shows the busy and checking classes, the background tooltip and accessible name", async () => {
+    const tab = await renderTab({ ...base, planChecking: true });
+    expect(tab.classes).toContain("studio-ai-sessions__tab--thinking");
+    expect(tab.classes).toContain("studio-ai-sessions__tab--checking");
+    expect(tab.status).toBe(BACKGROUND_WORK_SHORT);
+    expect(BACKGROUND_WORK_SHORT).toBe("Waiting on background commands");
+    expect(tab.ariaLabel).toMatch(/, waiting on background commands\.?$/u);
+  });
+
+  it("leaves an idle tab without either class or the background words", async () => {
+    const tab = await renderTab({ ...base });
+    expect(tab.classes).not.toContain("studio-ai-sessions__tab--thinking");
+    expect(tab.classes).not.toContain("studio-ai-sessions__tab--checking");
+    expect(tab.status).not.toBe(BACKGROUND_WORK_SHORT);
+    expect(tab.ariaLabel).not.toMatch(/background/u);
+  });
+
+  it("keeps Working when the AI is at work, even while the suite runs", async () => {
+    const tab = await renderTab({ ...base, agentThinking: true, planChecking: true });
+    expect(tab.classes).toContain("studio-ai-sessions__tab--thinking");
+    expect(tab.status).toBe("Working");
+    expect(tab.ariaLabel).not.toMatch(/background/u);
+  });
+});

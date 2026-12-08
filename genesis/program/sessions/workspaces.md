@@ -452,6 +452,17 @@ that session's runs again only after the store writes one of them or the folder
 itself changes; a refresh reads no run files. The session limit's renewal
 reservations come from session summaries (`listSessionsForRenewal`), which read
 no runs or background tasks.
+Session listing and inspection (`sessionCatalogue.js`) also carry `planChecking`:
+whether the session's Main chat plan is Checking (its full test suite runs in the
+background), read through the terminals service's `planChecking` from the plan's
+one small state record, one read per listed session beside its activity read,
+never the plan text or history; an archived session, or a read that fails, is
+`false`. The session tab reads it from the list item (refreshed by
+`plan-state-changed`): it keeps the busy dot (with a still ring under reduced
+motion), the tooltip "Waiting on background commands" and that phrase in the
+tab's accessible name, while `agentThinking` keeps meaning an AI turn is at work.
+Inspection also reports the chat's `fullTestSuiteEnabled` beside
+`autoSaveEnabled`.
 A tool that tells a host's work from outside the editor reads the same
 answer with `readVibe64WorkingTurns({ systemRoot })` (`workingTurns.js`): each
 project's active sessions whose Main chat is working, with when the turn

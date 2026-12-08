@@ -62,6 +62,7 @@ import { assistantRoutingRequestForMessage } from "../../packages/vibe64-termina
 import { curatedCodexModel } from "@local/vibe64-core/shared/curatedCodexProviders";
 import routingScores from "../../packages/vibe64-runtime/src/shared/assistantRoutingScores.json" with { type: "json" };
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
+import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
 
 const { MAIN_CHAT_PURPOSES } = __testables;
 const { routingModelScore } = routingAssignmentsTestables;
@@ -514,6 +515,17 @@ test("a pass turn's scope, and the plan's Review and Deslop's, takes in the sess
   assert.doesNotMatch(assistantModePrompt("ui_pass", request), /connected repositories/u, "a session without copies");
 });
 
+// Item 25 (8 Dec 2026): a failing check is looked at in its environment before the code, and called environmental only
+// with that evidence; the AI-run final check no longer forbids calling a failure environmental outright.
+test("the AI-run final check looks at the environment first and calls a failure environmental only with evidence", () => {
+  const message = assistantModePrompt("senior", "Run the plan's final check.", { intent: "checks" });
+  assert.match(message, /Before treating a failing check as a defect in the code, check the environment it ran in/u);
+  assert.match(message, /`vibe64-helper check status` \/ `check follow <id>` where the host has them/u);
+  assert.match(message, /Call a failure environmental only with that evidence, and say what it is; with none, treat it as the code's\./u);
+  assert.match(message, /never call one pre-existing; call one environmental only as/u);
+  assert.doesNotMatch(message, /never call one pre-existing or environmental/u);
+});
+
 test("routing receipts and reviewer identity survive transcript storage and reload", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-routing-transcript-"));
   t.after(() => rm(root, { force: true, recursive: true }));
@@ -849,7 +861,7 @@ test("old routing snapshots and chat preferences require the state upgrade", () 
   assert.throws(() => assistantRoutingPreferences({ mode: "senior", workflowEngineId: "codex" }),
     (error) => error.code === "vibe64_assistant_routing_upgrade_required");
   assert.deepEqual(assistantRoutingPreferences({ mode: "fix", autoSave: true }),
-    { mode: "fix", autoSave: false, workInParallel: true });
+    { mode: "fix", autoSave: false, workInParallel: true, fullTestSuite: true });
   // A chat saved with the finishing switches missed 20261114-after-plan-passes; it is not read as the defaults.
   for (const saved of [{ mode: "senior", review: true, deslop: true, uiPass: true, autoSave: true },
     { mode: "fix", review: false, deslop: false, uiPass: false, autoSave: false }]) {
@@ -858,27 +870,27 @@ test("old routing snapshots and chat preferences require the state upgrade", () 
   }
   // A chat saved before Work in parallel existed reads with it on, its default: no upgrade needed.
   const current = { mode: "senior", autoSave: false };
-  assert.deepEqual(assistantRoutingFromMetadata({ assistant_routing: JSON.stringify(current) }), { ...current, workInParallel: true });
+  assert.deepEqual(assistantRoutingFromMetadata({ assistant_routing: JSON.stringify(current) }), { ...current, workInParallel: true, fullTestSuite: true });
 });
 
-const defaultSteps = { autoSave: true, workInParallel: true };
+const defaultSteps = { autoSave: true, workInParallel: true, fullTestSuite: true };
 const customOverride = () => ({ override: { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex",
   modelProviderId: "openai", modelId: "gpt-6-astra", variantId: "high", catalogRevision: revision } });
 
 test("automatic save has its default and is saved in every main-chat mode; no chat holds passes after a plan", () => {
   assert.deepEqual(ASSISTANT_FINISHING_DEFAULTS, defaultSteps, "one constant holds the defaults");
-  const fewest = { autoSave: false, workInParallel: false };
+  const fewest = { autoSave: false, workInParallel: false, fullTestSuite: false };
   for (const mode of ["auto", "senior", "junior"]) {
     assert.deepEqual(assistantRoutingPreferences({ mode }), { mode, ...defaultSteps }, mode);
     assert.deepEqual(assistantRoutingPreferences({ mode, ...fewest }), { mode, ...fewest }, mode);
   }
-  assert.deepEqual(assistantRoutingPreferences({ mode: "auto" }), { mode: "auto", autoSave: true, workInParallel: true });
+  assert.deepEqual(assistantRoutingPreferences({ mode: "auto" }), { mode: "auto", autoSave: true, workInParallel: true, fullTestSuite: true });
   const custom = assistantRoutingPreferences({ mode: "custom", autoSave: false, ...customOverride() });
-  assert.deepEqual({ ...custom, override: undefined }, { mode: "custom", autoSave: false, workInParallel: true, override: undefined },
+  assert.deepEqual({ ...custom, override: undefined }, { mode: "custom", autoSave: false, workInParallel: true, fullTestSuite: true, override: undefined },
     "Custom carries the choice too");
   assert.deepEqual(assistantRoutingAutomation(null), defaultSteps);
   assert.deepEqual(assistantRoutingAutomation({ mode: "fix", ...fewest }), defaultSteps, "leaving Fix it with AI starts with the defaults");
-  assert.deepEqual(ASSISTANT_NO_FINISHING, { autoSave: false, workInParallel: true });
+  assert.deepEqual(ASSISTANT_NO_FINISHING, { autoSave: false, workInParallel: true, fullTestSuite: true });
 });
 
 test("a saved chat that still holds after-plan passes or an earlier release's finishing switches missed an upgrade and is refused", () => {
@@ -1132,6 +1144,44 @@ test("a restored automatic follow-up turn is recognised as the routed request's 
   }
 });
 
+// Item 15 (8 Dec 2026): the texts that promise a final check after the plan follow the chat's "Run full test suite
+// after plan" switch. On, each is exactly what it was; off, none promises the check and each says the plan is Done
+// once its Review and Deslop completes it. The rule that no step of a plan runs the whole suite stays in both.
+test("the AI's plan texts promise the final check only while the chat runs the full test suite after the plan", () => {
+  const done = "This chat runs no full test suite after the plan: once the plan's Review and Deslop completes it, the plan is Done.";
+  const promises = /final check|Vibe64 runs (?:them|it) once|runs once, at the plan's end|runs the whole suite once after this review/u;
+  const builders = {
+    implementation: (options) => assistantWorkflowInstructions({ mode: "auto", stage: "implementation", workflow: true }, { autoSave: true, ...options }),
+    review: (options) => assistantPlanReviewMessage({ review: "Review the changes.", deslop: "Deslop the changes.", ...options }),
+    junior: (options) => workPlanInstructions("junior", { auto: true, ...options }),
+    senior: (options) => workPlanInstructions("senior", { autoOutcome: true, auto: true, ...options })
+  };
+  for (const [name, build] of Object.entries(builders)) {
+    const on = build({ fullTestSuite: true });
+    assert.equal(on, build({}), `${name}: on is the default`);
+    assert.match(on, promises, `${name}: on promises the final check`);
+    assert.ok(!on.includes(done), `${name}: on never says the plan is Done without it`);
+    const off = build({ fullTestSuite: false });
+    assert.doesNotMatch(off, promises, `${name}: off promises no final check`);
+    assert.ok(off.includes(done), `${name}: off says the plan is Done`);
+  }
+  // The rule that no step runs the whole suite stays either way.
+  for (const fullTestSuite of [true, false]) {
+    assert.match(builders.implementation({ fullTestSuite }), /No step of a plan runs the whole-project checks \(such as one whole run of the test suite\): not an implementation turn and not the plan's Review and Deslop\./u);
+    assert.match(builders.review({ fullTestSuite }), /Run no whole-project checks, such as one whole run of the test suite, even where a pass's guidance asks for one/u);
+    assert.match(builders.junior({ fullTestSuite }), /Never run the whole suite \(the Stack's Verification, or a runner given no files\) during Implementation/u);
+    assert.match(builders.senior({ fullTestSuite }), /Never write the whole-project checks \(such as one whole run of the test suite\) as a checklist item or a step: no step of a plan runs them/u);
+  }
+  // On, the exact sentences that promise the check are today's.
+  assert.match(builders.implementation({}), /Once the plan is reported finished and its Review and Deslop has completed it, Vibe64 runs them once itself as the plan's final check, so never run or ask about them yourself\./u);
+  assert.match(builders.review({}), /record in Progress that the plan's final check runs the whole suite once after this review/u);
+  assert.match(builders.junior({}), /it runs once, at the plan's end, and a turn that runs it in the shell has its outcome refused/u);
+  // Off, a turn that runs the whole suite is still refused, and the review rewrites an item asking for it without
+  // promising a check.
+  assert.match(builders.junior({ fullTestSuite: false }), /a turn that runs it in the shell has its outcome refused/u);
+  assert.match(builders.review({ fullTestSuite: false }), /rewrite it with the plan helper, as a plan change within the agreed outcome, into what this review can prove \(the focused tests for the plan's changes pass\), and report continue/u);
+});
+
 test("the plan's Review and Deslop verifies every item, deslops the plan's changes and completes the plan, with Genesis's two requests last", () => {
   const message = assistantPlanReviewMessage({ review: "Review: the changes since base commit abc, judged against the whole app.",
     deslop: "Deslop: the changes since base commit abc, judged against the whole app." });
@@ -1154,4 +1204,15 @@ test("the plan's Review and Deslop verifies every item, deslops the plan's chang
   assert.match(message, /Explain every failure; never call one pre-existing or environmental/);
   // A pass Genesis can't run here leaves its paragraph out; the instructions stay.
   assert.equal(assistantPlanReviewMessage({ review: "Review the whole app." }).split("\n\n").at(-1), "Review the whole app.");
+});
+
+test("no plan instruction or tool description says the final check stops at its first failing part: every part runs until 20 tests have failed", () => {
+  for (const role of ["senior", "junior"]) {
+    const text = workPlanInstructions(role, { autoOutcome: true, auto: true });
+    assert.doesNotMatch(text, /first (?:failing )?part/u);
+    assert.match(text, /every part, stopping early only once 20 tests have failed/u);
+  }
+  const contracts = readFileSync(new URL("../../packages/vibe64-sessions/src/server/assistantContracts.js", import.meta.url), "utf8");
+  assert.doesNotMatch(contracts, /stopping at the first failing part/u);
+  assert.match(contracts, /every part, stopping early only once 20 tests have failed/u);
 });

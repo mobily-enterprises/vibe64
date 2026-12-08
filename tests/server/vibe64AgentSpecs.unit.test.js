@@ -336,6 +336,7 @@ test("the checks spec says what a check gets and that the declared Verification 
     "possibly at another absolute path: never hard-code one", "`node_modules/.cache`",
     "Prepare steps run again only when their inputs change", "Declare each step's inputs",
     "`V64_TEST_CONCURRENCY`", "`PLAYWRIGHT_WORKERS`", "set by the host, never by the project", "`APP_ENV=development`",
+    "`V64_TEST_MAX_FAILURES=20`", "never a check of named files", "Playwright `maxFailures`",
     "the names the Stack declares", "`TEST_DB_NAME`", "`BROWSER_TEST_DB_NAME`", "`testDatabase` and `browserTestDatabase`",
     "never gets administrator credentials", "with more test workers than that, JSKIT runs that many database files at once",
     "Declare every part of the project's checks as its own `- Verify` entry",

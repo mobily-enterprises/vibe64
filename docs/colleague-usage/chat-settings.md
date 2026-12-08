@@ -1,9 +1,11 @@
 # Choose what happens once work is finished
 
-The **Chat mode** only chooses who works. One switch decides what happens once
-a piece of work is finished, the same in **Auto**, **Senior**, **Junior** and
-**Custom**: **Automatically save changes**, under **Chat settings**, runs the
-session's ordinary **Save** once the work is finished. While it is on, the
+The **Chat mode** only chooses who works. **Chat settings** decide what
+happens once a piece of work is finished, the same in **Auto**, **Senior**,
+**Junior** and **Custom**: **Automatically save changes** runs the session's
+ordinary **Save** once the work is finished, and **Run full test suite after
+plan** (see [below](#run-full-test-suite-after-plan)) runs the project's full
+test suite once at a plan's end. While it is on, the
 agent also saves each finished and checked stage of longer work itself (see
 [The agent saves finished stages](#the-agent-saves-finished-stages)). It is on
 for new chats.
@@ -71,17 +73,20 @@ desktop and mobile.
   and either ticks every item and completes the plan (**Done**), asks you
   numbered questions (**Needs you**), or hands substantial rework back to the
   implementation. Once it completes the plan, Vibe64 runs the plan's final
-  check (the full test suite) once; no other step runs it. If the review
-  can't start then (a goal, a lesson), or a question of yours stops the plan,
-  **Retry** above the message box starts it again; when a message pauses it,
-  the line above the message box reads **Plan is paused. A message was received. Press 'Resume'.** and
-  **Resume** goes on with it. Junior and
-  Custom never complete a plan themselves. Once the final check passes, Vibe64
-  archives the plan and **Save** runs last; when it fails, the plan stops until
+  check (the full test suite) once, unless **Run full test suite after plan**
+  is off; no other step runs it. If the review
+  can't start then (a goal, a lesson), **Retry** above the message box starts
+  it again. Your messages never stop a plan that is being built: they join the
+  AI's turn, or the plan's next one, and when the AI asked you something your
+  answer carries the plan on; only **Stop** stops a plan (see [Talking to the
+  AI while a plan is built](plans.md#talking-to-the-ai-while-a-plan-is-built)). Junior and
+  Custom never complete a plan themselves. Once the final check passes (or
+  straight away, with the full test suite off), Vibe64 archives the plan and
+  **Save** runs last; when it fails, the plan stops until
   you choose **Fix it** or **Retry**. See [A plan's steps](plan-steps.md#a-plans-steps).
 - **Once the plan is finished**: nothing more runs and nothing asks you; the
-  full test suite already ran once, as the plan's final check. See [The plan's
-  final check](full-test-suite.md).
+  full test suite already ran once, as the plan's final check, unless the chat
+  turned it off. See [The plan's final check](full-test-suite.md).
 
 Nothing is saved automatically when:
 
@@ -187,10 +192,40 @@ automatic save, it is the owner's main chat choice, disabled for a team member
 and during an active goal. Temporary chats, AI tasks, Fix it with AI and
 lessons have no switch: their requests always carry the line.
 
+## Run full test suite after plan
+
+Under **Work in parallel**, **Chat settings** shows **Run full test suite after
+plan**, on for new chats and for chats from before it existed, with the line
+**Once a plan's Review and Deslop completes it, Vibe64 runs the project's full
+test suite once before the plan is Done. Turn it off when the suite takes too
+long: each item's own tests still run while it is built.**
+
+Turning it on saves at once. Turning it off asks first, in the same dialog
+automatic save uses: **Turn off the full test suite after plans?** explains
+that Vibe64 runs the project's full test suite once before a plan is Done;
+that without it, **a plan is Done and saved without the full suite proving
+it**; and that each item's own tests still run while it is built. **Cancel
+keeps it on**; **Turn off the full test suite** saves it off for this chat.
+While the dialog is open the switch shows off.
+
+With it off, a plan its Review and Deslop completes is **Done** at once: never
+**Checking**, archived and, with **Automatically save changes** on, saved, and
+the chat notes **The full test suite is off for this chat: the plan is Done
+without it.** The AI is told so too: its plan instructions say the plan is Done
+once its Review and Deslop completes it, rather than promise a final check.
+Nothing records a passing suite, so the [Full test suite
+reminder](passes.md#the-full-test-suite-reminder) still comes due. **Retry** of
+a final check that stopped before you turned it off finishes the plan the same
+way. The plan reads the switch once, as its Review and Deslop completes it.
+
+Like the other switches, it is the owner's main chat choice, disabled for a
+team member and during an active goal. Temporary chats, AI tasks, Fix it with
+AI and lessons have no switch.
+
 ## Ask Colleague
 
-Colleague can explain automatic save, Work in parallel and a plan's Review and Deslop. For the
-owner it can turn **Automatically save changes** or **Work in parallel** on or off through the chat mode action; it
+Colleague can explain automatic save, Work in parallel, Run full test suite after plan and a plan's Review and Deslop. For the
+owner it can turn **Automatically save changes**, **Work in parallel** or **Run full test suite after plan** on or off through the chat mode action; it
 turns something off only when you ask, after saying what is lost. A question or
 an offer changes nothing; Colleague acts only on your direct request or an offer
 you accept.

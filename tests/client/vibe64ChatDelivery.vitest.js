@@ -161,14 +161,14 @@ it("collapses saved and projected workflow explanations without changing history
   expect(html).toContain("Recovery failed."); expect(html).not.toContain("<details");
 });
 
-// The simple plan machine (7 Dec 2026): the newest Workflow details say where the plan is now (Building, Checking and
-// the part running, or Stopped), in the plan bar's own words, without changing the saved history.
+// The simple plan machine (7 Dec 2026): the newest Workflow details say where the plan is now (Building, waiting on
+// background commands with the part running, or Stopped), in the plan bar's own words, without changing the saved history.
 it("shows the plan's state in the newest Workflow details, and the part a Checking plan runs", async () => {
   const outcome = (decision) => ({ turnId: `assistant-routing-outcome:request:turn:${decision}`,
     system: { role: "system", messageId: `assistant-routing-outcome:request:turn:${decision}`, text: "Work goes on." } });
   const turns = [outcome("continue"), { turnId: "t1", user: { role: "user", messageId: "m1", text: "Hello" }, messages: [] }, outcome("handoff")];
   const original = structuredClone(turns);
-  const line = "Plan: final check · part 2 of 4 (unit tests)";
+  const line = "Plan: waiting on background commands · the full test suite, part 2 of 4 (unit tests)";
   const shown = chatTurnsWithPlanState(turns, line);
   expect(shown[2].system.planState).toBe(line);
   expect(shown[0].system.planState).toBeUndefined();
@@ -177,7 +177,7 @@ it("shows the plan's state in the newest Workflow details, and the part a Checki
   expect(chatTurnsWithPlanState(turns, "")).toBe(turns);
   const message = { messageId: "assistant-routing-outcome:request:turn:handoff", blocks: [{ type: "paragraph", text: "Work goes on." }], planState: line };
   const html = await renderToString(createSSRApp(ConversationStatus, { message }));
-  expect(html).toMatch(/<details[^>]*>[\s\S]*Plan: final check · part 2 of 4 \(unit tests\)[\s\S]*<\/details>/u);
+  expect(html).toMatch(/<details[^>]*>[\s\S]*Plan: waiting on background commands · the full test suite, part 2 of 4 \(unit tests\)[\s\S]*<\/details>/u);
 });
 
 describe("Pending while the assistant works", () => {

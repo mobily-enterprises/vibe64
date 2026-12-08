@@ -115,7 +115,12 @@ Runs the project's whole Verification once, as the plan's final check (its
 Checking state): every `- Verify` entry of the Stack, each through its own
 command, in the Stack's order, as one whole run of `vibe64-helper check` does,
 **running every part even after one fails**, so the plan stops once with every
-failure. Vibe64 calls it once the plan's
+failure, until the parts that ran have failed 20 tests or more: that many
+means something systemic, so no further part starts (`notRun`,
+`stoppedAfterFailures` below). Every part's run gets
+`V64_TEST_MAX_FAILURES=20` in its environment, as it gets
+`V64_TEST_CONCURRENCY`, so a runner that reads it stops itself mid-part; a
+check of named files never gets it. Vibe64 calls it once the plan's
 Review and Deslop has completed the plan, and again only when the person
 chooses Retry, or after an orderly restart (a planned stop or an update) while
 it ran; never after a crash, and never for a part or an item's files after a
@@ -127,12 +132,12 @@ Its `request` holds:
 |---|---|---|
 | `session` | object | As above. |
 | `signal` | AbortSignal | Aborts when the plan stops while the check runs (the person pressed Stop; a message never stops a running check). Stop the run and answer anything (a refusal, say): Vibe64 ignores it. |
-| `onPart` | function, optional | Call it with `{ label, index, count }` as each part starts (`index` 1-based, `count` the declared parts): the plan bar shows "Plan: final check · part N of M (label)". |
+| `onPart` | function, optional | Call it once per part, as the part's check is made, with `{ label, index, count, checkId? }` (`index` 1-based, `count` the declared parts, `checkId` the part's check, which `vibe64-helper check follow <checkId>` follows): the plan's record keeps it with the part's start, which `plan read` gives the AI (no person-facing text shows the id); the plan bar shows "Plan: waiting on background commands · the full test suite, part N of M (label)", and the chat's working line "Still working · waiting on background commands (the full test suite, part N of M)…". |
 | `tree` | string | The session's tree as one id (each repository's HEAD and what each changed file holds), "" when it can't be read. A part that passed on the same tree needn't run again: answer its earlier run in `parts` and start at the first part without one, so Retry or Resume goes on where the check stopped; on another tree, run every part. Call `onPart` only for the parts that run. |
 
 It answers one of:
 
-- `{ command, counts, exit, runId, failedFiles, parts, notRun? }`, with
+- `{ command, counts, exit, runId, failedFiles, parts, notRun?, stoppedAfterFailures? }`, with
   `command`, `counts`, `exit`, `runId` and `failedFiles` as above (`exit` the
   first failing part's), and:
   - `parts` (array): each part that ran, in the Stack's order:
@@ -140,8 +145,14 @@ It answers one of:
     `label` as the Stack declares it. `firstLines` (string[], optional): a
     failed part's first error lines from its own output, at most 20, colours
     removed.
-  - `notRun` (string[], optional): the labels of the parts not run because an
-    earlier one failed.
+  - `notRun` (string[], optional): the labels of the parts not run because the
+    parts before them failed 20 tests or more between them. Retry runs them: a
+    part not run is never recorded as passed.
+  - `stoppedAfterFailures` (number, optional): the failing tests (20) after
+    which the run stopped, when it did; a part whose counts can't be read adds
+    none. The plan's message then leads with "Stopped after 20 failing tests:
+    something systemic is likely." and its headline says "stopped after 20
+    failures in" the failing parts.
 - `{ refusal: { reason, fix, part?, runId? } }`, the check couldn't run (refused,
   lost, stopped by a time limit): `part` the part it was in, `runId` the run to
   follow.
@@ -176,7 +187,8 @@ source's root, or a worktree inside it, so a host that sends checks to another
 machine sends that tree, as `vibe64-helper spec checks` describes ("A helper's
 worktree"). The check gets what `vibe64-helper spec checks` lists under "What a
 check gets": the tree as it is, the Workspace setup's Prepare steps, the test
-budget (`V64_TEST_CONCURRENCY`, `PLAYWRIGHT_WORKERS`), `APP_ENV=development`
+budget (`V64_TEST_CONCURRENCY`, `PLAYWRIGHT_WORKERS`), a whole run's failure
+limit (`V64_TEST_MAX_FAILURES`, each part of a whole run only), `APP_ENV=development`
 and the Stack's declared names from the Development Env, and its databases
 (`TEST_DB_NAME`, `BROWSER_TEST_DB_NAME`) from the host's development
 provisioning, a set of its own on another machine.
@@ -243,11 +255,12 @@ and runs no item check.
   <commit>) ran nothing: <the host's reason>". Every check that doesn't pass
   records why on the item: a Stack that can't be read, a run that threw, a
   worktree that couldn't be made.
-- **The plan's final check** maps to no item: its first failing part, or its
-  refusal, stops the whole plan with one message (above). Nothing runs again by
-  itself; the person's Fix it (the AI fixes what failed, then the plan's Review
-  and Deslop and the final check run again) or Retry (the final check again)
-  goes on.
+- **The plan's final check** maps to no item: its failing parts, or its
+  refusal, stop the whole plan with one message (above), which the plan keeps
+  for the AI; the card shows only its headline. A run that failed then gets one
+  report turn that fixes nothing. Nothing runs again by itself; the person's
+  Fix it (the AI fixes what failed, then the plan's Review and Deslop and the
+  final check run again) or Retry (the final check again) goes on.
 
 ## The check policy
 
@@ -267,12 +280,10 @@ with no files).
 - Answers `{ refusal: { reason, fix } }` while the session's plan is in
   Implementation (an item not built yet), or Building once every item is built
   (its Review and Deslop, or a fix after a failed final check). The host prints
-  both and runs nothing (exit 2, as for its other refusals). `reason`: "The
-  whole Verification runs once, at the plan's end, once every item is built:
-  during Implementation, run an item's own tests with vibe64-helper plan check
-  --item N." (Building: "The whole Verification runs once, as the plan's final
-  check, once the plan is reported finished: Vibe64 runs it itself. …") `fix`:
-  "run an item's own tests with vibe64-helper plan check --item N".
+  both and runs nothing (exit 2, as for its other refusals). `reason`, in
+  both: "A plan's turns never run the whole Verification: run an item's own
+  tests with vibe64-helper plan check --item N." `fix`: "run an item's own
+  tests with vibe64-helper plan check --item N".
 - Answers `null` otherwise: the host runs it.
 
 ### `namedCheckRecord(sessionId, { check, files })`
@@ -298,6 +309,22 @@ Call it after every check of named files the host ran, passed or not.
 - Answers the record it kept, with the tree Vibe64 worked out (`tree`, a
   64-hex-digit id). Only a record with `exit` `0` is ever returned by
   `namedCheckRecord`.
+
+### `recordWholeRun(sessionId, { check, command, exit, runId })`
+
+Call it after every whole run of one Verification entry the person's agent ran
+(`vibe64-helper check -- <command>` with no files) on the session's own source,
+passed or not; never for Vibe64's own plan check, a check of named files, a
+Browser suite or a check from a worktree.
+
+- `check` (string[]): the Verification entry's command as declared.
+- `command`, `exit` and `runId`: as the runner's answer above.
+- Vibe64 keeps it as that check of no files on the session's tree as it is
+  now (`namedCheckRecord(sessionId, { check, files: [] })` returns it once it
+  passed). Once every entry the Stack's Verification declares has passed on
+  that tree, the project's full test suite passed: Vibe64 records when, for
+  its "Full test suite is due" reminder. One entry's pass is not the suite's.
+- Answers the record it kept, as `recordNamedCheck` does.
 
 ## Minimal example
 
@@ -330,6 +357,7 @@ export const HostChecksFeature = {
     //   if (earlier) { output.stdout(`Passed on this tree already: ${earlier.command} (run ${earlier.runId})\n`); return { exit: 0 }; }
     //   const run = await runCheck(...);
     //   if (files.length) await checkPolicy.recordNamedCheck(request.sessionId, { check, files, ...run });
+    //   else await checkPolicy.recordWholeRun(request.sessionId, { check, ...run });
     return { checkRunner };
   }
 };

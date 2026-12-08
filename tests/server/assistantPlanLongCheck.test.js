@@ -148,7 +148,8 @@ test("a slow final check that fails at lint: one check at a time, a message is a
   const { current } = await readWorkPlanPage(f.context, { summary: true });
   const card = assistantNextStep({ step: current.step, planContinues: true });
   assert.deepEqual([card.state, card.primary?.label, card.secondary?.label], ["stopped", "Fix it", "Retry"]);
-  assert.deepEqual(card.stopped.firstLines, LINT_LINES);
+  // The card shows its headline only: the first lines stay in the plan's record, for the AI (item 24).
+  assert.equal(card.stopped.firstLines, undefined);
 
   // Once: another reconcile runs nothing, and the check the restart cut short changes nothing when it ends.
   await restarted.reconcile("session-1", f.context);
@@ -162,5 +163,296 @@ test("a slow final check that fails at lint: one check at a time, a message is a
   // Never two whole checks at once, in either editor, and only lint ever started.
   assert.deepEqual([runner.seen.maxRunning, next.seen.maxRunning, runner.runs.length, next.runs.length], [1, 1, 2, 1]);
   assert.deepEqual(runner.seen.parts, ["lint", "lint"]);
-  assert.equal(f.sends.length, aiTurns + 1, "only the person's message went to the AI");
+  // The person's message, and the failed suite's one report turn (item 26), which fixes nothing.
+  assert.equal(f.sends.length, aiTurns + 2, "only the person's message and the report turn went to the AI");
+  assert.equal(f.sends.at(-1).input.displayMessage, "What failed in the full test suite?");
+});
+
+// A Checking record never outlives its check (item 2). A message during a host-run check replaces the check's request
+// (E81), so the request no longer says a check runs; a restart then finds the plan Checking with nothing running or
+// resuming it. Startup recovery stops it with a clear reason instead of leaving it Checking forever.
+test("a restart after a message during the final check stops the plan, which no check runs any more", async (t) => {
+  const runner = slowRunner();
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
+  t.after(() => runner.release());
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const checking = finish(f, "complete");
+  await runner.started(0);
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  const answer = await f.service.send("session-1", message("m-1", "Why is this taking so long?"), f.context);
+  assert.equal(answer.delivered, true);
+  assert.notEqual(f.state().planVerification?.status, "running", "the message's request owns no check");
+  // The message's answer ends: the chat's request is not at work, only the plan's record says Checking.
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.notEqual(f.state().status, "working");
+  assert.equal((await readPlanState(f.context)).state, "checking");
+
+  // The restart: startup recovery visits the session for its Checking record alone, and its reconcile stops the plan.
+  const { createServiceTurnRecovery } = await import("../../packages/vibe64-terminals/src/server/serviceTurnRecovery.js");
+  const { silentLogger } = await import("@jskit-ai/kernel/server/runtime/logger");
+  const next = slowRunner();
+  t.after(() => next.release());
+  const restarted = f.restart({ checkRunner: next, serverRun: { ...NO_SERVER_RUN, id: "run-2",
+    startedAt: new Date(Date.now() + 1000).toISOString(),
+    endOf: async (id) => id === "run-1" ? { cause: "restart", at: "2026-12-08T09:00:00.000Z" } : null } });
+  f.context.runtime.store.listSessionConversations = async () => [];
+  const recovered = [];
+  const recover = createServiceTurnRecovery({
+    state: { lifecycle: { closing: false }, shutdownSignal: new AbortController(),
+      assistantRuntime: { authorizeProjectMessage: async (sender) => sender } },
+    logger: silentLogger,
+    project: { listProjects: async () => ({ projects: [{ slug: "shop", runtime: { open: true } }] }), runInProjectContext: async (_slug, operation) => operation() },
+    sessionAccess: { listOpenProjectRuntimeSessions: async () => [{ sessionId: "session-1" }], projectRuntimeContext: () => ({ projectSlug: "shop" }) },
+    assistantContext: { assistantSessionOptions: async () => f.context },
+    ensureAgentSession: async (sessionId) => {
+      recovered.push(sessionId);
+      await restarted.reconcile(sessionId, f.context);
+      return { ok: true };
+    },
+    mainChatRouting: { stopUnrecovered: async () => false },
+    sessionConversations: {},
+    serverRun: { id: "run-2", isRunning: async () => false },
+    retryAfterMs: 5
+  });
+  assert.equal((await recover()).ok, true);
+  assert.deepEqual(recovered, ["session-1"], "recovery visited the Checking session");
+  const { state, stopped } = await readPlanState(f.context);
+  assert.deepEqual([state, stopped?.reason, stopped?.stoppedIn], ["stopped", "interrupted", "checking"]);
+  assert.match(stopped.message, /final check stopped when Vibe64 restarted: Retry runs it again/u);
+  // The card's one line says what stopped: no AI turn was running.
+  assert.equal(stopped.summary, "Vibe64 restarted during the final check");
+  assert.equal(next.runs.length, 0, "nothing reran the check by itself");
+  // The cut-short check's end changes nothing.
+  runner.answer(0, { command: "npm run lint", counts: null, exit: 0, runId: "c-0", parts: [] });
+  await checking;
+  assert.equal((await readPlanState(f.context)).stopped.reason, "interrupted");
+});
+
+// The same left-over Checking record, when the restarted editor admits a message before it reconciles the chat (the
+// first recovery try waited for the editor before, say): the request is now this editor's, but the record is older than
+// this editor and nothing runs its check, so the chat's reconcile still stops the plan. Left Checking, Stop and Retry
+// could not reach it, and the session would read as busy for good.
+test("a Checking record older than the editor is stopped even after the editor answered a message first", async (t) => {
+  const runner = slowRunner();
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
+  t.after(() => runner.release());
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const checking = finish(f, "complete");
+  await runner.started(0);
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("m-1", "Why is this taking so long?"), f.context);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+
+  const restarted = f.restart({ checkRunner: slowRunner(), serverRun: { ...NO_SERVER_RUN, id: "run-2",
+    startedAt: new Date(Date.now() + 1000).toISOString(), endOf: async () => ({ cause: "restart", at: "2026-12-08T09:00:00.000Z" }) } });
+  const answer = await restarted.send("session-1", message("m-2", "Is it still running?"), f.context);
+  assert.equal(answer.delivered, true);
+  assert.equal(f.state().serverRunId, "run-2", "the request is this editor's");
+  await restarted.afterTurn("session-1", end(f.state()), f.context);
+  await restarted.reconcile("session-1", f.context);
+  const { state, stopped } = await readPlanState(f.context);
+  assert.deepEqual([state, stopped?.reason, stopped?.stoppedIn], ["stopped", "interrupted", "checking"]);
+  runner.answer(0, { command: "npm run lint", counts: null, exit: 0, runId: "c-0", parts: [] });
+  await checking;
+});
+
+// A check this editor ran ends, and its end waits for the lock behind a reconcile (a page opening the chat): no check
+// runs any more and the request is a message's (E81), but the Checking record is this editor's, so the reconcile keeps
+// it and the check's own end makes the plan Done.
+test("a reconcile ahead of this editor's check end keeps the plan Checking for that end", async (t) => {
+  const runner = slowRunner();
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1", startedAt: "2026-12-08T00:00:00.000Z" } });
+  t.after(() => runner.release());
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const checking = finish(f, "complete");
+  await runner.started(0);
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("m-1", "Why is this taking so long?"), f.context);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  const held = f.holdLock();
+  await held.started;
+  const reconciling = f.service.reconcile("session-1", f.context);
+  runner.answer(0, { command: "npm run lint", counts: null, exit: 0, runId: "c-0", parts: [] });
+  await until(() => runner.running === 0, "the check's end");
+  held.release();
+  await reconciling;
+  await checking;
+  assert.equal(await readPlanState(f.context), null, "the check's end made the plan Done");
+  assert.equal(await readWorkPlan(f.context), null);
+});
+
+// The plan bar's Stop of a running check with no AI turn (item 7): routing's Stop stops the plan and its check, and
+// says so, so the service's Stop interrupts no turn that doesn't exist and reports success.
+test("Stop of a final check with no AI turn stops it and reports success without interrupting a turn", async (t) => {
+  const { stopSessionWork } = await import("../../packages/vibe64-terminals/src/server/serviceAssistant.js");
+  const runner = slowRunner();
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
+  t.after(() => runner.release());
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const checking = finish(f, "complete");
+  const first = await runner.started(0);
+  assert.equal((await readPlanState(f.context)).state, "checking");
+  const interrupts = [];
+  const stopped = await stopSessionWork({
+    assistantContext: { assistantSessionOptions: async () => f.context },
+    assistantRouting: f.service,
+    goals: { stopGoalIntent: async () => {}, pauseGoalOnStop: async () => {} },
+    sessionAgent: {
+      interruptTurn: async () => { interrupts.push(true); return { ok: false, error: "No turn is running." }; },
+      sessionState: async () => ({ turn: { active: false } })
+    }
+  }, "session-1", { reason: "skip-review" }, f.context);
+  assert.equal(stopped.ok, true, "Stop reports success");
+  assert.deepEqual(interrupts, [], "no turn to interrupt");
+  assert.equal(first.request.signal.aborted, true, "the check's runner stopped");
+  await checking;
+  const { state, stopped: record } = await readPlanState(f.context);
+  assert.deepEqual([state, record?.reason], ["stopped", "stop"]);
+});
+
+// Routing's Stop beside a message's answer (E81): it says there is no turn left to interrupt only once the message's
+// request has finished, under the lock or without it (while a Save holds it); while its turn runs, the caller
+// interrupts that turn.
+test("Stop of a final check a message's request sits beside says no turn is left only once that turn has ended", async (t) => {
+  async function messageDuringCheck(turnEnded) {
+    const runner = slowRunner();
+    const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
+    t.after(() => runner.release());
+    await implement(f);
+    await tickItems(f);
+    await completePlan(f);
+    const checking = finish(f, "complete");
+    const first = await runner.started(0);
+    f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+    await f.service.send("session-1", message("m-1", "Why is this taking so long?"), f.context);
+    if (turnEnded) {
+      await f.service.afterTurn("session-1", end(f.state()), f.context);
+      // The message's answer finished its request (a conversation's, say): nothing of it is left to send or stop.
+      f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), status: "complete", delivery: "accepted", followup: null });
+    }
+    return { f, checking, first };
+  }
+  const answering = await messageDuringCheck(false);
+  assert.equal(await answering.f.service.stop("session-1", answering.f.context), false, "the message's turn is left to interrupt");
+  assert.equal(answering.first.request.signal.aborted, true, "the check stopped");
+  await answering.checking;
+
+  const answered = await messageDuringCheck(true);
+  assert.equal(await answered.f.service.stop("session-1", answered.f.context), true, "no turn is left");
+  assert.equal(answered.first.request.signal.aborted, true);
+  await answered.checking;
+
+  const saving = await messageDuringCheck(true);
+  const held = saving.f.holdLock({ whileAssistantWorks: true });
+  await held.started;
+  assert.equal(await saving.f.service.stop("session-1", saving.f.context), true, "no turn is left, without the lock");
+  assert.equal(saving.first.request.signal.aborted, true);
+  held.release();
+  await held.ended;
+  await saving.checking;
+  assert.equal((await readPlanState(saving.f.context)).stopped.reason, "stop");
+});
+
+// Items 16, 19 and 28 (8 Dec 2026): the plan's final check records the full test suite's pass, names each part's check
+// as it starts, and says when the host stopped it after 20 failing tests.
+/** A host runner whose whole run answers `answer`, announcing `parts` first, each as its check is made. */
+const answeringRunner = (answer, parts = []) => ({
+  runs: 0,
+  async runWhole(request) {
+    this.runs += 1;
+    for (const part of parts) request.onPart?.(part);
+    return typeof answer === "function" ? answer() : answer;
+  },
+  async runNamedFiles() {
+    throw new Error("a plan's final check never reruns an item's tests");
+  }
+});
+async function checkedPlan(t, checkRunner) {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner });
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  await finish(f, "complete");
+  return f;
+}
+const PASSED_WHOLE = { command: "npm run lint; npm test", counts: { passed: 3, failed: 0 }, exit: 0, runId: "c-1 c-2",
+  parts: [{ label: "lint", command: "npm run lint", exit: 0, runId: "c-1", failedFiles: [] },
+    { label: "unit tests", command: "npm test", exit: 0, runId: "c-2", failedFiles: [] }] };
+
+test("a plan's final check that passes records the full test suite's pass; one that fails records none", async (t) => {
+  const { readFullTestSuitePass } = await import("../../packages/vibe64-terminals/src/server/fullTestSuiteRecord.js");
+  const passed = await checkedPlan(t, answeringRunner(PASSED_WHOLE));
+  assert.equal(await readWorkPlan(passed.context), null, "Done");
+  const recorded = await readFullTestSuitePass(passed.context.runtime.stateRoot);
+  assert.ok(recorded && !Number.isNaN(Date.parse(recorded.lastPassedAt)), JSON.stringify(recorded));
+
+  const failed = await checkedPlan(t, answeringRunner({ ...PASSED_WHOLE, exit: 1, parts: [{ ...PASSED_WHOLE.parts[0], exit: 1 }] }));
+  assert.equal((await readPlanState(failed.context)).state, "stopped");
+  assert.equal(await readFullTestSuitePass(failed.context.runtime.stateRoot), null);
+
+  // Without a host runner, the AI turn's passing report is the suite's pass too.
+  const byTurn = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: null });
+  await implement(byTurn);
+  await tickItems(byTurn);
+  await completePlan(byTurn);
+  await finish(byTurn, "complete");
+  assert.equal(await readFullTestSuitePass(byTurn.context.runtime.stateRoot), null, "the turn that runs the check hasn't reported yet");
+  await finish(byTurn, "complete", { explanation: "lint and unit tests passed." });
+  assert.ok(await readFullTestSuitePass(byTurn.context.runtime.stateRoot));
+});
+
+test("a full test suite pass that can't be recorded never stops the passing plan", async (t) => {
+  const { mkdir } = await import("node:fs/promises");
+  const path = await import("node:path");
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: answeringRunner(PASSED_WHOLE) });
+  // A folder where the record's file goes: its write fails.
+  await mkdir(path.join(f.context.runtime.stateRoot, "settings", "full-test-suite.json"), { recursive: true });
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  await finish(f, "complete");
+  assert.equal(await readWorkPlan(f.context), null, "Done all the same");
+  assert.equal(await readPlanState(f.context), null);
+  assert.equal(f.state().status, "complete");
+});
+
+test("each part of the final check names its check as it starts: the plan's record carries the id and the part's start", async (t) => {
+  const answer = Promise.withResolvers();
+  const runner = answeringRunner(() => answer.promise, [{ label: "lint", index: 1, count: 3, checkId: "c-41" }]);
+  t.after(() => answer.resolve({ refusal: { reason: "the test ended" } }));
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner });
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const checking = finish(f, "complete");
+  await until(async () => (await readPlanState(f.context))?.part, "the part the plan names");
+  const { state, part, at } = await readPlanState(f.context);
+  assert.deepEqual({ state, part }, { state: "checking", part: { index: 1, count: 3, label: "lint", checkId: "c-41" } });
+  assert.ok(!Number.isNaN(Date.parse(at)), "since when the part runs");
+  answer.resolve(PASSED_WHOLE);
+  await checking;
+});
+
+test("a final check the host stopped after 20 failing tests says so first, names the parts not run, and its card's headline says it", async (t) => {
+  const stoppedRun = { command: "npm run lint; npm test", counts: { passed: 4, failed: 20 }, exit: 1, runId: "c-1 c-2",
+    parts: [{ label: "lint", command: "npm run lint", exit: 1, runId: "c-1", failedFiles: [], firstLines: LINT_LINES },
+      { label: "unit tests", command: "npm test", exit: 1, runId: "c-2", failedFiles: [] }],
+    notRun: ["browser tests"], stoppedAfterFailures: 20 };
+  const f = await checkedPlan(t, answeringRunner(stoppedRun));
+  const { state, stopped } = await readPlanState(f.context);
+  assert.equal(state, "stopped");
+  assert.ok(stopped.message.startsWith("Stopped after 20 failing tests: something systemic is likely. "), stopped.message);
+  assert.match(stopped.message, /Not run: browser tests\./u);
+  assert.equal(stopped.summary, "stopped after 20 failures in lint and unit tests");
+  const { current } = await readWorkPlanPage(f.context, { summary: true });
+  const card = assistantNextStep({ step: current.step, planContinues: true });
+  assert.equal(card.headline, "Plan stopped: stopped after 20 failures in lint and unit tests");
 });

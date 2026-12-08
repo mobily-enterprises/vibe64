@@ -1660,24 +1660,73 @@ test("restart restores watch cursors but waits for fresh authentication before r
 
 test("Main conversation observations keep implementation handoffs working and incomplete outcomes needing attention", async () => {
   let route;
+  let planChecking = false;
+  let archived = false;
+  let turnActive = false;
   const actions = { execute: async ({ actionId }) => actionId === "vibe64.sessions.inspect"
-    ? { status: "active", agentSession: { turn: { id: "main-1", active: false, state: "completed" } },
+    ? { status: archived ? "archived" : "active", planChecking,
+      agentSession: { turn: { id: "main-1", active: turnActive, state: turnActive ? "inProgress" : "completed" } },
       metadata: { assistant_routing_request: JSON.stringify(route) } }
     : { conversationLog: [{ messages: [{ role: "assistant", text: "Done: first part. Other work remains." }] }] } };
-  for (const [status, delivery, working, attention, needsUser] of [
-    ["working", "pending", true, false, false],
-    ["working", "sending", true, false, false],
-    ["waiting", "uncertain", false, true, true],
-    ["waiting", "accepted", false, true, true],
-    ["complete", "accepted", false, false, false]
+  // archived > working (an AI turn runs) > background (only the plan's full test suite runs) > the rest.
+  for (const [status, delivery, checking, observedStatus, working, settled, attention, needsUser, isArchived = false, active = false] of [
+    ["working", "pending", false, "working", true, false, false, false],
+    ["working", "sending", false, "working", true, false, false, false],
+    ["waiting", "uncertain", false, "waiting", false, true, true, true],
+    ["waiting", "accepted", false, "waiting", false, true, true, true],
+    ["complete", "accepted", false, "completed", false, true, false, false],
+    ["complete", "accepted", true, "background", true, false, false, false],
+    // The host runs the check under the plan's own request, which stays working with no AI turn.
+    ["working", "accepted", true, "background", true, false, false, false],
+    ["working", "accepted", true, "working", true, false, false, false, false, true],
+    ["waiting", "accepted", true, "background", true, false, true, true],
+    ["complete", "accepted", true, "archived", false, true, true, false, true]
   ]) {
     route = { schemaVersion: 8, status, delivery, stage: "implementation",
       ...(status === "waiting" ? { outcome: { decision: "wait", explanation: "blocked" } } : {}) };
+    planChecking = checking;
+    archived = isArchived;
+    turnActive = active;
     const observed = await readWatchedConversation(actions, { sessionId: "session-1", projectSlug: "alpha" }, {});
-    assert.equal(observed.working, working);
-    assert.equal(observed.attention, attention);
-    assert.equal(observed.needsUser, needsUser);
+    const row = `${status}/${delivery}/planChecking=${checking}/archived=${isArchived}/turnActive=${active}`;
+    assert.equal(observed.status, observedStatus, row);
+    assert.equal(observed.working, working, row);
+    assert.equal(observed.settled, settled, row);
+    assert.equal(observed.attention, attention, row);
+    assert.equal(observed.needsUser, needsUser, row);
   }
+});
+
+test("a watch on a session waits for its plan's full test suite: finished and assignment replies come once the check ends", async () => {
+  const session = { status: "active", planChecking: false, agentSession: { turn: { id: "main-1", active: true, state: "inProgress" } },
+    metadata: {} };
+  let messages = [];
+  const actions = { execute: async ({ actionId }) => actionId === "vibe64.sessions.inspect"
+    ? structuredClone(session)
+    : { conversationLog: [{ messages }] } };
+  const finished = { sessionId: "session-1", projectSlug: "alpha", condition: "finished" };
+  const assignment = { sessionId: "session-1", projectSlug: "alpha", condition: "reply", assignmentId: "assignment-1" };
+  const step = async (watch) => {
+    const update = watchUpdate(watch, await readWatchedConversation(actions, watch, {}));
+    watch.cursor = update.cursor;
+    return update.reason;
+  };
+  assert.equal(await step(finished), "");
+  assert.equal(await step(assignment), "");
+  // The implementing turn ends and the plan's full test suite starts: the session's work is not finished yet.
+  session.agentSession.turn = { id: "main-1", active: false, state: "completed" };
+  session.planChecking = true;
+  messages = [{ role: "assistant", messageId: "built", text: "Every item is built." }];
+  assert.equal(await step(finished), "");
+  assert.equal(await step(assignment), "");
+  assert.equal(await step(finished), "");
+  assert.equal(await step(assignment), "");
+  // The check ends (Done or Stopped): each watch fires once.
+  session.planChecking = false;
+  assert.equal(await step(finished), "finished");
+  assert.equal(await step(assignment), "reply");
+  assert.equal(await step(finished), "");
+  assert.equal(await step(assignment), "");
 });
 
 test("autonomous watch tools do not speak interactive progress", async (t) => {

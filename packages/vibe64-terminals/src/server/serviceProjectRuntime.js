@@ -13,6 +13,7 @@ import {
 } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { planChecking } from "./assistantWorkPlan.js";
 import { PROJECT_RUNTIME_IDLE_TIMEOUT_REASON, projectRuntimeDormancyState } from "./projectRuntimeDormancy.js";
 import { openProjectRuntimeRecords } from "./serviceSessionAccess.js";
 import { sessionRecordId } from "./serviceSessionRecords.js";
@@ -252,21 +253,23 @@ function createServiceProjectRuntime({
     for (const session of sessions) {
       // A session whose source was never created has run no assistant.
       if (session.sourceReady === false && session.purpose !== "learning") continue;
-      let active;
+      let reason = "";
       try {
         const temporary = await sessionAgent.hasActiveTemporaryConversation(session.sessionId, {}, { session });
-        active = temporary.active || await sessionHasActiveAiTask(store, session.sessionId);
+        if (temporary.active || await sessionHasActiveAiTask(store, session.sessionId)) reason = "active-temporary-conversation";
+        // The plan's final check runs with no AI turn, and the session reads as busy while it does.
+        else if (await planChecking({ runtime: { store }, session: { sessionId: session.sessionId } })) reason = "plan-check-running";
       } catch (error) {
         sessionStateFailure(session, error);
         continue;
       }
-      if (active) {
+      if (reason) {
         return {
           dormancy,
           dormant: false,
           ok: true,
           skipped: true,
-          reason: "active-temporary-conversation",
+          reason,
           runtime,
           projectSlug: context.projectSlug,
           projectContextRoot: context.projectContextRoot

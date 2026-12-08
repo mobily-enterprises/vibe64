@@ -1,6 +1,6 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { nativeConversationBindings } from "./nativeConversationRetirement.js";
-import { acceptDeepRunPartAsIs, manageWorkPlan, readDeepRunStatus, readWorkPlanPage } from "./assistantWorkPlan.js";
+import { PLAN_STATE_CHANGED, acceptDeepRunPartAsIs, manageWorkPlan, readDeepRunStatus, readWorkPlanPage } from "./assistantWorkPlan.js";
 import { deepRunSources } from "./deepRunSources.js";
 import { sessionReadCoverage } from "./readCoverage/sessionReadCoverage.js";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
@@ -102,6 +102,8 @@ function createServiceAgentConversations({
       // A request waiting at one of the archived plan's steps, stopped or not, ends with it (its save announces it).
       if (!restoring) await planEnded(context);
       await publishAgentSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice } });
+      // The plan's state went with the plan it archived or replaced: the session list reads it again.
+      await publishAgentSessionChanged(sessionId, { reason: PLAN_STATE_CHANGED });
       return { ok: true, sessionId, ...result };
     }, { operation: operation + "-work-plan" }));
   }

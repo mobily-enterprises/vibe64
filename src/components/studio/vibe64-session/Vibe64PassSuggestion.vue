@@ -6,15 +6,15 @@
     <p v-if="passes.error.value" class="text-body-small vibe64-pass-suggestion__text" role="alert">{{ passes.error.value }}</p>
     <div class="vibe64-pass-suggestion__actions">
       <v-btn
-        v-if="usualRun"
-        v-pending="passes.starting.value === runKey(pass, usualRun)"
+        v-if="startKey"
+        v-pending="passes.starting.value === startKey"
         :aria-label="`Run ${pass.title}`"
         color="primary"
         density="compact"
-        :disabled="Boolean(passes.changing.value) || (Boolean(passes.starting.value) && passes.starting.value !== runKey(pass, usualRun))"
+        :disabled="Boolean(passes.changing.value) || (Boolean(passes.starting.value) && passes.starting.value !== startKey)"
         size="small"
         variant="flat"
-        @click="passes.run(pass, usualRun)"
+        @click="runNow()"
       >
         Run
       </v-btn>
@@ -31,10 +31,11 @@
 <script setup>
 // The one pass suggested now, above the composer: Run starts it since its last completed run (the full codebase when it
 // never completed), Later hides it for a week and Dismiss until it completes again. It only offers; the pass starts on
-// Run alone.
+// Run alone. The full test suite, which the server may suggest in place of a pass, has words of its own, and its Run
+// sends Main chat's full test suite request.
 import { computed } from "vue";
 import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
-import { runKey, scopeRun } from "@/composables/useVibe64Passes.js";
+import { FULL_TEST_SUITE_ID, runKey, scopeRun } from "@/composables/useVibe64Passes.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -42,16 +43,33 @@ const props = defineProps({
   passes: { type: /** @type {import("vue").PropType<import("@/types.js").Vibe64Passes>} */ (Object), required: true },
   pass: { type: /** @type {import("vue").PropType<import("@/composables/useVibe64Passes.js").Vibe64Pass>} */ (Object), required: true }
 });
+const suite = computed(() => props.pass.id === FULL_TEST_SUITE_ID);
 const usualRun = computed(() => scopeRun(props.pass, "since-last"));
+// What starting holds while Run is being sent; empty when there is nothing to run.
+const startKey = computed(() => (suite.value ? FULL_TEST_SUITE_ID : usualRun.value ? runKey(props.pass, usualRun.value) : ""));
 const commits = computed(() => `${props.pass.commitsSince} ${props.pass.commitsSince === 1 ? "commit" : "commits"}`);
-const headline = computed(() => props.pass.lastRun
-  ? `Your app has changed a lot since ${props.pass.title} was last completed. Run it again?`
-  : `${props.pass.title} has never been completed on this app. Run it?`);
-const detail = computed(() => {
-  if (!props.pass.lastRun) return `${commits.value} so far.`;
-  const days = Math.max(1, Math.floor((Date.now() - Date.parse(props.pass.lastRun)) / DAY_MS));
-  return `${commits.value} in ${days} ${days === 1 ? "day" : "days"}.`;
+const days = computed(() => {
+  const count = Math.max(1, Math.floor((Date.now() - Date.parse(props.pass.lastRun)) / DAY_MS));
+  return `${count} ${count === 1 ? "day" : "days"}`;
 });
+const headline = computed(() => {
+  if (suite.value) {
+    return props.pass.lastRun
+      ? `The full test suite hasn't passed on this app for ${days.value} and ${commits.value}.`
+      : "Vibe64 has no record of the full test suite passing on this app. Run it?";
+  }
+  return props.pass.lastRun
+    ? `Your app has changed a lot since ${props.pass.title} was last completed. Run it again?`
+    : `${props.pass.title} has never been completed on this app. Run it?`;
+});
+const detail = computed(() => {
+  if (suite.value && props.pass.lastRun) return "Run it?";
+  return props.pass.lastRun ? `${commits.value} in ${days.value}.` : `${commits.value} so far.`;
+});
+
+function runNow() {
+  return suite.value ? props.passes.runFullTestSuite() : props.passes.run(props.pass, usualRun.value);
+}
 </script>
 
 <style scoped>

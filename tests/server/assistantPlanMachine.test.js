@@ -3,14 +3,16 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { __testables, readPlanState, readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { fixture, publishPlanFixture } from "../fixtures/assistantRouting.js";
+import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
-import { end, finish, implement, implementAndReview, planWith, tickItems, completePlan } from "../fixtures/assistantPlanFlow.js";
+import { end, finish, implement, implementAndReview, planWith, tickItems, completePlan, writePlan } from "../fixtures/assistantPlanFlow.js";
+import { agentMessageActionInputValidator, agentMessageInputValidator } from "../../packages/vibe64-sessions/src/server/inputSchemas.js";
 
 // The simple plan machine (owner, 7 Dec 2026: "A failure in the tests should stop things, with the correct message,
 // and then the retry is up to the user"): Building (its Review and Deslop last) → Checking → Done, or Stopped with one
-// message. The final check stops at its first failing part; nothing happens after a stop until Fix it or Retry; a
-// person's message while the plan builds or checks is never refused: it stops the plan and goes to the AI.
+// message. The final check runs every part, even after one fails; after a stop only a failed suite's report turn, which
+// fixes nothing, runs before Fix it or Retry. A person's message while the plan builds or checks is never refused: it
+// goes to the AI, stopping a Building plan, while a running check runs on.
 
 /** The host's check runner, whose whole runs answer `answers` in turn; `hold` keeps the next whole run going. */
 function hostRunner(...answers) {
@@ -49,6 +51,15 @@ const FAILED = { command: "npm run lint; npm test", counts: { passed: 2, failed:
     { label: "unit tests", command: "npm test", exit: 1, runId: "c-8", failedFiles: ["tests/form.test.js"],
       firstLines: ["✖ rejects a blank name", "AssertionError: expected 400, got 200"] }],
   notRun: ["browser tests"] };
+// Item 9 (8 Dec 2026): what an AI turn that starts while the plan's final check runs hears before its message.
+const PLAN_CHECKING_NOTE = "The plan's final check is running in the background. Your messages don't stop it; only the person's Stop does. " +
+  "If this turn changes the code, the check's result won't count: the plan stops and Resume runs it on the new code.";
+// Item 29: what another session's message hears before it.
+const PROJECT_MESSAGE_NOTE = "This is another session's message: answer it as a request of its own; it does not continue this chat's plan.";
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+/** Another session's message (projectMessage.js), as it reaches this chat. */
+const projectMessage = (messageId, body) => ({ messageId, message: `From project online (session other)\n\n${body}`, displayMessage: body,
+  turnMetadata: { projectMessage: { sourceProject: "online", sourceSession: "other", messageId, body, direction: "received" } } });
 const fields = (record, names) => Object.fromEntries(names.map((name) => [name, record?.[name]]));
 const message = (messageId, text, extra = {}) => ({ messageId, message: text, submissionKind: "send", ...extra });
 // What Router reads of the chat: the agreed rule it checks for (the fixture's own conversation).
@@ -76,6 +87,22 @@ test("the Review and Deslop runs inside Building, before the final check, which 
   assert.equal(await readPlanState(f.context), null);
 });
 
+// Item 15 (8 Dec 2026): with "Run full test suite after plan" off, the plan's turns hear that the plan is Done once its
+// Review and Deslop completes it, and nothing promises them a final check.
+test("with the full test suite off, the plan's implementation and Review and Deslop turns are told it is Done without a final check", async (t) => {
+  const done = "This chat runs no full test suite after the plan: once the plan's Review and Deslop completes it, the plan is Done.";
+  const promises = /Vibe64 runs (?:them|it) once|as the plan's final check|runs once, at the plan's end|runs the whole suite once after this review/u;
+  const f = await fixture(t, { mode: "auto", fullTestSuite: false }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await implement(f);
+  const [implementation, review] = f.sends.slice(-2).map(({ input }) => input.message);
+  assert.equal(f.state().planReview, true, "the last turn sent is the plan's Review and Deslop");
+  for (const [name, sent] of Object.entries({ implementation, review })) {
+    assert.ok(sent.includes(done), `${name} says the plan is Done`);
+    assert.doesNotMatch(sent, promises, `${name} promises no final check`);
+  }
+  assert.match(review, /Run no whole-project checks, such as one whole run of the test suite/u);
+});
+
 test("the final check stops at its first failing part: the plan is Stopped with one message, its first error lines and its log", async (t) => {
   const runner = hostRunner(FAILED);
   const f = await checked(t, runner);
@@ -87,8 +114,8 @@ test("the final check stops at its first failing part: the plan is Stopped with 
   });
   assert.match(planState.stopped.message, /unit tests \(npm test\) exited 1/u);
   assert.match(planState.stopped.message, /Not run: browser tests/u);
-  // No item's tests ran again, and nothing went to the AI after the Review and Deslop.
-  assert.deepEqual([runner.calls.whole, runner.calls.named, f.sends.length], [1, 0, 2]);
+  // No item's tests ran again, and only the report turn (item 26) went to the AI after the Review and Deslop.
+  assert.deepEqual([runner.calls.whole, runner.calls.named, f.sends.length], [1, 0, 3]);
   assert.equal((await readWorkPlan(f.context)).status, "completed", "the plan stays, as its Review and Deslop left it");
   // The plan bar reads the same record.
   const { current } = await readWorkPlanPage(f.context, { summary: true });
@@ -124,14 +151,106 @@ test("a check that couldn't run stops the plan too, saying why and naming the pa
   assert.match(stopped.message, /was lost/u);
 });
 
-test("nothing happens after a stop until the person's Fix it or Retry", async (t) => {
+// Item 26 (8 Dec 2026): a failed full test suite gets one short report turn. It checks the environment first, tells the
+// person which parts failed and asks whether they want the details; it fixes nothing, and the retry stays the person's.
+const REPORTS = "The plan's full test suite failed. This turn only reports: change no files, run no fix.";
+test("after the full test suite fails, one Senior report turn tells the person what failed; nothing else happens until Fix it or Retry", async (t) => {
   const runner = hostRunner(FAILED);
   const f = await checked(t, runner);
+  const record = await readPlanState(f.context);
+  assert.equal(record.state, "stopped");
+  assert.equal(f.sends.length, 3, "the plan's two turns, then exactly one report turn");
+  const report = f.sends.at(-1);
+  assert.equal(report.selection.modelId, f.assignments.senior.modelId, "on Senior");
+  assert.equal(report.input.displayMessage, "What failed in the full test suite?");
+  const said = report.input.message;
+  assert.ok(said.includes(REPORTS), said);
+  assert.match(said, /Before treating a failing check as a defect in the code, check the environment it ran in/u);
+  for (const fact of [/unit tests \(npm test\) exited 1/u, /AssertionError: expected 400, got 200/u, /vibe64-helper check follow c-8/u, /Not run: browser tests/u]) {
+    assert.match(said, fact);
+  }
+  assert.match(said, /ask whether they want the details/u);
+  assert.doesNotMatch(said, /Continue the authorised work/u, "not a continuation of the plan's work");
+  assert.equal(f.state().workflow, false);
+  assert.equal(f.state().planInvolved, false);
+  // Its end, a reconcile and the turn's end again start nothing: the plan stays Stopped, its record as it was.
   const before = { sends: f.sends.length, whole: runner.calls.whole };
+  await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: f.state().turnId } } }, f.context);
   await f.service.reconcile("session-1", f.context);
   await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: f.state().turnId } } }, f.context);
   assert.deepEqual({ sends: f.sends.length, whole: runner.calls.whole }, before);
-  assert.equal((await readPlanState(f.context)).state, "stopped");
+  assert.equal(f.state().status, "complete", "the report turn completes when it ends");
+  assert.deepEqual(await readPlanState(f.context), record, "the plan stays Stopped, its record unchanged");
+  assert.equal((await readWorkPlan(f.context)).status, "completed");
+});
+
+test("a full test suite the host stopped after 20 failures: the report turn says so", async (t) => {
+  const f = await checked(t, hostRunner({ ...FAILED, stoppedAfterFailures: 20 }));
+  assert.match(f.sends.at(-1).input.message, /The failure: Stopped after 20 failing tests: something systemic is likely\./u);
+});
+
+test("no report turn after a check that couldn't run, a person's Stop, a message that replaced the check's request, the AI-run check, or with a goal running", async (t) => {
+  // check-not-run
+  const refused = await checked(t, hostRunner({ refusal: { reason: "the test machine is gone", part: "unit tests", runId: "c-9" } }));
+  assert.equal((await readPlanState(refused.context)).stopped.reason, "check-not-run");
+  assert.equal(refused.sends.length, 2);
+
+  // A message replaced the check's request (E81): the person is already talking to the AI.
+  const runner = hostRunner(FAILED);
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner });
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const gate = runner.hold();
+  const ending = finish(f, "complete");
+  await gate.started;
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("m-2", "Also rename the Save button"), f.context);
+  const sends = f.sends.length;
+  gate.answer(FAILED);
+  await ending;
+  assert.equal((await readPlanState(f.context)).stopped.reason, "check-failed");
+  assert.equal(f.sends.length, sends, "no report turn beside the message's");
+  assert.equal(f.state().messageId, "m-2");
+
+  // The person's Stop during the check.
+  const stopping = hostRunner(FAILED);
+  const g = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: stopping });
+  await implement(g);
+  await tickItems(g);
+  await completePlan(g);
+  const held = stopping.hold();
+  const ended = finish(g, "complete");
+  await held.started;
+  await g.service.stop("session-1", g.context);
+  held.answer(FAILED);
+  await ended;
+  assert.equal((await readPlanState(g.context)).stopped.reason, "stop");
+  assert.equal(g.sends.length, 2);
+
+  // Without a host runner, the AI's own check turn already reported.
+  const h = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: null });
+  await implementAndReview(h);
+  await finish(h, "wait", { explanation: "unit tests failed." });
+  assert.equal((await readPlanState(h.context)).stopped.reason, "check-failed");
+  assert.equal(h.sends.length, 3, "the plan's two turns and its check turn: no report turn");
+
+  // A goal running in the chat: Vibe64 starts no turn of its own beside it, as for the plan's Review and Deslop.
+  const goalRunner = hostRunner(FAILED);
+  const k = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: goalRunner });
+  await implement(k);
+  await tickItems(k);
+  await completePlan(k);
+  const goalHeld = goalRunner.hold();
+  const goalEnded = finish(k, "complete");
+  await goalHeld.started;
+  k.agent.readGoal = async () => ({ status: "available", goal: { status: "active" } });
+  goalHeld.answer(FAILED);
+  await goalEnded;
+  assert.equal((await readPlanState(k.context)).stopped.reason, "check-failed");
+  assert.equal(k.sends.length, 2, "no report turn beside the goal");
+  assert.deepEqual([k.state().status, k.state().error, k.state().displayMessage], ["complete", undefined, undefined],
+    "the check's request ended: no report turn prepared to wait for the goal");
 });
 
 test("Fix it goes back to Building, telling the AI what failed; its finished report goes through Review and Deslop to the final check again", async (t) => {
@@ -143,6 +262,9 @@ test("Fix it goes back to Building, telling the AI what failed; its finished rep
   assert.match(sent.input.message, /unit tests \(npm test\) exited 1/u);
   assert.match(sent.input.message, /AssertionError: expected 400, got 200/u);
   assert.match(sent.input.message, /vibe64-helper check follow c-8/u);
+  // Item 25: the environment first, before the code.
+  const environment = sent.input.message.indexOf("Before treating a failing check as a defect in the code, check the environment it ran in");
+  assert.ok(environment > 0 && environment < sent.input.message.indexOf("Fix what failed"), "the environment rule comes before Fix what failed");
   assert.equal((await readPlanState(f.context)).state, "building");
   assert.equal((await readWorkPlan(f.context)).status, "active", "the fix works on the plan again");
   // The fix's finished report: its Review and Deslop again, then the final check.
@@ -186,6 +308,9 @@ test("a message while the plan checks goes to the AI and the check runs on: its 
   const answer = await f.service.send("session-1", message("m-2", "Also rename the Save button"), f.context);
   assert.equal(answer.delivered, true);
   assert.match(f.sends.at(-1).input.message, /Also rename the Save button/u);
+  // Item 9: the turn hears that the check runs on, that only Stop stops it, and what a code change does to it.
+  assert.match(f.sends.at(-1).input.message, new RegExp(literal(PLAN_CHECKING_NOTE), "u"));
+  assert.doesNotMatch(f.sends.at(-1).input.message, /This chat's plan is stopped/u);
   assert.equal((await readPlanState(f.context)).state, "checking", "the check goes on");
   assert.equal(runner.calls.requests[0].signal.aborted, false, "the running check is not stopped");
   // 8 Dec 2026 (Katie's plan): the bar stayed at the part running when the message came, "part 2 of 9 (lint)", for the
@@ -255,20 +380,115 @@ test("a check a message ran beside that fails stops the plan with its failure; S
   assert.equal((await readPlanState(g.context)).state, "stopped", "a check that ends after Stop changes nothing");
 });
 
-test("a message while the plan builds is accepted at once: it stops the plan and goes to the AI as a normal request", async (t) => {
+// Item 32, 8 Dec 2026 (the owner: "A plan continues when a person speaks"): a message between the plan's turns no
+// longer stops the plan and goes as a request of its own (it did, until then, and only Retry went on). It joins the
+// plan's next turn as accepted steering, and that turn starts as it would have.
+const STEERED = (messageId, text) => new RegExp(literal(`Accepted steering: ${JSON.stringify([{ messageId, text }])}`), "u");
+test("a message between the plan's turns joins its next turn: the plan builds on, and the message is no request of its own", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await implement(f);
-  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  const sent = f.sends.length;
+  const answer = await f.service.send("session-1", message("m-2", "What does item 1 change?"), f.context);
+  assert.deepEqual(fields(answer, ["ok", "delivered", "messageId"]), { ok: true, delivered: true, messageId: "m-2" });
+  assert.equal(f.sends.length, sent, "no turn of its own");
+  assert.equal(f.receipts.get("m-2")?.text, "What does item 1 change?", "the person's message is in the chat");
+  assert.equal(f.state().messageId, "request-1", "the plan's request goes on");
+  assert.equal((await readPlanState(f.context)).state, "building", "the message never stops the plan");
+  // The running Review and Deslop reports continue and ends: its next turn carries the message.
+  await finish(f, "continue");
+  assert.equal(f.sends.length, sent + 1);
+  assert.match(f.sends.at(-1).input.message, STEERED("m-2", "What does item 1 change?"));
+  assert.equal((await readPlanState(f.context)).state, "building");
+});
+
+// A joined message is never lost (the owner's promise): one no turn of the plan received, because the plan went to its
+// host-run final check or stopped, is answered as a request of the person's own, as a message to a stopped or checking
+// plan is. One a turn received is not answered again.
+const ANSWER_JOINED = "Answer my message above.";
+/** What Router and the turn-end check read: the turn's final reply, under the turn's own message. */
+const turnTail = (f) => async () => [{ user: { messageId: f.state().followup?.messageId || f.state().messageId, text: "Please propose validation." },
+  assistant: { text: "Add the agreed required-field rule." }, messages: [{ role: "assistant", text: "Add the agreed required-field rule." }] }];
+const waitFor = async (check) => { for (let tries = 0; tries < 200 && !await check(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10)); };
+test("a joined message no turn received is answered as the person's own request: when the plan goes to its host check, or stops", async (t) => {
+  // The Review and Deslop reports complete, the message arrives before its end is decided, and the host check follows.
+  const runner = hostRunner(PASSED);
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner });
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  await reportOutcome(f, "complete", { involved: true });
+  const gate = runner.hold();
+  await f.service.send("session-1", message("m-2", "Also rename the Save button"), f.context);
+  f.context.runtime.store.readConversationTail = turnTail(f);
+  const ending = f.service.afterTurn("session-1", end(f.state()), f.context);
+  await gate.started;
+  await waitFor(() => f.sends.at(-1).input.displayMessage === ANSWER_JOINED);
+  assert.equal(f.sends.at(-1).input.displayMessage, ANSWER_JOINED);
+  assert.match(f.sends.at(-1).input.message, /Also rename the Save button/u);
+  assert.match(f.sends.at(-1).input.message, new RegExp(literal(PLAN_CHECKING_NOTE), "u"));
+  assert.equal(runner.calls.requests[0].signal.aborted, false, "the check runs on");
+  gate.answer(PASSED);
+  await ending;
+  assert.equal(await readWorkPlan(f.context), null, "the check's pass made the plan Done");
+
+  // The implementing turn ends without reporting: the plan stops, and the message is answered.
+  const g = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await publishPlanFixture(g.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  const { revision } = await readWorkPlan(g.context);
+  await g.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), g.context);
+  await g.service.send("session-1", message("m-3", "Also rename the Save button"), g.context);
+  g.context.runtime.store.readConversationTail = turnTail(g);
+  await g.service.afterTurn("session-1", end(g.state()), g.context);
+  assert.equal((await readPlanState(g.context)).stopped.reason, "ended");
+  assert.equal(g.sends.at(-1).input.displayMessage, ANSWER_JOINED);
+  assert.match(g.sends.at(-1).input.message, /This chat's plan is stopped/u);
+  assert.match(g.sends.at(-1).input.message, /Also rename the Save button/u);
+});
+
+test("a joined message the plan's next turn received is not answered again when the plan later stops", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await implement(f);
   await f.service.send("session-1", message("m-2", "What does item 1 change?"), f.context);
-  assert.match(f.sends.at(-1).input.message, /What does item 1 change\?/u);
-  assert.equal(f.state().messageId, "m-2");
-  assert.deepEqual(fields((await readPlanState(f.context)).stopped, ["reason", "stoppedIn"]), { reason: "message", stoppedIn: "building" });
-  // The message's own turn ends: the plan stays stopped.
-  await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: f.state().turnId } } }, f.context);
-  assert.equal((await readPlanState(f.context)).state, "stopped");
-  // Retry at Building: the plan's next turn, its Review and Deslop (every item is built).
-  await f.service.send("session-1", message("retry-1", "Retry the plan.", { passAction: "continue" }), f.context);
-  assert.deepEqual([f.state().stage, f.state().planReview], ["review", true]);
+  await finish(f, "continue");
+  assert.match(f.sends.at(-1).input.message, STEERED("m-2", "What does item 1 change?"));
+  const sent = f.sends.length;
+  // That turn ends without reporting: the plan stops, and nothing is sent for the message it received.
+  f.context.runtime.store.readConversationTail = turnTail(f);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal((await readPlanState(f.context)).stopped.reason, "ended");
+  assert.equal(f.sends.length, sent);
+});
+
+test("a message with attachments can't join the plan's next turn: it is refused unsent, the plan building on", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await implement(f);
+  await assert.rejects(f.service.send("session-1", message("m-2", "Like this", { attachmentIds: ["upload-1"] }), f.context),
+    (error) => error.code === "vibe64_assistant_routing_attachments_plan_between_turns" && error.delivery === "not-sent");
+  assert.equal(f.state().messageId, "request-1");
+  assert.equal((await readPlanState(f.context)).state, "building");
+});
+
+test("a message while the plan waits for Continue (a hand-over to Senior that couldn't start) is that Continue", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  const { revision } = await readWorkPlan(f.context);
+  await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
+  const { turnId } = f.state();
+  const native = f.agent.sessionState;
+  f.agent.sessionState = async () => ({ turn: { active: true, id: turnId } });
+  await f.service.handPlanToSenior("session-1", { messageId: "request-1", turnId, operation: "write" }, f.context);
+  // Senior's turn can't start: another turn runs when Junior's ends.
+  f.agent.sessionState = async () => ({ turn: { active: true, id: "someone-elses-turn" } });
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  f.agent.sessionState = native;
+  assert.deepEqual(fields(f.state(), ["status", "delivery", "stage", "resumeImplementation"]),
+    { status: "waiting", delivery: "pending", stage: "planning", resumeImplementation: true });
+  const sent = f.sends.length;
+  await f.service.send("session-1", message("m-2", "Also keep the old label."), f.context);
+  assert.equal(f.sends.length, sent + 1, "the message sent the waiting turn");
+  assert.equal(f.sends.at(-1).input.displayMessage, "Senior changes the plan.");
+  assert.match(f.sends.at(-1).input.message, STEERED("m-2", "Also keep the old label."));
+  assert.deepEqual([f.state().messageId, f.state().status], ["request-1", "working"]);
   assert.equal((await readPlanState(f.context)).state, "building");
 });
 
@@ -285,6 +505,66 @@ test("the person's Stop stops the plan; the AI asking something, or two turns wi
   assert.equal((await readPlanState(g.context)).state, "building", "one turn without progress goes on");
   await finish(g, "continue", { progress: false });
   assert.deepEqual(fields((await readPlanState(g.context)).stopped, ["reason", "summary"]), { reason: "stalled", summary: "2 turns without progress" });
+});
+
+// Item 33, 8 Dec 2026 (the owner: "when the plan stopped because the AI asked something, the answer resumes the plan"):
+// the person's answer carries the plan on where it stopped, as Retry would, the answer in its turn's message as accepted
+// steering; until then the answer was a request of its own and the plan waited for Retry. Every other stop keeps its rule:
+// a message is a request of its own (after the person's Stop, below).
+const ASKED = "[1] Should a blank surname be refused too?\nPossible answers:\n- Yes\n- No";
+async function askAtTurnEnd(f) {
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: f.state().followup?.messageId || f.state().messageId,
+    text: "Execute the plan" }, messages: [{ role: "assistant", text: ASKED }] }];
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual(fields((await readPlanState(f.context)).stopped, ["reason", "summary"]), { reason: "question", summary: "the AI asked you something" });
+}
+test("the person's answer to the AI's question carries the plan on, the answer in its next turn's message: no Retry", async (t) => {
+  // Asked in Junior's implementation: the implementation goes on.
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  const { revision } = await readWorkPlan(f.context);
+  await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
+  await askAtTurnEnd(f);
+  await f.service.send("session-1", message("answer-1", "Yes"), f.context);
+  assert.equal((await readPlanState(f.context)).state, "building", "the answer carried the plan on");
+  assert.deepEqual(fields(f.state(), ["messageId", "stage", "planInvolved"]), { messageId: "answer-1", stage: "implementation", planInvolved: true });
+  assert.equal(f.sends.at(-1).input.displayMessage, "Yes", "the chat shows the person's own answer");
+  assert.match(f.sends.at(-1).input.message, /Continue implementing the plan/u);
+  assert.match(f.sends.at(-1).input.message, STEERED("answer-1", "Yes"));
+  assert.equal(f.router.classifyInputs.length, 0, "never routed as a request of its own");
+
+  // Asked in its Review and Deslop: the Review and Deslop goes on.
+  const g = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await implement(g);
+  await askAtTurnEnd(g);
+  await g.service.send("session-1", message("answer-2", "No"), g.context);
+  assert.equal((await readPlanState(g.context)).state, "building");
+  assert.deepEqual([g.state().messageId, g.state().stage, g.state().planReview], ["answer-2", "review", true]);
+  assert.equal(g.sends.at(-1).input.displayMessage, "No");
+  assert.match(g.sends.at(-1).input.message, STEERED("answer-2", "No"));
+});
+
+test("an answer whose plan's next step is its host-run final check starts the check and is answered as the person's own request", async (t) => {
+  const runner = hostRunner(PASSED);
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner });
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  await reportOutcome(f, "complete", { involved: true });
+  // The Review and Deslop completed the plan, then asked something.
+  await askAtTurnEnd(f);
+  const gate = runner.hold();
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("answer-1", "Yes"), f.context);
+  await gate.started;
+  await waitFor(() => f.sends.at(-1).input.displayMessage === ANSWER_JOINED);
+  assert.equal(f.receipts.get("answer-1")?.text, "Yes", "the answer is in the chat");
+  assert.equal(f.sends.at(-1).input.displayMessage, ANSWER_JOINED);
+  assert.match(f.sends.at(-1).input.message, /\bYes\b/u);
+  assert.match(f.sends.at(-1).input.message, new RegExp(literal(PLAN_CHECKING_NOTE), "u"));
+  gate.answer(PASSED);
+  await f.service.close();
+  assert.equal(await readWorkPlan(f.context), null, "the check's pass made the plan Done");
 });
 
 // A stopped plan offers Retry alone where nothing failed for the AI to fix (assistantNextStep.js), so the one message
@@ -387,7 +667,11 @@ test("after the person's Stop, a message is answered as its own request: the pla
   f.context.runtime.store.readConversationTail = ROUTER_TAIL;
   await f.service.send("session-1", message("m-2", "Why did the header change?"), f.context);
   const sent = f.sends.at(-1).input.message;
-  assert.match(sent, /This chat's plan is stopped: it stays stopped until the person chooses Retry or Fix it/u);
+  // Item 27: the note lets the AI talk about anything; it names Retry and Fix it only for a person who asks to go on.
+  assert.match(sent, /This chat's plan is stopped, and your reply doesn't change that\. Answer the message below as a request of its own/u);
+  assert.match(sent, /Don't steer your reply back to the plan: only if the person asks to go on with it, tell them to choose Retry or Fix it above the message box\./u);
+  assert.equal(sent.match(/Retry or Fix it/gu).length, 1, "Retry and Fix it are named once, for a person who asks to go on");
+  assert.doesNotMatch(sent, /The plan's final check is running in the background/u, "a stopped plan's note only");
   assert.match(sent, /Why did the header change\?/u);
   // Its report names the plan's revisions, but it moves nothing of the stopped plan.
   await finish(f, "handoff");
@@ -408,6 +692,10 @@ test("Retry at Checking answers at once; a message while that check runs reaches
   // The check runs for as long as the Verification takes: the Retry never waits for it.
   const answer = await Promise.race([retried, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 2000))]);
   assert.equal(answer?.verification, "running", "the Retry answers while its check runs");
+  // A second Retry while the check runs starts nothing, and says the plan waits on background commands (item 11).
+  await assert.rejects(f.service.send("session-1", message("retry-2", "Retry the plan.", { passAction: "continue" }), f.context),
+    (error) => error.code === "vibe64_assistant_routing_plan_running" &&
+      error.message === "The plan is waiting on background commands (its full test suite): Retry goes on once it stops.");
   const sent = await f.service.send("session-1", message("m-2", "Also rename the Save button"), f.context);
   assert.equal(sent.delivered, true, "never refused while the check runs");
   assert.match(f.sends.at(-1).input.message, /Also rename the Save button/u);
@@ -450,7 +738,8 @@ test("an earlier editor's Verification of a plan its Review and Deslop never com
   assert.equal(g.sends.at(-1).input.displayMessage, "Senior reviews and deslops the plan's changes.");
 });
 
-test("a message replacing Senior's change to the plan being built stops the plan: it never reads Building forever", async (t) => {
+// Item 32: a message while Senior changes the plan being built joins Senior's next turn too; the plan builds on.
+test("a message while Senior changes the plan being built joins the next turn: the plan builds on", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(f.context);
@@ -463,10 +752,44 @@ test("a message replacing Senior's change to the plan being built stops the plan
   f.agent.sessionState = native;
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.deepEqual([f.state().stage, f.state().resumeImplementation], ["planning", true]);
-  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  const sent = f.sends.length;
   await f.service.send("session-1", message("m-2", "Actually, keep the old label."), f.context);
-  assert.match(f.sends.at(-1).input.message, /keep the old label/u);
-  assert.deepEqual(fields((await readPlanState(f.context)).stopped, ["reason", "stoppedIn"]), { reason: "message", stoppedIn: "building" });
+  assert.equal(f.sends.length, sent, "no turn of its own");
+  assert.deepEqual([f.state().messageId, f.state().steering.map(({ messageId }) => messageId)], ["request-1", ["m-2"]]);
+  assert.equal((await readPlanState(f.context)).state, "building");
+});
+
+// Item 34, 8 Dec 2026 (the owner: "it would be BETTER if the role changed to senior"): asked mid-build to change the
+// plan, Junior's turn hands it to Senior (vibe64-helper plan handoff), Senior changes the plan in its own turn, and the
+// implementation resumes by itself. The person's steer stopped the plan first until items 31 and 32, so Senior's
+// planning turn ran and nothing resumed the build.
+test("a steer asking to change the plan mid-build goes Junior → Senior → Junior by the hand-over, the plan Building throughout", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  const { revision } = await readWorkPlan(f.context);
+  await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
+  const { turnId } = f.state();
+  const native = f.agent.sessionState;
+  f.agent.sessionState = async () => ({ turn: { active: true, id: turnId } });
+  await f.service.send("session-1", { messageId: "steer-1", message: "Also add a surname check to the plan.", submissionKind: "steer" }, f.context);
+  // Junior may not change the plan's scope: its turn hands the change to Senior.
+  await f.service.handPlanToSenior("session-1", { messageId: "request-1", turnId, operation: "write" }, f.context);
+  f.agent.sessionState = native;
+  assert.equal((await readPlanState(f.context)).state, "building");
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual(fields(f.state(), ["stage", "resolvedMode", "resumeImplementation"]), { stage: "planning", resolvedMode: "senior", resumeImplementation: true });
+  assert.equal(f.sends.at(-1).input.displayMessage, "Senior changes the plan.");
+  assert.match(f.sends.at(-1).input.message, STEERED("steer-1", "Also add a surname check to the plan."));
+  assert.equal((await readPlanState(f.context)).state, "building");
+  // Senior changes the plan in its own turn and reports handoff: Junior's implementation resumes by itself.
+  await writePlan(f, (text) => text.replace("- [ ] Required-name validation", "- [ ] Required-name validation\n- [ ] Blank surname"), "senior");
+  const sent = f.sends.length;
+  await finish(f, "handoff");
+  assert.equal(f.sends.length, sent + 1, "the implementation resumed by itself");
+  assert.deepEqual(fields(f.state(), ["stage", "resolvedMode", "resumeImplementation"]), { stage: "implementation", resolvedMode: "junior", resumeImplementation: undefined });
+  assert.match(f.sends.at(-1).input.message, /Senior has changed it, so read it again and work its remaining items/u);
+  assert.equal(f.sends.at(-1).selection.modelId, f.assignments.junior.modelId);
+  assert.equal((await readPlanState(f.context)).state, "building");
 });
 
 test("an error ending the final check stops the plan, saying why: it never stays Checking with nothing running", async (t) => {
@@ -487,7 +810,10 @@ test("an error ending the final check stops the plan, saying why: it never stays
   assert.equal(f.state().status, "complete", "nothing is left to continue but Fix it or Retry");
 });
 
-test("a message steered into the plan's running turn reaches it and stops the plan: that turn's report moves nothing on", async (t) => {
+// Item 31, 8 Dec 2026 (the owner: "A plan continues when a person speaks"): a steer into the plan's running turn
+// no longer stops the plan (it did, MESSAGE_STOP, until then). It reaches the turn, whose report it makes stale; the
+// turn's next report moves the plan on as any turn's does.
+test("a message steered into the plan's running turn reaches it and the plan builds on: that turn's next report moves it", async (t) => {
   const runner = hostRunner(PASSED);
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner });
   // Its Review and Deslop runs.
@@ -500,21 +826,195 @@ test("a message steered into the plan's running turn reaches it and stops the pl
   assert.equal(answer.delivered, true);
   assert.match(f.sends.at(-1).input.message, /^Also keep the old label\./u);
   assert.equal(f.state().turnId, turnId, "it joined the running turn");
-  assert.deepEqual(fields((await readPlanState(f.context)).stopped, ["reason", "stoppedIn"]), { reason: "message", stoppedIn: "building" });
+  assert.deepEqual(f.state().steering.map(({ messageId }) => messageId), ["steer-1"]);
+  assert.equal((await readPlanState(f.context)).state, "building", "the steer never stops the plan");
   await tickItems(f);
   await completePlan(f);
   await finish(f, "complete");
-  assert.equal(runner.calls.whole, 0, "no final check");
-  assert.equal((await readPlanState(f.context)).state, "stopped");
-  assert.equal((await readWorkPlan(f.context)).status, "completed", "nothing archived it");
-  // E75, 8 Dec 2026 (Katie's plan): Resume here reopened the completed plan and sent "Continue implementing", whose
-  // report started a second Review and Deslop, and again a third. Resume continues the step the plan was in: a
-  // completed plan's next step is its final check, and nothing goes to the AI.
-  const sent = f.sends.length;
-  await f.service.send("session-1", message("resume-1", "Retry the plan.", { passAction: "continue" }), f.context);
-  // The check runs after the delivery lock; wait for its end.
-  for (let tries = 0; tries < 100 && await readWorkPlan(f.context); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(runner.calls.whole, 1, "its final check ran");
-  assert.equal(f.sends.length, sent, "no turn: no Continue implementing, no Review and Deslop");
+  assert.equal(runner.calls.whole, 1, "the turn's report moved the plan to its final check");
   assert.equal(await readWorkPlan(f.context), null, "its final check passed: the plan is done and archived");
+});
+
+test("a person's steer while a Save holds the lock reaches the plan's running turn and the plan builds on", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await implement(f);
+  const planRequest = f.state();
+  const native = f.agent.sessionState;
+  f.agent.sessionState = async () => ({ turn: { active: true, id: planRequest.turnId } });
+  const save = f.holdLock({ whileAssistantWorks: true });
+  await save.started;
+  const steered = await f.service.send("session-1", { messageId: "steer-1", message: "Also keep the old label.", submissionKind: "steer" }, f.context);
+  save.release();
+  await save.ended;
+  f.agent.sessionState = native;
+  assert.equal(steered.delivered, true);
+  assert.equal((await readPlanState(f.context)).state, "building", "not stopped");
+  assert.deepEqual([f.state().messageId, f.state().steering.map(({ messageId }) => messageId)], [planRequest.messageId, ["steer-1"]]);
+});
+
+// The Review and Deslop of items 31-34 (8 Dec 2026), each found by reading the code: where nothing would take a
+// person's message, or a message still stopped the plan.
+test("a turn the person steered after its report, that ends without reporting again, goes on with its step: no stop", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await implement(f);
+  await reportOutcome(f, "continue", { involved: true });
+  const { turnId } = f.state();
+  const native = f.agent.sessionState;
+  f.agent.sessionState = async () => ({ turn: { active: true, id: turnId } });
+  await f.service.send("session-1", { messageId: "steer-1", message: "Also keep the old label.", submissionKind: "steer" }, f.context);
+  f.agent.sessionState = native;
+  const sent = f.sends.length;
+  f.context.runtime.store.readConversationTail = turnTail(f);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal((await readPlanState(f.context)).state, "building", "a person's message never stops the plan");
+  assert.equal(f.sends.length, sent + 1, "the step goes on with a turn of its own");
+  assert.match(f.sends.at(-1).input.message, STEERED("steer-1", "Also keep the old label."));
+});
+
+test("a message at a plan whose first turn never left (refused) is answered, never joined to a turn nobody sends", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  const { revision } = await readWorkPlan(f.context);
+  f.rejectAdmission({ ok: false, delivered: false, code: "conversation_invalid_message", error: "Refused." });
+  await assert.rejects(f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context));
+  f.rejectAdmission(undefined);
+  assert.deepEqual(fields(f.state(), ["status", "delivery"]), { status: "waiting", delivery: "failed" });
+  const sent = f.sends.length;
+  await f.service.send("session-1", message("m-2", "Is it running?"), f.context);
+  assert.equal(f.sends.length, sent + 1, "the message reached the AI");
+  assert.match(f.sends.at(-1).input.message, /Is it running\?/u);
+  assert.notEqual((await readPlanState(f.context)).state, "building", "no plan reads Building with nothing to build it");
+});
+
+test("an answer to Senior's question while it changes the plan carries that change on, no longer waiting for an answer", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  const { revision } = await readWorkPlan(f.context);
+  await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
+  const { turnId } = f.state();
+  const native = f.agent.sessionState;
+  f.agent.sessionState = async () => ({ turn: { active: true, id: turnId } });
+  await f.service.handPlanToSenior("session-1", { messageId: "request-1", turnId, operation: "write" }, f.context);
+  f.agent.sessionState = native;
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(f.state().stage, "planning");
+  // Senior's planning turn asks the person something.
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: f.state().followup?.messageId || f.state().messageId,
+    text: "Senior changes the plan." }, messages: [{ role: "assistant", text: ASKED }] }];
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(f.state().awaitingAnswer, true);
+  await f.service.send("session-1", message("answer-1", "Yes"), f.context);
+  assert.deepEqual(fields(f.state(), ["status", "awaitingAnswer"]), { status: "working", awaitingAnswer: undefined });
+  assert.match(f.sends.at(-1).input.message, STEERED("answer-1", "Yes"));
+});
+
+test("a message joining a step that waits for Continue renames the step's own steering line, never one its request quotes", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  const { revision } = await readWorkPlan(f.context);
+  await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
+  await askAtTurnEnd(f);
+  // The answer carries the plan on: its request quotes the answer as accepted steering.
+  await f.service.send("session-1", message("answer-1", "Yes"), f.context);
+  const { turnId } = f.state();
+  const native = f.agent.sessionState;
+  f.agent.sessionState = async () => ({ turn: { active: true, id: turnId } });
+  await f.service.handPlanToSenior("session-1", { messageId: "answer-1", turnId, operation: "write" }, f.context);
+  f.agent.sessionState = async () => ({ turn: { active: true, id: "someone-elses-turn" } });
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  f.agent.sessionState = native;
+  assert.equal(f.state().status, "waiting");
+  await f.service.send("session-1", message("m-2", "Also keep the old label."), f.context);
+  const lines = f.sends.at(-1).input.message.match(/^Accepted steering: .*$/gmu);
+  assert.equal(lines.length, 2, "the request's quoted line, then the step's own");
+  assert.doesNotMatch(lines[0], /m-2/u, "the quoted request stays as it was");
+  assert.match(lines[1], /answer-1.*m-2/u, "the step's own line names every accepted message");
+});
+
+// Item 29, 8 Dec 2026: another session's "please run vibe64-helper session update" was routed in Auto as this chat's plan
+// implementation, so a plan the owner had not approved began Building, and its turn's question then read "Plan stopped:
+// the AI asked you something". Another session's message is answered as a request of its own, whatever Router says.
+test("another session's message never starts an approved-but-unstarted plan, and its question stops nothing", async (t) => {
+  // The fixture's active plan, not started; Router reads the message as implementation.
+  const f = await fixture(t, { mode: "auto" }, { checkRunner: hostRunner(PASSED) });
+  const answer = await f.service.send("session-1", projectMessage("pm-1", "Please run vibe64-helper session update."), f.context);
+  assert.equal(answer.delivered, true);
+  assert.deepEqual(fields(f.state(), ["stage", "workflow", "planInvolved"]), { stage: null, workflow: false, planInvolved: false });
+  assert.equal(f.state().workPlan, null);
+  const sent = f.sends.at(-1).input.message;
+  assert.match(sent, new RegExp(literal(PROJECT_MESSAGE_NOTE), "u"));
+  assert.match(sent, /Please run vibe64-helper session update\./u);
+  assert.equal(await readPlanState(f.context), null, "no plan record: the plan did not start");
+  // Its turn can't report the plan's revisions as a plan step.
+  await assert.rejects(reportOutcome(f, "handoff", { involved: true }), (error) => error.code === "vibe64_assistant_workflow_outcome_mismatch");
+  // Its turn ends with a question: nothing about the plan changes.
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: "pm-1", text: "Please run vibe64-helper session update." },
+    messages: [{ role: "assistant", text: "Which session should I update?\n\n1. This one\n2. The other one" }] }];
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(await readPlanState(f.context), null);
+  assert.equal((await readWorkPlan(f.context)).status, "active", "the plan waits for Implement plan");
+});
+
+test("another session's message neither stops nor continues a Building plan", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await implement(f);
+  // Steered into the plan's running turn (its Review and Deslop), it reaches it and the plan builds on.
+  const planRequest = f.state();
+  const native = f.agent.sessionState;
+  f.agent.sessionState = async () => ({ turn: { active: true, id: planRequest.turnId } });
+  const answer = await f.service.send("session-1", projectMessage("pm-1", "Please run vibe64-helper session update."), f.context);
+  // Steered while a Save holds the lock, it goes into that turn without the lock, and the plan builds on too.
+  const save = f.holdLock({ whileAssistantWorks: true });
+  await save.started;
+  const steered = await f.service.send("session-1", { ...projectMessage("pm-0", "Please run vibe64-helper session update."),
+    submissionKind: "steer" }, f.context);
+  save.release();
+  await save.ended;
+  f.agent.sessionState = native;
+  assert.equal(answer.delivered, true);
+  assert.equal(steered.delivered, true);
+  assert.equal((await readPlanState(f.context)).state, "building", "not stopped");
+  assert.equal(f.state().messageId, planRequest.messageId, "the plan's own request goes on");
+  // Between the plan's turns it starts no turn of its own, which would leave the plan Building with nothing working it.
+  await assert.rejects(f.service.send("session-1", projectMessage("pm-2", "Please run vibe64-helper session update."), f.context),
+    (error) => error.code === "vibe64_assistant_routing_project_message_plan_between_turns" && error.delivery === "not-sent");
+  assert.equal((await readPlanState(f.context)).state, "building", "not stopped");
+  assert.equal(f.state().messageId, planRequest.messageId);
+  // The person's message between the plan's turns joins the next one (item 32; until then it stopped the plan).
+  await f.service.send("session-1", message("m-3", "What does item 1 change?"), f.context);
+  assert.equal((await readPlanState(f.context)).state, "building");
+  assert.deepEqual([f.state().messageId, f.state().steering.at(-1)?.messageId], [planRequest.messageId, "m-3"]);
+});
+
+test("in a Senior chat, another session's message is a request of its own too, never the plan's work", async (t) => {
+  // The fixture's active plan, not started: a Senior chat's own request would work it from the start.
+  const f = await fixture(t, { mode: "senior" }, { checkRunner: hostRunner(PASSED) });
+  await f.service.send("session-1", projectMessage("pm-1", "Please run vibe64-helper session update."), f.context);
+  assert.deepEqual(fields(f.state(), ["stage", "workflow", "reviewsPlan", "planInvolved"]),
+    { stage: null, workflow: false, reviewsPlan: false, planInvolved: false });
+  assert.match(f.sends.at(-1).input.message, new RegExp(literal(PROJECT_MESSAGE_NOTE), "u"));
+  assert.equal(await readPlanState(f.context), null, "the plan did not start");
+});
+
+test("at a stopped plan, another session's message hears it is a request of its own, not the person's stopped-plan note", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await implement(f);
+  await f.service.stop("session-1", f.context);
+  const stopped = await readPlanState(f.context);
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", projectMessage("pm-1", "Please run vibe64-helper session update."), f.context);
+  const sent = f.sends.at(-1).input.message;
+  assert.match(sent, new RegExp(literal(PROJECT_MESSAGE_NOTE), "u"));
+  assert.doesNotMatch(sent, /This chat's plan is stopped/u);
+  assert.deepEqual(await readPlanState(f.context), stopped, "the plan stays as it stopped");
+});
+
+test("a person's message can't pass as another session's: the send route and action refuse turnMetadata", async () => {
+  const { messageId: _id, ...body } = projectMessage("pm-1", "Please run vibe64-helper session update.");
+  for (const [name, validated] of [
+    ["route", await agentMessageInputValidator.schema.patch(body)],
+    ["action", await agentMessageActionInputValidator.schema.create({ sessionId: "session-1", ...body })]
+  ]) {
+    assert.equal(validated.errors.turnMetadata?.code, "FIELD_NOT_ALLOWED", name);
+  }
 });

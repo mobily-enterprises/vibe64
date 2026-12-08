@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
-const working = new Set(["starting", "inProgress", "working", "preparing"]);
+// "background": no AI turn works, but the session waits on background commands (the plan's full test suite).
+const working = new Set(["starting", "inProgress", "working", "preparing", "background"]);
 const attention = new Set(["failed", "interrupted", "cancelled", "closing", "archived", "uncertain", "waiting"]);
 
 function conversationObservation({

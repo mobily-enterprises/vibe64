@@ -460,3 +460,50 @@ it("Run's dialog is named for what it runs", async () => {
   expect(menu.text(dialog)).toContain("Since it last ran");
   expect(dialog.props["aria-label"]).toBe("Run Quality pass");
 });
+
+// The full test suite's reminder (the reserved id full-test-suite): not a Genesis pass, so its own title and no runs;
+// Run sends Main chat's full test suite request, and Later and Dismiss are the suggestion's own.
+const FULL_TEST_SUITE_REQUEST = { message: "Run the full test suite", fullTestSuite: true, submissionKind: "send" };
+
+it("suggests the full test suite when the server's rule picks it, in its own words, with or without a recorded pass", async () => {
+  mocks.resource.data.value = { ok: true, recommendation: "full-test-suite", passes: listed(),
+    fullTestSuite: { lastPassedAt: new Date(Date.now() - 9 * DAY).toISOString(), commitsSince: 31, snoozedUntil: "", dismissed: false } };
+  const { state, send } = passes();
+  expect(state.recommendation.value).toMatchObject({ id: "full-test-suite", title: "Full test suite", commitsSince: 31, runs: [] });
+  const suggestion = mount(Vibe64PassSuggestion, { passes: state, pass: state.recommendation.value });
+  expect(`${suggestion.headline} ${suggestion.detail}`).toBe("The full test suite hasn't passed on this app for 9 days and 31 commits. Run it?");
+  await suggestion.runNow();
+  expect(send).toHaveBeenLastCalledWith(FULL_TEST_SUITE_REQUEST);
+  await state.snooze(state.recommendation.value);
+  expect(mocks.resource.save).toHaveBeenLastCalledWith({ passId: "full-test-suite", action: "snooze" },
+    { path: "/api/sessions/session-1/passes/recommendation", method: "POST" });
+  await state.dismiss(state.recommendation.value);
+  expect(mocks.resource.save).toHaveBeenLastCalledWith({ passId: "full-test-suite", action: "dismiss" },
+    { path: "/api/sessions/session-1/passes/recommendation", method: "POST" });
+
+  mocks.resource.data.value = { ...mocks.resource.data.value, fullTestSuite: { lastPassedAt: null, commitsSince: 1, snoozedUntil: "", dismissed: false } };
+  const never = mount(Vibe64PassSuggestion, { passes: state, pass: state.recommendation.value });
+  expect(`${never.headline} ${never.detail}`).toBe("Vibe64 has no record of the full test suite passing on this app. Run it? 1 commit so far.");
+});
+
+it("the Passes list heads with the full test suite: due when suggested, otherwise its last pass; its Run sends the full test suite request", async () => {
+  const passed = new Date(Date.now() - 2 * DAY);
+  mocks.resource.data.value = { ...mocks.resource.data.value,
+    fullTestSuite: { lastPassedAt: passed.toISOString(), commitsSince: 4, snoozedUntil: "", dismissed: false } };
+  const { state, send } = passes();
+  const menu = mount(Vibe64PassesMenu, { passes: state });
+  expect(menu.suiteDue).toBe(false);
+  const date = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(passed);
+  expect(menu.suiteLabel).toBe(`Last passed: ${date} · 4 commits since`);
+  menu.opened = true;
+  await menu.startSuite();
+  expect(send).toHaveBeenLastCalledWith(FULL_TEST_SUITE_REQUEST);
+  expect(menu.opened).toBe(false);
+
+  mocks.resource.data.value = { ...mocks.resource.data.value, recommendation: "full-test-suite",
+    fullTestSuite: { lastPassedAt: null, commitsSince: 40, snoozedUntil: "", dismissed: false } };
+  expect(menu.suiteDue).toBe(true);
+  expect(menu.suggested.title).toBe("Full test suite");
+  expect(menu.suiteLabel).toBe("No passing run recorded");
+  expect(mount(Vibe64PassesMenu, { passes: state, blockedReason: "The assistant is working." }).runBlocked, "only while the chat is idle").toBe(true);
+});

@@ -33,6 +33,8 @@ import {
   planBound,
   receiptTurnId,
   recentVisibleMessages,
+  fromAnotherSession,
+  runsFullTestSuite,
   savesAutomatically
 } from "./assistantRoutingRequests.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
@@ -40,9 +42,18 @@ import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { runWithoutActionRequest } from "@local/vibe64-core/server/projectRequestContext";
 
 // What the turn of a message the person sent while the plan is stopped (shared/planState.js) hears before it.
-const PLAN_STOPPED_NOTE = "This chat's plan is stopped: it stays stopped until the person chooses Retry or Fix it above the " +
-  "message box. Answer the message below as a request of its own: don't continue the plan's items or its Review and Deslop, " +
-  "and report your outcome without the plan's revisions. If the person asks to go on with the plan, tell them to choose Retry or Fix it.";
+// It lets the AI talk about anything (item 27, 8 Dec 2026): Retry and Fix it are named only for a person who asks to go on.
+const PLAN_STOPPED_NOTE = "This chat's plan is stopped, and your reply doesn't change that. Answer the message below as a request of " +
+  "its own: don't continue the plan's items or its Review and Deslop, and report your outcome without the plan's revisions. " +
+  "Don't steer your reply back to the plan: only if the person asks to go on with it, tell them to choose Retry or Fix it above the message box.";
+// What a turn that starts while the plan's final check runs on the host hears before its message: the check goes on, and
+// a code change makes it run again (assistantRoutingPlanChecks.js). Where an AI turn runs the check, admission stops the
+// plan first, and PLAN_STOPPED_NOTE applies.
+const PLAN_CHECKING_NOTE = "The plan's final check is running in the background. Your messages don't stop it; only the person's Stop does. " +
+  "If this turn changes the code, the check's result won't count: the plan stops and Resume runs it on the new code.";
+// What another session's message (projectMessage.js) hears before it in a chat with a plan: admission makes it a request
+// of its own, never a stage of the plan.
+const PROJECT_MESSAGE_NOTE = "This is another session's message: answer it as a request of its own; it does not continue this chat's plan.";
 
 /**
  * The names of the session's own copies of its connected repositories, each at ../connected/<name>.
@@ -236,11 +247,21 @@ function createAssistantRoutingDelivery({
     // name, as Run in Passes sends Genesis's own request, goes verbatim.
     let request = state.task === "ui-pass" && !state.input.genesisTask ? uiPassRequest(input.message) : input.message;
     // The plan's Review and Deslop that the person's Retry starts, which adds no words of its own: its request, with
-    // Genesis's requests last.
-    if (planReview && !followup) request = await records.planReviewMessage(context);
-    // A message the person sent while the plan is stopped is a request of its own: its turn hears so.
-    if (!followup && !planBound(state) && (await readPlanState(context).catch(() => null))?.state === "stopped") {
-      request = `[Vibe64: ${PLAN_STOPPED_NOTE}]\n\n${request}`;
+    // Genesis's requests last. One the person's answer carries on (item 33) leads with that answer.
+    if (planReview && !followup) {
+      request = [state.steering?.length ? input.message : "", await records.planReviewMessage(context)].filter(Boolean).join("\n\n");
+    }
+    // A message the person sent while the plan is stopped is a request of its own, and one while its final check runs
+    // leaves the check running: its turn hears so. Another session's message hears it is a request of its own.
+    if (!followup && !planBound(state)) {
+      const planState = (await readPlanState(context).catch(() => null))?.state;
+      const anotherSession = fromAnotherSession(state.input);
+      const notes = [
+        anotherSession && (planState || (await readWorkPlan(context).catch(() => null))?.status === "active") ? PROJECT_MESSAGE_NOTE : "",
+        planState === "stopped" && !anotherSession ? PLAN_STOPPED_NOTE : "",
+        planState === "checking" ? PLAN_CHECKING_NOTE : ""
+      ].filter(Boolean);
+      request = [...notes.map((note) => `[Vibe64: ${note}]`), request].join("\n\n");
     }
     // An implementation turn starts with the active plan's items as they are and the session's source, so its report
     // can tell whether it changed files without moving an item (assistantRoutingOutcomes, refuseUnmovedPlan); one that
@@ -264,9 +285,12 @@ function createAssistantRoutingDelivery({
     // A workflow turn's outcome instructions follow its request, except where Genesis's requests must stay the
     // message's last paragraphs: the whole-project checks carry their own, and the plan's Review and Deslop gets them
     // before its request.
+    // The texts that promise the plan's final check follow the chat's "Run full test suite after plan" switch.
+    const fullTestSuite = runsFullTestSuite(context.session.metadata);
     const outcomeInstructions = !checks && (state.workflow || autoOutcome)
-      ? assistantWorkflowInstructions(state, { autoSave: savesAutomatically(context.session.metadata) }) : "";
-    const planInstructions = includePlanInstructions ? workPlanInstructions(role, { autoOutcome, auto: state.mode === "auto" }) : "";
+      ? assistantWorkflowInstructions(state, { autoSave: savesAutomatically(context.session.metadata), fullTestSuite }) : "";
+    const planInstructions = includePlanInstructions
+      ? workPlanInstructions(role, { autoOutcome, auto: state.mode === "auto", fullTestSuite }) : "";
     let message = assistantModePrompt(role, request, {
       intent,
       // Auto's Junior implementing a plan leaves browser checks to the plan's Review and Deslop.
@@ -363,6 +387,9 @@ function createAssistantRoutingDelivery({
     state.serverRunId = serverRun.id;
     state.turnId = receiptTurnId(result);
     delete state.error;
+    // Its message named the request's accepted steering, so this turn received every message that joined it (item 32);
+    // an attempt left uncertain was prepared before them, so it may not have.
+    if (!uncertain) for (const entry of state.steering || []) delete entry.unanswered;
     await records.save(context, state);
     return { ...result, assistantRoutingRequest: state };
   }

@@ -384,6 +384,11 @@ it("opens the status's tooltip as Material 3 does: on hover and keyboard focus w
     expect(tip.truncated.value).toBe(true);
     tip.request(true); expect(tip.open.value).toBe(true);
     tip.request(false); expect(tip.open.value).toBe(false);
+    // A label cut at its last line (a stopped plan's two-line headline) is cut too.
+    Object.assign(element, { scrollWidth: 120, scrollHeight: 60, clientHeight: 40 }); tip.measure();
+    expect(tip.truncated.value).toBe(true);
+    element.scrollHeight = 40; tip.measure(); expect(tip.truncated.value).toBe(false);
+    element.scrollWidth = 900; tip.measure();
     // A tap is no hover: the mouse events a touch screen sends after it open nothing.
     pointer("pointerdown", "touch"); pointer("pointerup", "touch"); tip.request(true);
     expect(tip.open.value).toBe(false);
@@ -411,48 +416,138 @@ it("opens the status's tooltip as Material 3 does: on hover and keyboard focus w
 });
 
 // The owner's simple plan machine (7 Dec 2026): "A failure in the tests should stop things, with the correct message,
-// and then the retry is up to the user." A stopped plan's card is one message: what stopped it, the failing part's first
-// error lines, where the full log is, and Fix it and Retry. Nothing else is offered.
-const FIRST_LINES = ["✖ tests/threads.test.js", "  AssertionError: expected 2 to equal 3", "    at threads.test.js:41:7",
-  "  4 passing", "  1 failing", "npm error code 1", "npm error path /source", "a line past the first few"];
+// and then the retry is up to the user." A stopped plan's card is its headline and its actions, Fix it and Retry (8 Dec
+// 2026): a failed check's commands, check ids, file lists and error lines stay in the plan's record, for the AI.
+const FIRST_LINES = ["✖ tests/threads.test.js", "  AssertionError: expected 2 to equal 3", "    at threads.test.js:41:7"];
 const stoppedStep = ({ reason = "check-failed", primary = { kind: "fix", label: "Fix it" }, secondary = { kind: "retry", label: "Retry" },
-  headline = "Plan stopped: unit tests failed", message = "The plan's final check stopped at its first failing part: unit tests (npm test) exited 1.",
+  headline = "Plan stopped: unit tests failed", supporting = "", message = "The plan's final check stopped at its first failing part: unit tests (npm test) exited 1.",
   firstLines = FIRST_LINES, log = "vibe64-helper check follow c-1234" } = {}) => ({
-  state: "stopped", icon: "$stopCircle", headline, supporting: message, next: "",
+  state: "stopped", icon: "$stopCircle", headline, supporting, next: "",
   primary: primary && { ...primary, enabled: true, waits: "", progress: "" }, secondary, label: "", details: "", report: false,
+  // A card built before the stopped card lost its details may still carry them: none of it shows.
   stopped: { reason, message, part: "unit tests", firstLines, ...(log ? { log } : {}) }
 });
 const renderStopped = (step, props = {}, width = 1280) =>
   renderToString(createSSRApp(NextStep, { request: null, step, ...props }).use(vuetify(width)));
+function mountStopped(step) {
+  const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
+  app = renderer.createApp({ render: () => h({ ...NextStep, render: () => null }, { step, active: true }) });
+  app.use(createVuetify());
+  app.provide(ssrContextKey, { modules: new Set() });
+  app.mount({});
+  return app._instance.subTree.component.setupState;
+}
 const text = (html) => html.replace(/<[^>]+>/gu, " ").replaceAll("&#39;", "'").replaceAll("&quot;", "\"").replace(/\s+/gu, " ");
 
-it("shows a stopped plan as one message: what stopped it, its first error lines in monospace, where the full log is, Fix it and Retry", async () => {
+it("shows a stopped plan as its headline and Fix it and Retry: no message, error lines, log or command, even when the record has them", async () => {
   for (const width of [390, 1280]) {
     const label = `at ${width} px`;
     const html = await renderStopped(stoppedStep(), {}, width);
     expect(html, label).toMatch(/data-state="stopped"/u);
     expect(text(html), label).toContain("Plan stopped: unit tests failed");
-    expect(text(html), label).toContain("The plan's final check stopped at its first failing part: unit tests (npm test) exited 1.");
-    // The first few error lines, as the host gave them, in a monospace block; never the whole log.
-    const lines = html.match(/<pre\b[^>]*vibe64-next-step__lines[^>]*>([\s\S]*?)<\/pre>/u);
-    expect(lines, label).toBeTruthy();
-    expect(lines[1].split("\n").length, label).toBeLessThanOrEqual(6);
-    expect(lines[1], label).toContain("✖ tests/threads.test.js");
-    expect(html, label).not.toContain("a line past the first few");
-    // Where the whole log is: the command that follows it, with its copy button.
-    expect(text(html), label).toContain("Full log");
-    expect(html, label).toMatch(/<code[^>]*>vibe64-helper check follow c-1234<\/code>/u);
+    expect(text(html), label).not.toContain("The plan's final check stopped");
+    expect(html, label).not.toMatch(/<pre\b/u);
+    expect(html, label).not.toContain("✖ tests/threads.test.js");
+    expect(text(html), label).not.toContain("Full log");
+    expect(html, label).not.toContain("vibe64-helper");
     // All of it in view: nothing behind More, no Details, no Stop, no Report a problem.
     expect(html, label).not.toContain("Show more");
     expect(html, label).not.toContain("display:none");
     expect(html, label).not.toContain("Details");
     expect(html, label).not.toMatch(STOP);
-    // Two actions: Fix it, the one filled button, and Retry beside it.
-    const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gu)].map(([, attributes, inner]) => ({ attributes, label: text(inner).trim() }))
-      .filter(({ label: name }) => !/^Copy/u.test(name) && name);
+    // Two actions: Fix it, the one filled button, and Retry beside it; nothing to copy.
+    const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gu)].map(([, attributes, inner]) => ({ attributes, label: text(inner).trim() }));
     expect(buttons.map(({ label: name }) => name), label).toEqual(["Retry", "Fix it"]);
     expect(buttons[1].attributes, label).toMatch(/v-btn--variant-flat/u);
     expect(buttons[0].attributes, label).not.toMatch(/v-btn--variant-flat/u);
+  }
+  // No stop's message shows either, even when a step carries one: the headline says it.
+  const stalled = await renderStopped(stoppedStep({ reason: "stalled", headline: "Plan stopped: 2 turns without progress",
+    supporting: "Two turns reported no progress: the tests need a database.", firstLines: [], log: "" }));
+  expect(text(stalled)).not.toContain("Two turns reported no progress");
+});
+
+// The owner, 8 Dec 2026: "I just want to be able to *talk* about shit." A stopped card sat in the composer with no
+// height limit and pushed the message box out of view. Every stopped card, whatever stopped it, is one compact row:
+// its icon, its headline and its actions, with no line repeating the headline and no line saying why an action waits.
+const STOP_REASONS = {
+  "check-failed": "unit tests failed", "check-not-run": "the final check couldn't run", stalled: "2 turns without progress",
+  question: "the AI asked you something", stop: "you pressed Stop", ended: "the AI's turn ended", interrupted: "the AI's turn was interrupted",
+  message: "you sent a message"
+};
+const stoppedPlan = (reason, summary = STOP_REASONS[reason]) => ({ step: "review", items: 3, planState: { state: "stopped",
+  stopped: { reason, summary, message: reason === "question" ? "The AI asked you something: your answer in chat carries the plan on." : `Stopped: ${summary}.` } } });
+const rows = (html) => html.match(/class="[^"]*\bvibe64-next-step__row\b/gu) || [];
+// What is inside the one row: from its opening to the end of the card.
+const inRow = (html) => html.slice(html.search(/<div[^>]*class="[^"]*\bvibe64-next-step__row\b/u));
+
+it("shows every stopped plan as one compact row: its headline and actions, no repeated message, no line saying why one waits", async () => {
+  for (const width of [360, 1280]) {
+    for (const reason of Object.keys(STOP_REASONS)) {
+      for (const busy of ["", "turn"]) {
+        const label = `${reason}${busy ? " while an answer runs" : ""} at ${width} px`;
+        const step = assistantNextStep({ step: stoppedPlan(reason), planContinues: true, busy, running: Boolean(busy) });
+        const html = await renderStopped(step, {}, width);
+        expect(html, label).toMatch(/<section\b[^>]*class="[^"]*\bvibe64-next-step--one-row\b/u);
+        expect(rows(html), label).toHaveLength(1);
+        const row = inRow(html);
+        expect(text(row), label).toContain(step.headline);
+        for (const action of [step.primary, step.secondary].filter(Boolean)) expect(row, label).toMatch(new RegExp(`<button[^>]*>[\\s\\S]*?${action.label}`, "u"));
+        // The headline says it: no stop's message, no second paragraph at all.
+        expect(text(html), label).not.toContain("answer in chat");
+        expect(text(html), label).not.toContain(`Stopped: ${STOP_REASONS[reason]}.`);
+        expect(html.match(/<p\b/gu), label).toHaveLength(1);
+        // Why a held action waits is never a visible line.
+        expect([...html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gu)].map(([, inner]) => text(inner)).join(" "), label).not.toContain("available");
+      }
+    }
+  }
+});
+
+// Item 33, 8 Dec 2026: the person's answer carries a plan the AI's question stopped on, so its card offers no Retry.
+it("a plan the AI's question stopped says it waits for the answer, with no Retry", async () => {
+  for (const busy of ["", "turn"]) {
+    const step = assistantNextStep({ step: stoppedPlan("question"), planContinues: true, busy, running: Boolean(busy) });
+    expect([step.headline, step.primary, step.secondary]).toEqual(["Plan waiting: the AI asked you something", null, null]);
+    const html = await renderStopped(step);
+    expect(text(html)).toContain("Plan waiting: the AI asked you something");
+    expect(html).not.toMatch(/<button\b/u);
+  }
+});
+
+// A held Retry, at a plan the person's Stop stopped (a question's plan offers none, item 33).
+it("a held Retry says why as its tooltip and its accessible description", async () => {
+  const step = assistantNextStep({ step: stoppedPlan("stop"), planContinues: true, busy: "turn", running: true });
+  const html = await renderStopped(step);
+  const button = html.match(/<button\b([^>]*)>[\s\S]*?Retry[\s\S]*?<\/button>/u);
+  expect(button[1]).toMatch(/\bdisabled\b/u);
+  const described = button[1].match(/aria-describedby="([^"]+)"/u)?.[1];
+  expect(described).toBeTruthy();
+  // The description is the reason, read by screen readers and kept off screen.
+  expect(html).toMatch(new RegExp(`<span[^>]*id="${described}"[^>]*class="[^"]*\\bd-sr-only\\b[^"]*"[^>]*>Retry is available when this answer ends\\.</span>|<span[^>]*class="[^"]*\\bd-sr-only\\b[^"]*"[^>]*id="${described}"[^>]*>Retry is available when this answer ends\\.</span>`, "u"));
+  // Its tooltip: the disabled button sits in the tooltip's activator, since a disabled button takes no hover.
+  expect(html).toMatch(/<span\b[^>]*class="vibe64-next-step__held"[^>]*aria-describedby="v-tooltip-[^"]+"[^>]*>\s*<button\b[^>]*>[\s\S]*?Retry/u);
+  const card = mountStopped(step);
+  expect(card.heldReason(step.primary)).toBe("Retry is available when this answer ends.");
+  expect(card.heldReason({ ...step.primary, waits: "" })).toBe("");
+  // An action that isn't held has neither.
+  const free = await renderStopped(assistantNextStep({ step: stoppedPlan("stop"), planContinues: true }));
+  expect(free).not.toContain("available when this answer ends");
+  expect(free.match(/<button\b([^>]*)>[\s\S]*?Retry/u)[1]).not.toContain("aria-describedby");
+  expect(free).not.toMatch(/class="vibe64-next-step__held"[^>]*aria-describedby/u);
+});
+
+it("cuts a long stopped headline at two lines, keeping the compact row and its whole text for screen readers and its tooltip", async () => {
+  const summary = `${["database tests", "browser tests", "public-address browser tests", "unit tests", "client tests"].join(", ")} and ${LONG_TITLE} failed`;
+  const step = assistantNextStep({ step: stoppedPlan("check-failed", summary), planContinues: true });
+  for (const width of [360, 1280]) {
+    const html = await renderStopped(step, {}, width);
+    expect(html).toMatch(/<section\b[^>]*class="[^"]*\bvibe64-next-step--one-row\b/u);
+    const headline = html.match(/<p\b([^>]*)>([\s\S]*?)<\/p>/u);
+    expect(headline[1]).toMatch(/\bvibe64-next-step__headline--clamped\b/u);
+    // Whole in the page, cut only on screen: its accessible name is all of it.
+    expect(text(headline[2]).trim()).toBe(text(`Plan stopped: ${summary}`).trim());
+    expect(rows(html)).toHaveLength(1);
   }
 });
 
@@ -487,7 +582,7 @@ it("a plan paused by a message says so in one line, with Resume alone, and no er
     const html = await renderStopped(step, {}, width);
     expect(text(html)).toContain("Plan is paused. A message was received. Press 'Resume'.");
     expect(html).not.toContain("display:none");
-    expect(html).not.toContain("vibe64-next-step__lines");
+    expect(html).not.toMatch(/<pre\b/u);
     expect(html).not.toContain("Full log");
     expect(text(html)).not.toContain("Fix it");
     expect(text(html)).not.toContain("Retry");

@@ -159,16 +159,17 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
     assert.deepEqual(after.byId[id].runs, due.byId[id].runs, `${id}: its runs, Since last completed among them, are unchanged`);
     assert.deepEqual(after.byId[id].sinceBase, due.byId[id].sinceBase, id);
   }
-  // Passes that never ran come first, in Genesis's order; Later and Dismiss move on to the next. The Visual identity
-  // and the UI masterclass pass, never run, are never among them: they run only when a person names them.
+  // Passes that never ran come first, in Genesis's order, then the full test suite, never recorded passing; Later and
+  // Dismiss move on to the next. The Visual identity and the UI masterclass pass, never run, are never among them: they
+  // run only when a person names them.
   const order = [];
   let current = due.recommendation;
-  for (const action of ["snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss", "snooze"]) {
+  for (const action of ["snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss"]) {
     order.push(current);
     current = (await passes.changePassRecommendation("session-1", { passId: current, action })).recommendation;
   }
   assert.deepEqual(order, ["deslop", "ui-pass", "data-pass", "security-pass", "ux-pass", "speed-pass", "review",
-    "test-pass", "quality-pass"], "never-run passes first, then the overdue one");
+    "test-pass", "full-test-suite", "quality-pass"], "never-run passes and the never-passed suite first, then the overdue one");
   assert.equal(current, "", "every pass is snoozed or dismissed, but the two that run only when named, which are never suggested");
   clock.now += 7 * DAY;
   const later = await read();

@@ -137,8 +137,12 @@ function composerHeldReasonFor({ interrupting, repositoryOperationActive, connec
  *   assistantCanUseFix?: import("vue").Ref<boolean> | null,
  *   assistantCanUseNative?: import("vue").Ref<boolean> | null,
  *   assistantProgressLabel?: import("vue").Ref<string> | null,
- *   mainChatApprovals?: import("@/types.js").Vibe64MainChatApprovals | null
+ *   mainChatApprovals?: import("@/types.js").Vibe64MainChatApprovals | null,
+ *   backgroundWork?: import("vue").Ref<string>
  * }} [options] Without access readers every assistant action is allowed; without approvals the chat sends directly.
+ *   `backgroundWork` is what the session waits on in the background with no AI turn ("the full test suite, part 2 of
+ *   9"), "" when nothing: the working line says so. Main chat sets it from its plan (Vibe64AutopilotChat.vue); every
+ *   other chat leaves it "".
  */
 function useVibe64AutopilotView(props, emit, {
   assistantAccessLoading = null,
@@ -147,7 +151,8 @@ function useVibe64AutopilotView(props, emit, {
   assistantCanUseFix = null,
   assistantCanUseNative = null,
   assistantProgressLabel = null,
-  mainChatApprovals = null
+  mainChatApprovals = null,
+  backgroundWork = ref("")
 } = {}) {
   const router = useRouter();
   const projectSlug = useVibe64ProjectSlug();
@@ -364,7 +369,7 @@ function useVibe64AutopilotView(props, emit, {
   ));
   const thinkingVisible = computed(() => Boolean(
     !assistantAccountUnavailable.value && (
-      agentActive.value || composerSending.value ||
+      agentActive.value || composerSending.value || backgroundWork.value ||
       (!assistantConnectionReady.value && !["failed", "restricted"].includes(composerConnectionStatus.value) && !sessionInteractionDisabled.value)
     )
   ));
@@ -380,12 +385,12 @@ function useVibe64AutopilotView(props, emit, {
     (unref(props.conversationRuntime?.phase) === "compacting" ? "Summarising the assistant's memory before sending…" : "") ||
     (agentActive.value ? unref(assistantProgressLabel) : "") ||
     (agentActive.value ? "Assistant is working..." : "") ||
-    (composerSending.value ? "Sending to assistant..." : "")
+    (composerSending.value ? "Sending to assistant..." : "") || (backgroundWork.value ? backgroundWorkLabel(0, backgroundWork.value) : "")
   ));
   const thinkingAnimated = computed(() => thinkingLabelAnimated({
     connectionActive: !sessionInteractionDisabled.value, connectionStatus: composerConnectionStatus.value,
     observationLost: agentObservationLost.value && agentActive.value, sending: composerSending.value,
-    visible: thinkingVisible.value, working: agentWorking.value
+    visible: thinkingVisible.value, working: agentWorking.value || Boolean(backgroundWork.value)
   }));
   const composerHint = computed(() => approvalMode.value
     ? `Main chat runs on ${approvalOwner.value}'s AI. ${approvalOwnerSentence.value} approves each message.` : (
@@ -727,6 +732,7 @@ function useVibe64AutopilotView(props, emit, {
     selectedAnswerChoice,
     assistantDraftAvailable,
     structuredQuestionActive,
+    backgroundWork,
     thinkingAnimated,
     thinkingLabel,
     thinkingVisible,

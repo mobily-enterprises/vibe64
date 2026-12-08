@@ -40,6 +40,10 @@ completes, in the project's own files, so it travels with the project and
 counts passes completed in any session. After them, under **One-off passes**,
 come the passes Genesis runs only when you name them, **Visual identity** and
 the **UI masterclass pass**: each line has its own **Run** instead of a tick.
+Above the passes, a **Full test suite** row says when the project's full test
+suite last passed on this app (**No passing run recorded** when Vibe64 has no
+record of it), with its own **Run** (see [The full test suite
+reminder](#the-full-test-suite-reminder)).
 
 ## Run passes
 
@@ -227,6 +231,34 @@ when you ask for them by name, are never suggested.
 
 A suggestion only offers: it never starts a pass by itself.
 
+### The full test suite reminder
+
+The project's full test suite (every part of its Verification) is suggested
+the same way, competing with the passes for the one suggestion: **Full test
+suite is due** heads the Passes list, and above the message box it reads **The
+full test suite hasn't passed on this app for 9 days and 31 commits. Run it?**,
+or **Vibe64 has no record of the full test suite passing on this app. Run it?
+24 commits so far.** It is due once 7 days and 20 commits have passed since it
+last passed, like a pass Genesis suggests after each change; with no pass
+recorded, once the app has 20 commits in all, and then it comes first. It is
+not a Genesis pass.
+
+Vibe64 records a pass when a plan's final check passes, and, where the host
+runs checks, when you have had every part of the Verification run and pass on
+the same code. One part passing is not the suite passing, a plan finished with
+**Run full test suite after plan** off records nothing, and a project whose
+suite passed before this reminder existed starts with no record.
+
+- **Run** asks the AI, in a request of its own on Senior, to run the project's
+  whole Verification once on the current code (every part even after one
+  fails), check the environment before blaming the code, fix nothing, and
+  report each part with its counts. Your **Run** is your OK for that whole
+  run. It is refused, saying why, while a plan's own full test suite runs or
+  while the session's plan still has items to build or is being built. See
+  [The plan's final check](full-test-suite.md).
+- **Later** hides the reminder for a week.
+- **Dismiss** hides it until the full test suite passes again.
+
 ## Who can run passes
 
 Passes run on the workspace owner's main chat, so the **Passes** button and
@@ -238,7 +270,7 @@ any other message.
 
 Colleague can explain the passes, selecting and running them, a
 plan's steps and its Review and Deslop, Mark done, how a deep run's parts are
-counted and how suggestions work. Accepting a part as it is stays yours. It
+counted and how suggestions work, the Full test suite reminder included. Accepting a part as it is stays yours. It
 can start passes for you by sending them to main chat, one or several with a
 run, each as a request of its own, and it can press the plan's **Continue** at
 your word.

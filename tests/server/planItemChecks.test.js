@@ -459,7 +459,7 @@ test("a plan check of an item whose check is still going waits for that check, n
 
 test("the host's check asks Vibe64 first: no whole Verification during Implementation, and no rerun of a passed named check", async (t) => {
   const { f } = await world(t, "`tests/form.test.js`");
-  assert.match(await wholeCheckRefusal(f.context), /runs once, at the plan's end/u);
+  assert.match(await wholeCheckRefusal(f.context), /^A plan's turns never run the whole Verification: run an item's own tests with vibe64-helper plan check --item N\.$/u);
   const named = { argv: ["node", "--test"], files: ["tests/form.test.js"] };
   assert.equal(await namedCheckRecord(f.context, f.context.session, named), null);
   await recordNamedCheck(f.context, f.context.session, { ...named, command: "node --test tests/form.test.js", counts: { pass: 1 }, exit: 0, runId: "run-9" });
@@ -479,7 +479,7 @@ test("the host's check reaches the rules by session id through the check policy,
   // The host's check runs inside the session's project, where the project's session store opens by id.
   const policy = createCheckPolicy({ project: { createSessionStore: async ({ sessionId }) => (sessionId === "session-1" ? f.context.runtime.store : null) } });
   const refused = await policy.wholeCheckRefusal("session-1");
-  assert.match(refused.refusal.reason, /runs once, at the plan's end/u);
+  assert.match(refused.refusal.reason, /^A plan's turns never run the whole Verification: run an item's own tests with vibe64-helper plan check --item N\.$/u);
   assert.match(refused.refusal.fix, /vibe64-helper plan check --item N/u);
   const check = { check: ["node", "--test"], files: ["tests/form.test.js"] };
   assert.equal(await policy.namedCheckRecord("session-1", check), null);
@@ -494,7 +494,7 @@ test("the host's check reaches the rules by session id through the check policy,
   await (await import("../../packages/vibe64-terminals/src/server/assistantWorkPlan.js")).manageWorkPlan(f.context, { operation: "write",
     text: plan.text.replace("- [ ] Show the refusal", "- [~] Show the refusal"), expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "junior");
   await writePlanState(f.context, { state: "building", at: "2026-12-07T09:00:00.000Z" });
-  assert.match((await policy.wholeCheckRefusal("session-1")).refusal.reason, /as the plan's final check, once the plan is reported finished/u);
+  assert.match((await policy.wholeCheckRefusal("session-1")).refusal.reason, /^A plan's turns never run the whole Verification: run an item's own tests with vibe64-helper plan check --item N\.$/u);
   // A built plan not running (stopped, say): the whole run may go.
   await writePlanState(f.context, null);
   assert.equal(await policy.wholeCheckRefusal("session-1"), null);

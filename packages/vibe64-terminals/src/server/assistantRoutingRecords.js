@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { createAssistantRoutingStore } from "@local/vibe64-core/server/assistantRoutingStore";
-import { readPlanState, readWorkPlan, writePlanState } from "./assistantWorkPlan.js";
+import { PLAN_STATE_CHANGED, readPlanState, readWorkPlan, writePlanState } from "./assistantWorkPlan.js";
 import { planStopRecord } from "../shared/planState.js";
 import {
   assistantModeLabel,
@@ -14,12 +14,13 @@ import {
   PLAN_ITEMS_TOGETHER,
   assistantPlanReviewMessage
 } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { STATE_KEY, failure, usesWorkPlan, followupConversation } from "./assistantRoutingRequests.js";
+import { STATE_KEY, failure, usesWorkPlan, followupConversation, runsFullTestSuite, steeringLine } from "./assistantRoutingRequests.js";
 import { ACCOUNT_REFUSALS } from "./turnInterruptions.js";
 import { planReviewRequests } from "./planPasses.js";
 import { ASSISTANT_PLAN_CHANGE_MESSAGE, ASSISTANT_PLAN_HANDOFF_MESSAGE } from "./assistantPlanHandoff.js";
 import { ASSISTANT_ACT_HANDOFF_MESSAGE } from "./assistantActHandoff.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { conversationActorMetadata } from "./conversationActor.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -89,11 +90,13 @@ function createAssistantRoutingRecords({
   const runningChecks = new Map();
   /**
    * The plan's state (shared/planState.js) is now `planState` (`{ state, part? }`, or null: not running); the plan
-   * view reads it again (work-plan-changed).
+   * view reads it again (work-plan-changed). A change of state, not a running check's part, also refreshes the session
+   * list (plan-state-changed), which shows whether the plan is Checking.
    */
   async function recordPlanState(context, planState) {
     await writePlanState(context, planState ? { ...planState, at: new Date().toISOString() } : null);
     await publish(context.session.sessionId, { reason: "work-plan-changed" });
+    if (!planState?.part) await publish(context.session.sessionId, { reason: PLAN_STATE_CHANGED });
   }
   /**
    * Stops the plan with one reason (planStopRecord): the state Retry re-enters is the one it stopped in, unless
@@ -140,6 +143,28 @@ function createAssistantRoutingRecords({
           },
           ...(conversationId ? { conversationId } : {})
         }
+      });
+    }
+  }
+  /**
+   * The person's message as the chat shows it, where no delivery of its own writes it: one that joins the plan's next
+   * turn as accepted steering (assistantRoutingAdmission.js).
+   * @param {object} context
+   * @param {object} state the saved routing request it joins
+   * @param {{ messageId: string, message: string, displayMessage?: string, displayAttachments?: object[] }} input
+   */
+  async function writeMessage(context, state, input) {
+    const sessionId = context.session.sessionId;
+    const turn = await context.runtime.store.writeConversationUserMessage(sessionId, {
+      messageId: input.messageId,
+      text: input.displayMessage || input.message,
+      attachments: input.displayAttachments,
+      turnMetadata: await conversationActorMetadata({ vibe64User: context.vibe64User })
+    });
+    if (turn) {
+      await publish(sessionId, {
+        reason: "assistant-routing-changed",
+        payload: { assistantRoutingRequest: state, clientRefresh: { includeList: false }, conversationLogPatch: { type: "upsert-turn", turn } }
       });
     }
   }
@@ -222,7 +247,7 @@ function createAssistantRoutingRecords({
       previous = `The previous turn (${assistantModeLabel(acting.role)}) could only ${acting.reason === "planning" ? "plan" : "answer"} ` +
         "and handed this request on without acting.";
     }
-    const told = [`Original request: ${state.input.message}`, `Accepted steering: ${JSON.stringify(state.steering || [])}`, previous];
+    const told = [`Original request: ${state.input.message}`, steeringLine(state.steering), previous];
     // The plan's Review and Deslop ends with Genesis's two requests, where Genesis recognises each run.
     const message = planReview ? [...told, await planReviewMessage(context)].join("\n\n") : [lead, ...told].join("\n\n");
     state.followup = {
@@ -241,6 +266,7 @@ function createAssistantRoutingRecords({
   /**
    * The plan's Review and Deslop message: its instructions, then Genesis's requests for Review and Deslop over the
    * plan's changes as its last paragraphs. A pass Genesis can't run here is named, and the turn does that part itself.
+   * It promises the plan's final check only while the chat's "Run full test suite after plan" switch is on.
    * @param {object} context
    */
   async function planReviewMessage(context) {
@@ -252,19 +278,25 @@ function createAssistantRoutingRecords({
     }
     const problems = requests.problems.length
       ? `[Vibe64: ${requests.problems.join(" ")} Review and deslop the plan's changes yourself as this message says.]\n\n` : "";
-    return problems + assistantPlanReviewMessage(requests);
+    return problems + assistantPlanReviewMessage({ ...requests, fullTestSuite: runsFullTestSuite(context.session.metadata) });
   }
 
   /**
    * The request's prepared step, unsent, decided again from the conversation and plan as they are now: what its
-   * delivery compares with them. Its message, and so the step itself, stays as it was prepared.
+   * delivery compares with them. Its message, and so the step itself, stays as it was prepared, but for the steering
+   * accepted since (a message that joined the step while it waited, item 32): its line names every entry now.
    * @param {object} context
    * @param {object} state the saved routing request, with its prepared follow-up
    * @param {{ revision: string } | null} plan the current plan, when the request involves one
    */
   async function refreshFollowup(context, state, plan) {
+    // The step's own line follows its original request, which may quote a line of its own (an answer's request).
+    const original = `Original request: ${state.input.message}`;
+    const message = state.followup.message;
+    const after = message.includes(original) ? message.indexOf(original) + original.length : 0;
     Object.assign(state.followup, await followupConversation(context.runtime.store, context.session.sessionId), {
-      planRevision: plan?.revision || null
+      planRevision: plan?.revision || null,
+      message: message.slice(0, after) + message.slice(after).replace(/^Accepted steering: .*$/mu, () => steeringLine(state.steering))
     });
   }
 
@@ -277,6 +309,7 @@ function createAssistantRoutingRecords({
     announce,
     announceSelection,
     writeNotice,
+    writeMessage,
     recordPlanState,
     stopPlan,
     startCheck,

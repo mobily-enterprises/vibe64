@@ -1,5 +1,5 @@
 import { workPlanTitleInText } from "../shared/assistantWorkPlan.js";
-import { readWorkPlan, manageWorkPlan } from "./assistantWorkPlan.js";
+import { PLAN_STATE_CHANGED, readWorkPlan, manageWorkPlan } from "./assistantWorkPlan.js";
 import { afterPlanBase, rememberAfterPlanBase } from "./afterPlanBase.js";
 import { PLAN_REVIEW_PASSES, assistantAutoSaveNotice } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { COVERAGE_METADATA, recordCoveredPasses, rememberCleanHead, rememberCoverage } from "./planReviewCoverage.js";
@@ -54,6 +54,8 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, l
       reason: "work-plan-changed",
       payload: { planNotice: archived.notice, assistantRoutingRequest: state }
     });
+    // Done: the plan's state went with it, and the session list reads it again.
+    await publish(context.session.sessionId, { reason: PLAN_STATE_CHANGED });
     return true;
   }
 

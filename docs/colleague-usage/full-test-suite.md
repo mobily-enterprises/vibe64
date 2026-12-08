@@ -5,9 +5,18 @@ every item is built, the implementing turn reports the plan finished and the
 plan's **Review and Deslop** has completed it, Vibe64 runs the plan's final
 check, its **Verification**, so the check proves the reviewed code. Nothing asks
 you about it. It runs every part, even after one fails, and reports every
-failure: then the plan stops once, listing each failing part, and nothing runs
+failure: then the plan stops once, naming each failing part, and nothing runs
 again until you choose **Fix it** or **Retry** above the message box. A part
-that already passed on the same code isn't run again.
+that already passed on the same code isn't run again. Once 20 tests have failed,
+the check stops early (see [Stopped after 20 failures](#stopped-after-20-failures)).
+
+A suite that takes hours can be turned off for a chat: with **Run full test
+suite after plan** off in [Chat settings](chat-settings.md#run-full-test-suite-after-plan),
+a plan its Review and Deslop completes is **Done** at once, archived and (with
+**Automatically save changes** on) saved, and the chat notes **The full test
+suite is off for this chat: the plan is Done without it.** Each item's own tests
+still run while it is built. **Retry** of a final check stopped earlier, with
+the switch now off, finishes the plan the same way.
 
 ## Why no other step runs it
 
@@ -53,16 +62,23 @@ is the runner's ordinary command.
 - **Where the host runs checks** (a test machine, say), Vibe64 has the host run
   the whole Verification once. The chat notes **The plan is built and
   reviewed: Vibe64 runs its final check, the project's whole Verification,
-  once.**, and the card above the message box reads **Plan: final check · part
-  2 of 4 (unit tests)** (or **Plan: final check** when the host doesn't say
-  which part runs).
+  once.**, and the card above the message box reads **Plan: waiting on
+  background commands · the full test suite, part 2 of 4 (unit tests)** (or
+  **Plan: waiting on background commands · the full test suite** when the host
+  doesn't say which part runs), with ▶ and **Stop**. The working line above
+  the message box reads **Still working · waiting on background commands (the
+  full test suite, part 2 of 4)…**, and the session's tab shows a busy sign
+  (still, a ring, when animations are off) whose tooltip says **Waiting on
+  background commands**. The session reads as waiting on background commands
+  everywhere its state shows (the session list, Colleague and agents driving
+  Vibe64), and an idle project isn't closed while it runs.
   - When every part passes, the chat notes **The plan's final check passed:
     …**, and the plan is done: archived and, with **Automatically save
     changes** on, saved.
-  - When a part fails, the host stops there (the later parts don't run) and the
-    plan stops: **Plan stopped: unit tests failed**, with one message saying
-    which part failed and how, its first error lines, the parts not run, and
-    where the full log is (`vibe64-helper check follow <id>`).
+  - When parts fail, every part still runs, and then the plan stops: the card
+    reads only **Plan stopped: database tests, browser tests and public-address
+    browser tests failed**, with **Fix it** and **Retry** (see [When it
+    fails](#when-it-fails)).
   - When the check can't run (refused, a machine lost, a time limit), the plan
     stops the same way: **Plan stopped: the final check couldn't run**, saying
     why.
@@ -71,25 +87,76 @@ is the runner's ordinary command.
   project's Verification once, in order, every entry even after one fails,
   fixes nothing, and reports: each check, its command, whether it passed and
   its counts, and the failing one's first error lines. It never calls a failure
-  pre-existing or environmental. Its pass finishes the plan; a failure stops
-  it, with the AI's report as the message.
+  pre-existing, and calls one environmental only with evidence from the
+  environment it ran in. Its pass finishes the plan; a failure stops it, with
+  the AI's report as the message.
 
-Once the plan stops, choose:
+## When it fails
+
+The stopped card says only what failed, such as **Plan stopped: unit tests
+failed**, and its buttons: no commands, check ids, file lists or error lines.
+The plan keeps those (which parts failed and how, their first error lines, the
+parts not run and each part's log, `vibe64-helper check follow <id>`) for the
+AI.
+
+Where the host ran the check, the AI then gets one short turn of its own,
+shown as **What failed in the full test suite?**. It looks at the environment
+first (the services and database, the test machine and its log, the browser,
+ports and test data), then tells you in a sentence or two which parts failed
+and whether the evidence points to the environment or the code, and asks
+whether you want the details. It fixes nothing and changes nothing about the
+plan, which stays stopped. The turn doesn't run when the chat takes no
+automatic turns or a goal is running, or when your own message replaced the
+check's request (you're already talking to the AI). Ask it anything: a stopped
+plan never stops you talking.
+
+Then choose:
 
 - **Fix it**: the AI is told what failed (the message, its first error lines
-  and the log), fixes it, and reports the plan finished; its Review and Deslop
-  and then the final check run again.
+  and the log), checks the environment first, fixes what failed, and reports
+  the plan finished; its Review and Deslop and then the final check run again
+  (only the Review and Deslop, with **Run full test suite after plan** off).
 - **Retry**: the final check runs again as it is (after a fix of your own, or a
-  machine that came back, say).
+  machine that came back, say); parts that already passed on the same code
+  aren't run again.
+
+### Stopped after 20 failures
+
+That many failing tests means something systemic is likely going on, such as a
+broken service or test machine, so the check doesn't grind on. Vibe64 gives
+every part of a whole run `V64_TEST_MAX_FAILURES=20` in its environment, so a
+test runner the project set up to read it stops itself mid-part; and in any
+case, once the parts that ran have failed 20 tests between them, no further
+part starts. The card then reads **Plan stopped: stopped after 20 failures in
+browser tests**, the AI is told the parts not run, and **Retry** runs them.
 
 A message you send while the check runs is never refused: it goes to the AI at
-once, and the check runs on to its end. A message pauses the AI's work, never a
-running check; only **Stop** stops a check. When the check ends, it passed (the
+once, as a request of its own, and the check runs on to its end. A message
+never stops a plan; only **Stop** stops a check. When the check ends, it passed (the
 plan is done), or the plan stops with every failure; if the AI's answer changed
 the code meanwhile, a pass counts only for the code it checked, and the plan
 waits for **Resume**, which checks the new code. After the editor's
 orderly restart or update the check runs again by itself; after a crash the plan
 stops and waits for your **Retry**.
+
+While the check runs, the AI is told, in any turn your message starts, that
+the check keeps running, that only **Stop** stops it, and that if its turn
+changes the code the check's result won't count. **Stop** stops the check,
+with or without an AI turn, and reports no failure.
+
+## Run it outside a plan
+
+Passes can remind you to run the full test suite: **Full test suite is due**
+appears once 7 days and 20 commits have passed since it last passed on this
+app (see [The full test suite reminder](passes.md#the-full-test-suite-reminder)).
+Its **Run** asks the AI to run the project's whole Verification once on the
+current code, every part even after one fails, check the environment first, fix
+nothing, and report each part. Pressing **Run** is your OK for that whole run.
+It is refused while a plan's own suite runs (**The plan is waiting on
+background commands (its full test suite): run the full test suite once it
+stops.**), and while the session's plan still has items to build or is being
+built (**This chat's plan is still being built: run the full test suite once its
+items are built, or after it ends.**).
 
 ## Review and Deslop recorded in Genesis
 

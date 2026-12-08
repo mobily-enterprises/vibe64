@@ -19,7 +19,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { inspectGenesisVerification, inspectVibe64TestFiles, namedFilesPlan } from "@local/vibe64-genesis/server";
 import { vibe64Error } from "@local/vibe64-core/server/core";
-import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import { serializeByKey, writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { sessionCheckCopiesPath, sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
@@ -35,6 +35,8 @@ import { turnSourceStart } from "./planSourceChanges.js";
 const TERMINALS_CHECK_RUNNER_TOKEN = "vibe64.terminals.check-runner";
 const NO_CHECK_RUNNER = null;
 const NAMED_CHECKS_KEPT = 200;
+// Each session's named-checks.json, one update at a time: checks that end together (parallel whole runs) lose no record.
+const namedChecksUpdates = new Map();
 
 /**
  * Checks a host's check runner when it is received.
@@ -392,22 +394,16 @@ async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, s
 }
 
 /**
- * Why the host's check refuses the whole Verification now: while the active plan is in Implementation it runs once, at
- * the plan's end. Null when it may run.
+ * Why the host's check refuses the whole Verification now: a plan's turns never run it, in Implementation or once every
+ * item is built while the plan is Building (its Review and Deslop, or a fix after its final check failed). Null when it
+ * may run.
  * @param {object} context the plan's context
  */
 async function wholeCheckRefusal(context) {
   const plan = await readWorkPlan(context).catch(() => null);
   if (plan?.status !== "active") return null;
-  if (workPlanStep(plan)?.step === "implementation") {
-    return "The whole Verification runs once, at the plan's end, once every item is built: during Implementation, run an item's own " +
-      "tests with vibe64-helper plan check --item N.";
-  }
-  // Every item built while the plan is Building (its Review and Deslop, or a fix after its final check failed): Vibe64
-  // runs the whole Verification itself, as the plan's final check, once the plan is reported finished.
-  if ((await readPlanState(context).catch(() => null))?.state === "building") {
-    return "The whole Verification runs once, as the plan's final check, once the plan is reported finished: Vibe64 runs it itself. " +
-      "Run an item's own tests with vibe64-helper plan check --item N.";
+  if (workPlanStep(plan)?.step === "implementation" || (await readPlanState(context).catch(() => null))?.state === "building") {
+    return "A plan's turns never run the whole Verification: run an item's own tests with vibe64-helper plan check --item N.";
   }
   return null;
 }
@@ -438,7 +434,18 @@ async function namedCheckRecord(context, session, check) {
 }
 
 /**
- * Records a named-files check the host ran, on the session's tree as it is now.
+ * Whether each of `checks` (a check of the named files, or of none for a whole entry) has a passing record on `tree`.
+ * @param {object} context
+ * @param {string} tree the session's tree (treeIdentity)
+ * @param {{ argv: string[], files: string[] }[]} checks
+ */
+async function namedChecksPassed(context, tree, checks) {
+  const records = await readNamedChecks(context);
+  return checks.every((check) => records.some((record) => record.key === namedKey(check) && record.tree === tree && record.exit === 0));
+}
+
+/**
+ * Records a named-files check the host ran, on the session's tree as it is now, one record at a time per session.
  * @param {object} context
  * @param {{ sessionId: string, metadata?: Record<string, string> }} session
  * @param {{ argv: string[], files: string[], command: string, counts?: object, exit: number, runId: string }} check
@@ -453,13 +460,17 @@ async function recordNamedCheck(context, session, check) {
     runId: check.runId,
     at: new Date().toISOString()
   };
-  const records = [record, ...(await readNamedChecks(context)).filter((earlier) => earlier.key !== record.key)].slice(0, NAMED_CHECKS_KEPT);
-  await mkdir(path.dirname(namedChecksPath(context)), { recursive: true, mode: 0o700 });
-  await writeFileAtomic(namedChecksPath(context), JSON.stringify({ schemaVersion: 1, records }) + "\n");
-  return record;
+  const filePath = namedChecksPath(context);
+  return serializeByKey(namedChecksUpdates, filePath, async () => {
+    const earlier = (await readNamedChecks(context)).filter((kept) => kept.key !== record.key);
+    const records = [record, ...earlier].slice(0, NAMED_CHECKS_KEPT);
+    await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
+    await writeFileAtomic(filePath, JSON.stringify({ schemaVersion: 1, records }) + "\n");
+    return record;
+  });
 }
 
 export {
-  NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, namedCheckRecord, plannedRuns, readStackChecks,
-  recordNamedCheck, redFailed, runNamed, treeIdentity, wholeCheckRefusal
+  NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, namedCheckRecord, namedChecksPassed, plannedRuns,
+  readStackChecks, recordNamedCheck, redFailed, runNamed, treeIdentity, wholeCheckRefusal
 };

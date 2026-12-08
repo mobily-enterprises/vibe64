@@ -28,9 +28,9 @@ const checkLog = (checkId) => checkId ? `vibe64-helper check follow ${checkId}` 
  * own), the one message the person reads, the state Retry re-enters, and for a final check the part, its first error
  * lines and where its full log is.
  * @param {{ reason: string, message: string, stoppedIn?: "building" | "checking", summary?: string, part?: string,
- *   firstLines?: string[], checkId?: string, request?: string }} stop
+ *   firstLines?: string[], checkId?: string }} stop
  */
-function planStopRecord({ reason, message, stoppedIn = "building", summary = "", part = "", firstLines = [], checkId = "", request = "" }) {
+function planStopRecord({ reason, message, stoppedIn = "building", summary = "", part = "", firstLines = [], checkId = "" }) {
   const lines = Array.isArray(firstLines) ? firstLines.filter((line) => typeof line === "string").slice(0, 20) : [];
   return {
     reason,
@@ -39,9 +39,7 @@ function planStopRecord({ reason, message, stoppedIn = "building", summary = "",
     stoppedIn,
     ...(part ? { part } : {}),
     ...(lines.length ? { firstLines: lines } : {}),
-    ...(checkId ? { checkId, log: checkLog(checkId) } : {}),
-    // The request whose turn was running when the person's message stopped the plan: that turn's report moves nothing.
-    ...(request ? { request } : {})
+    ...(checkId ? { checkId, log: checkLog(checkId) } : {})
   };
 }
 
@@ -79,4 +77,12 @@ function workPlanState(step, request = null) {
   return earlierPlanState(request) || { state: "ready" };
 }
 
-export { PLAN_STATES, PLAN_STOP_SUMMARIES, checkLog, planStopRecord, workPlanState };
+/**
+ * A stopped plan's one line: "Plan stopped: <why>", or "Plan waiting: the AI asked you something" where the AI's question
+ * stopped it, since the person's answer carries it on (item 33, 8 Dec 2026).
+ * @param {{ reason?: string, summary?: string } | null | undefined} stopped the plan's Stopped record
+ */
+const planStopLine = (stopped) =>
+  `${stopped?.reason === "question" ? "Plan waiting" : "Plan stopped"}: ${stopped?.summary || PLAN_STOP_SUMMARIES.ended}`;
+
+export { PLAN_STATES, PLAN_STOP_SUMMARIES, checkLog, planStopLine, planStopRecord, workPlanState };

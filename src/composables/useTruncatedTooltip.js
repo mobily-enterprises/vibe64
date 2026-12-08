@@ -6,10 +6,10 @@ const LONG_PRESS_MS = 500;
 const LINGER_MS = 1500;
 
 /**
- * A one-line label cut with an ellipsis where it runs out of width, and the Material 3 plain tooltip (v-tooltip) that
- * shows the whole of it: on hover, and on keyboard focus, which the label takes only while it is cut; on a touch
- * screen on a long press, never on a tap, since the mouse events a tap sends after it are no hover. A label shown
- * whole opens nothing. Its text stays whole in the page, cut only on screen, so screen readers read all of it.
+ * A label cut with an ellipsis where it runs out of width (one line) or of lines (a line clamp), and the Material 3
+ * plain tooltip (v-tooltip) that shows the whole of it: on hover, and on keyboard focus, which the label takes only
+ * while it is cut; on a touch screen on a long press, never on a tap, since the mouse events a tap sends after it are
+ * no hover. A label shown whole opens nothing. Its text stays whole in the page, cut only on screen, so screen readers read all of it.
  *
  * Bind `activatorProps(props)` on the label in place of the tooltip's activator props, `on` as its listeners, `open` as
  * the tooltip's model and `request` as its update:model-value.
@@ -26,7 +26,7 @@ function useTruncatedTooltip(text) {
 
   function measure() {
     const label = element.value;
-    truncated.value = Boolean(label) && label.scrollWidth > label.clientWidth;
+    truncated.value = Boolean(label) && (label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight);
   }
 
   /** Vuetify's hover and focus ask the tooltip to open or close. */

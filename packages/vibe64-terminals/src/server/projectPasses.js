@@ -8,8 +8,9 @@ import { resolveProjectRuntimeRoot } from "@local/vibe64-core/server/projectStat
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
-import { passRunsOnlyWhenNamed } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { FULL_TEST_SUITE_ID, passRunsOnlyWhenNamed } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { vibe64Result } from "./terminalShared.js";
+import { readFullTestSuitePass } from "./fullTestSuiteRecord.js";
 import { listSessionPasses } from "./planPasses.js";
 import { planReviewCoverage, recordCoveredPasses } from "./planReviewCoverage.js";
 import { sessionAssistantWorking } from "./serviceSessionRecords.js";
@@ -35,6 +36,10 @@ const PASS_INTERVALS = Object.freeze({
 });
 const passInterval = (pass) => PASS_INTERVALS[Object.hasOwn(PASS_INTERVALS, pass.recommend?.when) ? pass.recommend.when : "periodic"];
 const COMMIT_COUNT_TIMEOUT_MS = 15_000;
+// The project's full test suite competes with the passes for the one suggestion under its reserved id
+// (FULL_TEST_SUITE_ID), as a pass Genesis would recommend after change; its Later and Dismiss are kept as a pass's are.
+// It is not a Genesis pass.
+const FULL_TEST_SUITE_RECOMMEND = Object.freeze({ when: "after-change" });
 const recordUpdates = new Map();
 
 function projectPassesPath(projectRuntimeRoot) {
@@ -120,7 +125,8 @@ async function countSessionCommits(sourceRoot, since = "") {
  * The chat's Passes list: the passes Genesis offers with when each last completed in this project, the
  * runs Genesis offers for each, the commits since, the order several passes run in, which of Review and
  * Deslop a finished plan covered (Mark done), why the Genesis serving the project runs none (when it
- * cannot), and the one suggestion the rule picks; and the suggestion's Later and Dismiss, and Mark done.
+ * cannot), when the project's full test suite last passed (fullTestSuiteRecord.js) with the commits since, and the one
+ * suggestion the rule picks, which may be the full test suite; and the suggestion's Later and Dismiss, and Mark done.
  * Each answers as a route does: a refusal is a failure result, not a thrown error.
  * @param {object} dependencies
  * @param {(sessionId: string) => Promise<{ runtime: { stateRoot: string }, session: object }>} dependencies.sessionContext
@@ -146,9 +152,10 @@ function createProjectPasses({
   async function readPasses(sessionId) {
     const { runtime, session } = await sessionContext(sessionId);
     const sourceRoot = sessionSourcePath(session);
-    const [{ unavailable, passes: genesisPasses, master }, records] = await Promise.all([
+    const [{ unavailable, passes: genesisPasses, master }, records, suitePass] = await Promise.all([
       listSessionPasses(listPasses, session),
-      readProjectPassRecords(runtime.stateRoot)
+      readProjectPassRecords(runtime.stateRoot),
+      readFullTestSuitePass(runtime.stateRoot)
     ]);
     // Passes that last completed at the same time share one count.
     const counts = new Map();
@@ -156,17 +163,26 @@ function createProjectPasses({
       if (!counts.has(lastRun)) counts.set(lastRun, countCommits(sourceRoot, lastRun));
       return counts.get(lastRun);
     };
-    const passes = await Promise.all(genesisPasses.map(async (pass) => {
-      const record = records[pass.id] || {};
+    // A suggestion's snooze, and its dismissal, which lasts until the pass completes (or the suite passes) again.
+    const suggestionState = (id, lastRun) => {
+      const record = records[id] || {};
       return {
-        ...pass,
-        commitsSince: await commitsSince(pass.lastRun || ""),
         snoozedUntil: record.snoozedUntil || "",
-        // A dismissal lasts until the pass completes again.
-        dismissed: Boolean(record.dismissedAt) && !(Date.parse(pass.lastRun) > Date.parse(record.dismissedAt))
+        dismissed: Boolean(record.dismissedAt) && !(Date.parse(lastRun) > Date.parse(record.dismissedAt))
       };
-    }));
-    const recommended = passRecommendation(passes, now());
+    };
+    const lastPassedAt = suitePass?.lastPassedAt || null;
+    const [passes, fullTestSuite] = await Promise.all([
+      Promise.all(genesisPasses.map(async (pass) => ({
+        ...pass, commitsSince: await commitsSince(pass.lastRun || ""), ...suggestionState(pass.id, pass.lastRun)
+      }))),
+      (async () => ({
+        lastPassedAt, commitsSince: await commitsSince(lastPassedAt || ""), ...suggestionState(FULL_TEST_SUITE_ID, lastPassedAt)
+      }))()
+    ]);
+    const recommended = passRecommendation([...passes, {
+      id: FULL_TEST_SUITE_ID, lastRun: lastPassedAt, recommend: FULL_TEST_SUITE_RECOMMEND, ...fullTestSuite
+    }], now());
     // Review and Deslop a finished plan's Review and Deslop covered exactly: Mark done records them.
     const coverage = await planReviewCoverage(session, { passes: genesisPasses }).catch(() => ({}));
     // Genesis's Master pass gives the order several passes run in; it is never suggested.
@@ -177,6 +193,7 @@ function createProjectPasses({
       passes,
       master: { passes: master?.passes || [] },
       markDone: Object.fromEntries(Object.entries(coverage).map(([id, { covered }]) => [id, covered])),
+      fullTestSuite,
       recommendation: recommended ? recommended.id : ""
     };
   }
@@ -204,7 +221,8 @@ function createProjectPasses({
   }
 
   /**
-   * Later snoozes a pass's suggestion for a week; Dismiss hides it until the pass completes again.
+   * Later snoozes a pass's suggestion for a week; Dismiss hides it until the pass completes again. The full test suite's
+   * reminder (FULL_TEST_SUITE_ID) takes both too, its Dismiss lasting until the suite passes again.
    * @param {string} sessionId
    * @param {{ passId: string, action: "snooze" | "dismiss" }} input
    */
@@ -214,7 +232,9 @@ function createProjectPasses({
 
   async function changeRecommendation(sessionId, input) {
     const { runtime, session } = await sessionContext(sessionId);
-    if (!(await listSessionPasses(listPasses, session)).passes.some(({ id }) => id === input.passId)) {
+    const known = input.passId === FULL_TEST_SUITE_ID
+      || (await listSessionPasses(listPasses, session)).passes.some(({ id }) => id === input.passId);
+    if (!known) {
       throw vibe64Error("That pass is not available in this project.", "vibe64_project_pass_unknown");
     }
     const at = now();

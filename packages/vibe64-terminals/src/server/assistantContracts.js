@@ -32,6 +32,7 @@ const conversationFields = {
   readError: { type: "boolean", required: false },
   chatMode: shortText,
   autoSaveEnabled: { type: "boolean", required: false },
+  fullTestSuiteEnabled: { type: "boolean", required: false },
   hasModelOverride: { type: "boolean", required: false },
   messagesTruncated: { type: "boolean", required: true },
   messages: { type: "array", items: messageSchema, required: true }
@@ -60,6 +61,7 @@ function summary(result = {}, options = {}) {
     ...(preferences ? {
       chatMode: preferences.mode,
       autoSaveEnabled: preferences.autoSave,
+      fullTestSuiteEnabled: preferences.fullTestSuite,
       hasModelOverride: Boolean(preferences.override)
     } : {}),
     ...Object.fromEntries(["conversationId", "title", "status", "runId", "error"].flatMap((key) => (

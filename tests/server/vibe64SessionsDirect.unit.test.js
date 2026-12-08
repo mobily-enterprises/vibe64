@@ -135,7 +135,7 @@ const initialPlanSelection = {
 };
 
 // A new chat's passes after a plan and automatic save; a Custom model keeps the chat's own.
-const defaultSteps = { autoSave: true, workInParallel: true };
+const defaultSteps = { autoSave: true, workInParallel: true, fullTestSuite: true };
 const customSteps = defaultSteps;
 
 // A new chat starts in Auto on the defaults.
@@ -4207,7 +4207,7 @@ test("session listing reports unavailable sessions separately without changing c
     setupRunner: { isRunning: () => false, wait: () => null }
   });
   assert.deepEqual(await service.listSessions({}), {
-    ok: true, sessions: [{ ...healthy, agentActivity: { active: false, revision: 7 } }],
+    ok: true, sessions: [{ ...healthy, agentActivity: { active: false, revision: 7 }, planChecking: false }],
     unavailableSessions: [unavailable], creation, lastOpenedSessionId: "", limits
   });
 });
@@ -4254,7 +4254,9 @@ test("session listing reads saved activity without opening chats and isolates un
       agentActivity: {
         active: session.sessionId === "unreadable" ? null : ["codex", "claude", "opencode"].includes(session.sessionId),
         revision: session.revision
-      }
+      },
+      // No terminals service here, so no plan can be read as Checking.
+      planChecking: false
     })));
     assert.deepEqual(await store.listSessionSummaries({ statusGroup: "open" }), summaries);
   });
@@ -5101,13 +5103,13 @@ test("chat mode changes save for the next message without changing the main AI",
   const { session, current, update } = selectionHarness();
   const changed = await update({ mode: "senior" });
   assert.notEqual(changed.ok, false, JSON.stringify(changed));
-  assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "senior", autoSave: true, workInParallel: true });
+  assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "senior", autoSave: true, workInParallel: true, fullTestSuite: true });
   assert.deepEqual(JSON.parse(session.metadata.assistant_selection), current);
   // A mode change that omits a choice keeps the chat's own; the passes save in Master pass order.
   await update({ mode: "auto", autoSave: false });
   await update({ mode: "senior" });
   assert.deepEqual(JSON.parse(session.metadata.assistant_routing),
-    { mode: "senior", autoSave: false, workInParallel: true });
+    { mode: "senior", autoSave: false, workInParallel: true, fullTestSuite: true });
 });
 
 test("a chat has no passes after a plan: the server refuses afterPlan or afterPlanDeep, naming the fix, and saves nothing", async () => {
@@ -5147,7 +5149,7 @@ test("a team member can't change main chat's mode or model outside their lesson"
   const practice = await runWithPracticeProjectContext("test", { vibe64User: member },
     () => service.updateAssistantSelection(session.sessionId, { assistantRouting: { mode: "senior" }, vibe64User: member }));
   assert.notEqual(practice.ok, false, JSON.stringify(practice));
-  assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "senior", autoSave: true, workInParallel: true });
+  assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "senior", autoSave: true, workInParallel: true, fullTestSuite: true });
 });
 
 test("Auto preferences can be saved without changing an unfinished goal when observation is unavailable", async () => {
@@ -5437,7 +5439,7 @@ test("source-bearing Learning creation retains the original source context, poli
     assert.equal(f.creationInputs[0].metadata.created_by, actor.username);
     // A lesson runs no pass after a plan and never saves by itself.
     assert.deepEqual(JSON.parse(f.creationInputs[0].metadata.assistant_routing),
-      { mode: "junior", autoSave: false, workInParallel: true });
+      { mode: "junior", autoSave: false, workInParallel: true, fullTestSuite: true });
     assert.deepEqual(vibe64AssistantSelectionFromMetadata(f.creationInputs[0].metadata), teacher);
     assert.equal(setup.length, 1);
     assert.equal(setup[0].runtime, f.runtime);
@@ -5464,7 +5466,7 @@ test("a renewal keeps the chat's mode and automatic save, and a Custom chat its 
   const custom = { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex", modelProviderId: "deepseek",
     modelId: "deepseek-flash", variantId: "low", catalogRevision: `sha256:${"a".repeat(64)}` };
   const today = `sha256:${"b".repeat(64)}`;
-  const steps = { autoSave: false, workInParallel: true };
+  const steps = { autoSave: false, workInParallel: true, fullTestSuite: true };
   const resolved = [];
   const assistant = createSessionAssistant({
     initializeModelRouting: async () => ({ ok: true }), project: {}, publishSessionChanged: async () => {},

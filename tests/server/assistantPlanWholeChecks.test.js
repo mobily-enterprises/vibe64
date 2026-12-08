@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { fixture, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import { completePlan, finish, noticeTexts, planWith, request, writePlan } from "../fixtures/assistantPlanFlow.js";
-import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { __testables, manageWorkPlan, readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { readFullTestSuitePass } from "../../packages/vibe64-terminals/src/server/fullTestSuiteRecord.js";
 import { assistantNextStep } from "@local/vibe64-terminals/shared/assistantNextStep";
 import { GENESIS_PASSES } from "../fixtures/genesisPasses.js";
 import { ASSISTANT_WHOLE_CHECKS_INSTRUCTION, assistantWholeChecksInstructions } from "@local/vibe64-runtime/shared/assistantWholeChecks";
@@ -11,6 +14,8 @@ import { ASSISTANT_WHOLE_CHECKS_INSTRUCTION, assistantWholeChecksInstructions } 
 // the plan, Vibe64 runs them itself as the plan's final check (assistantPlanMachine.test.js), and a finished plan
 // (completed, archived and, with Automatically save changes on, saved) asks the person nothing. Through the real
 // routing service; its host check runner passes unless a test says otherwise.
+
+const { workPlanPath } = __testables;
 
 // A plan: its Review and Deslop is its last step.
 const PLAN = planWith();
@@ -129,8 +134,129 @@ test("the AI's final check turn runs it in the session, every entry, reports eve
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Run every entry, even after one fails, and report every failure\./u);
   assert.doesNotMatch(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Stop at the first/u);
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Fix nothing and change no file/u);
-  assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /never call one pre-existing or environmental/u);
+  // Item 25: environmental only with the evidence CHECK_ENVIRONMENT_FIRST asks for, never as an excuse.
+  assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /never call one pre-existing; call one environmental only as/u);
   const instructions = assistantWholeChecksInstructions();
   assert.match(instructions, /expectedRevision, expectedProgressRevision/u);
   assert.match(instructions, /complete: every entry passed\. wait: an entry failed or couldn't run/u);
+});
+
+// Item 14 (8 Dec 2026): with the chat's "Run full test suite after plan" off, a plan its Review and Deslop completes is
+// Done at once: archived, saved as automatic save says, with one notice saying the suite was off, never Checking.
+const SKIPPED = "The full test suite is off for this chat: the plan is Done without it.";
+const SUITE_OFF = { mode: "auto", fullTestSuite: false };
+
+/** A host runner that counts its whole runs and answers each with `answer`. */
+function countingRunner(answer = { command: "npm run verify", counts: { passed: 1, failed: 0 }, exit: 0, runId: "whole-run" }) {
+  const runner = {
+    whole: 0,
+    runWhole: async () => { runner.whole += 1; return answer; },
+    runNamedFiles: async ({ runArgv }) => ({ command: runArgv.join(" "), counts: null, exit: 0, runId: "named-run", failedFiles: [] })
+  };
+  return runner;
+}
+
+/** The plan states seen each time the session's lock is taken, read straight from the plan's state record. */
+function planStatesSeen() {
+  const seen = [];
+  let file = "";
+  return {
+    seen,
+    watch: (f) => { file = path.join(path.dirname(workPlanPath(f.context)), "state.json"); },
+    beforeExclusive: () => {
+      if (!file) return;
+      try { seen.push(JSON.parse(readFileSync(file, "utf8")).state); } catch { /* no record */ }
+    }
+  };
+}
+
+const suitePass = (f) => readFullTestSuitePass(f.context.runtime.stateRoot);
+
+test("with the full test suite off, a finished plan is archived and saved with the skip notice, never Checking, its runner never called and no pass recorded", async (t) => {
+  for (const fullTestSuite of [false, true]) {
+    const runner = countingRunner();
+    const states = planStatesSeen();
+    const { f, saves } = await toReview(t, { mode: "auto", fullTestSuite }, PLAN, { checkRunner: runner, beforeExclusive: states.beforeExclusive });
+    states.watch(f);
+    await writePlan(f, (text) => text.replace("- [~] Required-name", "- [x] Required-name"), "review");
+    await completePlan(f);
+    await finish(f, "complete");
+    assert.equal(await readWorkPlan(f.context), null, "archived");
+    assert.deepEqual(saves, ["complete"], "and saved once");
+    assert.equal(f.state().status, "complete");
+    if (fullTestSuite) {
+      // The switch on, as today: the check runs, and the observer sees Checking.
+      assert.equal(runner.whole, 1);
+      assert.ok(states.seen.includes("checking"), states.seen.join(", "));
+      assert.ok(!noticeTexts(f).includes(SKIPPED));
+      assert.ok(await suitePass(f), "a pass the host ran is recorded");
+      continue;
+    }
+    assert.equal(runner.whole, 0, "the runner is never called");
+    assert.ok(!states.seen.includes("checking"), states.seen.join(", "));
+    assert.equal(await readPlanState(f.context), null);
+    assert.equal(f.sends.length, 2, "no turn runs a check either");
+    assert.deepEqual([f.state().wholeChecks, f.state().planVerification, f.state().delivery], [undefined, undefined, "accepted"]);
+    const notices = noticeTexts(f);
+    assert.equal(notices.filter((text) => text === SKIPPED).length, 1, notices.join("\n"));
+    assert.ok(notices.indexOf(SKIPPED) < notices.indexOf("Saved automatically."), notices.join("\n"));
+    assert.equal(await suitePass(f), null, "a skipped suite records no pass");
+    assert.deepEqual(f.recordedPasses, [], "nor Review and Deslop's passes");
+  }
+});
+
+test("with the full test suite and Automatically save changes both off, a finished plan is archived without saving", async (t) => {
+  const runner = countingRunner();
+  const { f, saves } = await finishedPlan(t, { ...SUITE_OFF, autoSave: false }, PLAN, { checkRunner: runner });
+  assert.equal(await readWorkPlan(f.context), null);
+  assert.deepEqual([saves, runner.whole], [[], 0]);
+  assert.ok(noticeTexts(f).includes(SKIPPED));
+});
+
+test("on a host without a check runner, the full test suite off sends no check turn and archives the plan", async (t) => {
+  const { f, saves } = await finishedPlan(t, SUITE_OFF, PLAN, { checkRunner: null });
+  assert.equal(await readWorkPlan(f.context), null);
+  assert.deepEqual(saves, ["complete"]);
+  assert.equal(f.sends.length, 2, "no AI turn runs the final check");
+  assert.ok(!f.sends.some(({ input }) => /final check/u.test(input.displayMessage || "")));
+  assert.equal(f.state().wholeChecks, undefined);
+  assert.equal(await suitePass(f), null);
+});
+
+test("Retry of a stopped final check with the full test suite now off finishes the plan without it, and a later reconcile leaves it complete", async (t) => {
+  const failed = { command: "npm test", counts: { passed: 0, failed: 1 }, exit: 1, runId: "c-1",
+    parts: [{ label: "unit tests", command: "npm test", exit: 1, runId: "c-1", failedFiles: [], firstLines: ["✖ fails"] }] };
+  const runner = countingRunner(failed);
+  const { f, saves } = await finishedPlan(t, { mode: "auto" }, PLAN, { checkRunner: runner });
+  assert.equal((await readPlanState(f.context)).state, "stopped");
+  assert.equal(runner.whole, 1);
+  f.metadata.assistant_routing = JSON.stringify({ ...JSON.parse(f.metadata.assistant_routing), fullTestSuite: false });
+  const answer = await f.service.send("session-1", { messageId: "retry-1", message: "Retry the plan.", submissionKind: "send", passAction: "continue" }, f.context);
+  assert.equal(answer.verification, "skipped");
+  for (let tries = 0; tries < 100 && await readWorkPlan(f.context); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(await readWorkPlan(f.context), null, "Done");
+  assert.equal(await readPlanState(f.context), null);
+  assert.equal(runner.whole, 1, "the suite did not run again");
+  assert.ok(noticeTexts(f).includes(SKIPPED));
+  assert.deepEqual(saves, ["complete"]);
+  assert.equal(await suitePass(f), null);
+  await f.service.reconcile("session-1", f.context);
+  assert.deepEqual([f.state().messageId, f.state().status, f.state().delivery, f.state().error], ["retry-1", "complete", "accepted", undefined]);
+});
+
+test("Fix it promises the final check again only while the chat's full test suite is on", async (t) => {
+  const failed = { command: "npm test", counts: { passed: 0, failed: 1 }, exit: 1, runId: "c-1",
+    parts: [{ label: "unit tests", command: "npm test", exit: 1, runId: "c-1", failedFiles: [], firstLines: ["✖ fails"] }] };
+  for (const fullTestSuite of [true, false]) {
+    const { f } = await finishedPlan(t, { mode: "auto" }, PLAN, { checkRunner: countingRunner(failed) });
+    f.metadata.assistant_routing = JSON.stringify({ ...JSON.parse(f.metadata.assistant_routing), fullTestSuite });
+    await f.service.send("session-1", { messageId: "fix-1", message: "Fix what stopped the plan.", submissionKind: "send", passAction: "fix" }, f.context);
+    const sent = f.sends.at(-1).input.message;
+    assert.match(sent, /Fix what failed/u);
+    if (fullTestSuite) assert.match(sent, /then report the plan finished: its Review and Deslop, then its final check, run again\./u);
+    else {
+      assert.match(sent, /then report the plan finished: its Review and Deslop runs again\./u);
+      assert.doesNotMatch(sent, /final check, run again/u);
+    }
+  }
 });

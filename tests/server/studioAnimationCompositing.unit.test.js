@@ -53,6 +53,18 @@ test("the session tab's thinking pulse fades its own layer, in a paint-contained
   assertCompositedKeyframes(css, "studio-ai-sessions-thinking-pulse");
 });
 
+test("under reduced motion the busy session dot stays a still ring in the primary colour, unlike an idle dot", async () => {
+  const css = styleOf(await readSource("src/components/studio/vibe64-session/Vibe64SessionToolbar.vue"));
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+  assert.ok(reduced.length < css.length, "a reduced-motion block exists");
+  const still = ruleBody(reduced, ".studio-ai-sessions__tab--thinking .studio-ai-sessions__status-dot");
+  assert.match(still, /animation:\s*none;/u);
+  // The dot is paint-contained, so the ring is drawn inside it, in the theme's primary colour.
+  assert.match(still, /box-shadow:\s*inset[^;]*rgb\(var\(--v-theme-primary\)\)/u);
+  assert.match(still, /background:\s*transparent;/u, "a hollow ring, unlike the idle filled dot");
+  assert.doesNotMatch(ruleBody(css, ".studio-ai-sessions__status-dot"), /box-shadow/u, "an idle dot has no ring");
+});
+
 test("the reasoning dots fade three dots in turn instead of clipping the text", async () => {
   const source = await readSource("src/components/studio/vibe64-session/Vibe64AutopilotChat.vue");
   const css = styleOf(source);

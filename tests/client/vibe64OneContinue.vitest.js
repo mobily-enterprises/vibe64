@@ -143,15 +143,15 @@ const STOPPED = { ...BUILDING, planState: { state: "stopped", at: "2026-12-07T09
   log: "vibe64-helper check follow c-1234" } } };
 const plain = (html) => html.replace(/<[^>]+>/gu, " ").replaceAll("&#39;", "'").replace(/\s+/gu, " ");
 
-it("shows a stopped plan's one message with Fix it and Retry, and nothing else; Fix it and Retry send the plan's own actions", async () => {
+it("shows a stopped plan's headline with Fix it and Retry, and nothing else; Fix it and Retry send the plan's own actions", async () => {
   const { html, buttons, props, chat, passes } = await renderChat({ step: STOPPED });
   expect(chat.nextStep.state).toBe("stopped");
   expect(plain(html)).toContain("Plan stopped: unit tests failed");
-  expect(plain(html)).toContain("The plan's final check stopped at its first failing part: unit tests (npm test) exited 1.");
-  expect(html).toContain("✖ tests/threads.test.js");
-  expect(html).toContain("vibe64-helper check follow c-1234");
+  // The failure's message, first lines and log stay in the plan's record, for the AI (8 Dec 2026).
+  expect(plain(html)).not.toContain("The plan's final check stopped at its first failing part");
+  expect(html).not.toContain("✖ tests/threads.test.js");
+  expect(html).not.toContain("vibe64-helper check follow c-1234");
   // Its two actions, and the message box's Send: no Continue, no Stop, nothing behind More.
-  // (The log command's copy button is an icon, named by its aria-label.)
   expect(buttons.filter(Boolean)).toEqual(["Retry", "Fix it", "Send"]);
   expect(continues(buttons)).toEqual([]);
   // Fix it: the AI gets what stopped the plan and builds again. Retry: the plan goes back to where it stopped.
@@ -236,19 +236,25 @@ it("a plan paused by a message says so in one line, with Resume alone, disabled 
   expect(plain(running.html)).not.toContain("available when this answer ends");
 });
 
-it("the plan bar says Building, Checking with the part running, Done and Stopped in the plan's own words", async () => {
+it("the plan bar says Building, waiting on background commands with the part running, Done and Stopped in the plan's own words", async () => {
   const at = "2026-12-07T09:12:03.000Z";
   const cases = [
     [{ ...BUILDING, planState: { state: "building", at } }, true, /Plan: building · 2 of 6 built/u],
     [{ ...BUILDING, built: 6, ready: [], planState: { state: "checking", at, part: { index: 2, count: 4, label: "unit tests" } } }, false,
-      /Plan: final check · part 2 of 4 \(unit tests\)/u],
-    [{ ...BUILDING, built: 6, ready: [], planState: { state: "checking", at } }, false, /Plan: final check(?! ·)/u],
+      /Plan: waiting on background commands · the full test suite, part 2 of 4 \(unit tests\)/u],
+    [{ ...BUILDING, built: 6, ready: [], planState: { state: "checking", at } }, false,
+      /Plan: waiting on background commands · the full test suite(?!,)/u],
     [{ step: "completed" }, false, /Plan done/u],
     [STOPPED, false, /Plan stopped: unit tests failed/u]
   ];
   for (const [step, running, line] of cases) {
-    const { html } = await renderChat({ step, running });
+    const { html, buttons, chat } = await renderChat({ step, running });
     expect(plain(html), step.planState?.state || step.step).toMatch(line);
+    // Its full test suite runs with no AI turn (after Retry, or on a host's check runner): ▶ and Stop all the same.
+    if (step.planState?.state === "checking") {
+      expect([chat.nextStep.state, chat.nextStep.icon]).toEqual(["running", "$playCircle"]);
+      expect(buttons).toContain("Stop");
+    }
   }
 });
 
@@ -268,4 +274,14 @@ it("shows none of the plan states the simple machine removed, whatever an older 
     expect(plain(html), name).not.toMatch(removed);
     expect(buttons, name).not.toContain("Don't start it");
   }
+});
+
+// A pass is suggested only while the chat is idle: while the plan's full test suite runs in the background the chat
+// reads "Still working · waiting on background commands", and the full test suite's own reminder would be refused.
+it("suggests no pass while the plan's full test suite runs in the background", async () => {
+  const { chat, passes } = await renderChat({ step: { step: "completed" } });
+  passes.recommendation.value = { id: "full-test-suite", title: "Full test suite", lastRun: null, runs: [], commitsSince: 40 };
+  expect(chat.passSuggestionVisible).toBe(true);
+  chat.backgroundWork = "the full test suite, part 2 of 9";
+  expect(chat.passSuggestionVisible).toBe(false);
 });

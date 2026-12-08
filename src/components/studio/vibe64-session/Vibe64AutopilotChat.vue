@@ -263,9 +263,9 @@
 <script setup>
 import { assistantGoalIsActive, assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantNextStep, typedNextStepAction } from "@local/vibe64-terminals/shared/assistantNextStep";
-import { workPlanStatusLine } from "@local/vibe64-terminals/shared/assistantWorkPlan";
+import { workPlanBackgroundWork, workPlanStatusLine } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 import { vibe64AssistantSelectionLabel } from "@local/vibe64-runtime/shared";
-import { computed, nextTick, ref, useId, watch } from "vue";
+import { computed, nextTick, onScopeDispose, ref, useId, watch } from "vue";
 import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
 import Vibe64AgentPlanUsage from "@/components/studio/vibe64-session/Vibe64AgentPlanUsage.vue";
 import Vibe64NextStep from "./Vibe64NextStep.vue";
@@ -301,7 +301,7 @@ const { view } = defineProps({
 /** @type {import("@/composables/useVibe64AutopilotView.js").Vibe64AutopilotViewParts} */
 const {
   agentActive, agentObservationLost, agentStopEnabled, agentStopVisible, agentWorking, answerChoices, composerHeldReason,
-  approvalMode, assistantAccessError, assistantAccessLoading, assistantCanConfigureRouting,
+  approvalMode, assistantAccessError, assistantAccessLoading, assistantCanConfigureRouting, backgroundWork,
   assistantPurposes, assistantRestrictionMessage, attachPreviewDiagnostics, cancelOptimisticMessage,
   captureVisiblePreview, chatCollapsed, chatReloading, chatTurns, composerAttachments,
   composerAttachmentsEnabled, composerAttachmentsSupported, composerCanSubmit, composerDisabled,
@@ -390,14 +390,18 @@ const nextStep = computed(() => {
     freshness: workPlanViewer.value?.freshness || null
   });
 });
+// What the plan waits on in the background ("the full test suite, part 2 of 9"): the working line above the message box
+// says so while it runs with no AI turn, in the one wording for background work (useVibe64AutopilotView).
+watch(() => workPlanBackgroundWork(workPlanViewer.value?.step || null), (detail) => { backgroundWork.value = detail; }, { immediate: true });
+onScopeDispose(() => { backgroundWork.value = ""; });
 // The newest Workflow details say where a running or stopped plan is now, in the plan bar's own words.
 const chatTurnsWithPlan = computed(() => {
   const step = workPlanViewer.value?.step || null;
   return chatTurnsWithPlanState(chatTurns.value, step?.planState ? workPlanStatusLine(step, { request: routingRequest.value }) : "");
 });
-// A pass is suggested only while the chat is idle and empty: no turn, goal or draft in the way.
+// A pass is suggested only while the chat is idle and empty: no turn, background work, goal or draft in the way.
 const passSuggestionVisible = computed(() => passesAvailable.value && conversationLogVisible.value && !passesBlockedReason.value &&
-  !composerDraft.value.trim() && Boolean(passes.recommendation.value));
+  !backgroundWork.value && !composerDraft.value.trim() && Boolean(passes.recommendation.value));
 const composerAssistantLabel = computed(() => {
   if (testApproval.value?.state === "waiting") return "Waiting for memory approval";
   if (!thinkingVisible.value) return typingLabel.value;

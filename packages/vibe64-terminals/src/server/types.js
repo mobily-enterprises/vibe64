@@ -117,9 +117,11 @@
  * @typedef {object} CheckRunner
  * @property {(request: { session: object, label: string, argv: string[], files: string[], runArgv: string[],
  *   listArgv: string[] | null, cwd: string, red: boolean, onStarted?: (runId: string) => void }) => Promise<CheckRun>} runNamedFiles
- * @property {(request: { session: object, signal?: AbortSignal,
- *   onPart?: (part: { label: string, index: number, count: number }) => void }) => Promise<CheckRun>} runWhole the plan's
- *   final check, stopping at its first failing part (its `parts` may carry `firstLines`, and `notRun` the parts after it)
+ * @property {(request: { session: object, signal?: AbortSignal, tree?: string,
+ *   onPart?: (part: { label: string, index: number, count: number, checkId?: string }) => void }) => Promise<CheckRun>} runWhole
+ *   the plan's final check: every part, even after one fails, each announced once as its check is made (`checkId`),
+ *   until the parts so far have failed 20 tests (`stoppedAfterFailures`, the rest in `notRun`); its `parts` may carry
+ *   `firstLines`
  */
 /**
  * @typedef {{ command: string, counts?: object, exit: number, runId: string } |

@@ -362,7 +362,7 @@ and unfinished goals must finish before switching.
 A switch into Codex prepares its conversation for model routing before it opens,
 even when the session already has an OpenCode or Claude conversation.
 While the assistant starts or reconnects, the chat-mode menu shows connection
-progress; mode and model choices stay available, while the four Chat settings
+progress; mode and model choices stay available, while the Chat settings
 switches wait for the connection.
 Switching tools uses the existing conversation handoff. Both use one compact icon in the composer's bottom toolbar. The icon reflects the selected
 mode and comes first. Its menu shows
@@ -370,7 +370,7 @@ effective model and thinking assignments and the selected role, including Router
 in Auto. It uses the conversation's saved assignments and current account access
 without loading provider model catalogues. Configuration and Send still validate
 the selected models against their catalogues. The chat mode only chooses who
-works. Below the modes, Chat settings keeps one switch, Automatically save
+works. Below the modes, Chat settings first shows Automatically save
 changes, on for new chats, which runs Save once finished work ends, in every
 main-chat mode. Turning it off asks first through a confirmation that names what
 is lost; Cancel keeps it on. Under it, Work in parallel, also on for new chats,
@@ -380,7 +380,14 @@ without compromising quality, to split everything first into its smallest
 independent pieces and give each its own helper or subagent at once, keeping in
 turn the pieces that share state or need another's result; it applies from the next request, and
 chats without Chat settings (temporary chats, AI tasks, Fix it with AI and
-lessons) always carry it. No pass ever runs by itself: a finished plan's one
+lessons) always carry it. Under that, Run full test suite after plan, on for
+new chats and for chats from before it existed, runs the project's full test
+suite once after a plan's Review and Deslop completes it. A project whose suite
+takes too long can turn it off for a chat, after a confirmation in the same
+shape as automatic save's (Cancel keeps it on): a completed plan is then Done,
+archived and saved as automatic save says, without the suite, the chat says so,
+and the AI is never told a final check follows; each item's own tests still run
+while it is built. No pass ever runs by itself: a finished plan's one
 automatic step is its Review and Deslop (see Plans and Passes below).
 Direct Senior, Junior and Custom conversations answer questions or implement
 requested changes without a temporary plan; their work ends with their own
@@ -492,32 +499,68 @@ you, or with rework handed back to the implementation, whose next finished
 report starts a fresh Review and Deslop. When it can't start by itself (a lesson, Fix it with AI or
 a goal holding the chat, or a refused delivery) the plan stops there, and the
 person's Retry starts it: Deslop never rewrites a learner's code without the
-learner's Retry. Once it is Done, the plan is Checking: the project's whole
-Verification runs once, every part of it, and the plan stops once with every
-failing part (E80, 8 Dec 2026). No
+learner's Retry. Once it is Done, the plan is Checking (unless the chat's Run
+full test suite after plan is off: then the plan is Done at once): the project's
+whole Verification runs once, every part of it, and the plan stops once with
+every failing part (E80, 8 Dec 2026); once the parts have failed 20 tests
+between them, something systemic is likely, so no further part starts, every
+part's test runner is told that limit so it can stop itself, and the plan says
+it stopped after 20 failures. While the plan is Checking, the session is
+waiting on background commands, and it says so wherever a session's state
+shows: the chat's working line ("Still working · waiting on background
+commands", with the suite's part), the session tab's busy sign (still, not
+pulsing, when animations are off) and its tooltip, the plan bar and plan view,
+the session list, and what Colleague and outside agents read; an idle project
+is not closed while it runs. The plan bar shows Stop for the running check,
+with or without an AI turn, and Stop stops it without reporting a failure. A
+turn the person starts meanwhile is told the check keeps running, that only
+Stop stops it, and that changing the code makes its result not count. A
+Checking plan never outlives its check: after a restart in which nothing runs
+or resumes it, the plan stops and Retry runs it again. No
 other step of a plan runs the whole-project checks (such as one whole run of
 the test suite). Where the host runs checks (its check runner, a capability a
 host provides; see docs/host-check-runner-contract.md) the host runs it;
 elsewhere one AI turn on Senior runs it and reports pass or fail. A pass is
 Done: the plan and its Progress move together to History and the work is
 saved. A failure, or a check that couldn't run, stops the plan with one
-message: the failing part, its first error lines and where its full log is
-(`vibe64-helper check follow <id>`), with Fix it (Building again, the AI told
-what failed; its finished report goes through the Review and Deslop and the
-final check again) and Retry, or Resume after a message (the step the plan was
+message the plan keeps for the AI (the failing parts, their first error lines
+and where each full log is); the card shows only its headline, such as "Plan
+stopped: database tests and browser tests failed", and its buttons, never
+commands, check ids, file lists or error lines. Every stopped card, whatever
+stopped it, is one compact row, so it never pushes the message box out of view,
+and a message sent while the plan is stopped is answered as a conversation of
+its own, except the answer to a question the AI asked: then the card says "Plan
+waiting: the AI asked you something", with no buttons, and the answer carries
+the plan on. The buttons are Fix it (Building again, the AI told what failed and to
+look at the environment the checks ran in before the code; its finished report
+goes through the Review and Deslop and the final check again) and Retry, or Resume after a message (the step the plan was
 in: Checking, or a plan its Review and Deslop completed, runs the whole check
-again; never reopening a completed plan). Nothing reruns a part or hands a failure to the AI by itself (the
+again; never reopening a completed plan). Nothing reruns a part or hands a failure to the AI to fix by itself (the
 owner, 7 Dec 2026: "A failure in the tests should stop things, with the correct
 message, and then the retry is up to the user"; docs/design/simple-plan-machine.md).
-A message the person sends while the plan builds or checks, steered into its
-running turn too, is never refused: it stops a building plan ("you sent a
-message") and reaches the AI at once; a check the host runs goes on to its end,
-its result the plan's (a message pauses the AI's work, never a running check;
-only Stop stops a check: E81, 8 Dec 2026), and the line above the message
-box reads "Plan is paused. A message was received. Press 'Resume'." with Resume
-alone, which goes on as Retry does and is disabled, with no line, while the answer
-runs (the owner, 8 Dec 2026); a Retry or Fix it sent while
-the plan runs starts nothing. Nothing asks the person about the check, and a
+When the host's run of the full test suite failed, the AI gets one short turn,
+"What failed in the full test suite?": it checks the environment first, tells
+the person in a sentence or two which parts failed and whether the evidence
+points to the environment or the code, asks whether they want the details, and
+fixes nothing; the plan stays stopped. A message from another session (such as
+"please update") is answered as a request of its own: it never starts,
+continues, pauses or stops the chat's plan.
+The person's messages never stop or pause a plan that is being built; only
+Stop stops a plan (the owner, 8 Dec 2026: "A plan continues when a person
+speaks"). A message sent while the AI's turn runs joins that turn and the plan
+goes on; one sent between the plan's turns joins its next turn, and where the
+plan waits for Continue it is that Continue; one no turn received is answered
+as the person's own request ("Answer my message above.") when the plan ends,
+stops or starts its host check. A request to change the plan mid-build hands the
+running turn over to Senior, who changes the plan, and the build resumes by
+itself. Between the plan's turns a message with attachments, or a named pass,
+is refused unsent, saying when to send it. While the host runs the final check,
+a message reaches the AI as a request of its own and the check goes on to its
+end, its result the plan's (E81). Only while the check runs in an AI turn, between
+its turns, does a message pause the plan: the line above the message box reads
+"Plan is paused. A message was received. Press 'Resume'." with Resume alone,
+which goes on as Retry does and is disabled, with no line, while the answer
+runs; a Retry or Fix it sent while the plan runs starts nothing. Nothing asks the person about the check, and a
 question an earlier release left in a chat ("Run the full test suite?") is no
 longer shown or answered. When the final check passed on the host's runner and the plan
 finishes, Vibe64 records Review and Deslop as completed in Genesis, but only when Git
@@ -535,7 +578,8 @@ nothing running, "2 of 6 built, 0 tested · working on: A and B · blocked: C",
 titles as plain words without Markdown; "tested" counts only items a test run
 Vibe64 recorded passed), its final check with the part running ("Plan: final
 check · part 2 of 4 (unit tests)"), needs you with the number of questions,
-stopped with its one message and Fix it or Retry, ready with Implement plan (or
+stopped with its one message and Fix it or Retry, waiting for the person's
+answer to the AI's question (no buttons), ready with Implement plan (or
 Retry, when items are built and nothing runs it), or done. A
 plan behind its work never looks current: the plan says when the AI last brought
 it up to date and how many of the session's files changed since ("Updated 47 min
@@ -1784,7 +1828,9 @@ necessary rework for the implementation and reviews again once it is reported
 finished. Genesis's requests for Review and Deslop over the plan's changes end
 its message, but it never takes their PASS RECORD step. Junior and Custom chats
 never complete a plan themselves. The plan's Review and Deslop completes it, then
-the plan is archived and Save runs last; then Vibe64 asks about the whole-project checks. Waiting for the
+the plan's final check (the full test suite, unless the chat turned it off)
+runs once, then the plan is archived and Save runs last; nothing asks about the
+whole-project checks. Waiting for the
 person, Stop, a request that changed no files, or a direct turn that ends without
 reporting saves nothing. The person's pause or cancellation takes precedence.
 Ordinary discussion and Stop never reopen, archive or complete a plan. Junior can
@@ -1855,8 +1901,8 @@ transcripts an engine no longer keeps, and names an engine it cannot measure.
 
 Review and Deslop show Mark done only when the server proves that a finished
 plan's Review and Deslop covered exactly what Genesis's own run since their last
-recorded run would have (the same Git proof that records them once the full
-test suite's Yes run passes; see Plans); Mark done records them through
+recorded run would have (the same Git proof that records them once the plan's
+final check passes; see Plans); Mark done records them through
 Genesis, is refused with the reason before anything is written otherwise, and
 Save commits the record.
 
@@ -1865,7 +1911,18 @@ that was never completed or is overdue: the interval Vibe64 picks from Genesis's
 advice for it has passed, and the app has changed enough since. Its row offers
 Run (since its last completed run when it has one, otherwise the full codebase),
 Later, which hides it for a week, and Dismiss, until the pass completes again; a
-suggestion never starts a pass by itself.
+suggestion never starts a pass by itself. The project's full test suite is
+suggested the same way, though it is not a pass: "Full test suite is due" once
+7 days and 20 commits have passed since it last passed on this app (or 20
+commits in all when Vibe64 has no record of a pass), with Run, Later and
+Dismiss; the Passes list otherwise shows when it last passed. Vibe64 records a
+pass when a plan's final check passes, or when every part of the Verification
+the person had run passed on the same code. Run asks the AI, as a request of
+its own, to run the whole Verification once on the current code, every part
+even after one fails, check the environment first, fix nothing and report each
+part; the person's Run is their OK for that whole run. It is refused while a
+plan's own suite runs, or while the session's plan still has items to
+build or is being built.
 
 Deslop defaults to the configured Senior model for behavior-preserving cleanup.
 Auto honors an explicit request for Junior cleanup. The command and saved-commit

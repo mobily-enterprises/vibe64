@@ -3,51 +3,54 @@
     v-if="step"
     ref="card"
     class="vibe64-next-step mb-2"
+    :class="{ 'vibe64-next-step--one-row': step.stopped }"
     role="status"
     data-testid="vibe64-next-step"
     :data-state="step.state"
   >
-    <!-- A stopped plan is one message, all of it in view: what stopped it, the failing part's first error lines, where
-         the full log is, and its actions (Fix it and Retry, or Retry alone). Nothing else is offered. -->
+    <!-- A stopped plan, whatever stopped it, is one compact row: its icon, its headline (two lines at most, cut with an
+         ellipsis; its tooltip and screen readers have the whole of it) and its actions (Fix it and Retry, or Retry
+         alone), which wrap under the headline only where the row can't hold them. A held action says why as its
+         tooltip and accessible description, never as a line. A failed check's commands, check ids, file lists and
+         error lines are the AI's to read, never the card's. -->
     <template v-if="step.stopped">
-      <div class="vibe64-next-step__row">
+      <div class="vibe64-next-step__row vibe64-next-step__row--stopped" data-testid="vibe64-plan-stopped">
         <v-icon class="vibe64-next-step__icon vibe64-next-step__icon--stopped" :icon="step.icon" size="20" aria-hidden="true" />
-        <p class="text-title-small vibe64-next-step__headline vibe64-next-step__headline--whole">{{ step.headline }}</p>
-      </div>
-      <div class="vibe64-next-step__stopped" data-testid="vibe64-plan-stopped">
-        <p v-if="step.stopped.message" class="text-body-small">{{ step.stopped.message }}</p>
-        <pre v-if="firstLines" class="vibe64-next-step__lines" aria-label="First error lines">{{ firstLines }}</pre>
-        <template v-if="step.stopped.log">
-          <p class="text-body-small vibe64-next-step__muted">Full log:</p>
-          <Vibe64CopyCommand :command="step.stopped.log" label="Copy the log command" />
-        </template>
-        <p v-if="waits" :id="waitsId" class="text-body-small vibe64-next-step__muted">{{ waits }}</p>
-        <p v-if="actionError" class="text-body-small vibe64-next-step__error" role="alert">{{ actionError }}</p>
-        <div class="vibe64-next-step__stopped-actions">
-          <v-btn
-            v-if="step.secondary"
-            v-pending="retrying"
-            size="small"
-            variant="text"
-            :disabled="step.secondary.enabled === false && !retrying"
-            @click="press('secondary')"
-          >
-            {{ retrying ? step.secondary.progress || "Retrying…" : step.secondary.label }}
-          </v-btn>
-          <v-btn
-            v-if="step.primary"
-            v-pending="pending"
-            color="primary"
-            size="small"
-            variant="flat"
-            :disabled="!step.primary.enabled && !pending"
-            :aria-describedby="waits ? waitsId : undefined"
-            @click="press('primary')"
-          >
-            {{ pending ? step.primary.progress : step.primary.label }}
-          </v-btn>
+        <v-tooltip :model-value="headlineOpen" :text="step.headline" location="top" max-width="480" @update:model-value="requestHeadline">
+          <template #activator="{ props: tooltip }">
+            <p
+              v-bind="headlineProps(tooltip)"
+              class="text-title-small vibe64-next-step__headline vibe64-next-step__headline--clamped"
+              :tabindex="headlineCut ? 0 : undefined"
+              v-on="headlineEvents"
+            >
+              {{ step.headline }}
+            </p>
+          </template>
+        </v-tooltip>
+        <div v-if="stoppedActions.length" class="vibe64-next-step__stopped-actions">
+          <v-tooltip v-for="entry in stoppedActions" :key="entry.place" :text="entry.reason" :disabled="!entry.reason" location="top">
+            <!-- A disabled button takes no hover: the tooltip's activator is the button's own wrapper. -->
+            <template #activator="{ props: tooltip }">
+              <span class="vibe64-next-step__held" v-bind="entry.reason ? tooltip : {}">
+                <v-btn
+                  v-pending="entry.busy"
+                  :color="entry.filled ? 'primary' : undefined"
+                  size="small"
+                  :variant="entry.filled ? 'flat' : 'text'"
+                  :disabled="entry.disabled"
+                  :aria-describedby="entry.reason ? entry.reasonId : undefined"
+                  @click="press(entry.place)"
+                >
+                  {{ entry.label }}
+                </v-btn>
+                <span v-if="entry.reason" :id="entry.reasonId" class="d-sr-only">{{ entry.reason }}</span>
+              </span>
+            </template>
+          </v-tooltip>
         </div>
       </div>
+      <p v-if="actionError" class="text-body-small vibe64-next-step__error vibe64-next-step__stopped-error" role="alert">{{ actionError }}</p>
     </template>
     <!-- Closed, the card is one row: icon, headline cut with an ellipsis, More, and its actions. Nothing on it wraps. -->
     <div v-else class="vibe64-next-step__row">
@@ -144,7 +147,6 @@ import { useShellWebErrorRuntime } from "@jskit-ai/shell-web/client/error";
 import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import { useProblemReport } from "@/composables/useProblemReport.js";
 import { useTruncatedTooltip } from "@/composables/useTruncatedTooltip.js";
-import Vibe64CopyCommand from "@/components/common/Vibe64CopyCommand.vue";
 
 // The one next step above Main chat's message box (assistantNextStep): what waits or runs, and the one action that
 // continues it, with the action that stops it starting by itself beside it. A tonal card that is one row however it
@@ -152,10 +154,11 @@ import Vibe64CopyCommand from "@/components/common/Vibe64CopyCommand.vue";
 // its actions, the next step the one filled button. More opens the rest: its supporting line, what comes next, why an
 // action waits, its Details and, on a phone or in a chat column too narrow for them, the secondary actions the row has
 // no room for (Stop and No stay on it). It closes again whenever the step changes; an action's error stays in view as
-// one cut line. A stopped plan is the one card that is not a row (the owner's simple plan machine, 7 Dec 2026: "A
-// failure in the tests should stop things, with the correct message, and then the retry is up to the user"): its
-// headline, what stopped it, the failing part's first error lines in monospace, the command that follows the full log,
-// and Retry beside the filled Fix it, all in view, with nothing behind More.
+// one cut line. A stopped plan (the owner's simple plan machine, 7 Dec 2026: "A failure in the tests should stop
+// things, with the correct message, and then the retry is up to the user") is one compact row with nothing behind
+// More: its headline, two lines at most, and Retry beside the filled Fix it, so it never pushes the message box out of
+// view (8 Dec 2026: "I just want to be able to *talk* about shit"). What a failed check printed stays in the plan's
+// record, for the AI.
 const props = defineProps({
   // assistantNextStep's step, null when nothing waits or runs.
   step: { type: Object, default: null },
@@ -175,9 +178,6 @@ const feedback = useShellWebErrorRuntime();
 const problemReport = useProblemReport();
 const waitsId = `vibe64-next-step-waits-${useId()}`;
 const pending = computed(() => Boolean(props.step?.primary?.progress));
-// A stopped plan shows only the first few lines of its failing part's output: the full log is where it says.
-const FIRST_LINES = 6;
-const firstLines = computed(() => (props.step?.stopped?.firstLines || []).slice(0, FIRST_LINES).join("\n"));
 const retrying = computed(() => props.step?.secondary?.kind === "retry" && props.pendingAction === "retry");
 /**
  * A stopped plan's Fix it or Retry, by where the step puts it: its primary action or its secondary one.
@@ -188,8 +188,31 @@ function press(place) {
 }
 // While its Stop goes, nothing else is offered.
 const stoppingNow = computed(() => props.stopping && props.step?.secondary?.kind === "stop");
-// A held action's reason: "Continue is available when this answer ends."
-const waits = computed(() => props.step?.primary?.waits ? `${props.step.primary.label} is ${props.step.primary.waits}.` : "");
+/**
+ * A held action's reason, "" when it isn't held: "Continue is available when this answer ends."
+ * @param {{ label: string, waits?: string } | null | undefined} action
+ */
+function heldReason(action) {
+  return action?.waits ? `${action.label} is ${action.waits}.` : "";
+}
+const waits = computed(() => heldReason(props.step?.primary));
+// A stopped plan's actions on its row, Retry then the filled Fix it (or Retry or Resume alone): each with what its
+// button says, whether it can be pressed, and why it waits (its tooltip and accessible description).
+const stoppedActions = computed(() => {
+  const step = props.step;
+  if (!step?.stopped) return [];
+  const entries = [];
+  if (step.secondary) {
+    entries.push({ place: "secondary", filled: false, busy: retrying.value, action: step.secondary,
+      label: retrying.value ? step.secondary.progress || "Retrying…" : step.secondary.label,
+      disabled: step.secondary.enabled === false && !retrying.value });
+  }
+  if (step.primary) {
+    entries.push({ place: "primary", filled: true, busy: pending.value, action: step.primary,
+      label: pending.value ? step.primary.progress : step.primary.label, disabled: !step.primary.enabled && !pending.value });
+  }
+  return entries.map(({ action, ...entry }) => ({ ...entry, reason: heldReason(action), reasonId: `${waitsId}-${entry.place}` }));
+});
 const reportable = computed(() => Boolean(props.step?.report && problemReport.available));
 const { xs: phone } = useDisplay();
 // The card's own content width: on a computer the chat's column can be narrowed to 320 px (useVibe64ChatColumnResize),
@@ -302,39 +325,44 @@ watch(() => [props.request?.messageId, props.request?.status], ([id, status], [p
   color: rgb(var(--v-theme-error));
 }
 
-/* The stopped plan's headline is short ("Plan stopped: unit tests failed") and wraps rather than being cut. */
-.vibe64-next-step__headline--whole {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  padding: 6px 0;
+/* A stopped plan's card is one row, padded as the composer it sits in is. */
+.vibe64-next-step--one-row {
+  padding: 4px;
 }
 
-.vibe64-next-step__stopped {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  padding: 0 0 4px 28px;
+/* Its actions sit beside the headline, and wrap under it, to the end, only where the row can't hold them. */
+.vibe64-next-step__row--stopped {
+  flex-wrap: wrap;
+  row-gap: 0;
 }
 
-/* The first error lines keep the browser's monospace and wrap, so a phone never scrolls sideways. */
-.vibe64-next-step__lines {
-  background: rgb(var(--v-theme-surface-container-highest));
-  border-radius: 8px;
-  font-size: 0.75rem;
-  line-height: 1.5;
-  margin: 0;
-  max-width: 100%;
-  padding: 8px 12px;
-  white-space: pre-wrap;
+/* The headline wraps to two lines at most, cut with an ellipsis; the whole of it stays in the page. */
+.vibe64-next-step__headline--clamped {
+  -webkit-box-orient: vertical;
+  display: -webkit-box;
+  flex: 1 1 12rem;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .vibe64-next-step__stopped-actions {
+  align-items: center;
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
+  flex: 0 0 auto;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+
+.vibe64-next-step__held {
+  display: inline-flex;
+}
+
+.vibe64-next-step__stopped-error {
+  overflow-wrap: anywhere;
+  padding: 0 4px 4px 28px;
 }
 
 summary {

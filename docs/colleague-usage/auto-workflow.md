@@ -106,9 +106,11 @@ the change is saved.** and shows **Senior changes the plan.**; Senior changes
 the plan in a turn of its own, and once the change is saved Vibe64 continues the
 implementation in a new turn without you asking (**Plan changed. Implementation
 continues.**). If your request replaces the plan with a new one instead, the
-new plan waits for your go-ahead. Only a question for you or **Stop** pauses
-the plan; **Continue**, above the message box, resumes it from the plan as it
-now is, including items ticked or changed meanwhile. A turn that builds another
+new plan waits for your go-ahead. Your messages never stop or pause the plan:
+they join the running turn, or the plan's next one. A question for you makes
+the plan wait, and your answer carries it on. Only **Stop** stops it, and
+**Retry**, above the message box, resumes it from the plan as it now is,
+including items ticked or changed meanwhile. A turn that builds another
 item starts a fresh allowance of automatic steps. The next step above the
 message box says where the plan is; see [The next step above the message
 box](plan-steps.md#the-next-step-above-the-message-box).

@@ -2,7 +2,7 @@ import { AppError } from "@jskit-ai/kernel/server/runtime/errors";
 import { defineVibe64AssistantSelection, sameVibe64AssistantSelection } from "./assistantSelection.js";
 import { vibe64AssistantSelectionLabel } from "./assistantLabels.js";
 import { ASSISTANT_FINISHING_DEFAULTS, ASSISTANT_NO_FINISHING, PLAN_ITEMS_TOGETHER, assistantWorkflowEnding } from "./assistantFinishing.js";
-import { ASSISTANT_WHOLE_CHECKS_INSTRUCTION, PLAN_NO_WHOLE_CHECKS, WHOLE_CHECKS_LABEL, assistantRunsWholeChecks } from "./assistantWholeChecks.js";
+import { ASSISTANT_WHOLE_CHECKS_INSTRUCTION, WHOLE_CHECKS_LABEL, assistantRunsWholeChecks, planNoWholeChecks } from "./assistantWholeChecks.js";
 
 const ASSISTANT_MODES = Object.freeze([
   { id: "custom", label: "Custom", description: "Choose a model and thinking level for this chat." },
@@ -120,7 +120,8 @@ const upgradeRequired = () => routingError(
 const choosesAutomation = (mode) => mode !== "fix";
 
 /**
- * A chat's routing preferences: its mode, Automatically save changes, Work in parallel, and a Custom model.
+ * A chat's routing preferences: its mode, Automatically save changes, Work in parallel, Run full test suite after plan,
+ * and a Custom model.
  */
 function assistantRoutingPreferences(value = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
@@ -140,16 +141,20 @@ function assistantRoutingPreferences(value = {}) {
   if (typeof automation.workInParallel !== "boolean") {
     throw routingError("Work in parallel is either on or off.", "vibe64_assistant_work_in_parallel_invalid");
   }
+  if (typeof automation.fullTestSuite !== "boolean") {
+    throw routingError("Run full test suite after plan is either on or off.", "vibe64_assistant_full_test_suite_invalid");
+  }
   return {
     mode: value.mode,
     autoSave: automation.autoSave,
     workInParallel: automation.workInParallel,
+    fullTestSuite: automation.fullTestSuite,
     ...(value.override && !["auto", "fix"].includes(value.mode) ? { override: defineVibe64AssistantSelection(value.override) } : {})
   };
 }
 
 /**
- * The Chat settings a chat's preferences make (autoSave, workInParallel): each its saved choice, otherwise its default.
+ * The Chat settings a chat's preferences make (autoSave, workInParallel, fullTestSuite): each its saved choice, otherwise its default.
  * Fix it with AI carries no choice, so leaving it starts with the defaults.
  */
 function assistantRoutingAutomation(value) {
@@ -534,8 +539,11 @@ function assistantGoalManagementMessage(message, turn = {}) {
     Boolean(prefix || text === "No goal set" || text === "No goal set. Usage: `/goal <condition>`");
 }
 
-/** @param {{ autoSave?: boolean }} [options] the chat's Automatically save changes switch */
-function assistantWorkflowInstructions(state, { autoSave = false } = {}) {
+/**
+ * @param {{ autoSave?: boolean, fullTestSuite?: boolean }} [options] the chat's Automatically save changes and Run full
+ *   test suite after plan switches
+ */
+function assistantWorkflowInstructions(state, { autoSave = false, fullTestSuite = true } = {}) {
   const ending = assistantWorkflowEnding(state, autoSave);
   if (state.mode !== "auto") return directWorkflowInstructions(state) + ending;
   return [
@@ -548,7 +556,7 @@ function assistantWorkflowInstructions(state, { autoSave = false } = {}) {
     "For incomplete implementation use continue, not handoff. Browser and visual checks assigned to Senior are an expected handoff. During Senior's check, unfinished checks use continue; necessary implementation rework uses handoff; genuine blockers use wait. Do not ask the person to request the next authorised stage. Never start a pass on your own: Vibe64 runs only the plan's Review and Deslop, and other passes run when the person starts them.",
     ...(state.stage === "implementation" ? [
       PLAN_ITEMS_TOGETHER + " The plan stays in Implementation until every item is built: report handoff only then, and Vibe64 refuses it before. " +
-        PLAN_NO_WHOLE_CHECKS + " Run each item's own focused checks instead."
+        planNoWholeChecks(fullTestSuite) + " Run each item's own focused checks instead."
     ] : []),
     ...(state.stage === "planning" && state.resumeImplementation ? [
       "The plan is being implemented: once your change to it is saved, report handoff with the returned revisions, and Vibe64 continues the implementation in a new turn without the person asking. Report wait only for numbered questions the person must answer first, or when the request replaces the plan with a new one, which waits for the person's go-ahead."

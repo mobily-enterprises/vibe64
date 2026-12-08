@@ -58,3 +58,24 @@ test("an assignment request is found by its message ID in the current conversati
   await assert.rejects(f.create(["000001:reply"], "000001:reply"), { code: "vibe64_colleague_assignment_request_missing" },
     "only a person's message can be the request");
 });
+
+test("an assignment waits for the session's full test suite with words that say so, not for an agent turn", async () => {
+  // The host runs a plan's final check under the plan's own request, which stays working with no AI turn (8 Dec 2026).
+  const actions = {
+    async execute({ actionId }) {
+      if (actionId === "vibe64.sessions.inspect") {
+        return { status: "active", planChecking: true, agentSession: { turn: { active: false } },
+          metadata: { assistant_routing_request: JSON.stringify({ messageId: "m-1", status: "working", delivery: "accepted" }) } };
+      }
+      return { conversationLog: [] };
+    }
+  };
+  const operations = createAssignmentOperations({ actions, persist: async () => {}, transcript: createConversationTranscript({
+    storage: createConversationStorage({ async readRecord() { return { metadata: {}, turns: new Map([["000001", userTurn("now-1", "Fix it.")]]) }; },
+      async writeRecord() {} })
+  }) });
+  const state = { record: { runtimeId: "now", previousConversations: [], assignments: [] } };
+  await assert.rejects(operations.create(state, { assignmentId: "a-1", requestMessageId: "now-1", projectSlug: "notes", sessionId: "session-1" },
+    { colleague: { userMessageIds: ["now-1"] } }),
+  { code: "vibe64_colleague_assignment_agent_working", message: /full test suite/u });
+});

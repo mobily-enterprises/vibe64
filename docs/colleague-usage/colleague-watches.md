@@ -13,7 +13,10 @@ goal. Partial words, thinking and tool output do not trigger it. A reply does no
 mean the task is done: Colleague reports what the agent actually said and whether
 work continues. Ask for an ongoing watch to receive later responses too; a
 one-shot watch ends after its first delivered report. Ask “Tell me when the work
-finishes” for a completion watch instead. Watching starts only on your request,
+finishes” for a completion watch instead. A session waiting on background
+commands (such as its plan's full test suite) is still working: a completion
+watch, and a reply to a task Colleague handed to that session, wait until it
+ends. Watching starts only on your request,
 checks your current project access and does not stop or resend the coding work.
 
 Colleague can also watch more than conversations, wherever your Vibe64 offers

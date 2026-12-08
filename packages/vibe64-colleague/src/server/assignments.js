@@ -114,8 +114,11 @@ function createAssignmentOperations({
   }
   async function idle(context, assignment) {
     for (const conversationId of [assignment.conversationId, ...(assignment.reviewCreated ? [assignment.reviewerConversationId] : [])]) {
-      if ((await inspect(context, assignment, conversationId)).working) {
-        throw failure("Wait for the assignment's current agent turn to finish before sending more work or starting review.", "vibe64_colleague_assignment_agent_working");
+      const observation = await inspect(context, assignment, conversationId);
+      if (observation.working) {
+        // A plan's full test suite running with no AI turn counts as work too (attention.js: background).
+        const what = observation.status === "background" ? "the session's full test suite" : "the assignment's current agent turn";
+        throw failure(`Wait for ${what} to finish before sending more work or starting review.`, "vibe64_colleague_assignment_agent_working");
       }
     }
   }

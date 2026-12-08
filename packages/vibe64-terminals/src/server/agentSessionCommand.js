@@ -5,7 +5,7 @@ import {
 } from "@local/vibe64-core/server/projectRequestContext";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { manageWorkPlan, readDeepRunStatus } from "./assistantWorkPlan.js";
+import { PLAN_STATE_CHANGED, dropsPlanState, manageWorkPlan, readDeepRunStatus } from "./assistantWorkPlan.js";
 import { deepRunSources } from "./deepRunSources.js";
 import { coverageCommandSource, createAgentCoverageCommand } from "./readCoverage/agentCoverageCommand.js";
 import { sessionReadCoverage } from "./readCoverage/sessionReadCoverage.js";
@@ -501,6 +501,8 @@ function createAgentSessionCommandService({
       if (input.operation === "new") await rememberAfterPlanBase(store, { ...descriptor, sessionId });
       if (input.operation === "reopen") await rememberAfterPlanBase(store, { ...descriptor, sessionId }, { onlyWhenUnset: true });
       if (!["read", "history"].includes(input.operation)) await publishSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice || "" } });
+      // An archive or a replacement drops the plan's state: the session list reads it again.
+      if (dropsPlanState(input)) await publishSessionChanged(sessionId, { reason: PLAN_STATE_CHANGED });
       // A read's first page carries the deep run's counts, computed by Vibe64.
       if (input.operation === "read" && !input.archiveId && !(Number(input.offset) > 0) && result.available) {
         result.deepRun = await readDeepRunStatus(context, deepRun);

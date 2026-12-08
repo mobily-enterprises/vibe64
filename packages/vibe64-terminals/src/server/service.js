@@ -51,6 +51,12 @@ import { createHeldAgentSessionPreparation } from "./heldAgentSessionPreparation
 import { createRestartResumeQueue } from "./restartResumeQueue.js";
 import { createHeldProjectRuntimeOpen } from "./heldProjectRuntimeOpen.js";
 import { createServicePlannedRestart } from "./servicePlannedRestart.js";
+import { planChecking } from "./assistantWorkPlan.js";
+
+/** Whether the session's Main chat plan is Checking (its final check runs), from the plan's own state record. */
+function sessionPlanChecking(sessionId, { runtime }) {
+  return planChecking({ runtime: { store: runtime.store }, session: { sessionId } });
+}
 
 /** @typedef {import("./types.js").ServiceGoals} ServiceGoals */
 /** @typedef {import("./types.js").ServiceAssistant} ServiceAssistant */
@@ -717,6 +723,7 @@ function createService({
     openBrowserConversation: assistant.openBrowserConversation,
     openTemporaryBrowserConversation: assistant.openTemporaryBrowserConversation,
     agentSessionState: assistant.agentSessionState,
+    planChecking: sessionPlanChecking,
     sessionAssistantWorking,
     noteMainChat,
     prepareAssistantChangeover: assistantPreparation.prepareAssistantChangeover,

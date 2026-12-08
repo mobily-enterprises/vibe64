@@ -67,17 +67,22 @@ it("exposes the current plan's step from its summary read, for the chat's status
   mocks.resource.data.value = { ...active, current: { status: "active", step: { ...implementing, built: 1, working: [],
     planState: { state: "checking", at, part: { index: 2, count: 4, label: "unit tests" } } } } };
   await nextTick();
-  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: final check · part 2 of 4 (unit tests)");
+  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: waiting on background commands · the full test suite, part 2 of 4 (unit tests)");
   mocks.resource.data.value = { ...active, current: { status: "active", step: { ...implementing, built: 1, working: [],
     planState: { state: "stopped", at, stopped: { reason: "check-failed", summary: "unit tests failed", message: "", stoppedIn: "checking" } } } } };
   await nextTick();
   expect(workPlanStatusLine(f.exposed().step)).toBe("Plan stopped: unit tests failed");
   expect(f.state().planStateWord).toBe("Stopped");
-  // E79, 8 Dec 2026: a plan its Review and Deslop completed reads Checking while its final check runs, never Completed.
+  // E79, 8 Dec 2026: a plan its Review and Deslop completed reads as waiting on background commands while its full test
+  // suite runs, never Completed; the chip leaves the part's label out, so it doesn't wrap.
+  mocks.resource.data.value = { ...active, status: "completed", current: { status: "completed", step: { step: "completed",
+    planState: { state: "checking", at } } } };
+  await nextTick();
+  expect(f.state().planStateWord).toBe("Waiting on background commands");
   mocks.resource.data.value = { ...active, status: "completed", current: { status: "completed", step: { step: "completed",
     planState: { state: "checking", at, part: { index: 2, count: 9, label: "lint" } } } } };
   await nextTick();
-  expect(f.state().planStateWord).toBe("Checking · part 2 of 9 (lint)");
+  expect(f.state().planStateWord).toBe("Waiting on background commands · part 2 of 9");
   mocks.resource.data.value = { available: false, current: null, history: [] };
   await nextTick();
   expect(f.exposed().step).toBe(null);

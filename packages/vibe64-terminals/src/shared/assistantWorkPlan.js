@@ -1,5 +1,5 @@
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { PLAN_STOP_SUMMARIES, workPlanState } from "./planState.js";
+import { planStopLine, workPlanState } from "./planState.js";
 
 /**
  * Keep checklist recognition identical in stored progress and the plan viewer.
@@ -283,16 +283,16 @@ function workPlanFreshness(current, now = Date.now()) {
 
 /**
  * One line saying where an open plan is, from its state (shared/planState.js): "Plan ready: …" until it runs, then
- * "Plan: building · N of M built", "Plan: final check" (with the part the host runs, when it says), "Plan done", or
- * "Plan stopped: <why>". It never names an action: the chat's next step (assistantNextStep) shows the one that goes
- * on. A plan behind its work says so: how many files changed since its last update. The chat's next step and the
- * problem report read it.
+ * "Plan: building · N of M built", "Plan: waiting on background commands · the full test suite" (with the part the host
+ * runs, when it says), "Plan done", or "Plan stopped: <why>" ("Plan waiting: …" for a question, planStopLine). It
+ * never names an action: the chat's next step (assistantNextStep) shows the one that goes on. A plan behind its work
+ * says so: how many files changed since its last update. The chat's next step and the problem report read it.
  * @param {ReturnType<typeof workPlanStep> & { planState?: object }} step the plan's step, with its state record
  * @param {{ request?: object | null, freshness?: ReturnType<typeof workPlanFreshness> }} [state] the saved request (an
  *   earlier editor's says how far its plan got), and the plan's freshness
  */
-function workPlanStatusLine(step, { request = null, freshness = null } = {}) {
-  const line = workPlanStepLine(step, request);
+function workPlanStatusLine(step, { request = null, freshness = null, running = false } = {}) {
+  const line = workPlanStepLine(step, request, running);
   if (!line || line === PLAN_DONE || !freshness?.behind) return line;
   // No minutes here: the line is a live status, read out again whenever it changes.
   return `${line} · ${freshness.changed.replace(/ since$/u, " since the plan's last update")}`;
@@ -357,32 +357,55 @@ function workPlanWaitingWork(step) {
   return workPlanProgress(step, "working on: ", "waits for you on: ");
 }
 
-// The plan machine's states in one word each, as the plan panel shows the current plan.
-const PLAN_STATE_WORDS = Object.freeze({ building: "Building", checking: "Checking", done: "Done", stopped: "Stopped" });
+/**
+ * The one wording for any work a session waits on in the background: the AI's own background commands, or the plan's
+ * full test suite (the owner, 8 Dec 2026: "that should be used for ANY command run in the background and for which you
+ * are waiting the result"). Short, for tight places (a tab's tooltip, the plan view's chip); the chat's working line
+ * (src/lib/vibe64BackgroundWorkLabel.js) and the plan's line read it in lower case. It lives here, in shared code, so
+ * the server's texts and the client's read the same words.
+ */
+const BACKGROUND_WORK_SHORT = "Waiting on background commands";
+const BACKGROUND_WORK_WORDS = BACKGROUND_WORK_SHORT.toLowerCase();
+// What a Checking plan waits on.
+const PLAN_SUITE = "the full test suite";
 
 /**
- * The current plan's state in one word, as the plan panel shows it: Building, Checking (with the part that runs), Done or
- * Stopped. A plan its Review and Deslop completed reads Checking while its final check runs, never Completed (E79, 8 Dec
- * 2026: Katie's panel said "Completed" while the bar said "final check · part 2 of 9", and a stopped "completed" plan
- * read as no plan at all). "" before the plan has a state (one not started).
+ * What a plan waits on in the background, as the chat's working line names it: "the full test suite, part 2 of 9" (its
+ * part once the host runs one), or "" when its full test suite isn't running.
+ * @param {object | null} step the plan's step, with its planState
+ */
+function workPlanBackgroundWork(step) {
+  const current = step?.planState ? workPlanState(step) : null;
+  if (current?.state !== "checking") return "";
+  return current.part ? `${PLAN_SUITE}, part ${current.part.index} of ${current.part.count}` : PLAN_SUITE;
+}
+
+// The plan machine's states in a word each, as the plan panel shows the current plan.
+const PLAN_STATE_WORDS = Object.freeze({ building: "Building", checking: BACKGROUND_WORK_SHORT, done: "Done", stopped: "Stopped" });
+
+/**
+ * The current plan's state in a word, as the plan panel shows it: Building, Waiting on background commands (with the
+ * part that runs, never its label, so the chip doesn't wrap), Done or Stopped. A plan its Review and Deslop completed
+ * reads as waiting on background commands while its full test suite runs, never Completed (E79, 8 Dec 2026: Katie's
+ * panel said "Completed" while the bar said "final check · part 2 of 9", and a stopped "completed" plan read as no plan
+ * at all). "" before the plan has a state (one not started).
  * @param {object | null} step the plan's step, with its planState
  */
 function workPlanStateWord(step) {
   const current = step?.planState ? workPlanState(step) : null;
   if (current?.state === "checking" && current.part) {
-    return `Checking · part ${current.part.index} of ${current.part.count} (${current.part.label})`;
+    return `${BACKGROUND_WORK_SHORT} · part ${current.part.index} of ${current.part.count}`;
   }
   return PLAN_STATE_WORDS[current?.state] || "";
 }
 
-function workPlanStepLine(step, request) {
+function workPlanStepLine(step, request, running = false) {
   if (!step) return "";
   const current = workPlanState(step, request);
   if (current.state === "done") return PLAN_DONE;
-  if (current.state === "stopped") return `Plan stopped: ${current.stopped?.summary || PLAN_STOP_SUMMARIES.ended}`;
+  if (current.state === "stopped") return planStopLine(current.stopped);
   if (current.state === "checking") {
-    const part = current.part;
-    return part ? `Plan: final check · part ${part.index} of ${part.count} (${part.label})` : "Plan: final check";
+    return `Plan: ${BACKGROUND_WORK_WORDS} · ${workPlanBackgroundWork(step)}${current.part ? ` (${current.part.label})` : ""}`;
   }
   // A plan its Review and Deslop completed while that turn still runs has no items left to count.
   if (current.state === "building" && step.step === "completed") return `Plan: building · ${REVIEW_NAME}`;
@@ -390,12 +413,16 @@ function workPlanStepLine(step, request) {
   if (current.state === "building") return `Plan: building · ${built} of ${step.items} built`;
   // Not running: it starts once the person approves it (Implement plan, or asking in chat).
   const ready = step.step === "implementation" ? workPlanTitles(workPlanCurrent(step)) : "";
+  // While a turn runs beside it (Senior still writing it, say), the bar's ▶ and Stop are that turn's: no approval asked.
+  if (step.step === "implementation" && !step.built && running) return ready ? `Plan not started yet: ${ready}` : "Plan not started yet";
   if (step.step === "implementation" && !step.built) return ready ? `Plan ready: approve it to start ${ready}` : "Plan ready: approve it to start it";
   return `Plan ready: ${built} of ${step.items} built`;
 }
 
 export {
+  BACKGROUND_WORK_SHORT,
   WORK_PLAN_ITEM_STATUS,
+  workPlanBackgroundWork,
   parseWorkPlanLines,
   workPlanItemsKey,
   workPlanCurrent,

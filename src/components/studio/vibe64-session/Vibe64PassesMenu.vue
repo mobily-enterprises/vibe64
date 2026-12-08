@@ -29,23 +29,40 @@
         <p v-if="blockedReason" class="text-body-small vibe64-passes__muted vibe64-passes__note" role="status">{{ blockedReason }}</p>
         <v-alert v-if="passes.unavailable.value" class="mb-1" density="compact" type="warning" variant="tonal">{{ passes.unavailable.value }}</v-alert>
         <v-alert v-if="passes.error.value" class="mb-1" density="compact" type="error" variant="tonal">{{ passes.error.value }}</v-alert>
-        <!-- The one pass suggested now: its usual run, Later and Dismiss. -->
+        <!-- The one pass suggested now, or the full test suite: its usual run, Later and Dismiss. -->
         <div v-if="suggested" class="vibe64-passes__suggestion" role="status">
           <span class="text-body-small vibe64-passes__name">{{ suggested.title }} is due</span>
           <v-btn
-            v-if="suggestedRun"
-            v-pending="passes.starting.value === runKey(suggested, suggestedRun)"
-            :aria-label="`Run ${suggested.title}: ${suggestedRun.label}`"
+            v-if="suiteDue || suggestedRun"
+            v-pending="passes.starting.value === suggestedKey"
+            :aria-label="suiteDue ? `Run ${suggested.title}` : `Run ${suggested.title}: ${suggestedRun.label}`"
             color="primary"
-            :disabled="runBlocked && passes.starting.value !== runKey(suggested, suggestedRun)"
+            :disabled="runBlocked && passes.starting.value !== suggestedKey"
             size="x-small"
             variant="tonal"
-            @click="start(suggested, suggestedRun)"
+            @click="suiteDue ? startSuite() : start(suggested, suggestedRun)"
           >
             Run
           </v-btn>
           <v-btn :disabled="Boolean(passes.changing.value)" size="x-small" variant="text" @click="passes.snooze(suggested)">Later</v-btn>
           <v-btn :disabled="Boolean(passes.changing.value)" size="x-small" variant="text" @click="passes.dismiss(suggested)">Dismiss</v-btn>
+        </div>
+        <!-- The full test suite, when it is not the suggestion: when it last passed, and its Run. -->
+        <div v-if="suite && !suiteDue" class="vibe64-passes__line vibe64-passes__suite">
+          <div class="vibe64-passes__text">
+            <span class="text-body-medium vibe64-passes__name">Full test suite</span>
+            <span class="text-label-small vibe64-passes__muted">{{ suiteLabel }}</span>
+          </div>
+          <v-btn
+            v-pending="passes.starting.value === FULL_TEST_SUITE_ID"
+            aria-label="Run Full test suite"
+            :disabled="runBlocked && passes.starting.value !== FULL_TEST_SUITE_ID"
+            size="small"
+            variant="tonal"
+            @click="startSuite()"
+          >
+            Run
+          </v-btn>
         </div>
         <v-alert v-if="passes.loadError.value && !list.length" density="compact" type="error" variant="tonal">
           {{ passes.loadError.value }}
@@ -187,7 +204,8 @@
 // the bar above the list: its Run asks whether they cover their changes since each last ran (the default; a pass that
 // never ran covers the full codebase) or the full codebase. One selected runs as itself, several one after another in
 // one request. Genesis's deep run is never offered here. The one pass
-// suggested now heads the list with Run, Later and Dismiss. Review and Deslop show Mark done when a finished plan's
+// suggested now heads the list with Run, Later and Dismiss; the full test suite does when it is the suggestion ("Full
+// test suite is due"), and otherwise has its own row above the passes with when it last passed and its Run. Review and Deslop show Mark done when a finished plan's
 // Review and Deslop covered exactly their changes since their last recorded run. Every run is a request of its own: a
 // pass never joins a plan.
 import { computed, ref, watch } from "vue";
@@ -195,7 +213,7 @@ import { useDisplay } from "vuetify";
 import { VBottomSheet, VMenu } from "vuetify/components";
 import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import { passRunsOnlyWhenNamed } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { runKey, scopeRun, titleList } from "@/composables/useVibe64Passes.js";
+import { FULL_TEST_SUITE_ID, runKey, scopeRun, titleList } from "@/composables/useVibe64Passes.js";
 
 const runDate = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
 const ONLY_WHEN_NAMED_NOTE = "Runs only when you ask for it by name, on its own: never with other passes.";
@@ -213,6 +231,16 @@ const list = computed(() => props.passes.passes.value);
 const suggested = computed(() => props.passes.recommendation.value);
 // The suggested pass's usual run: since its last completed run when it has one, otherwise the full codebase.
 const suggestedRun = computed(() => suggested.value && scopeRun(suggested.value, "since-last"));
+// The full test suite: when it last passed, and whether it is the suggestion.
+const suite = computed(() => props.passes.fullTestSuite.value);
+const suiteDue = computed(() => suggested.value?.id === FULL_TEST_SUITE_ID);
+const suggestedKey = computed(() => (suiteDue.value ? FULL_TEST_SUITE_ID : suggestedRun.value ? runKey(suggested.value, suggestedRun.value) : ""));
+const suiteLabel = computed(() => {
+  if (!suite.value?.lastPassedAt) return "No passing run recorded";
+  const { commitsSince } = suite.value;
+  const since = commitsSince === null ? "" : ` · ${commitsSince} ${commitsSince === 1 ? "commit" : "commits"} since`;
+  return `Last passed: ${runDate.format(new Date(suite.value.lastPassedAt))}${since}`;
+});
 // Run waits while the AI works and while another run is being sent.
 const runBlocked = computed(() => Boolean(props.blockedReason) || Boolean(props.passes.starting.value));
 const onlyWhenNamed = (pass) => passRunsOnlyWhenNamed(pass);
@@ -317,6 +345,11 @@ async function start(pass, passRun) {
   opened.value = false;
 }
 
+async function startSuite() {
+  if (!await props.passes.runFullTestSuite()) return;
+  opened.value = false;
+}
+
 async function startSeries(runId) {
   if (!await props.passes.runSeries(selected.value, runId)) return;
   selected.value = [];
@@ -366,6 +399,12 @@ async function startSeries(runId) {
 
 .vibe64-passes__suggestion .vibe64-passes__name {
   flex: 1 1 auto;
+}
+
+.vibe64-passes__line.vibe64-passes__suite {
+  cursor: default;
+  margin-bottom: 0.25rem;
+  padding-left: 0.5rem;
 }
 
 .vibe64-passes__list {

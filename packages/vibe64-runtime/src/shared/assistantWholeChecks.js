@@ -9,14 +9,46 @@
  * an ordinary finished request: nothing shows or answers that question any more.
  */
 
-// No step of a plan runs the whole-project checks; Vibe64 runs them once, at the plan's end.
-const PLAN_NO_WHOLE_CHECKS = "No step of a plan runs the whole-project checks (such as one whole run of the test suite): not an implementation turn and not the plan's Review and Deslop. Once the plan is reported finished and its Review and Deslop has completed it, Vibe64 runs them once itself as the plan's final check, so never run or ask about them yourself.";
+// What the AI's plan texts say in place of the final check when the chat's "Run full test suite after plan" switch is
+// off (assistantRoutingPlanChecks.js then finishes the plan without one).
+const PLAN_NO_FULL_TEST_SUITE = "This chat runs no full test suite after the plan: once the plan's Review and Deslop completes it, the plan is Done.";
+
+/**
+ * No step of a plan runs the whole-project checks; with the switch on, Vibe64 runs them once, at the plan's end.
+ * @param {boolean} fullTestSuite the chat's "Run full test suite after plan" switch
+ */
+function planNoWholeChecks(fullTestSuite = true) {
+  return "No step of a plan runs the whole-project checks (such as one whole run of the test suite): not an implementation turn and not the plan's Review and Deslop. " +
+    (fullTestSuite
+      ? "Once the plan is reported finished and its Review and Deslop has completed it, Vibe64 runs them once itself as the plan's final check, so never run or ask about them yourself."
+      : `${PLAN_NO_FULL_TEST_SUITE} Never run or ask about them yourself.`);
+}
 
 // How the person reads that turn's step.
 const WHOLE_CHECKS_LABEL = "The plan's final check";
 
 // What the AI turn that runs the plan's final check is asked, before its request's own words.
 const ASSISTANT_PLAN_CHECK_MESSAGE = "The plan is built and reviewed: run its final check now, once (this host has no check runner).";
+
+/**
+ * How every AI turn that deals with failing checks (the report turn, Fix it, Run the full test suite and the AI-run final
+ * check) treats a failure: the environment it ran in first, then the code; environmental only with that evidence.
+ */
+const CHECK_ENVIRONMENT_FIRST = "Before treating a failing check as a defect in the code, check the environment it ran in: " +
+  "the services and database (`vibe64-helper services`, `vibe64-helper session status --json`), the test machine and its log " +
+  "(`vibe64-helper check status` / `check follow <id>` where the host has them), the browser runtime, ports and test data. " +
+  "Browser tests that fail together usually share an environmental cause. Call a failure environmental only with that " +
+  "evidence, and say what it is; with none, treat it as the code's.";
+
+/**
+ * What the person's Run the full test suite asks (the terminals' assistantRoutingAdmission.js), a Senior request of its
+ * own: their Run is the OK the AI's rules ask for before a whole run. It names no host's commands: the host's guidance
+ * says how its checks run.
+ */
+const ASSISTANT_FULL_TEST_SUITE_MESSAGE = "Run the project's full test suite once on the current code: each entry of its " +
+  "Verification once, every entry even after one fails, as this host's guidance says to run checks. " +
+  "The person asked for this run: it is their OK for a whole run. " +
+  `${CHECK_ENVIRONMENT_FIRST} Fix nothing. Report each part, pass or fail with counts, and each failing part's first error lines.`;
 
 /**
  * What the AI turn that runs the plan's final check is told: run the project's Verification once, every part of it,
@@ -26,7 +58,8 @@ const ASSISTANT_WHOLE_CHECKS_INSTRUCTION = [
   "Run each entry of the project's Verification once, in the order its Stack declares them (the checks it declares there, such as one whole run of the test suite), each through its own command, in this session, never detached to outlive it.",
   "Run every entry, even after one fails, and report every failure.",
   "Fix nothing and change no file: this is the plan's final check. A failure stops the plan, and the person chooses to have it fixed.",
-  "Explain every failure plainly; never call one pre-existing or environmental: a missing tool or an environment's refusal is what failed, reported with what is missing.",
+  "Explain every failure plainly; never call one pre-existing; call one environmental only as the next rule says: a missing tool or an environment's refusal is what failed, reported with what is missing.",
+  CHECK_ENVIRONMENT_FIRST,
   "Do not commit, push or deploy."
 ].join(" ");
 
@@ -43,10 +76,13 @@ function assistantWholeChecksInstructions() {
 const assistantRunsWholeChecks = (request) => request?.wholeChecks?.status === "run";
 
 export {
+  ASSISTANT_FULL_TEST_SUITE_MESSAGE,
   ASSISTANT_PLAN_CHECK_MESSAGE,
+  CHECK_ENVIRONMENT_FIRST,
   ASSISTANT_WHOLE_CHECKS_INSTRUCTION,
-  PLAN_NO_WHOLE_CHECKS,
+  PLAN_NO_FULL_TEST_SUITE,
   WHOLE_CHECKS_LABEL,
   assistantRunsWholeChecks,
-  assistantWholeChecksInstructions
+  assistantWholeChecksInstructions,
+  planNoWholeChecks
 };

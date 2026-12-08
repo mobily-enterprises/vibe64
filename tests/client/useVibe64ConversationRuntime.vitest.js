@@ -235,6 +235,14 @@ describe("retained project conversation ownership", () => {
     expect(runtime.delivery.state.messages).toEqual([]);
     pending.reject(new Error("The HTTP receipt was lost")); await nextTick();
   });
+  it("sends the full test suite reminder's Run with its fullTestSuite field, as a pass's fields are sent", async () => {
+    const f = fixture(); const runtime = f.runtime.value;
+    const sending = runtime.send({ message: "Run the full test suite", fullTestSuite: true, submissionKind: "send" }, { messageId: "suite-run" });
+    await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(1));
+    expect(mocks.request.mock.calls[0][1].body.data).toMatchObject({ fullTestSuite: true });
+    f.receipt(runtime.identity, { user: { messageId: "suite-run", text: "Run the full test suite" } });
+    expect(await sending).toMatchObject({ ok: true });
+  });
   it("forwards Main's provisional voice transcript through the live host view without changing the retained conversation", async () => {
     const f = fixture();
     const runtime = f.runtime.value;

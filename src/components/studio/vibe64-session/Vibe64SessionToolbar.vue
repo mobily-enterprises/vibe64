@@ -13,7 +13,8 @@
         class="studio-ai-sessions__tab"
         :class="{
           'studio-ai-sessions__tab--active': sessionItem.sessionId === selectedSessionId,
-          'studio-ai-sessions__tab--thinking': !sessionItem.archiving && sessionItem.agentThinking,
+          'studio-ai-sessions__tab--thinking': !sessionItem.archiving && (sessionItem.agentThinking || sessionItem.planChecking),
+          'studio-ai-sessions__tab--checking': !sessionItem.archiving && sessionItem.planChecking,
           'studio-ai-sessions__tab--archiving': sessionItem.archiving
         }"
         :size="compact ? 'small' : 'large'"
@@ -153,6 +154,7 @@ import { VIBE64_AGENT_PROVIDERS } from "@local/vibe64-runtime/shared";
 import Vibe64RenameSessionDialog from "./Vibe64RenameSessionDialog.vue";
 import Vibe64SessionSaveTarget from "./Vibe64SessionSaveTarget.vue";
 import Vibe64CreateSessionButton from "@/components/studio/vibe64-session/Vibe64CreateSessionButton.vue";
+import { BACKGROUND_WORK_SHORT } from "@/lib/vibe64BackgroundWorkLabel.js";
 import { vibe64SessionInfoFacts } from "@/lib/vibe64SessionInfo.js";
 import { vibe64SessionSaveTarget } from "@/lib/vibe64SessionSaveTarget.js";
 import { vibe64SessionDisplayTitle, vibe64SessionStatusLabel } from "@/lib/vibe64SessionViewModel.js";
@@ -287,7 +289,9 @@ function sessionInfoFacts(sessionItem) {
     {
       key: "status",
       label: "Status",
-      value: sessionItem.agentThinking ? "Working" : vibe64SessionStatusLabel(sessionItem.status)
+      value: sessionItem.agentThinking ? "Working"
+        : sessionItem.planChecking ? BACKGROUND_WORK_SHORT
+          : vibe64SessionStatusLabel(sessionItem.status)
     },
     {
       key: "assistant",
@@ -323,8 +327,11 @@ function sessionTabAriaLabel(sessionItem = {}) {
   if (sessionItem.archiving) {
     return `${sessionTabLabel(sessionItem)}. Inactive. Archiving session.`;
   }
-  const work = repositoryWorkStateDescription(sessionItem);
-  return `${sessionTabLabel(sessionItem)}. ${work}${work.endsWith(".") ? "" : "."}`;
+  const work = repositoryWorkStateDescription(sessionItem).replace(/\.$/u, "");
+  const background = sessionItem.planChecking && !sessionItem.agentThinking
+    ? `, ${BACKGROUND_WORK_SHORT.toLowerCase()}`
+    : "";
+  return `${sessionTabLabel(sessionItem)}. ${work}${background}.`;
 }
 
 const allSessions = computed(() => Array.isArray(props.toolbar.sessions) ? props.toolbar.sessions : []);
@@ -618,7 +625,8 @@ const visibleSessions = computed(() => {
   width: 0.52rem;
 }
 
-/* The small paint-contained dot fades on a layer of its own, only while the agent really works. */
+/* The small paint-contained dot fades on a layer of its own, only while the agent really works or the plan's
+   suite runs in the background. */
 .studio-ai-sessions__tab--thinking .studio-ai-sessions__status-dot {
   animation: studio-ai-sessions-thinking-pulse 1.3s steps(2, end) infinite;
   will-change: opacity;
@@ -723,9 +731,14 @@ const visibleSessions = computed(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* Still, a busy dot is a hollow ring in the primary colour, so it never reads as the idle filled dot. The ring is
+     inset because the dot is paint-contained. */
   .studio-ai-sessions__tab--thinking .studio-ai-sessions__status-dot {
     animation: none;
+    background: transparent;
+    box-shadow: inset 0 0 0 0.13rem rgb(var(--v-theme-primary));
     opacity: 1;
+    will-change: auto;
   }
 }
 

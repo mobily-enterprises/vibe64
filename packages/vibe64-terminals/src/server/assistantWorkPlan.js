@@ -162,6 +162,22 @@ async function readPlanState(context) {
   }
   return null;
 }
+/**
+ * Whether the session's Main chat plan is Checking (its final check runs), read from the plan's one state record: every
+ * place that shows a session's state reads it here. Context: `{ runtime: { store }, session: { sessionId } }`.
+ */
+async function planChecking(context) {
+  return (await readPlanState(context))?.state === "checking";
+}
+/**
+ * The session change a plan's state change publishes (vibe64-core's sessionRealtimeEvents.js): its project pages read
+ * the session list again, which shows whether the plan is Checking.
+ */
+const PLAN_STATE_CHANGED = "plan-state-changed";
+/** Whether a plan operation drops the plan's state record: an archive, or a replacement of the current plan. */
+function dropsPlanState({ operation, archiveId } = {}) {
+  return operation === "archive" || operation === "new" || (operation === "reopen" && Boolean(archiveId));
+}
 /** Records the current plan's state (null: not running), and drops an earlier editor's Verification record. */
 async function writePlanState(context, planState) {
   if (planState) await writePlan(planStatePath(context), JSON.stringify({ schemaVersion: 1, ...planState }) + "\n");
@@ -719,7 +735,9 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
         break;
       }
     }
-    const replacing = operation === "new" || (operation === "reopen" && Boolean(archiveId));
+    // An archive or a replacement (a new plan, or an archived one reopened) ends the current plan.
+    const ending = dropsPlanState(input);
+    const replacing = ending && operation !== "archive";
     // A deep run's part is ticked only once Vibe64 proves its files were read in full.
     const deepRunRecord = deepRun && ["new", "write", "complete"].includes(operation)
       ? await gateDeepRunChange({
@@ -738,9 +756,9 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
       );
     }
     // Save the exact record before replacement. Content identity makes retry safe.
-    if (current && (replacing || operation === "archive")) await archiveCurrent(context, current);
-    // The mark belongs to the plan it was made for.
-    if (replacing || operation === "archive") {
+    if (current && ending) await archiveCurrent(context, current);
+    // The mark and the plan's state belong to the plan they were made for. Its callers publish the state's change.
+    if (ending) {
       await rm(markPath(context), { force: true });
       await rm(itemChecksPath(context), { force: true });
       await rm(planStatePath(context), { force: true });
@@ -758,7 +776,7 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
     const known = new Set((page.planFileProblems || []).map(problem => problem.path));
     const result = withPlanFileProblems(page, [...(page.planFileProblems || []), ...skipped.filter(problem => !known.has(problem.path))]);
     if (["write", "progress-write"].includes(operation)) result.readThrough = readThroughOf(result);
-    if (current && (replacing || operation === "archive")) {
+    if (current && ending) {
       result.notice = "Archived “" + current.title + "”. It remains available in Plan history.";
     }
     return result;
@@ -880,6 +898,9 @@ export {
   currentItemChecks,
   readItemChecks,
   readPlanState,
+  planChecking,
+  dropsPlanState,
+  PLAN_STATE_CHANGED,
   writeItemCheck,
   writePlanState,
   readDeepRunStatus,

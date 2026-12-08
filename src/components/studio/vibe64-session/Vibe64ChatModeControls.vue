@@ -4,7 +4,7 @@ import { useCommand } from "@jskit-ai/http-web/client/composables/useCommand";
 import { ROUTE_VISIBILITY_PUBLIC } from "@jskit-ai/kernel/shared/support/visibility";
 import { ModelRoutingForm } from "@local/vibe64-accounts/client";
 import { ASSISTANT_FIX_MODE, ASSISTANT_MODES, assistantModeLabel, assistantRoutingAutomation, assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
-import { ASSISTANT_FINISHING_DEFAULTS, AUTO_SAVE_SETTING, WORK_IN_PARALLEL_SETTING } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { ASSISTANT_FINISHING_DEFAULTS, AUTO_SAVE_SETTING, FULL_TEST_SUITE_SETTING, WORK_IN_PARALLEL_SETTING } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { vibe64SessionPath, VIBE64_SESSIONS_API_SUFFIX, VIBE64_SURFACE_ID } from "@/lib/vibe64SessionRequestConfig.js";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { vibe64RealtimeOriginPayload } from "@/lib/vibe64BrowserTabOrigin.js";
@@ -34,6 +34,8 @@ const mode = ref("");
 const autoSave = ref(ASSISTANT_FINISHING_DEFAULTS.autoSave);
 // Work in parallel too: on unless this chat turned it off.
 const workInParallel = ref(ASSISTANT_FINISHING_DEFAULTS.workInParallel);
+// Run full test suite after plan too: on unless this chat turned it off.
+const fullTestSuite = ref(ASSISTANT_FINISHING_DEFAULTS.fullTestSuite);
 // What the switch's help line, mode label and off confirmation say.
 const autoSaveText = {
   on: "Automatic save on", offTitle: "Turn off automatic save?", offAction: "Turn off automatic save",
@@ -41,7 +43,18 @@ const autoSaveText = {
   lost: "Without it, finished work stays only in this session until you choose Save.",
   after: "Archiving a session never saves its work."
 };
-const offConfirmOpen = ref(false);
+// What turning Run full test suite after plan off says, in automatic save's shape.
+const fullTestSuiteText = {
+  offTitle: "Turn off the full test suite after plans?", offAction: "Turn off the full test suite",
+  what: "Once a plan's Review and Deslop completes it, Vibe64 runs the project's full test suite once before the plan is Done.",
+  lost: "Without it, a plan is Done and saved without the full suite proving it.",
+  after: "Each item's own tests still run while it is built."
+};
+const offConfirmTexts = { autoSave: autoSaveText, fullTestSuite: fullTestSuiteText };
+// The switch whose off position the one dialog is confirming ("" while it is closed), and the text it shows; the
+// text stays while the dialog closes.
+const offConfirm = ref("");
+const offConfirmText = ref(autoSaveText);
 const modelOverride = ref(null);
 const saving = ref(false);
 const saveError = ref("");
@@ -72,11 +85,12 @@ const finishingShown = computed(() => !props.temporary && props.session?.purpose
 const switchesAvailable = computed(() => finishingShown.value && !ownerOnly.value && !hasGoal.value);
 // A temporary chat saves no finishing choice.
 const updatedPreferences = computed(() => ({ mode: mode.value,
-  ...(props.temporary ? {} : { autoSave: autoSave.value, workInParallel: workInParallel.value }),
+  ...(props.temporary ? {} : { autoSave: autoSave.value, workInParallel: workInParallel.value, fullTestSuite: fullTestSuite.value }),
   ...(modelOverride.value ? { override: modelOverride.value } : {}) }));
 watch(preferences, (value) => {
   mode.value = value?.mode || ""; modelOverride.value = value?.override || null;
-  ({ autoSave: autoSave.value, workInParallel: workInParallel.value } = assistantRoutingAutomation(value));
+  ({ autoSave: autoSave.value, workInParallel: workInParallel.value, fullTestSuite: fullTestSuite.value } =
+    assistantRoutingAutomation(value));
 }, { immediate: true });
 function roleLabel(role) {
   if (role === "custom" && preferences.value?.mode !== "custom") return "Choose a model and thinking level.";
@@ -122,15 +136,17 @@ function openCustom() {
 /**
  * Saves the chat's mode and any changed switch; a failed save puts both back.
  * @param {string} [nextMode]
- * @param {{ autoSave?: boolean, workInParallel?: boolean }} [changes]
+ * @param {{ autoSave?: boolean, workInParallel?: boolean, fullTestSuite?: boolean }} [changes]
  */
 async function save(nextMode = mode.value, changes = {}) {
   if (saving.value || props.disabled || !modes.value.some(({ id }) => id === nextMode) || nextMode === "auto" && props.temporary) return;
-  const previous = { mode: mode.value, autoSave: autoSave.value, workInParallel: workInParallel.value, override: modelOverride.value };
+  const previous = { mode: mode.value, autoSave: autoSave.value, workInParallel: workInParallel.value, fullTestSuite: fullTestSuite.value,
+    override: modelOverride.value };
   if (nextMode !== mode.value) modelOverride.value = null;
   mode.value = nextMode;
   autoSave.value = !props.temporary && (changes.autoSave ?? autoSave.value);
   workInParallel.value = changes.workInParallel ?? workInParallel.value;
+  fullTestSuite.value = changes.fullTestSuite ?? fullTestSuite.value;
   saving.value = true;
   saveError.value = "";
   try {
@@ -142,22 +158,31 @@ async function save(nextMode = mode.value, changes = {}) {
     mode.value = previous.mode;
     autoSave.value = previous.autoSave;
     workInParallel.value = previous.workInParallel;
+    fullTestSuite.value = previous.fullTestSuite;
     modelOverride.value = previous.override;
     saveError.value = error.message || "Chat mode could not be saved.";
   }
   finally { saving.value = false; }
 }
-// While its off position is being confirmed the switch shows off; Cancel moves it
+// While its off position is being confirmed a switch shows off; Cancel moves it
 // back, so the switch always matches what is saved.
-const shownAutoSave = computed(() => autoSave.value && !offConfirmOpen.value);
-// Turning the switch off is confirmed first, naming what is lost; Cancel leaves it on.
-function changeAutoSave(enabled) {
-  if (enabled) return save(mode.value, { autoSave: true });
-  offConfirmOpen.value = true;
+const shownAutoSave = computed(() => autoSave.value && offConfirm.value !== "autoSave");
+const shownFullTestSuite = computed(() => fullTestSuite.value && offConfirm.value !== "fullTestSuite");
+/**
+ * Turning automatic save or Run full test suite after plan off is confirmed first, naming what is lost; Cancel
+ * leaves it on. Turning one on saves at once.
+ * @param {"autoSave" | "fullTestSuite"} setting
+ * @param {boolean} enabled
+ */
+function changeSetting(setting, enabled) {
+  if (enabled) return save(mode.value, { [setting]: true });
+  offConfirmText.value = offConfirmTexts[setting];
+  offConfirm.value = setting;
 }
-function confirmAutoSaveOff() {
-  offConfirmOpen.value = false;
-  return save(mode.value, { autoSave: false });
+function confirmOff() {
+  const setting = offConfirm.value;
+  offConfirm.value = "";
+  return save(mode.value, { [setting]: false });
 }
 function configure() {
   if (!props.canConfigure) return;
@@ -229,7 +254,7 @@ function configure() {
               <p class="text-body-small font-weight-bold">Chat settings</p>
               <v-switch
                 :model-value="shownAutoSave" :disabled="disabled || saving || connecting || !switchesAvailable"
-                :label="AUTO_SAVE_SETTING" hide-details color="primary" density="compact" @update:model-value="changeAutoSave($event)"
+                :label="AUTO_SAVE_SETTING" hide-details color="primary" density="compact" @update:model-value="changeSetting('autoSave', $event)"
               />
               <p class="text-body-small">Saves once a request's work is finished. A plan's work is finished once its Review and Deslop completes it.</p>
               <v-switch
@@ -240,6 +265,14 @@ function configure() {
                 Each request asks the AI to split all its work into the smallest independent pieces, one helper or subagent
                 each, without compromising quality. For your next request: a running turn keeps what it started with.
               </p>
+              <v-switch
+                :model-value="shownFullTestSuite" :disabled="disabled || saving || connecting || !switchesAvailable"
+                :label="FULL_TEST_SUITE_SETTING" hide-details color="primary" density="compact" @update:model-value="changeSetting('fullTestSuite', $event)"
+              />
+              <p class="text-body-small">
+                Once a plan's Review and Deslop completes it, Vibe64 runs the project's full test suite once before the plan
+                is Done. Turn it off when the suite takes too long: each item's own tests still run while it is built.
+              </p>
               <p v-if="switchesDescription" class="text-body-small">{{ switchesDescription }}</p>
             </template>
           </div>
@@ -248,18 +281,18 @@ function configure() {
       </div>
     </v-card>
     <!-- Inside the menu, so Vuetify counts it as the menu's child overlay: clicking in it leaves Chat mode open. -->
-    <v-dialog v-model="offConfirmOpen" max-width="30rem" aria-labelledby="chat-modes-off-title">
+    <v-dialog :model-value="Boolean(offConfirm)" max-width="30rem" aria-labelledby="chat-modes-off-title" @update:model-value="offConfirm = $event ? offConfirm : ''">
       <v-card>
-        <v-card-title id="chat-modes-off-title" class="text-wrap">{{ autoSaveText.offTitle }}</v-card-title>
+        <v-card-title id="chat-modes-off-title" class="text-wrap">{{ offConfirmText.offTitle }}</v-card-title>
         <v-card-text>
-          <p class="mb-3">{{ autoSaveText.what }}</p>
-          <p class="mb-3"><strong>{{ autoSaveText.lost }}</strong> {{ autoSaveText.after }}</p>
+          <p class="mb-3">{{ offConfirmText.what }}</p>
+          <p class="mb-3"><strong>{{ offConfirmText.lost }}</strong> {{ offConfirmText.after }}</p>
           <p>Cancel keeps it on.</p>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="flat" color="primary" autofocus @click="offConfirmOpen = false">Cancel</v-btn>
-          <v-btn variant="text" color="error" @click="confirmAutoSaveOff">{{ autoSaveText.offAction }}</v-btn>
+          <v-btn variant="flat" color="primary" autofocus @click="offConfirm = ''">Cancel</v-btn>
+          <v-btn variant="text" color="error" @click="confirmOff">{{ offConfirmText.offAction }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>

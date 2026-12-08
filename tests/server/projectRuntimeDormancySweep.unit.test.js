@@ -10,6 +10,7 @@ import { readProjectRuntimeOpenState } from "@local/vibe64-core/server/projectRu
 import { VIBE64_SERVICE_DATA_ROOT_ENV } from "@local/vibe64-core/server/studioRoots";
 import { installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
 import { Vibe64TerminalsFeature } from "../../packages/vibe64-terminals/src/server/Vibe64TerminalsFeature.js";
+import { writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { Vibe64SessionRuntime } from "../../packages/vibe64-runtime/src/server/runtime.js";
 import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
@@ -106,6 +107,22 @@ test("the dormancy sweep reads session records only and closes an idle runtime w
   assert.deepEqual(idle.results.map((result) => [result.reason, result.dormant, result.ok]), [["idle-timeout", true, true]]);
   assert.deepEqual(commands, [], "closing an idle runtime checks and inspects nothing");
   assert.deepEqual(published.map((event) => event.realtime?.payload?.action), ["runtime-closed"]);
+});
+
+// A plan's final check (the full test suite) runs with no AI turn, and the session reads as busy while it does: idle
+// cleanup leaves its project open. Once the plan has stopped, the project closes as before.
+test("idle cleanup leaves a project open while a session's plan check runs, and closes it once the plan stopped", async (t) => {
+  const { created, outputs, session } = await startDormancyFixture(t);
+  await outputs.terminals.openProjectRuntime();
+  const context = { runtime: { store: created.store }, session: { sessionId: session.sessionId } };
+  await writePlanState(context, { state: "checking", at: "2026-12-08T08:10:00.000Z" });
+  const later = Date.now() + 31 * 60 * 1000;
+  const checking = await outputs.terminals.closeDormantProjectRuntimes({ nowMs: later });
+  assert.deepEqual(checking.results.map((result) => [result.reason, result.dormant, result.skipped]),
+    [["plan-check-running", false, true]]);
+  await writePlanState(context, { state: "stopped", at: "2026-12-08T08:20:00.000Z", stopped: { reason: "stop", message: "" } });
+  const stopped = await outputs.terminals.closeDormantProjectRuntimes({ nowMs: later });
+  assert.deepEqual(stopped.results.map((result) => [result.reason, result.dormant, result.ok]), [["idle-timeout", true, true]]);
 });
 
 // 2026-11-05: idle cleanup closed a project while its owner was typing a

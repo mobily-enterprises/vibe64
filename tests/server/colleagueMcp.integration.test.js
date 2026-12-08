@@ -113,7 +113,9 @@ function standInActions() {
     })),
     scoped("vibe64.sessions.inspect", (input, context) => {
       const value = session(input, context);
-      return { ok: true, status: "open", agentSession: { turn: { id: `run-${value.turns.length}`, active: value.active, state: value.active ? "inProgress" : "completed" } } };
+      return { ok: true, status: "open", planChecking: value.planChecking === true,
+        ...(value.route ? { metadata: { assistant_routing_request: JSON.stringify(value.route) } } : {}),
+        agentSession: { turn: { id: `run-${value.turns.length}`, active: value.active, state: value.active ? "inProgress" : "completed" } } };
     }),
     scoped("vibe64.sessions.conversation-log.read", (input, context) => {
       logReads += 1;
@@ -688,6 +690,42 @@ test("list_sessions reads a few sessions at a time, with 3 sessions and with 30"
     assert.equal(workReads.total, count, "one work reading per session");
     assert.equal(workReads.most, most, `at most ${most} sessions read at once`);
   }
+});
+
+test("a session whose plan's full test suite runs is in the background state, keeps its question and reads background", { timeout: 30000 }, async t => {
+  projectAccess.suite = new Set(["ada"]);
+  const checking = chat("suite-checking", "suite");
+  checking.planChecking = true;
+  // The host runs the check under the plan's own request, which stays working with no AI turn.
+  checking.route = { schemaVersion: 8, status: "working", delivery: "accepted", stage: "implementation" };
+  const asking = chat("suite-asking", "suite");
+  asking.planChecking = true;
+  asking.route = { schemaVersion: 8, status: "waiting", delivery: "accepted", stage: "implementation",
+    outcome: { decision: "wait", explanation: "Which payment provider?" } };
+  const working = chat("suite-working", "suite");
+  working.planChecking = true;
+  working.active = true;
+  chat("suite-idle", "suite");
+  t.after(() => {
+    delete projectAccess.suite;
+    for (const [sessionId, value] of chats) if (value.projectSlug === "suite") chats.delete(sessionId);
+  });
+  const { client } = await signIn("Suite watcher", "ada");
+  t.after(() => client.close());
+  const listed = (await call(client, "list_sessions", { projectSlug: "suite" })).value.sessions;
+  assert.deepEqual(listed.map(item => [item.sessionId, item.state, item.needsUser]), [
+    ["suite-checking", "background", undefined],
+    ["suite-asking", "background", true],
+    ["suite-working", "working", undefined],
+    ["suite-idle", "finished", undefined]
+  ]);
+  const background = (await call(client, "read_chat", { projectSlug: "suite", sessionId: "suite-checking" })).value;
+  assert.equal(background.working, false);
+  assert.equal(background.background, true);
+  const idle = (await call(client, "read_chat", { projectSlug: "suite", sessionId: "suite-idle" })).value;
+  assert.equal(idle.background, false);
+  const description = (await client.listTools()).tools.find(tool => tool.name === "list_sessions").description;
+  assert.match(description, /background \(waiting on background commands, such as the plan's full test suite\)/u);
 });
 
 test("refusals: no token, excluded actions, a secret argument, another project, a removed person and revoked access", { timeout: 30000 }, async t => {

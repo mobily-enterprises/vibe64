@@ -733,5 +733,6 @@ function createServiceAssistant({
 }
 
 export {
-  createServiceAssistant
+  createServiceAssistant,
+  stopSessionWork
 };

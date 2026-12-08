@@ -34,6 +34,13 @@ that its grant or token still exists, then takes the person's action context fro
 (`terminals.personActionContext`: the host resolves the person now, refusing one who lost workspace access, and its
 context resolves them again on every action), so each action checks exactly the person's current project access.
 
+A session's state is the one Colleague's watches read (`chatState`), in one precedence: archived, then `working` (an AI
+turn runs), then `background` (no AI turn, but the session's plan is Checking: its full test suite runs, read from the
+inspection's `planChecking`), then the chat's own (waiting for the person, failed, finished, idle). `list_sessions`
+gives each session that `state`, with `needsUser: true` when a question waits on the person whatever the state, and
+`read_chat` adds `background` beside `working`; the tools' descriptions say `background` means waiting on background
+commands, such as the plan's full test suite.
+
 A send carries `orchestrator` in its context, which only server code can set; the Main chat send stores it as the turn's
 `source: "orchestrator"` metadata (kept through routing admission), and the chat shows **Orchestrator, for <person>**.
 A send names no submission kind, so routing admission starts a turn with it while the chat is idle and joins it to the

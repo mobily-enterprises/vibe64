@@ -45,7 +45,7 @@ import { configureStudioProjectContext } from "@local/vibe64-core/server/studioP
 configureStudioProjectContext({ env: process.env });
 
 // Temporary chats and Fix it with AI run no finishing step.
-const noFinishing = { autoSave: false, workInParallel: true };
+const noFinishing = { autoSave: false, workInParallel: true, fullTestSuite: true };
 
 function actionById(actions, id) {
   const action = actions.find((entry) => entry.id === id);

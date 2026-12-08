@@ -1,6 +1,6 @@
 import { computed, inject, ref, unref, watch } from "vue";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
-import { passRunsOnlyWhenNamed } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { FULL_TEST_SUITE_ID, passRunsOnlyWhenNamed } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { useVibe64ProjectSlug } from "@/composables/useVibe64ProjectScope.js";
 import { LOCAL_ASSISTANT_VIEWER, VIBE64_ASSISTANT_VIEWER_KEY } from "@/lib/vibe64AssistantHost.js";
 import { vibe64SessionPath } from "@/lib/vibe64SessionRequestConfig.js";
@@ -20,6 +20,14 @@ import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
  *   lastRun: string | null, commitsSince: number | null, unavailable: string | null, runs: Vibe64PassRun[],
  *   snoozedUntil: string, dismissed: boolean }} Vibe64Pass
  */
+
+/**
+ * When the project's full test suite last passed (an ISO time, or null when no pass is recorded), the commits since, and
+ * its reminder's snooze and dismissal.
+ * @typedef {{ lastPassedAt: string | null, commitsSince: number | null, snoozedUntil: string, dismissed: boolean }} Vibe64FullTestSuite
+ */
+
+const FULL_TEST_SUITE_MESSAGE = "Run the full test suite";
 
 /**
  * The key starting holds while a run is being sent.
@@ -52,7 +60,8 @@ const seriesMessage = (titles, runId) => `Run ${titleList(titles)} ${SERIES_WORD
  * The chat's Passes: the passes Genesis offers with their runs, the one the server's rule suggests now,
  * the suggestion's Later and Dismiss, and Mark done for Review and Deslop when a finished plan's Review
  * and Deslop covered them exactly. Run and a series of ticked passes each send the person's own message,
- * a request of its own that never joins a plan; a stopped plan's Retry and Fix it act on the plan alone.
+ * a request of its own that never joins a plan; so does the full test suite's Run, which the server may suggest in place
+ * of a pass; a stopped plan's Retry and Fix it act on the plan alone.
  * Nothing here ever runs a pass by itself.
  * @param {{
  *   session: import("vue").MaybeRefOrGetter<object | null>,
@@ -88,7 +97,16 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   const unavailable = computed(() => resource.data.value?.unavailable || "");
   // Review and Deslop a finished plan's Review and Deslop covered exactly, which Mark done records: { review, deslop }.
   const markDone = computed(() => resource.data.value?.markDone || {});
-  const recommendation = computed(() => passes.value.find(({ id }) => id === resource.data.value?.recommendation) || null);
+  /** @type {import("vue").ComputedRef<Vibe64FullTestSuite | null>} */
+  const fullTestSuite = computed(() => resource.data.value?.fullTestSuite || null);
+  // The one suggestion: a pass, or the full test suite as a pass-shaped suggestion of its own, which has no runs.
+  const recommendation = computed(() => {
+    const id = resource.data.value?.recommendation;
+    if (id === FULL_TEST_SUITE_ID) {
+      return fullTestSuite.value && { id, title: "Full test suite", lastRun: fullTestSuite.value.lastPassedAt, runs: [], ...fullTestSuite.value };
+    }
+    return passes.value.find((pass) => pass.id === id) || null;
+  });
   // Genesis's order for running several passes (its Master pass order), each pass's id once, without the passes it
   // runs only when a person names them, which run from their own rows.
   const order = computed(() => {
@@ -132,6 +150,11 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   function run(pass, passRun) {
     return sendPasses(runKey(pass, passRun), { message: passRun.request, genesisTask: pass.id, passRun: passRun.id },
       `${pass.title} did not start.`);
+  }
+
+  /** Runs the project's full test suite once, as Main chat's request of its own (on Senior, as a pass is). */
+  function runFullTestSuite() {
+    return sendPasses(FULL_TEST_SUITE_ID, { message: FULL_TEST_SUITE_MESSAGE, fullTestSuite: true }, "The full test suite did not start.");
   }
 
   /**
@@ -208,6 +231,7 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     recommendation,
     order,
     markDone,
+    fullTestSuite,
     loading: resource.isLoading,
     loadError: resource.loadError,
     starting,
@@ -215,6 +239,7 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     error,
     run,
     runSeries,
+    runFullTestSuite,
     planRetry,
     planFix,
     markPassesDone,
@@ -224,4 +249,4 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   };
 }
 
-export { runKey, scopeRun, seriesMessage, titleList, useVibe64Passes };
+export { FULL_TEST_SUITE_ID, runKey, scopeRun, seriesMessage, titleList, useVibe64Passes };

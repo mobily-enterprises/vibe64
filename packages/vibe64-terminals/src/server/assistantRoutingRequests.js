@@ -36,6 +36,13 @@ const activeMessage = state => state.followup || state.input;
 const receiptTurnId = result => result?.turnId || result?.turn?.id || result?.codexAgentTurn?.turnId || "";
 
 /**
+ * The line a turn's message names the request's accepted steering with: each entry's id and text, never whether a turn
+ * received it yet (`unanswered`, a message that joined between the plan's turns, item 32).
+ * @param {{ messageId: string, text: string }[] | undefined} steering the request's accepted steering
+ */
+const steeringLine = (steering) => `Accepted steering: ${JSON.stringify((steering || []).map(({ messageId, text }) => ({ messageId, text })))}`;
+
+/**
  * A steer the AI received joins the request it was sent under, whose reported outcome it makes stale. A steer its
  * engine started as a turn of its own, because the request's turn it was sent into ended as it went (the engine
  * stopped that turn to change the signed-in account, say), is the request's turn from then on: the request takes its
@@ -49,6 +56,8 @@ const receiptTurnId = result => result?.turnId || result?.turn?.id || result?.co
  */
 function joinSteering(request, input, steeredTurnId, result) {
   request.steering.push({ messageId: input.messageId, text: input.displayMessage || input.message });
+  // A report the steer made stale: a turn that then ends without another goes on with its step (afterTurn, item 31).
+  if (request.outcome) request.reportSteered = request.outcome.turnId;
   delete request.outcome;
   const turnId = receiptTurnId(result);
   const undecided = request.status === "working" && request.delivery === "accepted";
@@ -138,6 +147,27 @@ function worksInParallel(metadata) {
     return ASSISTANT_FINISHING_DEFAULTS.workInParallel;
   }
 }
+
+/**
+ * Whether a finished plan runs its full test suite: the chat's Run full test suite after plan switch, on by default (a
+ * chat without preferences keeps the default). Unreadable preferences leave the default too, so a check is never
+ * skipped by a record nobody can read.
+ * @param {Record<string, string>} metadata the chat's metadata
+ */
+function runsFullTestSuite(metadata) {
+  try {
+    return (assistantRoutingFromMetadata(metadata) || ASSISTANT_FINISHING_DEFAULTS).fullTestSuite === true;
+  } catch {
+    return ASSISTANT_FINISHING_DEFAULTS.fullTestSuite;
+  }
+}
+
+/**
+ * Whether a message is another session's (projectMessage.js sets its turnMetadata; no browser or Colleague input can):
+ * a request of its own, never a step of this chat's plan, and not the person's message, so it never stops the plan.
+ * @param {{ turnMetadata?: Record<string, unknown> } | undefined} input the message as sent, or a request's input
+ */
+const fromAnotherSession = (input) => Boolean(input?.turnMetadata?.projectMessage);
 
 /**
  * Whether finished work is saved automatically now: the chat's Automatically
@@ -291,16 +321,19 @@ export {
   assistantRoutingRequestForMessage,
   endWithPlan,
   failure,
+  fromAnotherSession,
   noticeKey,
   followupConversation,
   followupFitsPlan,
   joinSteering,
+  steeringLine,
   planBound,
   prepareCopiedAssistantRouting,
   read,
   readCancelled,
   receiptTurnId,
   recentVisibleMessages,
+  runsFullTestSuite,
   savesAutomatically,
   worksInParallel,
   usesWorkPlan,

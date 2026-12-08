@@ -37,7 +37,7 @@ const ASSISTANT_SELECTION = Object.freeze({
   variantId: "high"
 });
 // A successor's chat preferences as Vibe64 saves them.
-const SENIOR_ROUTING = Object.freeze({ mode: "senior", autoSave: true, workInParallel: true });
+const SENIOR_ROUTING = Object.freeze({ mode: "senior", autoSave: true, workInParallel: true, fullTestSuite: true });
 const HANDOVER = [
   "# Session handover",
   "## Objective",

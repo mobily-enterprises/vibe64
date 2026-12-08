@@ -15,6 +15,7 @@ import {
   passRecommendation,
   readProjectPassRecords
 } from "../../packages/vibe64-terminals/src/server/projectPasses.js";
+import { recordFullTestSuitePass } from "../../packages/vibe64-terminals/src/server/fullTestSuiteRecord.js";
 
 const execFileAsync = promisify(execFile);
 const DAY = 24 * 60 * 60 * 1000;
@@ -29,9 +30,11 @@ async function temporaryDirectory(t, prefix) {
 
 // A project whose Genesis list reports lastRuns[id] for each pass and, when its own Genesis runs no
 // pass, unavailable as the reason, and whose session source answers every commit count with
-// commits(since); Main chat's saved routing request is request.
-async function project(t, { lastRuns = {}, commits = () => 60, unavailable = null, request = null, connected = [] } = {}) {
+// commits(since); Main chat's saved routing request is request. The project's full test suite last passed at
+// fullTestSuitePassedAt, or never.
+async function project(t, { lastRuns = {}, commits = () => 60, unavailable = null, request = null, connected = [], fullTestSuitePassedAt = "" } = {}) {
   const stateRoot = await temporaryDirectory(t, "v64-passes-");
+  if (fullTestSuitePassedAt) await recordFullTestSuitePass(stateRoot, fullTestSuitePassedAt);
   const clock = { now: START };
   const counted = [];
   const listed = [];
@@ -78,6 +81,14 @@ test("the Passes list is Genesis's passes, each with its last completed run from
   assert.equal(result.byId.deslop.lastRun, null, "a pass that never ran shows none");
   assert.equal(result.byId.deslop.commitsSince, 120, "a pass that never ran counts the whole history");
   assert.deepEqual(f.counted.sort(), ["", ago(3)], "passes that last ran at the same time share one count");
+  // The full test suite's last pass is one more time to count, shared with a pass's when it is the same time: a read
+  // counts once per distinct time, never once per pass.
+  const shared = await project(t, { lastRuns: { "quality-pass": ago(3) }, fullTestSuitePassedAt: ago(3) });
+  await shared.read();
+  assert.deepEqual(shared.counted.sort(), ["", ago(3)]);
+  const own = await project(t, { lastRuns: { "quality-pass": ago(3) }, fullTestSuitePassedAt: ago(5) });
+  await own.read();
+  assert.deepEqual(own.counted.sort(), ["", ago(3), ago(5)].sort());
   // A session's source is its clone's own root, so Genesis takes it as the project root without asking Git.
   assert.deepEqual(f.listed, [{ projectRoot: "", connectedRoots: [], rootMode: "directory" }], "Genesis lists the passes for the session's source, which has no connected copies");
   assert.equal(result.unavailable, null, "the Genesis serving the project runs passes");
@@ -96,13 +107,14 @@ test("the Passes list and a suggestion's Later give Genesis the session's connec
   assert.deepEqual(f.listed, [1, 2, 3].map(() => ({ projectRoot: "", connectedRoots: connected, rootMode: "directory" })));
 });
 
-test("a project whose own Genesis runs no pass lists its passes with Genesis's reason and suggests none", async (t) => {
+test("a project whose own Genesis runs no pass lists its passes with Genesis's reason and suggests none of them", async (t) => {
   const reason = "This Genesis source (genesis-compiler 1.10.15) cannot run passes.";
   const f = await project(t, { unavailable: reason, commits: () => 500 });
   const result = await f.read();
   assert.equal(result.unavailable, reason);
   assert.ok(result.passes.every((pass) => pass.unavailable === reason && pass.runs.length === 0));
-  assert.equal(result.recommendation, "", "every pass is due by its commits, but none can run");
+  assert.equal(result.recommendation, "full-test-suite",
+    "every pass is due by its commits, but none can run; the full test suite, which needs no Genesis, is suggested");
 });
 
 test("the suggestion rule: a never-run or overdue pass, never-run first, then the most overdue for its interval", () => {
@@ -153,7 +165,8 @@ test("Later hides a suggestion for a week and Dismiss until the pass completes a
   // Every other pass ran a day ago, and the app has not changed since.
   const f = await project(t, {
     lastRuns: Object.fromEntries(GENESIS_PASSES.filter(({ id }) => id !== "deslop").map(({ id }) => [id, ago(1)])),
-    commits: (since) => since ? 0 : 60
+    commits: (since) => since ? 0 : 60,
+    fullTestSuitePassedAt: ago(1)
   });
   assert.equal((await f.read()).recommendation, "deslop", "the one pass that never ran");
 
@@ -184,6 +197,69 @@ test("Later hides a suggestion for a week and Dismiss until the pass completes a
   const refused = await f.passes.changePassRecommendation("session-1", { passId: "no-such-pass", action: "snooze" });
   assert.equal(refused.ok, false);
   assert.match(JSON.stringify(refused), /vibe64_project_pass_unknown/u);
+});
+
+// Every Genesis pass completed a day ago with no commits since, so only the full test suite can be due; it last passed
+// at passedAt (never when empty), and commits(since) answers its count.
+function suiteProject(t, { passedAt = "", commits, lastRuns = {} } = {}) {
+  return project(t, {
+    lastRuns: { ...Object.fromEntries(GENESIS_PASSES.map(({ id }) => [id, ago(1)])), ...lastRuns },
+    commits: (since) => since === ago(1) ? 0 : commits(since),
+    fullTestSuitePassedAt: passedAt
+  });
+}
+
+test("the full test suite is due 7 days and 20 commits after it last passed, not before either", async (t) => {
+  const due = async (days, count) => (await (await suiteProject(t, { passedAt: ago(days), commits: () => count })).read()).recommendation;
+  assert.equal(await due(7, 20), "full-test-suite");
+  assert.equal(await due(6, 400), "", "not 7 days yet");
+  assert.equal(await due(30, 19), "", "not 20 commits yet");
+  const f = await suiteProject(t, { passedAt: ago(7), commits: (since) => since === ago(7) ? 20 : 500 });
+  const result = await f.read();
+  assert.deepEqual(result.fullTestSuite, { lastPassedAt: ago(7), commitsSince: 20, snoozedUntil: "", dismissed: false });
+  assert.equal(result.passes.some(({ id }) => id === "full-test-suite"), false, "it is not one of Genesis's passes");
+});
+
+test("a full test suite never recorded passing is due at 20 commits in all, before an overdue Genesis pass", async (t) => {
+  const read = async (count) => (await (await suiteProject(t, {
+    lastRuns: { deslop: ago(70) }, commits: (since) => since === ago(70) ? 60 : count
+  })).read());
+  const due = await read(20);
+  assert.equal(due.recommendation, "full-test-suite");
+  assert.deepEqual(due.fullTestSuite, { lastPassedAt: null, commitsSince: 20, snoozedUntil: "", dismissed: false });
+  assert.equal((await read(19)).recommendation, "deslop", "too few commits in all: the overdue pass is suggested");
+});
+
+test("the full test suite competes fairly with an overdue Genesis pass: the most overdue for its interval is suggested", async (t) => {
+  // Both take the after-change interval (7 days): Deslop four intervals overdue.
+  const due = async (passedAt) => (await (await suiteProject(t, { passedAt, lastRuns: { deslop: ago(28) }, commits: () => 60 })).read()).recommendation;
+  assert.equal(await due(ago(14)), "deslop");
+  assert.equal(await due(ago(35)), "full-test-suite");
+});
+
+test("Later hides the full test suite's reminder for a week, and Dismiss until the suite passes again", async (t) => {
+  const f = await suiteProject(t, { passedAt: ago(10), commits: () => 60 });
+  assert.equal((await f.read()).recommendation, "full-test-suite");
+  const snoozed = await f.passes.changePassRecommendation("session-1", { passId: "full-test-suite", action: "snooze" });
+  assert.equal(snoozed.ok, true);
+  assert.equal(snoozed.recommendation, "");
+  assert.equal(snoozed.fullTestSuite.snoozedUntil, new Date(START + PASS_SNOOZE_DAYS * DAY).toISOString());
+  f.clock.now = START + PASS_SNOOZE_DAYS * DAY;
+  assert.equal((await f.read()).recommendation, "full-test-suite", "the snooze is over");
+
+  const dismissed = await f.passes.changePassRecommendation("session-1", { passId: "full-test-suite", action: "dismiss" });
+  assert.equal(dismissed.recommendation, "");
+  assert.equal(dismissed.fullTestSuite.dismissed, true);
+  f.clock.now += 365 * DAY;
+  assert.equal((await f.read()).fullTestSuite.dismissed, true, "a dismissed reminder stays hidden");
+  const stored = JSON.parse(await readFile(path.join(f.stateRoot, "settings", "pass-suggestions.json"), "utf8"));
+  assert.deepEqual(Object.keys(stored.passes["full-test-suite"]).sort(), ["dismissedAt", "snoozedUntil"]);
+
+  // A newer pass ends the dismissal.
+  await recordFullTestSuitePass(f.stateRoot, new Date(f.clock.now).toISOString());
+  const passed = await f.read();
+  assert.equal(passed.fullTestSuite.dismissed, false);
+  assert.equal(passed.fullTestSuite.lastPassedAt, new Date(f.clock.now).toISOString());
 });
 
 test("stored suggestion records keep only their times, and unreadable ones are refused with a code", async (t) => {

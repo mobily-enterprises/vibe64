@@ -39,6 +39,7 @@ const PRESENTATION_ONLY = Object.freeze({
 const ACCESS_ONLY = Object.freeze({ includeDetail: false, includeList: false });
 const NOT_LIST = Object.freeze({ includeList: false });
 const NOT_ACCESS = Object.freeze({ includeAccess: false });
+const LIST_ONLY = Object.freeze({ includeAccess: false, includeDetail: false, includeList: true });
 // Live presentation of a session's work: streamed text, each completed
 // assistant block, progress, output targets and a page the AI opens in its
 // Preview. They invalidate no client read: a block reaches the session's viewers
@@ -120,7 +121,11 @@ const CLIENT_REFRESH_BY_REASON = new Map([
     "opencode-credential-failure",
     "opencode-provider-failure",
     "session-turn-checkpoint-updated"
-  ].map((reason) => [reason, NOT_ACCESS])
+  ].map((reason) => [reason, NOT_ACCESS]),
+  // The plan's state changed (it entered Checking, stopped, or ended: Done, archived or replaced). The session list
+  // shows whether a session's plan is Checking, so its project pages read the list again; the plan view reads the plan
+  // on work-plan-changed, and a running check's part updates publish only that.
+  ["plan-state-changed", LIST_ONLY]
 ]);
 
 function normalizedClientRefresh(value = {}) {

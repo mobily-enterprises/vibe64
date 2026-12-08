@@ -138,22 +138,35 @@ function createSessionCatalogue({
     };
   }
 
+  /**
+   * Whether each session's Main chat plan is Checking (its final check runs), one small record read per session; an
+   * archived session is never Checking, and a read that fails reads as not Checking.
+   */
+  async function plansChecking(runtime, sessions) {
+    const reads = await Promise.allSettled(sessions.map(async (session) => (
+      session.status !== "archived" && await terminals.planChecking(session.sessionId, { runtime, session }) === true
+    )));
+    return reads.map((read) => read.status === "fulfilled" && read.value);
+  }
+
   async function inspectSession(sessionId) {
     return sessionResult(async () => {
       // Realtime chat refreshes read state; source operations own their Git checks.
       const runtime = await project.createRuntimeWithoutSource();
       const session = await runtime.getSessionWithoutSource(sessionId);
-      const [agentSession, conversation] = await Promise.all([
+      const [agentSession, conversation, [planChecking]] = await Promise.all([
         session.status !== "archived"
           ? terminals.agentSessionState(sessionId, {
             runtime,
             session
           })
           : null,
-        runtime.readConversationLogPage(sessionId, { limit: 1 })
+        runtime.readConversationLogPage(sessionId, { limit: 1 }),
+        plansChecking(runtime, [session])
       ]);
       return publicSession(session, {
         ...(agentSession?.ok === false ? {} : { agentSession }),
+        planChecking,
         renewalAdvisory: sessionRenewalAdvisory({
           contextUsage: sessionContextUsageFromMetadata(session.metadata, {
             expectedThreadId: session.metadata?.agent_identity_conversation_id
@@ -175,9 +188,10 @@ function createSessionCatalogue({
       const sessions = summaries.filter((session) => !session.unavailable);
       const openSessions = await sessionsOccupyingPolicySlots(runtime, sessions);
       const policy = await project.developmentDatabasePolicy({ openSessions });
-      const activityReads = await Promise.allSettled(sessions.map(async (session) => (
-        runtime.store.readAgentRunActivity(session.sessionId)
-      )));
+      const [activityReads, planChecking] = await Promise.all([
+        Promise.allSettled(sessions.map(async (session) => runtime.store.readAgentRunActivity(session.sessionId))),
+        plansChecking(runtime, sessions)
+      ]);
       return {
         creation: policy.creation,
         // The person's last opened session, while it is still open.
@@ -191,7 +205,8 @@ function createSessionCatalogue({
             agentActivity: {
               active: activity.status === "fulfilled" ? activity.value.active : null,
               revision: session.revision
-            }
+            },
+            planChecking: planChecking[index]
           };
         }),
         unavailableSessions: summaries.filter((session) => session.unavailable)

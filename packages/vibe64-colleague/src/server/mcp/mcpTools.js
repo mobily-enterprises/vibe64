@@ -46,7 +46,7 @@ const SECRET_ARGUMENT = /^(secret|secretValue|value|password|passphrase|token|ap
 const CONDITIONS = Object.freeze({
   reply: "the chat's next reply (the reply's text is in the event)",
   question: "the chat asks the person something (its questions and options are in the event)",
-  finished: "the AI's current work finishes",
+  finished: "the AI's current work finishes, including the background commands it waits on, such as the plan's full test suite",
   failure: "the chat fails, is interrupted or needs attention",
   save: "the session's Save finishes, fails or starts"
 });
@@ -134,6 +134,7 @@ function matchChoice(choices, wanted) {
  */
 function chatState(observation) {
   if (observation.status === "archived") return "archived";
+  if (observation.status === "background") return "background";
   if (observation.working) return "working";
   if (observation.needsUser || questionsIn(observation.answer)) return "waiting-for-person";
   if (["failed", "interrupted", "cancelled", "uncertain"].includes(observation.status) || observation.error) return "failed";
@@ -217,6 +218,7 @@ function createMcpTools({
       name: String(session.name || session.title || session.label || ""),
       state: observation ? chatState(observation) : "unknown",
       ...(observation?.error ? { error: observation.error } : {}),
+      ...(observation?.needsUser ? { needsUser: true } : {}),
       ...(observation && questionsIn(observation.answer) ? { question: observation.answer.slice(0, 2000) } : {}),
       saved: work.status === "fulfilled" ? work.value.unsaved !== true : null,
       behindMain: work.status === "fulfilled" ? Boolean(work.value.newerSaved) : null
@@ -314,8 +316,9 @@ function createMcpTools({
     {
       name: "list_sessions",
       title: "List sessions",
-      description: "List a project's open sessions, each with its chat's state (working, waiting-for-person with its question, " +
-        "finished, failed), whether its work is saved, and whether it is behind main.",
+      description: "List a project's open sessions, each with its chat's state (working, background (waiting on background commands, such as the " +
+        "plan's full test suite), waiting-for-person with its question, finished, failed; needsUser when the chat waits for the " +
+        "person), whether its work is saved, and whether it is behind main.",
       inputSchema: object({ projectSlug: PROJECT }, ["projectSlug"]),
       annotations: { readOnlyHint: true },
       async run(call, args) {
@@ -335,6 +338,7 @@ function createMcpTools({
       name: "read_chat",
       title: "Read a chat",
       description: "Read a session's chat: its recent messages (after the `since` cursor when given), whether the AI is working, " +
+        "whether the session is waiting on background commands, such as the plan's full test suite (background), " +
         "and the questions it waits on the person for, with their options. Pass the returned cursor as `since` next time.",
       inputSchema: object({
         projectSlug: PROJECT,
@@ -360,6 +364,7 @@ function createMcpTools({
           projectSlug,
           sessionId,
           working: Boolean(turn?.active),
+          background: session.planChecking === true,
           ...(session.agentSession?.error || turn?.error ? { error: String(session.agentSession?.error || turn?.error) } : {}),
           messages: shown,
           pendingQuestions: pendingQuestions(log),

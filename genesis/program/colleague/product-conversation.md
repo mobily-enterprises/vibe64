@@ -787,6 +787,10 @@ An existing completed response is reported immediately. Quiet output
 does not imply that an agent is blocked. One-shot watches retire after delivery;
 ongoing watches compare run, message and status cursors to suppress duplicates.
 Auto implementation handoffs count as working until admitted or interrupted.
+A session whose plan is Checking (`planChecking` on `vibe64.sessions.inspect`: its full test suite runs with no AI
+turn) reads `background` (`readWatchedConversation` in `attention.js`, never for an archived session or over a working
+AI turn's own status), which `watchObservations.js` counts as working and not settled: a finished watch fires once the
+check ends (Done or Stopped), and an assignment's reply, which needs a settled reading, waits for it too.
 Uncertain continuation delivery and settled incomplete outcomes need attention;
 the coding model's partial final reply does not clear that waiting state.
 Hosts can register an authorized reader for a named workspace conversation source.
