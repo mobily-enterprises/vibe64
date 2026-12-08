@@ -191,7 +191,13 @@ it("Implement plan after an ordinary reply sends the current plan's revision, fr
 // stopped plan's button's words presses the button, and nothing goes to the AI.
 it("a message that is only a stopped plan's button's words presses that button instead of going to the AI", async () => {
   const { chat, props, passes } = await renderChat({ step: STOPPED });
+  // While delivery is held (Main owns unsent speech), the typed words press nothing and the draft stays.
+  chat.conversationView = { composerBlocked: true };
   chat.composerDraft = "Fix it";
+  expect(await chat.sendComposerMessage()).toBe(false);
+  expect(passes.planFix).not.toHaveBeenCalled();
+  expect(chat.composerDraft).toBe("Fix it");
+  chat.conversationView = { composerBlocked: false };
   await chat.sendComposerMessage();
   expect(passes.planFix).toHaveBeenCalledOnce();
   expect(props.sendAgentMessage).not.toHaveBeenCalled();

@@ -313,7 +313,7 @@ const {
   openWorkingFile, phoneLayout, previewAttachmentState, projectSlug, props, questionAnswers,
   reasoningActive, reloadAssistantAccess, reloadChatPane, requestAgentInterrupt, resendOptimisticMessage,
   routingRequest, runIntegrationRequest, saveWorkOperationActive, saveWorkSending, selectedAnswerChoice,
-  sendLessonMessage, sessionId, showOpenedPage, sourceOperationsSuspended, submitComposerMessage,
+  sendLessonMessage, sessionId, showOpenedPage, sourceOperationsSuspended, submitComposerMessage: submitDraft,
   temporaryAiWorkspace, testApproval, thinkingAnimated, thinkingLabel, thinkingVisible, updateComposerAttachments
 } = view;
 const conversationView = ref(null);
@@ -502,14 +502,20 @@ async function sendComposerMessage() {
     return false;
   }
   stopTypingOnSubmit();
-  // A message that is only a stopped plan's button's words (Resume, Fix it, Retry) presses that button (E68).
-  const typed = composerAttachments.value.length ? "" : typedNextStepAction(composerDraft.value, nextStep.value);
-  if (typed) {
-    const pressed = await sendRoutingAction(typed);
-    if (pressed !== false) composerDraft.value = "";
-    return pressed;
-  }
   return submitComposerMessage();
+}
+
+/**
+ * The draft sendComposerMessage lets through, once nothing holds delivery (Main's unsent speech, attachments): a
+ * message that is only a stopped plan's button's words (Resume, Fix it, Retry) presses that button (E68), its draft
+ * cleared only once pressed; any other goes as a message.
+ */
+async function submitComposerMessage() {
+  const typed = composerAttachments.value.length ? "" : typedNextStepAction(composerDraft.value, nextStep.value);
+  if (!typed) return submitDraft();
+  const pressed = await sendRoutingAction(typed);
+  if (pressed !== false) composerDraft.value = "";
+  return pressed;
 }
 
 async function continueConversation() {
