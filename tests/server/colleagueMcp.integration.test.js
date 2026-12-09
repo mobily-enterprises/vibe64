@@ -113,7 +113,7 @@ function standInActions() {
     })),
     scoped("vibe64.sessions.inspect", (input, context) => {
       const value = session(input, context);
-      return { ok: true, status: "open", planChecking: value.planChecking === true,
+      return { ok: true, status: "open", planChecking: value.planChecking === true, ...(value.planStopped ? { planStopped: value.planStopped } : {}),
         ...(value.route ? { metadata: { assistant_routing_request: JSON.stringify(value.route) } } : {}),
         agentSession: { turn: { id: `run-${value.turns.length}`, active: value.active, state: value.active ? "inProgress" : "completed" } } };
     }),
@@ -726,6 +726,46 @@ test("a session whose plan's full test suite runs is in the background state, ke
   assert.equal(idle.background, false);
   const description = (await client.listTools()).tools.find(tool => tool.name === "list_sessions").description;
   assert.match(description, /background \(waiting on background commands, such as the plan's full test suite\)/u);
+});
+
+// 9 Dec 2026: a session whose plan stopped at its final check, waiting for Retry or Fix it, was listed "finished" with no
+// needsUser, as its request had ended. A Stopped plan waits for the person, with the stop's line as what it waits for.
+test("a session whose plan is Stopped is waiting for the person, with why it stopped, in list_sessions and read_chat", { timeout: 30000 }, async t => {
+  projectAccess.stops = new Set(["ada"]);
+  const refused = chat("stops-not-run", "stops");
+  refused.route = { schemaVersion: 8, status: "complete", delivery: "accepted", stage: "implementation" };
+  refused.planStopped = { reason: "check-not-run", summary: "the final check couldn't run",
+    message: "The plan's final check couldn't run (jskit check): the test machine refused the check." };
+  const failed = chat("stops-failed", "stops");
+  failed.planStopped = { reason: "check-failed", summary: "unit tests failed", message: "unit tests (npm test) exited 1" };
+  const stalled = chat("stops-stalled", "stops");
+  stalled.planStopped = { reason: "stalled", summary: "2 turns without progress", message: "Two turns reported no progress: the tests need a database." };
+  // An AI turn answering the person's message runs beside the stopped plan: the session is working.
+  const answering = chat("stops-answering", "stops");
+  answering.planStopped = stalled.planStopped;
+  answering.active = true;
+  chat("stops-done", "stops");
+  t.after(() => {
+    delete projectAccess.stops;
+    for (const [sessionId, value] of chats) if (value.projectSlug === "stops") chats.delete(sessionId);
+  });
+  const { client } = await signIn("Stop watcher", "ada");
+  t.after(() => client.close());
+  const listed = (await call(client, "list_sessions", { projectSlug: "stops" })).value.sessions;
+  assert.deepEqual(listed.map(item => [item.sessionId, item.state, item.needsUser, item.waitsFor]), [
+    ["stops-not-run", "waiting-for-person", true,
+      "Plan stopped: the final check couldn't run. The plan's final check couldn't run (jskit check): the test machine refused the check."],
+    ["stops-failed", "waiting-for-person", true, "Plan stopped: unit tests failed"],
+    ["stops-stalled", "waiting-for-person", true, "Plan stopped: 2 turns without progress. Two turns reported no progress: the tests need a database."],
+    ["stops-answering", "working", true, "Plan stopped: 2 turns without progress. Two turns reported no progress: the tests need a database."],
+    ["stops-done", "finished", undefined, undefined]
+  ]);
+  const read = (await call(client, "read_chat", { projectSlug: "stops", sessionId: "stops-not-run" })).value;
+  assert.deepEqual([read.working, read.needsUser, read.waitsFor], [false, true, listed[0].waitsFor]);
+  const done = (await call(client, "read_chat", { projectSlug: "stops", sessionId: "stops-done" })).value;
+  assert.deepEqual([done.needsUser, done.waitsFor], [undefined, undefined]);
+  const description = (await client.listTools()).tools.find(tool => tool.name === "list_sessions").description;
+  assert.match(description, /waitsFor/u);
 });
 
 test("refusals: no token, excluded actions, a secret argument, another project, a removed person and revoked access", { timeout: 30000 }, async t => {

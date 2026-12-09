@@ -1729,6 +1729,38 @@ test("a watch on a session waits for its plan's full test suite: finished and as
   assert.equal(await step(assignment), "");
 });
 
+// 9 Dec 2026: a plan stopped at its final check, waiting for the person's Retry or Fix it, read as finished in the MCP
+// session list: its request had ended. A session whose plan is Stopped (sessions.inspect's planStopped) needs the
+// person, with the stop's line, whatever stopped it, and a watch on it reports that as attention.
+test("a session whose plan is Stopped needs the person, with its stop's line, and its watch reports attention", async () => {
+  const route = { schemaVersion: 8, status: "complete", delivery: "accepted", stage: "implementation" };
+  let planStopped = null;
+  const actions = { execute: async ({ actionId }) => actionId === "vibe64.sessions.inspect"
+    ? { status: "active", planChecking: false, ...(planStopped ? { planStopped } : {}),
+      agentSession: { turn: { id: "main-1", active: false, state: "completed" } },
+      metadata: { assistant_routing_request: JSON.stringify(route) } }
+    : { conversationLog: [{ messages: [{ role: "assistant", messageId: "built", text: "Every item is built." }] }] } };
+  const watch = { sessionId: "session-1", projectSlug: "alpha", condition: "finished" };
+  const done = await readWatchedConversation(actions, watch, {});
+  assert.deepEqual([done.status, done.needsUser, done.attention, done.waitsFor], ["completed", false, false, undefined]);
+  watch.cursor = watchUpdate(watch, done).cursor;
+  for (const [stopped, waitsFor] of [
+    [{ reason: "check-not-run", summary: "the final check couldn't run",
+      message: "The plan's final check couldn't run (jskit check): the test machine refused the check." },
+    "Plan stopped: the final check couldn't run. The plan's final check couldn't run (jskit check): the test machine refused the check."],
+    // A failed check's line names its parts; its message is the AI's.
+    [{ reason: "check-failed", summary: "unit tests failed", message: "unit tests (npm test) exited 1; its log: vibe64-helper check follow c-1" },
+      "Plan stopped: unit tests failed"],
+    [{ reason: "stalled", summary: "2 turns without progress", message: "Two turns reported no progress: the tests need a database." },
+      "Plan stopped: 2 turns without progress. Two turns reported no progress: the tests need a database."]
+  ]) {
+    planStopped = stopped;
+    const observed = await readWatchedConversation(actions, watch, {});
+    assert.deepEqual([observed.status, observed.needsUser, observed.attention, observed.waitsFor], ["completed", true, true, waitsFor], stopped.reason);
+    assert.equal(watchUpdate(watch, observed).reason, "attention", stopped.reason);
+  }
+});
+
 test("autonomous watch tools do not speak interactive progress", async (t) => {
   const finish = Promise.withResolvers();
   t.after(() => finish.resolve(reply("The watched work finished.")));

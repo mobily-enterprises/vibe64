@@ -5,15 +5,21 @@ import path from "node:path";
 import test from "node:test";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { sessionTool } from "../../packages/vibe64-sessions/src/server/assistantContracts.js";
-import { planChecking, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { planChecking, readPlanState, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { sessionWaitsForPerson } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
+import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { createSessionsService } from "./vibe64SessionsTestHelpers.js";
 
 // The session list and one session's detail carry `planChecking`, whether the session's Main chat plan is Checking
-// (its final check runs), read from the plan's one state record. An archived session is never Checking.
+// (its final check runs), and `planStopped`, its Stopped record's reason, summary and message while it is Stopped,
+// read from the plan's one state record. An archived session is never Checking or Stopped.
+const REFUSED = "The plan's final check couldn't run (jskit check): the test machine refused the check.";
 const STATES = Object.freeze({
   checking: { state: "checking", at: "2026-12-08T08:10:00.000Z", part: { index: 2, count: 9, label: "database tests" } },
   building: { state: "building", at: "2026-12-08T08:00:00.000Z" },
   none: null,
+  stopped: { state: "stopped", at: "2026-12-09T08:20:00.000Z", stopped: planStopRecord({ reason: "check-not-run", stoppedIn: "checking",
+    message: REFUSED, checkId: "c-9" }) },
   archived: { state: "checking", at: "2026-12-08T08:10:00.000Z" }
 });
 
@@ -44,7 +50,8 @@ async function sessionsWithPlans(t, { terminals } = {}) {
     },
     terminals: terminals || {
       // As the terminals service exposes it: the session's Main chat plan.
-      planChecking: (sessionId, { runtime: sessionRuntime }) => planChecking({ runtime: { store: sessionRuntime.store }, session: { sessionId } })
+      planChecking: (sessionId, { runtime: sessionRuntime }) => planChecking({ runtime: { store: sessionRuntime.store }, session: { sessionId } }),
+      planState: (sessionId, { runtime: sessionRuntime }) => readPlanState({ runtime: { store: sessionRuntime.store }, session: { sessionId } })
     }
   });
 }
@@ -55,8 +62,8 @@ test("the session list and detail carry planChecking for checking, building, no 
   assert.equal(listed.ok, true);
   const byId = Object.fromEntries(listed.sessions.map((session) => [session.sessionId, session.planChecking]));
   assert.deepEqual(
-    { checking: byId.checking, building: byId.building, none: byId.none },
-    { checking: true, building: false, none: false }
+    { checking: byId.checking, building: byId.building, none: byId.none, stopped: byId.stopped },
+    { checking: true, building: false, none: false, stopped: false }
   );
 
   const detail = {};
@@ -65,7 +72,7 @@ test("the session list and detail carry planChecking for checking, building, no 
     assert.equal(inspected.ok, true, sessionId);
     detail[sessionId] = inspected.planChecking;
   }
-  assert.deepEqual(detail, { checking: true, building: false, none: false, archived: false });
+  assert.deepEqual(detail, { checking: true, building: false, none: false, stopped: false, archived: false });
 
   // Colleague's AI reads the detail through the inspect tool, which declares the field.
   const tool = sessionTool("inspect");
@@ -77,13 +84,49 @@ test("the session list and detail carry planChecking for checking, building, no 
   assert.deepEqual((await tool.output.schema.create(listedShown)).errors, {});
 });
 
+// 9 Dec 2026: a session whose plan stopped at its final check, waiting for the person's Retry or Fix it, read as
+// finished everywhere a session's state shows. The list and the detail carry the plan's Stopped record, and every reader
+// takes the session's wait for the person from it through one rule (sessionWaitsForPerson).
+test("the session list and detail carry a Stopped plan's record, and a Stopped plan needs the person", async (t) => {
+  const service = await sessionsWithPlans(t);
+  const expected = { reason: "check-not-run", summary: "the final check couldn't run", message: REFUSED };
+  const listed = await service.listSessions({});
+  const byId = Object.fromEntries(listed.sessions.map((session) => [session.sessionId, session]));
+  assert.deepEqual(byId.stopped.planStopped, expected);
+  for (const sessionId of ["checking", "building", "none"]) assert.equal(byId[sessionId].planStopped, undefined, sessionId);
+  const inspected = await service.inspectSession("stopped");
+  assert.deepEqual(inspected.planStopped, expected);
+  assert.equal((await service.inspectSession("archived")).planStopped, undefined);
+  const waits = { needsPerson: true, waitsFor: `Plan stopped: the final check couldn't run. ${REFUSED}` };
+  assert.deepEqual(sessionWaitsForPerson(byId.stopped), waits);
+  assert.deepEqual(sessionWaitsForPerson(inspected), waits);
+  assert.deepEqual(sessionWaitsForPerson(byId.building), { needsPerson: false, waitsFor: "" });
+  // A request waiting for the person's reply needs them too; an archived session never does.
+  const asking = { status: "active", metadata: { assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "waiting",
+    delivery: "accepted", stage: "implementation" }) } };
+  assert.deepEqual(sessionWaitsForPerson(asking), { needsPerson: true, waitsFor: "" });
+  assert.deepEqual(sessionWaitsForPerson({ ...inspected, status: "archived" }), { needsPerson: false, waitsFor: "" });
+  // Colleague's AI reads it through the inspect and list tools, which declare both fields.
+  const tool = sessionTool("inspect");
+  const shown = tool.transformResult(inspected, { input: {} });
+  assert.deepEqual([shown.needsUserInput, shown.waitsFor], [true, waits.waitsFor]);
+  assert.deepEqual((await tool.output.schema.create(shown)).errors, {});
+  const listedShown = tool.transformResult(listed, { input: {} });
+  assert.deepEqual(listedShown.sessions.find((session) => session.sessionId === "stopped").waitsFor, waits.waitsFor);
+  assert.deepEqual((await tool.output.schema.create(listedShown)).errors, {});
+});
+
 test("a plan read that fails reads as not Checking, in the list and the detail", async (t) => {
   const service = await sessionsWithPlans(t, {
-    terminals: { planChecking: async () => { throw new Error("unreadable"); } }
+    terminals: {
+      planChecking: async () => { throw new Error("unreadable"); },
+      planState: async () => { throw new Error("unreadable"); }
+    }
   });
   const listed = await service.listSessions({});
   assert.equal(listed.ok, true);
   assert.equal(listed.sessions.every((session) => session.planChecking === false), true);
+  assert.equal(listed.sessions.every((session) => session.planStopped === undefined), true);
   const inspected = await service.inspectSession("checking");
   assert.equal(inspected.ok, true);
   assert.equal(inspected.planChecking, false);
