@@ -43,14 +43,17 @@ import { runWithoutActionRequest } from "@local/vibe64-core/server/projectReques
 
 // What the turn of a message the person sent while the plan is stopped (shared/planState.js) hears before it.
 // It lets the AI talk about anything (item 27, 8 Dec 2026): Retry and Fix it are named only for a person who asks to go on.
+// Automatic save waits meanwhile (automaticSaveWait.js), so the turn never promises it.
 const PLAN_STOPPED_NOTE = "This chat's plan is stopped, and your reply doesn't change that. Answer the message below as a request of " +
   "its own: don't continue the plan's items or its Review and Deslop, and report your outcome without the plan's revisions. " +
-  "Don't steer your reply back to the plan: only if the person asks to go on with it, tell them to choose Retry or Fix it above the message box.";
+  "Don't steer your reply back to the plan: only if the person asks to go on with it, tell them to choose Retry or Fix it above the message box. " +
+  "Nothing is saved automatically while the plan is stopped, and vibe64-helper session save refuses: never say this work will be saved automatically.";
 // What a turn that starts while the plan's final check runs on the host hears before its message: the check goes on, and
-// a code change makes it run again (assistantRoutingPlanChecks.js). Where an AI turn runs the check, admission stops the
-// plan first, and PLAN_STOPPED_NOTE applies.
+// a code change makes it run again (assistantRoutingPlanChecks.js); automatic save waits for it. Where an AI turn runs
+// the check, admission stops the plan first, and PLAN_STOPPED_NOTE applies.
 const PLAN_CHECKING_NOTE = "The plan's final check is running in the background. Your messages don't stop it; only the person's Stop does. " +
-  "If this turn changes the code, the check's result won't count: the plan stops and Resume runs it on the new code.";
+  "If this turn changes the code, the check's result won't count: the plan stops and Resume runs it on the new code. " +
+  "Nothing is saved automatically, and vibe64-helper session save refuses, until the check passes.";
 // What another session's message (projectMessage.js) hears before it in a chat with a plan: admission makes it a request
 // of its own, never a stage of the plan.
 const PROJECT_MESSAGE_NOTE = "This is another session's message: answer it as a request of its own; it does not continue this chat's plan.";

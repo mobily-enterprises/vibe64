@@ -119,7 +119,9 @@ you, is in that message. Every turn of a piece of work also knows how that work
 is saved: with **Automatically save changes** on, the agent saves each finished
 and checked stage itself, and says, after its reply and never in its place, what
 it saved or that the work will be saved automatically, and never asks you to
-choose **Save**; with it off, it leaves **Save** to you.
+choose **Save**; with it off, it leaves **Save** to you. While the plan is
+Checking or Stopped it promises no automatic save, since none runs then (see
+[What the chat shows](#what-the-chat-shows)).
 
 ## The agent saves finished stages
 
@@ -141,7 +143,10 @@ on. With the switch off, in a temporary chat, an AI task, Fix it with AI or a
 lesson, the agent's save command refuses and says why, and saving stays your
 choice. While a temporary chat or AI task is working beside Main chat, the
 command also refuses, because Vibe64 can't tell which chat ran it; Main chat's
-agent saves once the other chat has finished.
+agent saves once the other chat has finished. While the session's plan is
+Checking or Stopped it refuses as well, because the plan's final check hasn't
+passed: the agent tells you the work is saved once the plan goes on and its
+check passes, or when you choose **Save**.
 
 ## What the chat shows
 
@@ -156,8 +161,23 @@ session onto the newer saved work, then saved automatically.** It stops only
 when that Update does, for example on a conflict: the notice names the
 repository and files, saves nothing, and says to choose **Fix it with AI** on
 the Update notice, which repairs it and runs Update, then **Save**. Automatic
-save never runs while the agent is working. A stage the agent
-saves itself adds no automatic-save notice: the session shows **Saving work**
+save never runs while the agent is working.
+
+A plan's work is never saved automatically before a check has passed it. While
+the session's plan is **Checking** (its final check is running) or **Stopped**
+(that check failed or couldn't run, or the plan stopped before it), automatic
+save saves nothing, whatever finished, a request of yours without a plan
+included, and starts no Save. The chat notes instead **Automatic save waits:
+the plan's final check is running. Its work is saved once the check passes.**,
+or **Automatic save waits: the plan's final check hasn't passed. Retry the plan
+to check and save its work.** (**Resume the plan** where a message paused it;
+**Answer the AI's question to carry the plan on.** where the AI asked you
+something). Once the plan goes on and its final check passes, the plan is
+**Done** and automatic save saves the session, everything since included. Your
+own **Save** button still saves at any time, the plan's unchecked work
+included: that is your choice.
+
+A stage the agent saves itself adds no automatic-save notice: the session shows **Saving work**
 while it runs, as for any Save, and the agent's reply says what it saved. In a session with
 connected repositories it saves their copies too, as **Save** does.
 

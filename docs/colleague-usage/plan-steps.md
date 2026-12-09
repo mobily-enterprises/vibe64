@@ -62,6 +62,8 @@ runs after it: run passes from [Passes](passes.md) when you want them.
   lost connection, a usage limit, a sign-in, the editor stopping unexpectedly).
   Your messages never stop a plan that is being built; only **Stop** does (see
   [Talking to the AI while a plan is built](plans.md#talking-to-the-ai-while-a-plan-is-built)).
+  While the plan is Checking or Stopped, nothing saves its work by itself (see
+  [What the chat shows](chat-settings.md#what-the-chat-shows)).
   When the AI asked you something, your answer carries the plan on. Otherwise
   **Retry** goes back to where it stopped: the final check runs
   again, or Building's next turn. Where something failed, **Fix it** goes back

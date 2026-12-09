@@ -4,6 +4,7 @@ import { afterPlanBase, rememberAfterPlanBase } from "./afterPlanBase.js";
 import { PLAN_REVIEW_PASSES, assistantAutoSaveNotice } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { COVERAGE_METADATA, recordCoveredPasses, rememberCleanHead, rememberCoverage } from "./planReviewCoverage.js";
 import { listSessionPasses } from "./planPasses.js";
+import { automaticSaveWait } from "./automaticSaveWait.js";
 import { endWithPlan, noticeKey, planBound, read, savesAutomatically } from "./assistantRoutingRequests.js";
 
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -99,14 +100,19 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, l
 
   /**
    * After the lock: finished work's automatic save runs last, once the turn has ended; its start notice and short
-   * result note join the chat. A finished plan's passes its Verification earned are recorded after it.
+   * result note join the chat. While the session's plan is Checking or Stopped it saves nothing, whatever finished, and
+   * the chat says why instead (automaticSaveWait.js). A finished plan's passes its Verification earned are recorded
+   * after it.
    * @param {string} sessionId
    * @param {{ context: object, state: object, save?: boolean, passes?: string[] } | null} finished
    */
   async function saveFinished(sessionId, finished) {
     if (!finished) return;
     const { context, state } = finished;
-    if (finished.save) {
+    const waits = finished.save ? await automaticSaveWait(context) : null;
+    if (waits) {
+      await records.writeNotice(context, state, { messageId: `assistant-plan-save-waits:${noticeKey(state)}`, text: waits.notice });
+    } else if (finished.save) {
       await records.writeNotice(context, state, assistantAutoSaveNotice(noticeKey(state)));
       let note;
       try {

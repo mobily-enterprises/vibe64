@@ -53,7 +53,8 @@ const FAILED = { command: "npm run lint; npm test", counts: { passed: 2, failed:
   notRun: ["browser tests"] };
 // Item 9 (8 Dec 2026): what an AI turn that starts while the plan's final check runs hears before its message.
 const PLAN_CHECKING_NOTE = "The plan's final check is running in the background. Your messages don't stop it; only the person's Stop does. " +
-  "If this turn changes the code, the check's result won't count: the plan stops and Resume runs it on the new code.";
+  "If this turn changes the code, the check's result won't count: the plan stops and Resume runs it on the new code. " +
+  "Nothing is saved automatically, and vibe64-helper session save refuses, until the check passes.";
 // Item 29: what another session's message hears before it.
 const PROJECT_MESSAGE_NOTE = "This is another session's message: answer it as a request of its own; it does not continue this chat's plan.";
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -171,6 +172,8 @@ test("a request that finishes while the plan is Stopped saves nothing automatica
   assert.equal((await readPlanState(f.context)).stopped.reason, "check-not-run");
   f.context.runtime.store.readConversationTail = ROUTER_TAIL;
   await f.service.send("session-1", message("m-2", "Run vibe64-helper session update."), f.context);
+  // Its turn hears that nothing is saved automatically meanwhile, so its reply promises no automatic save.
+  assert.match(f.sends.at(-1).input.message, /Nothing is saved automatically while the plan is stopped, and vibe64-helper session save refuses: never say this work will be saved automatically\./u);
   await finish(f, "handoff", { involved: false, explanation: "Updated the session. No plan involved." });
   assert.equal(f.state().status, "complete", "the request finished");
   assert.deepEqual(f.saves, [], "nothing was saved");

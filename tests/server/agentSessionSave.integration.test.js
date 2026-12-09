@@ -112,10 +112,12 @@ async function twoSessions(t, { first = "alpha", sessionAgent = {} } = {}) {
     });
     sessions[sessionId] = { agentRuns: [], metadata, sessionId, sourcePath: created.sourcePath, status: "active" };
   }
-  // The store's own background tasks, conversations and locks; each session and its metadata stay the fixture's.
+  // The store's own background tasks, conversations, locks and where each session's plan is kept; each session and its
+  // metadata stay the fixture's.
   const store = {
     listSessionConversations: records.listSessionConversations,
     mutateSession: (_sessionId, operation) => operation(),
+    paths: records.paths,
     readBackgroundTask: records.readBackgroundTask,
     readMetadataValue: async (sessionId, name) => sessions[sessionId].metadata[name] || "",
     readSession: async sessionId => sessions[sessionId],

@@ -126,6 +126,14 @@ Then choose:
   machine that came back, say); parts that already passed on the same code
   aren't run again.
 
+Until then nothing saves the plan's work by itself: **Automatically save
+changes** saves nothing even when a request of yours finishes meanwhile, and
+the chat notes **Automatic save waits: the plan's final check hasn't passed.
+Retry the plan to check and save its work.** The AI's own save command refuses
+too. Once the check passes, the plan is Done and saved; your own **Save** saves
+the work as it is at any time (see [What the chat
+shows](chat-settings.md#what-the-chat-shows)).
+
 ### Stopped after 20 failures
 
 That many failing tests means something systemic is likely going on, such as a
@@ -146,8 +154,11 @@ orderly restart or update the check runs again by itself; after a crash the plan
 stops and waits for your **Retry**.
 
 While the check runs, the AI is told, in any turn your message starts, that
-the check keeps running, that only **Stop** stops it, and that if its turn
-changes the code the check's result won't count. **Stop** stops the check,
+the check keeps running, that only **Stop** stops it, that if its turn
+changes the code the check's result won't count, and that nothing is saved
+automatically until the check passes. A request of yours that finishes while
+it runs saves nothing: the chat notes **Automatic save waits: the plan's final
+check is running. Its work is saved once the check passes.** **Stop** stops the check,
 with or without an AI turn, and reports no failure.
 
 ## Run it outside a plan

@@ -121,7 +121,11 @@ lesson, the command refuses and says why, and **Save** stays your choice. Vibe64
 decides this from the session's own record of which chats are working, never
 from what the command says: while a temporary chat or AI task works beside Main
 chat, it refuses because it can't tell which chat ran it, and Main chat's AI
-saves once the other has finished. The same applies on desktop and mobile.
+saves once the other has finished. While the session's plan is Checking or
+Stopped it refuses as well, as automatic save waits then: a plan's work is
+saved only once its final check has passed, so the AI tells you the work is
+saved once the plan goes on and its check passes, or when you choose **Save**.
+The same applies on desktop and mobile.
 
 ## What the AI's Git does with your GitHub sign-in
 

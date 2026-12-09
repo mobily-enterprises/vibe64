@@ -307,7 +307,8 @@ function createAssistantRoutingOutcomes({
 
   /**
    * Finished work is saved when the chat's Automatically save changes is on
-   * now; Save itself runs after the lock.
+   * now; Save itself runs after the lock, and waits while the session's plan is
+   * Checking or Stopped (planFinish.saveFinished).
    */
   function saveAfter(context, state) {
     return savesAutomatically(context.session.metadata) ? { context, state, save: true } : null;
