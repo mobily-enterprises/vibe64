@@ -6,6 +6,8 @@ import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
 import { createAgentSessionCommandService } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
+import { writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { sessionCommandProject, sessionHelper } from "./agentSessionUpdateTestHelpers.js";
 
 const PERSON = { id: "person-1" };
@@ -20,10 +22,11 @@ const aiTask = (kind, title, fields = {}) => ({ conversationId: `task-${kind}`, 
 
 /**
  * The helper over a scripted Save, in a session whose main chat turn runs (`agentRuns`) with Automatically save
- * changes on unless `metadata` or `session` say otherwise. Each Save takes the next result and records its input.
+ * changes on unless `metadata` or `session` say otherwise, and whose Main chat plan is in `planState` (none: not
+ * running). Each Save takes the next result and records its input.
  * @param {import("node:test").TestContext} t
  */
-async function scriptedSave(t, { conversations = [], metadata: extra = {}, results = [], session: fields = {} } = {}) {
+async function scriptedSave(t, { conversations = [], metadata: extra = {}, planState = null, results = [], session: fields = {} } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-agent-session-save-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   const metadata = {
@@ -42,11 +45,15 @@ async function scriptedSave(t, { conversations = [], metadata: extra = {}, resul
   };
   metadata.source_path = session.sourcePath;
   await mkdir(session.sourcePath, { recursive: true });
+  const sessionRoot = path.join(root, "state", "session-1");
+  const paths = () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") });
+  if (planState) await writePlanState({ runtime: { store: { paths } }, session: { sessionId: session.sessionId } }, planState);
   const calls = [];
   const commandService = createAgentSessionCommandService({
     logger: silentLogger,
     project: sessionCommandProject(session, {
       listSessionConversations: async () => conversations,
+      paths,
       readMetadataValue: async (_sessionId, name) => metadata[name] || "",
       readSession: async () => session
     }),
@@ -197,6 +204,50 @@ test("session save refuses outside the main chat's own turn with automatic save 
     if (entry.next) assert.equal(answer.next, entry.next, entry.name);
     assert.deepEqual(f.calls, [], `${entry.name}: Save never ran`);
   }
+});
+
+// 9 Dec 2026: a plan stopped before its final check passed, and its unchecked files were saved by an automatic save. A
+// plan's work is never saved that no check looked at: while the session's plan is Checking or Stopped, the AI's own Save
+// refuses, as Automatically save changes waits; the person's Save button stays theirs.
+test("session save refuses while the session's plan is Checking or Stopped, and saves while it is being built", async (t) => {
+  const cases = [
+    {
+      name: "Checking",
+      planState: { state: "checking", at: "2026-12-09T07:00:00.000Z" },
+      message: "Not saved: the plan's final check is running, and a plan's work is saved only once its check has passed.",
+      next: "Don't run it again: Vibe64 saves the work automatically once the check passes."
+    },
+    {
+      name: "Stopped: its check couldn't run",
+      planState: { state: "stopped", at: "2026-12-09T07:00:00.000Z", stopped: planStopRecord({ reason: "check-not-run", stoppedIn: "checking",
+        message: "The plan's final check couldn't run (jskit check): the test machine refused the check." }) },
+      message: "Not saved: the plan stopped before its final check passed, and a plan's work is saved only once its check has passed.",
+      next: "Don't run it again while the plan is stopped. Tell the person this work is saved once the plan goes on and its " +
+        "final check passes, or when they choose Save."
+    },
+    {
+      name: "Stopped: the person's Stop",
+      planState: { state: "stopped", at: "2026-12-09T07:00:00.000Z", stopped: planStopRecord({ reason: "stop", message: "Stopped at your request." }) },
+      message: "Not saved: the plan stopped before its final check passed, and a plan's work is saved only once its check has passed."
+    }
+  ];
+  for (const entry of cases) {
+    const f = await scriptedSave(t, { planState: entry.planState, results: [{ ok: true, saveCommit: OWN_COMMIT }] });
+    const refused = await f.helper(["save", "--json"]);
+    assert.equal(refused.code, 1, entry.name);
+    const answer = JSON.parse(refused.stdout);
+    assert.deepEqual([answer.ok, answer.status, answer.code], [false, "not_allowed", "vibe64_agent_session_save_plan_unchecked"], entry.name);
+    assert.equal(answer.message, entry.message, entry.name);
+    if (entry.next) assert.equal(answer.next, entry.next, entry.name);
+    assert.deepEqual(f.calls, [], `${entry.name}: Save never ran`);
+  }
+  const building = await scriptedSave(t, {
+    planState: { state: "building", at: "2026-12-09T07:00:00.000Z" },
+    results: [{ ok: true, status: "saved", reconciled: true, saveCommit: OWN_COMMIT, changedPaths: ["a.txt"] }]
+  });
+  const saved = await building.helper(["save"]);
+  assert.equal(saved.code, 0, saved.stderr || saved.stdout);
+  assert.equal(building.calls.length, 1, "a plan being built saves its finished, checked stages");
 });
 
 test("chats that have finished, are closing or wait for the person leave the main chat free to save", async (t) => {

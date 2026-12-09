@@ -5,7 +5,7 @@ import test from "node:test";
 import { __testables, readPlanState, readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
-import { end, finish, implement, implementAndReview, planWith, tickItems, completePlan, writePlan } from "../fixtures/assistantPlanFlow.js";
+import { end, finish, implement, implementAndReview, noticeTexts, planWith, tickItems, completePlan, writePlan } from "../fixtures/assistantPlanFlow.js";
 import { agentMessageActionInputValidator, agentMessageInputValidator } from "../../packages/vibe64-sessions/src/server/inputSchemas.js";
 
 // The simple plan machine (owner, 7 Dec 2026: "A failure in the tests should stop things, with the correct message,
@@ -149,6 +149,56 @@ test("a check that couldn't run stops the plan too, saying why and naming the pa
     reason: "check-not-run", summary: "the final check couldn't run", stoppedIn: "checking", part: "unit tests", log: "vibe64-helper check follow c-9"
   });
   assert.match(stopped.message, /was lost/u);
+});
+
+// 9 Dec 2026: a plan's quick check couldn't run, so the plan stopped with its changed files unsaved; the person's next,
+// unrelated request finished ("Work finished.") and Automatically save changes saved the whole session, the stopped
+// plan's files with it, which no check had looked at. A plan's work is never saved that no check looked at: while the
+// plan is Stopped or Checking, automatic save saves nothing and the chat says why.
+const AUTO_SAVE_STARTED = "Save started automatically (Chat settings: Automatically save changes)";
+const SAVE_WAITS_STOPPED = "Automatic save waits: the plan's final check hasn't passed. Retry the plan to check and save its work.";
+const SAVE_WAITS_CHECKING = "Automatic save waits: the plan's final check is running. Its work is saved once the check passes.";
+/** A fixture whose automatic save (Automatically save changes, on for a new chat) counts each save it runs. */
+async function saving(t, runner) {
+  const saves = [];
+  const onPlanCompleted = async () => { saves.push(saves.length); return "Saved automatically."; };
+  return Object.assign(await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, onPlanCompleted }), { saves });
+}
+
+test("a request that finishes while the plan is Stopped saves nothing automatically, and the chat says the plan's check hasn't passed", async (t) => {
+  const f = await saving(t, hostRunner({ refusal: { reason: "the test machine refused the check", part: "jskit check", runId: "c-9" } }));
+  await implementAndReview(f);
+  assert.equal((await readPlanState(f.context)).stopped.reason, "check-not-run");
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("m-2", "Run vibe64-helper session update."), f.context);
+  await finish(f, "handoff", { involved: false, explanation: "Updated the session. No plan involved." });
+  assert.equal(f.state().status, "complete", "the request finished");
+  assert.deepEqual(f.saves, [], "nothing was saved");
+  const notices = noticeTexts(f);
+  assert.ok(notices.includes(SAVE_WAITS_STOPPED), notices.join("\n"));
+  assert.ok(!notices.includes(AUTO_SAVE_STARTED), "no save started");
+  assert.equal((await readPlanState(f.context)).stopped.reason, "check-not-run", "the plan stays Stopped");
+});
+
+test("a request that finishes while the plan's final check runs saves nothing then; the check's pass makes the plan Done and saves it once", async (t) => {
+  const runner = hostRunner(PASSED);
+  const f = await saving(t, runner);
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const gate = runner.hold();
+  const ending = finish(f, "complete");
+  await gate.started;
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("m-2", "Also rename the Save button"), f.context);
+  await finish(f, "handoff", { involved: false });
+  assert.equal(f.state().status, "complete", "the request finished");
+  assert.deepEqual(f.saves, [], "nothing was saved while the plan checks");
+  assert.ok(noticeTexts(f).includes(SAVE_WAITS_CHECKING), noticeTexts(f).join("\n"));
+  gate.answer(PASSED);
+  await ending;
+  assert.equal(await readWorkPlan(f.context), null, "its pass made the plan Done");
+  assert.deepEqual(f.saves, [0], "the plan's work is saved once, after its check passed");
 });
 
 // Item 26 (8 Dec 2026): a failed full test suite gets one short report turn. It checks the environment first, tells the

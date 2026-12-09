@@ -12,15 +12,18 @@ const execFileAsync = promisify(execFile);
 
 /**
  * The bound project the session command runs in, and the session store it reads: the session's source
- * descriptor and the store's own reads (its stored values, and for Save the session and its chats).
+ * descriptor and the store's own reads (its stored values, and for Save the session, its chats and where its plan is
+ * kept).
  * @param {{ sessionId: string, sourcePath: string, metadata: object }} session
- * @param {{ readMetadataValue: Function, readSession?: Function, listSessionConversations?: Function, writeMetadataValue?: Function }} store
+ * @param {{ readMetadataValue: Function, readSession?: Function, listSessionConversations?: Function, writeMetadataValue?: Function,
+ *   paths?: Function }} store
  */
 function sessionCommandProject(session, store) {
   return {
     async createSessionStore() {
       return {
         listSessionConversations: store.listSessionConversations,
+        paths: store.paths,
         readMetadataValue: store.readMetadataValue,
         readSession: store.readSession,
         writeMetadataValue: store.writeMetadataValue,
