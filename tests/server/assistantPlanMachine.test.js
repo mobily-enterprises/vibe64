@@ -214,7 +214,7 @@ test("a Main chat request that finishes while an open temporary chat's plan is S
   const chat = { ...f.context, routingConversationId: "chat-2" };
   await publishPlanFixture(chat, planWith());
   await writePlanState(chat, { state: "stopped", at: new Date().toISOString(), stopped: planStopRecord({ reason: "ended",
-    summary: "its Review and Deslop waits for Retry", message: "Every item is built. Its Review and Deslop doesn't start by itself in this chat: Retry starts it." }) });
+    summary: "its Review and Deslop waits for Retry", message: "Every item is proven. Its Review and Deslop doesn't start by itself in this chat: Retry starts it." }) });
   f.context.runtime.store.readConversationTail = ROUTER_TAIL;
   await f.service.send("session-1", message("m-1", "Rename the Save button"), f.context);
   await finish(f, "handoff", { involved: false });
@@ -516,7 +516,7 @@ test("a joined message no turn received is answered as the person's own request:
 
   // The implementing turn ends without reporting: the plan stops, and the message is answered.
   const g = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
-  await publishPlanFixture(g.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  await publishPlanFixture(g.context, planWith().replace("- [x] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(g.context);
   await g.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), g.context);
   await g.service.send("session-1", message("m-3", "Also rename the Save button"), g.context);
@@ -553,7 +553,7 @@ test("a message with attachments can't join the plan's next turn: it is refused 
 
 test("a message while the plan waits for Continue (a hand-over to Senior that couldn't start) is that Continue", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
-  await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(f.context);
   await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
   const { turnId } = f.state();
@@ -604,7 +604,7 @@ async function askAtTurnEnd(f) {
 test("the person's answer to the AI's question carries the plan on, the answer in its next turn's message: no Retry", async (t) => {
   // Asked in Junior's implementation: the implementation goes on.
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
-  await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(f.context);
   await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
   await askAtTurnEnd(f);
@@ -824,7 +824,7 @@ test("an earlier editor's Verification of a plan its Review and Deslop never com
 // Item 32: a message while Senior changes the plan being built joins Senior's next turn too; the plan builds on.
 test("a message while Senior changes the plan being built joins the next turn: the plan builds on", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
-  await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(f.context);
   await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
   // Junior's turn hands a plan change to Senior: once it ends, Senior's planning turn runs, to resume the implementation.
@@ -848,7 +848,7 @@ test("a message while Senior changes the plan being built joins the next turn: t
 // planning turn ran and nothing resumed the build.
 test("a steer asking to change the plan mid-build goes Junior → Senior → Junior by the hand-over, the plan Building throughout", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
-  await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(f.context);
   await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
   const { turnId } = f.state();
@@ -956,7 +956,7 @@ test("a turn the person steered after its report, that ends without reporting ag
 
 test("a message at a plan whose first turn never left (refused) is answered, never joined to a turn nobody sends", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
-  await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(f.context);
   f.rejectAdmission({ ok: false, delivered: false, code: "conversation_invalid_message", error: "Refused." });
   await assert.rejects(f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context));
@@ -971,7 +971,7 @@ test("a message at a plan whose first turn never left (refused) is answered, nev
 
 test("an answer to Senior's question while it changes the plan carries that change on, no longer waiting for an answer", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
-  await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(f.context);
   await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
   const { turnId } = f.state();
@@ -993,7 +993,7 @@ test("an answer to Senior's question while it changes the plan carries that chan
 
 test("a message joining a step that waits for Continue renames the step's own steering line, never one its request quotes", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
-  await publishPlanFixture(f.context, planWith().replace("- [~] Required", "- [ ] Required"));
+  await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(f.context);
   await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
   await askAtTurnEnd(f);

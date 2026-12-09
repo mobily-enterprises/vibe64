@@ -11,7 +11,9 @@ import { GENESIS_MASTER_PASS, GENESIS_PASSES } from "../fixtures/genesisPasses.j
 // Which plan changes the agent's plan command takes from the turn it runs in: the role comes from the chat's saved
 // routing request, as `vibe64-helper plan` reaches it, never from the command's input.
 const PLAN = "# Reporting tree\n\n- [ ] Save the supervisor\n- [ ] Prove access restrictions\n";
-const TICKED = PLAN.replace("- [ ] Save", "- [x] Save").replace("- [ ] Prove", "- [~] Prove");
+// A full tick carries its proof (only proven items go to Review and Deslop): here a Checked line by hand.
+const TICKED = PLAN.replace("- [ ] Save the supervisor", "- [x] Save the supervisor\n  Checked: by hand — shown on a manager's screen only: saved one there")
+  .replace("- [ ] Prove", "- [~] Prove");
 const OTHER_PLAN = "# Contact threads\n\n- [ ] One thread per contact\n";
 const SCOPE_REFUSAL = /Only Senior can change the scope/u;
 
@@ -66,7 +68,7 @@ test("a conversation turn works on the plan with its chat's role: Senior's in a 
   // Live: a person in a Senior chat asked "Are you going to do it?"; that turn's ticks were refused as scope changes.
   f.turn({ mode: "senior", resolvedMode: "senior", reason: "conversation", stage: null });
   await f.write("write", TICKED);
-  assert.match(await f.planText(), /- \[x\] Save the supervisor\n- \[~\] Prove access restrictions/u, "Senior ticks the plan in a conversation turn");
+  assert.match(await f.planText(), /- \[x\] Save the supervisor\n {2}Checked: by hand — [^\n]+\n- \[~\] Prove access restrictions/u, "Senior ticks the plan in a conversation turn");
   await f.write("progress-write", "# Progress\n\nThe supervisor is saved.\n");
   assert.equal((await readWorkPlan(f.context)).progressText, "# Progress\n\nThe supervisor is saved.\n");
   // A Junior chat's conversation turn keeps Junior's ticks and Progress, and its own refusal of the rest.
@@ -95,7 +97,7 @@ test("a conversation turn works on the plan with its chat's role: Senior's in a 
 test("only the plan's Review and Deslop completes a plan through the plan command: Senior's turns and Auto's Senior check of a review Junior did are refused", async t => {
   const f = await planCommand(t);
   f.turn({ mode: "senior", resolvedMode: "senior", reason: "implementation", stage: "implementation", workflow: true });
-  await f.write("write", PLAN.replace(/- \[ \]/gu, "- [x]"));
+  await f.write("write", PLAN.replace(/- \[ \] (.+)/gu, "- [x] $1\n  Checked: by hand — shown on screen only: checked it there"));
   const complete = async () => {
     const read = await f.plan({ operation: "read" });
     return f.plan({ operation: "complete", expectedRevision: read.revision, expectedProgressRevision: read.progressRevision });
@@ -146,7 +148,7 @@ test("every turn saves ticks and Progress; a turn without plan rights is refused
   for (const [fields, words] of cases) {
     f.turn(fields);
     await f.write("write", TICKED);
-    assert.match(await f.planText(), /- \[x\] Save the supervisor\n- \[~\] Prove access restrictions/u, JSON.stringify(fields));
+    assert.match(await f.planText(), /- \[x\] Save the supervisor\n {2}Checked: by hand — [^\n]+\n- \[~\] Prove access restrictions/u, JSON.stringify(fields));
     await f.write("progress-write", "# Progress\n\nTicked.\n");
     assert.equal((await readWorkPlan(f.context)).progressText, "# Progress\n\nTicked.\n", JSON.stringify(fields));
     await f.write("write", PLAN);

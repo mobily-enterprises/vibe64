@@ -85,12 +85,12 @@ test("an item blocked on the person never holds back the others, only the items 
   assert.equal(workPlanStartNote(stuck), "");
 });
 
-test("the plan's Review and Deslop comes only at the end: never while an item is not built, a blocked one included", () => {
+test("the plan's Review and Deslop comes only at the end: never while an item is not built or not proven, a blocked one included", () => {
   const blockedLeft = workPlanStep(plan(["- [~] Console message", "- [~] Credit grants", "- [ ] Storage bucket", "  Depends on: none",
     "  State: blocked: the owner binds a bucket"]));
   assert.equal(blockedLeft.step, "implementation");
-  // A working mark on a built item is history: the mark says it is done.
-  assert.deepEqual(workPlanStep(plan(["- [~] Console message", "  State: working", "- [x] Credit grants", "  Depends on: none"])), { step: "review", items: 2 });
+  // A working mark on a proven item is history: the mark says it is done.
+  assert.deepEqual(workPlanStep(plan(["- [x] Console message", "  State: working", "- [x] Credit grants", "  Depends on: none"])), { step: "review", items: 2 });
 });
 
 test("Junior may change an item's State and Checked lines as it changes ticks; every other Plan line stays Senior's", () => {

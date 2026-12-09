@@ -2,9 +2,10 @@ import { PLAN_NO_FULL_TEST_SUITE } from "./assistantWholeChecks.js";
 
 /**
  * How a chat's work finishes. A plan's steps are Implementation, Review and Deslop, and Completed. Its implementing turn
- * reports the plan finished once every item is built, and the server refuses that report while an item is open; that
- * report, and nothing else, starts the one step Vibe64 runs by itself: one Senior turn that reviews and deslops the
- * plan's changes (since the session's after-plan base), proves and full-ticks every item and completes the plan. Then
+ * reports the plan finished once every item is proven (- [x]: its recorded check passed, or its Checked line says how it
+ * was proven by hand), and the server refuses that report while an item is open or not yet proven; that report, and
+ * nothing else, starts the one step Vibe64 runs by itself: one Senior turn that reviews and deslops the plan's changes
+ * (since the session's after-plan base), verifies every item and completes the plan. Then
  * Vibe64 runs the plan's final check once (the whole-project checks, every part, stopping early only once 20 tests
  * have failed), on the host's check runner or in one AI turn; when it passes Vibe64 archives the plan and saves the
  * work when Automatically save changes is on, and when it fails the plan stops until the person's Fix it or Retry. No
@@ -140,8 +141,8 @@ const PLAN_STEP_ENDINGS = "Never end with partial, for later, not run here or wo
 /**
  * What the plan's Review and Deslop tells its agent: the one Senior turn that follows a plan its implementing turn
  * reported finished. It reviews the plan's changes against Plan, Progress and the code, fixes what is wrong (each fix
- * proven by a test that failed first), deslops the same changes without changing behaviour, full-ticks every item it
- * proves and completes the plan. Genesis's requests for Review and Deslop over those changes are the message's last
+ * proven by a test that failed first), deslops the same changes without changing behaviour, verifies every item, each
+ * already proven, and completes the plan. Genesis's requests for Review and Deslop over those changes are the message's last
  * paragraphs, where Genesis recognises each run; Vibe64 records them as completed itself, only when it can prove they
  * cover the changes since their last recorded run, so the turn never takes their PASS RECORD step. With the chat's
  * "Run full test suite after plan" switch off, it hears that the plan is Done once it completes it, and no final check is
@@ -149,7 +150,7 @@ const PLAN_STEP_ENDINGS = "Never end with partial, for later, not run here or wo
  * @param {boolean} fullTestSuite the chat's "Run full test suite after plan" switch
  */
 const planReviewInstructions = (fullTestSuite) => [
-  "The plan's Review and Deslop: its implementing turn reported every item built, and this one Senior turn is the plan's last step. It reviews the plan's changes and then deslops them, as Genesis's two requests at the end of this message ask, and completes the plan.",
+  "The plan's Review and Deslop: its implementing turn reported every item proven, and this one Senior turn is the plan's last step. It reviews the plan's changes and then deslops them, as Genesis's two requests at the end of this message ask, and completes the plan.",
   "Read every page of BOTH Plan and Progress, including the complete technical implementation plan, and follow the rules and choices recorded there.",
   "Review: check the plan's changes against Plan and Progress: that they make sense and do what each item says. Verify EVERY checklist item against the code as it is now, not only the open ones: marks and earlier records do not establish completion. Check each against my request, accepted steering and the evidence, inspect the implementation, fix what you find within the plan's scope, each fix proven by a test that failed first, and run the focused tests for what changed.",
   "Deslop: then simplify the same changes without changing what they do (repeated helpers, unclear code, code that ignores the project's patterns), keeping every test's assertions as they are; a real defect you find is a separate fix with its own test.",
@@ -160,7 +161,7 @@ const planReviewInstructions = (fullTestSuite) => [
     " An item that asks for them (\"the whole suite passes\", in a plan made before this rule) is not proven by focused tests, so never tick it on them: rewrite it with the plan helper, as a plan change within the agreed outcome, into what this review can prove (the focused tests for the plan's changes pass), " +
     (fullTestSuite ? "record in Progress that the plan's final check runs the whole suite once after this review, " : "") +
     "and report continue with the returned revisions: your next turn reviews the plan as it now stands and ticks what the evidence proves.",
-  "Full-tick (- [x]) each item your review proves and move unsupported or regressed ones back to - [~] or - [ ]. Record in Progress, under Review and under Deslop, one line each saying what they fixed and proved.",
+  "Every item reached this turn proven (- [x]): its recorded check passed, or its Checked line says how it was proven by hand. Keep a full tick only where your review confirms it, and move unsupported or regressed ones back to - [~] or - [ ]; a full tick you give again needs that same proof, which Vibe64 checks. Record in Progress, under Review and under Deslop, one line each saying what they fixed and proved.",
   `End one of three ways. Done: every item is - [x]; fix whatever Progress still holds that this session can fix, complete the plan with the plan helper, and report complete with the returned revisions. Your final reply is then the plan's one closing message: ${PLAN_CLOSING_MESSAGE} Vibe64 then archives the plan and saves the work. Needs you: numbered questions, each with a recommended answer, in your final reply and in Progress; report wait. Rework, or new items the plan gained: move them back to - [ ] or - [~], update the Technical details and Progress, and report handoff; the implementation goes on, and its next finished report starts a fresh Review and Deslop.`,
   PLAN_STEP_ENDINGS,
   "Each item whose proof can't run in this session (a real phone, a suite only CI runs) ends as Needs you: a numbered question with a recommended answer. A question the implementing turn's last reply asked the person is yours now: settle it from Plan and Progress, or ask it as a Needs you question. Whether to save or run the whole-project checks is never one.",

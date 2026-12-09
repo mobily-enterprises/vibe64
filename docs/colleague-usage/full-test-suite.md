@@ -1,7 +1,7 @@
 # The plan's final check (the full test suite)
 
 A plan runs the project's full test suite once, by itself, at its end: once
-every item is built, the implementing turn reports the plan finished and the
+every item is proven, the implementing turn reports the plan finished and the
 plan's **Review and Deslop** has completed it, Vibe64 runs the plan's final
 check, its **Verification**, so the check proves the reviewed code. Nothing asks
 you about it. It runs every part, even after one fails, and reports every

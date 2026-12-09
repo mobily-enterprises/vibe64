@@ -1,4 +1,4 @@
-import { workPlanItemsKey, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { PLAN_PROOF_HOW, workPlanItemList, workPlanItemsKey, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { turnChangedFiles } from "./planSourceChanges.js";
 import {
@@ -53,12 +53,28 @@ function openItems(step) {
 }
 
 /**
+ * The refusal of a report that a plan is finished while it is still in Implementation: an item not built yet, or one
+ * built and not yet proven (the owner, 9 Dec 2026: only proven things go to Review and Deslop). The turn hears which
+ * items and how to prove each, and goes on building: the plan stays Building, its step implementation.
+ * @param {import("./types.js").WorkPlanImplementation} step
+ */
+function unfinishedPlanRefusal(step) {
+  const proven = step.built - step.unproven.length;
+  const open = step.built < step.items ? ` Still - [ ]: ${openItems(step)}.` : "";
+  const unproven = step.unproven.length ? ` Built, not yet proven: ${workPlanItemList(step.unproven)}.` : "";
+  const message = `The plan stays in Implementation until every item is proven (- [x]): ${step.built} of ${step.items} built, ` +
+    `${proven} proven.${open}${unproven} Build each item and half-tick it (- [~]); then ${PLAN_PROOF_HOW} Report handoff once ` +
+    `every item is proven; report wait with numbered questions for an item that needs the person. ${PLAN_ITEMS_TOGETHER}`;
+  return failure(message, open ? "vibe64_assistant_workflow_plan_items_open" : "vibe64_assistant_workflow_plan_items_unproven");
+}
+
+/**
  * Refuses the outcome of an implementation turn on the active plan that changed the session's files and moved no item:
  * its items' marks, State and Checked lines (workPlanItemsKey) are as the turn found them, and a file's content changed
  * since (turnChangedFiles), against what the turn recorded when it started (`planTurn`, assistantRoutingDelivery). A
  * person's Save during the turn, and HEAD moved by Save or Update, change no file's content, so they are never the
  * turn's change. Continue, handoff and wait are refused alike, and Progress alone moves no item. A plan whose every
- * item is built has nothing left to move, and a turn that recorded nothing (one started before this check) is not
+ * item is proven has nothing left to move, and a turn that recorded nothing (one started before this check) is not
  * compared. Cheap: two parses of the plan, and, when no item moved, one status and the changed files' contents.
  * @param {object} context the routing context
  * @param {object} state the saved routing request
@@ -74,8 +90,8 @@ async function refuseUnmovedPlan(context, state, { involvesPlan, planReview, dec
   const named = `${changes.files.slice(0, 3).join(", ")}${changes.files.length > 3 ? `, and ${changes.files.length - 3} more` : ""}`;
   throw failure(`The plan is behind this turn's work: the session's files changed during this turn and no item moved ` +
     `(${named}; Progress alone moves none). ` + "Update its items first with vibe64-helper plan write: State: working on each item you " +
-    "work on, - [~] on each built item (then vibe64-helper plan check --item N), State: blocked: <why> on one that " +
-    "needs the person; then report this outcome again.", "vibe64_assistant_workflow_plan_items_unmoved");
+    "work on, - [~] on each built item (then vibe64-helper plan check --item N, and - [x] once it passes), State: blocked: <why> " +
+    "on one that needs the person; then report this outcome again.", "vibe64_assistant_workflow_plan_items_unmoved");
 }
 
 /**
@@ -258,14 +274,9 @@ function createAssistantRoutingOutcomes({
           throw failure("Only the plan's Review and Deslop completes a plan: leave it active and report handoff once its work is finished.", "vibe64_assistant_workflow_plan_handoff_required");
         }
       }
-      // The server, not the marks alone, decides that a plan is finished: every item built when its turn reports it.
+      // The server, not the marks alone, decides that a plan is finished: every item proven when its turn reports it.
       const open = finishReport ? workPlanStep(plan) : null;
-      if (open?.step === "implementation") {
-        const message = `The plan stays in Implementation until every item is built: ${open.built} of ${open.items} are; ` +
-          `still - [ ]: ${openItems(open)}. Build each and half-tick it, then report handoff; report wait with numbered ` +
-          `questions for an item that needs the person. ${PLAN_ITEMS_TOGETHER}`;
-        throw failure(message, "vibe64_assistant_workflow_plan_items_open");
-      }
+      if (open?.step === "implementation") throw unfinishedPlanRefusal(open);
       await refuseUnmovedPlan(context, state, { involvesPlan, planReview, decision, plan });
       await refuseWholeSuiteRun(context, state, { involvesPlan, planReview, plan }, { turnShellRuns, records });
       // The plan's Review and Deslop is Done once the plan is completed: every item proven, then completed with the plan
@@ -316,7 +327,7 @@ function createAssistantRoutingOutcomes({
 
   /**
    * The plan's Review and Deslop, Building's last step: once a turn that may report its plan finished
-   * (reportsPlanFinished) reported it with every item built (recordOutcome refuses the report before), one Senior turn
+   * (reportsPlanFinished) reported it with every item proven (recordOutcome refuses the report before), one Senior turn
    * reviews and deslops the plan's changes, proves each item and completes the plan; its final check follows
    * (assistantRoutingPlanChecks.js), so the check proves the reviewed code. Where it can't start by itself (a chat
    * without automatic steps, a request that doesn't review its plan: a lesson's, a goal's or Fix it with AI's, or a
@@ -330,7 +341,7 @@ function createAssistantRoutingOutcomes({
       await planChecks.stopWithRequest(context, state, {
         reason: "ended",
         summary: "its Review and Deslop waits for Retry",
-        message: "Every item is built. Its Review and Deslop doesn't start by itself in this chat: Retry starts it."
+        message: "Every item is proven. Its Review and Deslop doesn't start by itself in this chat: Retry starts it."
       });
       return;
     }
@@ -517,7 +528,7 @@ function createAssistantRoutingOutcomes({
         return;
       }
       // A plan its implementing turn reported finished goes to its Review and Deslop (recordOutcome refused the report
-      // while an item was open), Building's last step, a fix after a failed final check included: the final check
+      // while an item was open or not yet proven), Building's last step, a fix after a failed final check included: the final check
       // follows the review, so it proves the reviewed code.
       if (outcome.decision === "handoff" && state.stage === "implementation" && state.planInvolved && reportsPlanFinished(state) &&
           plan?.status === "active" && workPlanStep(plan)?.step === "review") {

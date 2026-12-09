@@ -104,13 +104,13 @@ test("a plan whose Verification passed on the host's runner records its Review a
 });
 
 test("an item that asks for the whole run, in a plan made before this rule: Senior rewrites it into what its review proves, never ticking it on focused tests", async (t) => {
-  const legacy = PLAN.replace("- [~] Required-name validation\n", "- [~] Required-name validation\n- [~] The whole test suite passes\n");
+  const legacy = PLAN.replace("- [x] Required-name validation\n", "- [x] Required-name validation\n- [x] The whole test suite passes\n");
   const { f } = await toReview(t, { mode: "auto" }, legacy);
   assert.match(f.sends.at(-1).input.message, new RegExp("An item that asks for them \\(\"the whole suite passes\", in a plan made before this rule\\) " +
     "is not proven by focused tests, so never tick it on them: rewrite it with the plan helper, as a plan change within the agreed outcome, " +
     "into what this review can prove \\(the focused tests for the plan's changes pass\\), record in Progress that the plan's final check " +
     "runs the whole suite once after this review, and report continue with the returned revisions", "u"));
-  await writePlan(f, (text) => text.replace("- [~] The whole test suite passes", "- [~] The focused tests for the plan's changes pass"), "review");
+  await writePlan(f, (text) => text.replace("- [x] The whole test suite passes", "- [~] The focused tests for the plan's changes pass"), "review");
   await change(f, "progress-write", "review", { progressText: "# Progress\n\nThe plan's final check runs the whole suite once after this review.\n" });
   await finish(f, "continue");
   assert.equal(f.sends.length, 3);

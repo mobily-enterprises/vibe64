@@ -29,7 +29,7 @@ each document under the name it reads it by (the Plan as `text`, Progress as
 `progressText`); a write under any other name is refused, saying the names the
 command takes, so a misnamed Progress is never saved empty or reported as saved. Junior updates Progress and the marks of existing checklist
 items as the work goes: a half tick once an item is built, a full tick once
-the plan's Review and Deslop proves it (see [Checklist marks](#checklist-marks-and-item-statuses)); Senior
+it is proven (see [Checklist marks](#checklist-marks-and-item-statuses)); Senior
 owns agreed Plan scope changes. Creating,
 reopening, archiving and completing a plan still require Senior. In **Auto**, a
 plan request is always Senior's: one that reached Junior is handed over without
@@ -96,7 +96,13 @@ legend above the items says what each status shown means.
 | **Needs you** · and the reason | `- [ ]` with `  State: blocked: <why>` under it | Waits for your answer or action (binding a storage bucket, say). It holds back only the items that depend on it |
 | **Built** | `- [~]` | Built: implemented, and its own focused checks pass. The AI sets it as soon as the item is implemented |
 | **Built, tests pass** · and the command | `- [~]` | Built, and Vibe64 itself ran the item's tests: they failed on the code before the plan's changes and pass now. Nothing the AI writes shows it |
-| **Proven by review** | `- [x]` | Proven by the plan's Review and Deslop: its reading of the changes and their focused tests, or the proof the plan states |
+| **Proven** · and the command | `- [x]` | Proven by its tests, in a run Vibe64 recorded (green, like **Built, tests pass**) |
+| **Proven by hand** · and how | `- [x]` with `  Checked: by hand — <why no check covers it, and how it was proven>` under it | No automated check can cover it (a real phone, a refactor, a suite only CI runs): the line says how the AI proved it instead. It is never green, so you tell it from a test-proven item at a glance |
+
+The AI full-ticks an item only once it is proven: Vibe64 refuses a `- [x]`
+unless it recorded the item's check passing, or the item's Checked line starts
+`Checked: by hand —` and says why no check covers it and how it was proven. The
+refusal names the item and both fixes, and changes nothing.
 
 Each item also names the items it depends on, on a line Senior writes under
 it when making the plan: `  Depends on: none` or `  Depends on: 1, 3` (by
@@ -208,7 +214,7 @@ plan. Updates appear while the viewer is open.
 The AI ticks each item the moment it is built and its own checks pass, not at
 the end of its turn, and the last item too. It never asks you whether to start
 the plan's Review and Deslop, save or run the full test suite: the review is
-the plan's next step once every item is built, the final check follows it, and
+the plan's next step once every item is proven, the final check follows it, and
 Vibe64 saves the work when that check passes. When work on one item also builds others (a foundation
 item, say, that the later items use), it walks the whole checklist and
 half-ticks each item that is built, notes in Progress what is only partly built,
@@ -218,18 +224,24 @@ so as many as possible can run together. If a turn changed the session's files a
 tick, State or Checked line), Vibe64 refuses its report and tells the AI to
 update the plan first; writing Progress alone doesn't count.
 
-### When every item is built
+### When every item is proven
 
-The implementing turn reports the plan finished once every item is built;
-Vibe64 refuses that report while an item is still not built, naming it. Then
-the plan's Review and Deslop starts on Senior: it verifies every item against
-the work, ticks it and completes the plan; then the final check runs. If the
+Only proven items go to Review and Deslop. The implementing turn reports the
+plan finished once every item is proven (`- [x]`); Vibe64 refuses that report
+while an item is still not built or only built, naming each, and the turn goes
+on proving them. The bar then reads, for example, **Plan: building · 5 of 5
+built, 3 proven**. A plan that was already in its Review and Deslop with items
+only built when this rule came goes back to them the same way: **Retry** starts
+the implementing turn, which hears that the review waits for those items'
+proof. Then the plan's Review and Deslop starts on Senior: it verifies every
+item against the work and completes the plan; then the final check runs. If the
 review can't start then (a goal, a lesson), **Retry** above the message box
 starts it again (see
 [The next step above the message box](plan-steps.md#the-next-step-above-the-message-box)).
 An item whose last proof can't run in the session (a real phone, a suite only
-CI runs) stays half-ticked until the review asks you about it: **Needs you**,
-a numbered question with a recommended answer, also written in Progress. While
+CI runs) is proven by hand, its Checked line saying so, and the review asks you
+about what stays unproven: **Needs you**, a numbered question with a
+recommended answer, also written in Progress. While
 an item is still open, a question from the AI waits for your answer as usual,
 and your answer carries the plan on.
 
@@ -289,7 +301,7 @@ Vibe64 say so too. See [Follow a plan's steps](plan-steps.md#the-next-step-above
 
 A plan is completed only when every item is proven and no question is open,
 and only by its Review and Deslop, the one Senior turn Vibe64 starts once the
-implementing turn reports every item built. Junior and Custom never complete a
+implementing turn reports every item proven. Junior and Custom never complete a
 plan themselves. Vibe64 then moves that exact Plan and Progress pair into
 History. Chat shows **Completed plan archived** with **View plan history**,
 which opens this session's existing viewer. The plan icon remains available and

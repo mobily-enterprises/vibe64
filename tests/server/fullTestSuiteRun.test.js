@@ -68,7 +68,7 @@ test("the full test suite's message checks the environment first, fixes nothing 
 test("Run is refused while an active plan is in Implementation, not yet started, with the plan's reason, and nothing is sent", async (t) => {
   const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
   // An item not yet built: the plan is in Implementation, with no state recorded.
-  await publishPlanFixture(f.context, planWith().replace("- [~] Required-name", "- [ ] Required-name"));
+  await publishPlanFixture(f.context, planWith().replace("- [x] Required-name", "- [ ] Required-name"));
   assert.equal(await readPlanState(f.context), null);
   await assert.rejects(f.service.send("session-1", run(), f.context), {
     code: "vibe64_assistant_routing_full_test_suite_refused", delivery: "not-sent", message: WHOLE_RUN_REFUSED

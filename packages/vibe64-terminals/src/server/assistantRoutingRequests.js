@@ -276,7 +276,7 @@ async function followupConversation(store, sessionId) {
 
 /**
  * Whether the request's prepared step still fits the plan, when it involves one: Senior's review fits any active plan
- * whose every item is built, or the plan it was decided on (completed too); any other step needs that
+ * whose every item is proven, or the plan it was decided on (completed too); any other step needs that
  * plan active and unchanged, except that the person's Continue goes on with an implementation from the active plan as
  * it now is.
  * @param {object} state the saved routing request, with its prepared follow-up

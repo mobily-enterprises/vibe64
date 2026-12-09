@@ -1,6 +1,8 @@
 import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { parseWorkPlanLines, workPlanItems, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
+import {
+  MANUAL_PROOF_FORM, PLAN_PROOF_HOW, parseWorkPlanLines, workPlanItemList, workPlanItems, workPlanScope, workPlanStep
+} from "../shared/assistantWorkPlan.js";
 import { PLAN_STATES, planStopRecord } from "../shared/planState.js";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
@@ -8,6 +10,7 @@ import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { readThroughOf, refuseUnprovenAgentWrite } from "./assistantWorkPlanAgentWrites.js";
 import { acceptDeepRunPart, deepRunStatus, gateDeepRunChange, removeRecord, writeRecord } from "./deepRunCoverage.js";
+import { parseDeepRunPlan } from "./deepRunParts.js";
 import { PLAN_LIMIT, planError, planFileError, planFileProblem, readPlanFile, withPlanFileProblems } from "./assistantWorkPlanFiles.js";
 
 // Process-wide: whole pair reads and publication/cleanup of a plan file run
@@ -26,32 +29,63 @@ const historySummaries = new Map();
 // A refusal names at most this many unproven items, each cut to this many characters.
 const UNPROVEN_NAMED = 8;
 const UNPROVEN_ITEM_CHARACTERS = 120;
+/** An item's title as a refusal names it: cut to UNPROVEN_ITEM_CHARACTERS. */
+function cutTitle(title) {
+  const characters = Array.from(String(title || "").trim());
+  return characters.length > UNPROVEN_ITEM_CHARACTERS
+    ? characters.slice(0, UNPROVEN_ITEM_CHARACTERS - 1).join("") + "…"
+    : characters.join("");
+}
 
-/** Completion's refusal while checklist items are not yet proven: it names each one and its mark. */
 /**
- * Refuses an agent's write that adds or changes a Checked line: an item passes its tests only by a run Vibe64 records
- * (vibe64-helper plan check --item N), never by the agent's word. A Checked line already there (from a plan made before
- * Vibe64 ran item checks) may stay or go.
+ * Refuses an agent's write that adds or changes a Checked line other than a proof by hand (MANUAL_PROOF_FORM): an item
+ * passes its tests only by a run Vibe64 records (vibe64-helper plan check --item N), never by the agent's word. A
+ * Checked line already there (from a plan made before Vibe64 ran item checks) may stay or go.
  */
 function refuseClaimedChecks(before, after) {
   const earlier = workPlanItems(before).items;
-  const claimed = workPlanItems(after).items.find((entry) => entry.checkedBy && entry.checkedBy !== earlier[entry.item - 1]?.checkedBy);
+  const claimed = workPlanItems(after).items.find((entry) =>
+    entry.checkedBy && !entry.byHand && entry.checkedBy !== earlier[entry.item - 1]?.checkedBy);
   if (!claimed) return;
   throw planError(
-    `Item ${claimed.item} gains a Checked line, a pass no run Vibe64 recorded: write no Checked line. Run vibe64-helper plan check ` +
-      `--item ${claimed.item}: Vibe64 runs the item's named tests and only its record makes the item Built, tests pass.`,
+    `Item ${claimed.item} gains a Checked line, a pass no run Vibe64 recorded. Run vibe64-helper plan check ` +
+      `--item ${claimed.item}: Vibe64 runs the item's named tests and only its record makes the item Built, tests pass. ` +
+      `The one Checked line you write is for an item no automated check can cover: "${MANUAL_PROOF_FORM}".`,
     "vibe64_work_plan_check_unrecorded"
   );
 }
 
+/**
+ * Refuses an agent's write that ticks an item proven (- [x]) without proof (the owner, 9 Dec 2026: only proven, or not
+ * provable / otherwise proved, things go to Review and Deslop): an item is proven once Vibe64 recorded its check passing
+ * (`passed`, the source the plan's step and view read), or once its Checked line says how it was proven by hand
+ * (MANUAL_PROOF_FORM). A deep run's part is proven by its reads (`proven`, gateDeepRunChange). An item already proven
+ * before the write (by its title) keeps its tick. Vibe64's own writes skip it.
+ * @param {string} before the plan's text before the write ("" for a new plan)
+ * @param {string} after the plan's text the write leaves
+ * @param {Iterable<number>} passed the items whose recorded check passed, numbered in `after`
+ * @param {Iterable<number>} [proven] the items proven another way (a deep run's parts)
+ */
+function refuseUnprovenTicks(before, after, passed, proven = []) {
+  const earlier = new Set(workPlanItems(before).items.filter((entry) => entry.checked).map((entry) => entry.title));
+  const ticked = new Set([...passed, ...proven]);
+  const unproven = workPlanItems(after).items
+    .filter((entry) => entry.checked && !entry.byHand && !ticked.has(entry.item) && !earlier.has(entry.title));
+  if (!unproven.length) return;
+  const named = workPlanItemList(unproven.slice(0, UNPROVEN_NAMED).map((entry) => ({ item: entry.item, title: cutTitle(entry.title) })));
+  const more = unproven.length > UNPROVEN_NAMED ? `, and ${unproven.length - UNPROVEN_NAMED} more` : "";
+  throw planError(
+    `Not proven, so not ticked - [x]: ${named}${more}. Vibe64 recorded no passing check for ${unproven.length === 1 ? "it" : "them"}, ` +
+      `and no Checked line says how ${unproven.length === 1 ? "it was" : "they were"} proven by hand. For each, ${PLAN_PROOF_HOW} ` +
+      "Nothing changed.",
+    "vibe64_work_plan_tick_unproven",
+    { items: unproven.map((entry) => entry.item) }
+  );
+}
+
+/** Completion's refusal while checklist items are not yet proven: it names each one and its mark. */
 function unprovenItemsError(items) {
-  const named = items.slice(0, UNPROVEN_NAMED).map((item) => {
-    const characters = Array.from(item.text.trim());
-    const text = characters.length > UNPROVEN_ITEM_CHARACTERS
-      ? characters.slice(0, UNPROVEN_ITEM_CHARACTERS - 1).join("") + "…"
-      : characters.join("");
-    return `“${text}” (${item.built ? "built, not yet proven" : "not done yet"})`;
-  });
+  const named = items.slice(0, UNPROVEN_NAMED).map((item) => `“${cutTitle(item.text)}” (${item.built ? "built, not yet proven" : "not done yet"})`);
   const more = items.length > named.length ? `, and ${items.length - named.length} more` : "";
   return planError(
     `The plan's Review and Deslop can complete the plan only when every checklist item is proven (- [x]). Not yet proven: ${named.join(", ")}${more}. ` +
@@ -681,7 +715,7 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
     refuseUnreadInput(input);
     if (operation === "complete" && role !== "review") {
       throw planError(
-        "Only the plan's Review and Deslop completes a plan. Once every item is built, report handoff with the plan's revisions: Vibe64 then runs it.",
+        "Only the plan's Review and Deslop completes a plan. Once every item is proven (- [x]), report handoff with the plan's revisions: Vibe64 then runs it.",
         "vibe64_work_plan_review_completes"
       );
     }
@@ -714,6 +748,13 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
         next = "Status: active\n" + body + "\n";
         if (Buffer.byteLength(next) > PLAN_LIMIT) throw planError("The plan is too large.", "vibe64_work_plan_too_large");
         if (agent && current) refuseClaimedChecks(current.text, next);
+        if (agent) {
+          // A new plan has no recorded checks yet: its earlier plan's records go with it.
+          const passed = operation === "write" ? passedItems(next, await readItemChecks(context)) : [];
+          const parts = parseDeepRunPlan(next);
+          const deepRunParts = parts.request ? parts.parts.map((part) => part.item + 1) : [];
+          refuseUnprovenTicks(operation === "write" ? current.text : "", next, passed, deepRunParts);
+        }
         if (!["senior", "review"].includes(role)) {
           const scopes = [current.text, next].map((text) => workPlanScope(text));
           if (scopes[0] !== scopes[1]) {

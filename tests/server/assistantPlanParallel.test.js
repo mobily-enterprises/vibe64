@@ -33,7 +33,7 @@ const PARALLEL_PLAN = "Status: active\n# Shop launch\n\nThe agreed required-fiel
   "- [ ] Console message\n  Depends on: none\n- [ ] Storage bucket\n  Depends on: none\n- [ ] Credit grants\n  Depends on: none\n" +
   "- [ ] Upload avatars\n  Depends on: 2\n\n## Technical details\nKeep each part in its own module.\n";
 
-test("Implement plan starts every ready item in one turn; a blocked item holds back only its dependants; Review comes once every item is built", async (t) => {
+test("Implement plan starts every ready item in one turn; a blocked item holds back only its dependants; Review comes once every item is proven", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await implement(f, PARALLEL_PLAN);
   const message = f.sends[0].input.message;
@@ -48,10 +48,10 @@ test("Implement plan starts every ready item in one turn; a blocked item holds b
   // The blocked item, and the one waiting on it, keep the plan in Implementation: no Review and Deslop yet.
   await assert.rejects(reportOutcome(f, "handoff", { involved: true }), (error) => {
     assert.equal(error.code, "vibe64_assistant_workflow_plan_items_open");
-    assert.match(error.message, /2 of 4 are; still - \[ \]: item 2, “Storage bucket” \(blocked on the person\), and item 4, “Upload avatars”/u);
+    assert.match(error.message, /2 of 4 built, 0 proven\. Still - \[ \]: item 2, “Storage bucket” \(blocked on the person\), and item 4, “Upload avatars”\./u);
     return true;
   });
-  await writePlan(f, (text) => text.replace("- [ ] Storage bucket", "- [~] Storage bucket").replace("- [ ] Upload avatars", "- [~] Upload avatars"), "junior");
+  await writePlan(f, (text) => text.replaceAll("- [~]", "- [x]").replace("- [ ] Storage bucket", "- [x] Storage bucket").replace("- [ ] Upload avatars", "- [x] Upload avatars"), "junior");
   await finish(f, "handoff");
   assert.deepEqual([f.state().stage, f.sends.length], ["review", 2]);
 });

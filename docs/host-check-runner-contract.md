@@ -291,7 +291,7 @@ Call it before running a whole Verification (`vibe64-helper check -- <command>`
 with no files).
 
 - Answers `{ refusal: { reason, fix } }` while the session's plan is in
-  Implementation (an item not built yet), or Building once every item is built
+  Implementation (an item not built or not proven yet), or Building once every item is proven
   (its Review and Deslop, or a fix after a failed final check). The host prints
   both and runs nothing (exit 2, as for its other refusals). `reason`, in
   both: "A plan's turns never run the whole Verification: run an item's own

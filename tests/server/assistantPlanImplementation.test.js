@@ -95,7 +95,7 @@ test("the plan stays in Implementation until every item is proven: Junior's hand
   await writePlan(f, (text) => text.replace("- [ ] Replies join", "- [x] Replies join").replace("- [ ] Old messages", "- [~] Old messages"), "junior");
   await assert.rejects(reportOutcome(f, "handoff", { involved: true }), (error) => {
     assert.equal(error.code, "vibe64_assistant_workflow_plan_items_open");
-    assert.match(error.message, /^The plan stays in Implementation until every item is proven \(- \[x\]\): 2 of 3 are built, 1 proven\. Still - \[ \]: item 1, “Store threads in Redis”\. Built, not yet proven: item 3, “Old messages move over”\./u);
+    assert.match(error.message, /^The plan stays in Implementation until every item is proven \(- \[x\]\): 2 of 3 built, 1 proven\. Still - \[ \]: item 1, “Store threads in Redis”\. Built, not yet proven: item 3, “Old messages move over”\./u);
     assert.ok(error.message.includes(PLAN_ITEMS_TOGETHER));
     assert.match(error.message, /Split the plan finely/u);
     return true;
@@ -105,8 +105,8 @@ test("the plan stays in Implementation until every item is proven: Junior's hand
   await writePlan(f, (text) => text.replace("- [ ] Store threads", "- [x] Store threads"), "junior");
   await assert.rejects(reportOutcome(f, "handoff", { involved: true }), (error) => {
     assert.equal(error.code, "vibe64_assistant_workflow_plan_items_unproven");
-    assert.match(error.message, /^The plan stays in Implementation until every item is proven \(- \[x\]\): 3 of 3 are built, 2 proven\. Built, not yet proven: item 3, “Old messages move over”\. /u);
-    assert.match(error.message, /run vibe64-helper plan check --item N and full-tick it \(- \[x\]\) once its check passes; where no automated check can cover it, write under it "  Checked: by hand — /u);
+    assert.match(error.message, /^The plan stays in Implementation until every item is proven \(- \[x\]\): 3 of 3 built, 2 proven\. Built, not yet proven: item 3, “Old messages move over”\. /u);
+    assert.match(error.message, /run vibe64-helper plan check --item N and full-tick it \(- \[x\]\) once its check passes; where no automated check can cover it, write under it " {2}Checked: by hand — /u);
     return true;
   });
   assert.deepEqual([f.state().stage, f.state().status, f.state().planReview, f.sends.length], ["implementation", "working", undefined, 1]);
@@ -142,14 +142,14 @@ test("Junior works independent items at the same time; no step of the plan runs 
   assert.match(message, /No step of a plan runs the whole-project checks \(such as one whole run of the test suite\): not an implementation turn and not the plan's Review and Deslop\. Once the plan is reported finished and its Review and Deslop has completed it, Vibe64 runs them once itself as the plan's final check/u);
   assert.doesNotMatch(message, /final checks/u);
   // The plan's Review and Deslop, as its turn receives it, reads the changes and runs their focused tests, never the whole run.
-  await writePlan(f, (text) => text.replaceAll("- [ ]", "- [~]"), "junior");
+  await writePlan(f, (text) => text.replaceAll("- [ ]", "- [x]"), "junior");
   await finish(f, "handoff");
   const review = f.sends.at(-1).input.message;
   assert.match(review, /The plan's Review and Deslop: /u);
   assert.match(review, /check the plan's changes against Plan and Progress: that they make sense and do what each item says\. Verify EVERY checklist item against the code as it is now/u);
   assert.match(review, /run the focused tests for what changed/u);
   assert.match(review, /Run no whole-project checks, such as one whole run of the test suite/u);
-  assert.match(review, /Full-tick \(- \[x\]\) each item your review proves/u);
+  assert.match(review, /Every item reached this turn proven \(- \[x\]\): its recorded check passed, or its Checked line says how it was proven by hand\./u);
   assert.doesNotMatch(review, /final checks|Run the plan's|whole run of the test suite\. No implementation turn/u);
   assert.ok(review.includes(assistantPlanReviewMessage()), "the review's own message");
 });

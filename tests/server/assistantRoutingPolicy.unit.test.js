@@ -379,8 +379,8 @@ test("explicit closure by scope reduction is Senior's implementation, verified b
   assert.match(coding, /record the exact deferred requirement and its agreed timing/);
   assert.match(coding, /before removing it from Plan's current acceptance scope/);
   assert.match(coding, /Preserve completed implementation evidence and do not perform deferred work/);
-  // Senior reports the plan finished once every item is built; the plan's Review and Deslop then completes it.
-  assert.match(coding, /once every item is built, report handoff with the plan's revisions: Vibe64 then runs the plan's Review and Deslop, one Senior turn that completes it/);
+  // Senior reports the plan finished once every item is proven; the plan's Review and Deslop then completes it.
+  assert.match(coding, /once every item is proven \(- \[x\]\), report handoff with the plan's revisions: Vibe64 then runs the plan's Review and Deslop, one Senior turn that completes it/);
 
 });
 
@@ -1188,7 +1188,7 @@ test("the plan's Review and Deslop verifies every item, deslops the plan's chang
   const message = assistantPlanReviewMessage({ review: "Review: the changes since base commit abc, judged against the whole app.",
     deslop: "Deslop: the changes since base commit abc, judged against the whole app." });
   const paragraphs = message.split("\n\n");
-  assert.match(paragraphs[0], /^The plan's Review and Deslop: its implementing turn reported every item built/u);
+  assert.match(paragraphs[0], /^The plan's Review and Deslop: its implementing turn reported every item proven/u);
   assert.equal(paragraphs.at(-2), "Review: the changes since base commit abc, judged against the whole app.");
   assert.equal(paragraphs.at(-1), "Deslop: the changes since base commit abc, judged against the whole app.");
   assert.match(message, /Verify EVERY checklist item against the code as it is now, not only the open ones/);

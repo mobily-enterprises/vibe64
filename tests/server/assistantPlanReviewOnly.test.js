@@ -10,13 +10,14 @@ import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planS
 import { afterPlanBase, rememberAfterPlanBase } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 
-// A plan's one automatic step: its implementing turn reports it finished, the server checks every item is built, and
+// A plan's one automatic step: its implementing turn reports it finished, the server checks every item is proven, and
 // one Senior turn reviews and deslops the plan's changes and completes it. Nothing else starts at a turn's end: no plan
 // check, no review of an unfinished plan, no pass, and nothing decided again at a later turn's end.
 
 /** A plan of three items, the first built. */
 const openPlan = "Status: active\n# Threads\n\n- [~] Store threads\n- [ ] Replies join\n- [ ] Old messages\n\n## Technical details\nUse Redis.\n";
-const builtPlan = (text) => text.replace(/- \[ \]/gu, "- [~]");
+// Every item built and proven: only proven items go to Review and Deslop.
+const provenPlan = (text) => text.replace(/- \[[ ~]\]/gu, "- [x]");
 const reviewSends = (f) => f.sends.filter(({ input }) => input.displayMessage === "Senior reviews and deslops the plan's changes.");
 // The person's Retry of a stopped plan (shared/planState.js), which re-enters the state it stopped in.
 const retry = (messageId = "retry-1") => ({ messageId, message: "Retry the plan.", passAction: "continue", submissionKind: "send" });
@@ -60,7 +61,7 @@ test("a finish report while an item is still - [ ] is refused in every mode, and
     await f.service.send("session-1", request, f.context);
     await assert.rejects(reportOutcome(f, "handoff", { involved: true }), (error) => {
       assert.equal(error.code, "vibe64_assistant_workflow_plan_items_open", mode);
-      assert.match(error.message, /1 of 3 are; still - \[ \]: item 2, “Replies join”, and item 3, “Old messages”\./u);
+      assert.match(error.message, /1 of 3 built, 0 proven\. Still - \[ \]: item 2, “Replies join”, and item 3, “Old messages”\. Built, not yet proven: item 1, “Store threads”\./u);
       return true;
     });
     // complete is the finish report only from a Senior implementing its plan; Auto's Junior and a Junior chat never complete.
@@ -129,7 +130,7 @@ test("a turn outside a plan, a plan's ticks or edits without a finish report, an
   const quiet = await fixture(t, { mode: "senior" }, { readyPlan: false });
   await publishPlanFixture(quiet.context, openPlan);
   await quiet.service.send("session-1", request, quiet.context);
-  await writePlan(quiet, builtPlan, "senior");
+  await writePlan(quiet, provenPlan, "senior");
   await quiet.service.afterTurn("session-1", end(quiet.state()), quiet.context);
   assert.equal(quiet.sends.length, 1, "ticks alone start nothing");
   // Auto's implementation that reports continue on an unfinished plan goes on with the same request, never a review.
@@ -165,7 +166,7 @@ test("a steer during an unfinished plan never starts the review, at that turn's 
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.equal(reviewSends(f).length, 0, "no review at the steered turn's end");
   // Every item built meanwhile, by another turn that reports nothing, and that turn ends too: still no review.
-  await writePlan(f, builtPlan, "junior");
+  await writePlan(f, provenPlan, "junior");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   await f.service.afterTurn("session-1", end({ turnId: "another-turn" }), f.context);
   assert.equal(reviewSends(f).length, 0, "nothing is decided again at a later turn's end");
@@ -287,13 +288,13 @@ test("a finish report whose turn ended across a restart starts its Review and De
 test("the plan gaining items during its Review and Deslop refuses completion; the review's handoff returns it to implementation, and the next finish report starts a fresh review", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await implement(f);
-  await writePlan(f, (text) => text.replace("- [~] Required-name validation", "- [x] Required-name validation\n- [ ] Blank surname"), "senior");
+  await writePlan(f, (text) => text.replace("- [x] Required-name validation", "- [x] Required-name validation\n- [ ] Blank surname"), "senior");
   await assert.rejects(completePlan(f), { code: "vibe64_work_plan_items_unproven" });
   await assert.rejects(reportOutcome(f, "complete", { involved: true }), { code: "vibe64_assistant_workflow_plan_changed_in_review" });
   await finish(f, "handoff");
   assert.deepEqual([f.state().stage, f.state().resolvedMode], ["implementation", "junior"]);
   await assert.rejects(reportOutcome(f, "handoff", { involved: true }), { code: "vibe64_assistant_workflow_plan_items_open" });
-  await writePlan(f, (text) => text.replace("- [ ] Blank surname", "- [~] Blank surname"), "junior");
+  await writePlan(f, (text) => text.replace("- [ ] Blank surname", "- [x] Blank surname"), "junior");
   await finish(f, "handoff");
   assert.equal(reviewSends(f).length, 2, "a fresh review after the next finish report");
 });
@@ -323,7 +324,7 @@ test("the plan's Retry at a built plan nothing reviews starts its Review and Des
   await publishPlanFixture(f.context, openPlan.replace("- [~] Store threads", "- [ ] Store threads"));
   await assert.rejects(f.service.send("session-1", { messageId: "continue-1", message: "Continue the plan.", passAction: "continue",
     submissionKind: "send" }, f.context), { code: "vibe64_assistant_routing_plan_not_approved" });
-  await writePlan(f, builtPlan, "senior");
+  await writePlan(f, provenPlan, "senior");
   await f.service.send("session-1", { messageId: "continue-2", message: "Continue the plan.", passAction: "continue", submissionKind: "send" }, f.context);
   assert.deepEqual([f.state().stage, f.state().planReview], ["review", true]);
   assert.equal(f.sends.at(-1).selection.modelId, f.assignments.senior.modelId);

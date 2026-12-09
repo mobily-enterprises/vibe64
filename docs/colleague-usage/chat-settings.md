@@ -65,8 +65,8 @@ desktop and mobile.
   implementer works every item (every ready item at the same time, each split
   again into subagents; one after another only when one needs another's result
   or they share files, a database or a Preview) and reports the plan
-  finished once every item is built; Vibe64 refuses that report while an item
-  is still open. Then Vibe64 starts the plan's **Review and Deslop**, one turn
+  finished once every item is proven; Vibe64 refuses that report while an item
+  is still open or only built. Then Vibe64 starts the plan's **Review and Deslop**, one turn
   on Senior (a **Custom** chat's on its own Custom model): it reads the plan's
   changes against the plan, verifies every item, runs the focused tests for
   what changed, fixes what it finds within the plan, deslops the same changes,

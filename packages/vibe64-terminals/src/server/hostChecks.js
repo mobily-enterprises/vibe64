@@ -34,7 +34,7 @@ function createCheckPolicy({ project, stack = readStackChecks }) {
 
   /**
    * Whether the host's check refuses the whole Verification now: `{ refusal: { reason, fix } }` while the session's
-   * plan is in Implementation, or Building once every item is built (a plan's turns never run it), else null.
+   * plan is in Implementation, or Building once every item is proven (a plan's turns never run it), else null.
    * @param {string} sessionId
    */
   async function checkWholeRefusal(sessionId) {

@@ -5,9 +5,10 @@ import { planStopLine, planStopWhy, workPlanState } from "./planState.js";
 /**
  * Keep checklist recognition identical in stored progress and the plan viewer.
  * A checklist item carries one of three marks: `[ ]` not done yet, `[~]` built
- * (implemented; an indented `Checked:` line under it records the focused check
- * that passed, workPlanItems) and `[x]` proven by the plan's Review and Deslop.
- * `built` is true for a built or proven item, `checked` only for a proven one.
+ * (implemented) and `[x]` proven: its check Vibe64 recorded passed, or, where no
+ * automated check can cover it, its Checked line says how it was proven by hand
+ * (workPlanItems, MANUAL_PROOF_FORM). `built` is true for a built or proven item,
+ * `checked` only for a proven one.
  */
 function parseWorkPlanLines(text, options = {}) {
   const { markTechnicalDetails = false } = options;
@@ -28,17 +29,25 @@ function parseWorkPlanLines(text, options = {}) {
 }
 
 // An item's own lines, indented under it: the items it needs built first and the test files that prove it (Senior's),
-// and what the implementing turn records as it goes: its state while it is not built (and, from plans before Vibe64
-// ran item checks, a Checked line). Its mark says whether it is built.
+// and what the implementing turn records as it goes: its state while it is not built and, for an item no automated
+// check can cover, how it was proven by hand (a Checked line; plans before Vibe64 ran item checks may hold others).
+// Its mark says whether it is built or proven.
 const DEPENDS_LINE = /^\s+Depends on:\s*(.*?)\s*$/iu;
 const TESTS_LINE = /^\s+Tests:\s*(.*?)\s*$/iu;
 const STATE_LINE = /^\s+State:\s*(.*?)\s*$/iu;
 const CHECKED_LINE = /^\s+Checked:\s*(.*?)\s*$/iu;
+// The one Checked line an agent writes: an item no automated check can cover, proven another way (the owner, 9 Dec
+// 2026: only proven, or not provable / otherwise proved, things go to Review and Deslop). It names why no check covers
+// the item and how it was proven, after "by hand" and a dash or colon; the plan view shows it on the item.
+const MANUAL_PROOF_FORM = "Checked: by hand — <why no automated check can cover it, and how it was proven>";
+const MANUAL_PROOF = /^by hand\s*[—–:-]+\s*(\S.*)$/iu;
+/** What a Checked line says of an item proven by hand (MANUAL_PROOF_FORM), or "" for any other line. */
+const manualProof = (checkedBy) => MANUAL_PROOF.exec(String(checkedBy || ""))?.[1] || "";
 
 // What each item's status reads as, in the plan's view, its legend and its lines: not built yet (ready to start, or
 // waiting for an item it depends on), worked on now, blocked on the person, built (the code is written), built with
-// its tests passing (only from a test run Vibe64 records, never from the plan's text), or proven by the plan's Review
-// and Deslop (- [x]).
+// its tests passing (only from a test run Vibe64 records, never from the plan's text), proven (- [x]), or proven by
+// hand (- [x] with a Checked line saying how, where no automated check can cover it).
 const WORK_PLAN_ITEM_STATUS = Object.freeze({
   ready: "Not started",
   waiting: "Waiting",
@@ -46,18 +55,20 @@ const WORK_PLAN_ITEM_STATUS = Object.freeze({
   blocked: "Needs you",
   built: "Built",
   tested: "Built, tests pass",
-  proven: "Proven by review"
+  proven: "Proven",
+  byHand: "Proven by hand"
 });
 
 /**
  * An item's status, from its mark, its own lines and the item checks Vibe64 recorded (`passed`, the items whose named
- * tests a recorded run passed, red before the change and green after): proven (- [x]), built with its tests passing
- * (- [~] and a passed check), built (- [~]), and, while not built, blocked or working (its State line), ready (every
- * item it depends on is built) or waiting. Nothing in the plan's text makes an item "Built, tests pass": a Checked line
- * is the agent's word, not a run Vibe64 recorded.
+ * tests a recorded run passed, red before the change and green after): proven by hand (- [x] with a manual Checked
+ * line and no passed check), proven (- [x]), built with its tests passing (- [~] and a passed check), built (- [~]),
+ * and, while not built, blocked or working (its State line), ready (every item it depends on is built) or waiting.
+ * Nothing in the plan's text makes an item "Built, tests pass": a Checked line is the agent's word, not a run Vibe64
+ * recorded.
  */
 function itemStatus(entry, items, passed) {
-  if (entry.checked) return "proven";
+  if (entry.checked) return entry.byHand && !passed.has(entry.item) ? "byHand" : "proven";
   if (entry.built) return passed.has(entry.item) ? "tested" : "built";
   if (entry.state) return entry.state;
   return entry.dependsOn.every((number) => items[number - 1].built) ? "ready" : "waiting";
@@ -65,7 +76,8 @@ function itemStatus(entry, items, passed) {
 
 /**
  * A plan's checklist items, numbered from 1 as Depends on lines name them, each with the items it depends on, its
- * State and Checked lines and its status (WORK_PLAN_ITEM_STATUS). An item without a Depends on line depends on every
+ * State and Checked lines, how it was proven by hand (`byHand`, manualProof: "" for none) and its status
+ * (WORK_PLAN_ITEM_STATUS). An item without a Depends on line depends on every
  * earlier item, so a plan written before the line keeps its order; "Depends on: none" depends on nothing. A number
  * that names no other item holds nothing back. An item's own lines follow it, indented, until a line that is not (a
  * blank line ends nothing). `progressLines` are the indexes of the items' State and Checked lines, which Junior may
@@ -74,7 +86,7 @@ function itemStatus(entry, items, passed) {
  * @param {string} text
  * @param {{ passed?: Iterable<number> }} [checks] the items whose recorded check passed (planItemChecks.js)
  * @returns {{ items: { item: number, title: string, built: boolean, checked: boolean, dependsOn: number[],
- *   state: "" | "working" | "blocked", reason: string, checkedBy: string,
+ *   state: "" | "working" | "blocked", reason: string, checkedBy: string, byHand: string,
  *   tests: { refactor: boolean, files: string[] } | null,
  *   status: keyof typeof WORK_PLAN_ITEM_STATUS }[], progressLines: Set<number> }}
  */
@@ -95,6 +107,7 @@ function workPlanItems(text, { passed = [] } = {}) {
         state: "",
         reason: "",
         checkedBy: "",
+        byHand: "",
         tests: null
       };
       items.push(current);
@@ -119,6 +132,7 @@ function workPlanItems(text, { passed = [] } = {}) {
     if (checked) {
       progressLines.add(index);
       current.checkedBy = checked[1];
+      current.byHand = manualProof(checked[1]);
       return;
     }
     const state = STATE_LINE.exec(line);
@@ -181,17 +195,20 @@ function plainTitle(title) {
 }
 
 /**
- * Where a plan is, read from the plan itself: implementing, until every item is built, then its Review and Deslop, or
- * completed. Null for a plan with no checklist items. While it is implemented it counts its items built and those
- * whose tests a run Vibe64 recorded passed, and lists its items not built by status (workPlanItems): working, blocked on
- * the person, ready or waiting. Every ready item starts together (workPlanStartNote), and a blocked item holds back
- * only the items that depend on it. Titles are plain words. Only the plan's Review and Deslop moves it on from its
- * review: the step a plan shows never starts anything by itself.
+ * Where a plan is, read from the plan itself: implementing, until every item is proven (- [x]), then its Review and
+ * Deslop, or completed. Only proven items go to Review and Deslop (the owner, 9 Dec 2026): an item built but not proven
+ * keeps the plan implementing until its implementing turn proves it. Null for a plan with no checklist items. While it
+ * is implemented it counts its items built and those whose tests a run Vibe64 recorded passed, lists its items not
+ * built by status (workPlanItems): working, blocked on the person, ready or waiting, and its items built but not yet
+ * proven (`unproven`). Every ready item starts together (workPlanStartNote), and a blocked item holds back only the
+ * items that depend on it. Titles are plain words. Only the plan's Review and Deslop moves it on from its review: the
+ * step a plan shows never starts anything by itself.
  * @param {{ status?: string, text?: string } | null} plan
  * @param {{ passed?: Iterable<number> }} [checks] the items whose recorded check passed (workPlanItems)
  * @returns {{ step: "implementation", items: number, built: number, tested: number,
  *   working: { item: number, title: string }[], ready: { item: number, title: string }[],
- *   blocked: { item: number, title: string, reason: string }[], waiting: { item: number, title: string }[] } |
+ *   blocked: { item: number, title: string, reason: string }[], waiting: { item: number, title: string }[],
+ *   unproven: { item: number, title: string }[] } |
  *   { step: "review", items: number } | { step: "completed" } | null}
  */
 function workPlanStep(plan, checks = {}) {
@@ -199,7 +216,7 @@ function workPlanStep(plan, checks = {}) {
   if (plan.status === "completed") return { step: "completed" };
   const { items } = workPlanItems(plan.text, checks);
   if (!items.length) return null;
-  if (items.every((entry) => entry.built)) return { step: "review", items: items.length };
+  if (items.every((entry) => entry.checked)) return { step: "review", items: items.length };
   const passed = new Set(checks.passed || []);
   const step = {
     step: "implementation",
@@ -210,11 +227,13 @@ function workPlanStep(plan, checks = {}) {
     working: [],
     ready: [],
     blocked: [],
-    waiting: []
+    waiting: [],
+    unproven: []
   };
-  for (const entry of items.filter((open) => !open.built)) {
+  for (const entry of items.filter((open) => !open.checked)) {
     const named = { item: entry.item, title: plainTitle(entry.title) };
-    step[entry.status].push(entry.status === "blocked" ? { ...named, reason: entry.reason } : named);
+    if (entry.built) step.unproven.push(named);
+    else step[entry.status].push(entry.status === "blocked" ? { ...named, reason: entry.reason } : named);
   }
   return step;
 }
@@ -235,14 +254,36 @@ function joinedTitles(titles) {
 const workPlanCurrent = (step) => (step.working.length ? step.working : step.ready);
 
 /**
- * What the implementing turn starts now, told in its message: every ready item together, split as PLAN_ITEMS_TOGETHER
- * says, and never held back by a blocked one. Empty when no item is ready.
+ * How the implementing turn proves an item before the plan's Review and Deslop: its recorded check, or a Checked line
+ * saying how it was proven by hand where no automated check can cover it. The plan command's refusal of a tick and the
+ * turn's own message say it alike.
+ */
+const PLAN_PROOF_HOW = "run vibe64-helper plan check --item N and full-tick it (- [x]) once its check passes; where no " +
+  `automated check can cover it, write under it "  ${MANUAL_PROOF_FORM}" and full-tick it.`;
+
+/**
+ * A plan's items as a message names them: “item 2, “Storage bucket”, and item 4, “Upload avatars””.
+ * @param {{ item: number, title: string }[]} entries
+ */
+function workPlanItemList(entries) {
+  const named = entries.map((entry) => `item ${entry.item}, “${entry.title}”`);
+  return named.length < 2 ? named.join("") : `${named.slice(0, -1).join(", ")}, and ${named.at(-1)}`;
+}
+
+/**
+ * What the implementing turn does now, told in its message: every ready item together, split as PLAN_ITEMS_TOGETHER
+ * says, and never held back by a blocked one; once every item is built, the items still to prove, and why: the plan's
+ * Review and Deslop starts only once every item is proven (a plan an earlier editor sent to its review with items only
+ * built comes back here). Empty when no item is ready and none waits for its proof.
  * @param {ReturnType<typeof workPlanStep>} step
  */
 function workPlanStartNote(step) {
+  if (step?.step === "implementation" && step.built === step.items && step.unproven?.length) {
+    return `Every item is built, but the plan's Review and Deslop starts only once every item is proven (- [x]). Prove these ` +
+      `now: ${workPlanItemList(step.unproven)}. For each, ${PLAN_PROOF_HOW} Then report the plan finished (handoff).`;
+  }
   if (step?.step !== "implementation" || !step.ready.length) return "";
-  const named = step.ready.map((entry) => `item ${entry.item}, “${entry.title}”`);
-  const list = named.length < 2 ? named[0] : `${named.slice(0, -1).join(", ")}, and ${named.at(-1)}`;
+  const list = workPlanItemList(step.ready);
   const blocked = step.blocked.map((entry) =>
     ` Item ${entry.item}, “${entry.title}”, is blocked on the person${entry.reason ? ` (${entry.reason})` : ""}: it holds back only the items that depend on it.`);
   return `Start these plan items now, together: ${list}. Every item they depend on is built. ${PLAN_ITEMS_TOGETHER} ` +
@@ -441,21 +482,27 @@ function workPlanStepLine(step, request, running = false) {
   if (current.state === "checking") {
     return `Plan: ${BACKGROUND_WORK_WORDS} · ${workPlanBackgroundWork(step)}${current.part ? ` (${current.part.label})` : ""}`;
   }
-  // Every item built: its Review and Deslop runs (and may have completed the plan while its turn still runs).
+  // Every item proven: its Review and Deslop runs (and may have completed the plan while its turn still runs).
   if (current.state === "building" && ["review", "completed"].includes(step.step)) return `Plan: building · ${REVIEW_NAME}`;
   const built = step.step === "review" ? step.items : step.built;
-  if (current.state === "building") return `Plan: building · ${built} of ${step.items} built`;
+  // Every item built, some not proven yet: the implementing turn proves them before the plan's Review and Deslop.
+  const proven = step.step === "implementation" && built === step.items && step.unproven?.length
+    ? `, ${built - step.unproven.length} proven` : "";
+  if (current.state === "building") return `Plan: building · ${built} of ${step.items} built${proven}`;
   // Not running: it starts once the person approves it (Implement plan, or asking in chat).
   const ready = step.step === "implementation" ? workPlanTitles(workPlanCurrent(step)) : "";
   // While a turn runs beside it (Senior still writing it, say), the bar's ▶ and Stop are that turn's: no approval asked.
   if (step.step === "implementation" && !step.built && running) return ready ? `Plan not started yet: ${ready}` : "Plan not started yet";
   if (step.step === "implementation" && !step.built) return ready ? `Plan ready: approve it to start ${ready}` : "Plan ready: approve it to start it";
-  return `Plan ready: ${built} of ${step.items} built`;
+  return `Plan ready: ${built} of ${step.items} built${proven}`;
 }
 
 export {
   BACKGROUND_WORK_SHORT,
+  MANUAL_PROOF_FORM,
+  PLAN_PROOF_HOW,
   WORK_PLAN_ITEM_STATUS,
+  workPlanItemList,
   workPlanBackgroundWork,
   parseWorkPlanLines,
   sessionWaitsForPerson,

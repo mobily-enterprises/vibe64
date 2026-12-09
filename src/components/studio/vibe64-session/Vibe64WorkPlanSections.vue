@@ -4,8 +4,9 @@ import { LongTextPreviewBlocks } from "@jskit-ai/assistant-core/client/conversat
 import { WORK_PLAN_ITEM_STATUS } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 
 // One run of a plan document in reading order: prose blocks and checklist items, each item with its status in words
-// and an icon (workPlanItems): not started, waiting, working on, needs you, built, built with its tests passing, or
-// proven by review, with the reason it needs the person. With `legend`, a short legend
+// and an icon (workPlanItems): not started, waiting, working on, needs you, built, built with its tests passing,
+// proven, or proven by hand, with the reason it needs the person or how it was proven by hand. Green is only for tests
+// a run Vibe64 recorded, so the person tells test-proven from hand-proven at a glance. With `legend`, a short legend
 // first says what each status shown means.
 const props = defineProps({ sections: { type: Array, required: true }, legend: { type: Boolean, default: false } });
 
@@ -16,7 +17,8 @@ const STATUS = Object.freeze({
   blocked: { icon: "$block", color: "warning", meaning: "waits for your answer or action" },
   built: { icon: "$build", color: undefined, meaning: "the code is written" },
   tested: { icon: "$checkCircleFilled", color: "success", meaning: "built, and a test run Vibe64 recorded passed" },
-  proven: { icon: "$verified", color: "success", meaning: "the plan's Review and Deslop proved it" }
+  proven: { icon: "$verified", color: "success", meaning: "its tests passed in a run Vibe64 recorded" },
+  byHand: { icon: "$personCheck", color: undefined, meaning: "no automated check covers it: its Checked line says how it was proven" }
 });
 
 // The statuses this run shows, in the order work moves through them.

@@ -109,8 +109,8 @@ test("a full tick needs proof: refused without a recorded pass or a Checked line
   assert.equal((await check(1)).check.passed, true);
   await write(tickFirst);
   const page = await readWorkPlanPage(f.context);
-  assert.match(page.text, /- \[x\] Refuse a blank name[\s\S]*- \[x\] Show the refusal\n  Depends on: 1\n  Checked: by hand — /u);
-  assert.deepEqual(page.current.step, { step: "review", items: 2 });
+  assert.match(page.text, /- \[x\] Refuse a blank name[\s\S]*- \[x\] Show the refusal\n {2}Depends on: 1\n {2}Checked: by hand — /u);
+  assert.deepEqual([page.current.step.step, page.current.step.items], ["review", 2]);
 });
 
 test("plan check runs the item's test files red on the commit before the plan's changes, then green, and only that record makes it Built, tests pass", async (t) => {
@@ -281,7 +281,7 @@ test("a refactor item has no red run of its own: Tests: refactor is exempt, and 
   const result = await check(1);
   assert.deepEqual([result.refactor, runner.runs.length], [true, 0]);
   assert.match(result.message, /changes no behaviour/u);
-  assert.match(result.message, /No item check covers it, so full-tick it with a line under it saying how you proved it: "  Checked: by hand — /u);
+  assert.match(result.message, /No item check covers it, so full-tick it with a line under it saying how you proved it: " {2}Checked: by hand — /u);
 });
 
 test("a pytest item runs through the Stack's own runner, its listing first, never a hard-coded command", async (t) => {
@@ -519,14 +519,15 @@ test("the host's check reaches the rules by session id through the check policy,
   assert.equal((await policy.namedCheckRecord("session-1", check))?.runId, "host-run-1");
   await writeFile(path.join(f.source.source, "form.js"), "export const form = { name: 'required', trimmed: true };\n");
   assert.equal(await policy.namedCheckRecord("session-1", check), null, "a changed tree runs it again");
-  // Once every item is built, while the plan is Building (its Review and Deslop, or a fix after its final check failed)
+  // Once every item is proven, while the plan is Building (its Review and Deslop, or a fix after its final check failed)
   // Vibe64 runs the whole Verification itself as the plan's final check, so the AI runs only items' tests.
   const plan = await readWorkPlan(f.context);
   await (await import("../../packages/vibe64-terminals/src/server/assistantWorkPlan.js")).manageWorkPlan(f.context, { operation: "write",
-    text: plan.text.replace("- [ ] Show the refusal", "- [~] Show the refusal"), expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "junior");
+    text: plan.text.replace("- [~] Refuse a blank name", "- [x] Refuse a blank name").replace("- [ ] Show the refusal", "- [x] Show the refusal"),
+    expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "junior");
   await writePlanState(f.context, { state: "building", at: "2026-12-07T09:00:00.000Z" });
   assert.match((await policy.wholeCheckRefusal("session-1")).refusal.reason, /^A plan's turns never run the whole Verification: run an item's own tests with vibe64-helper plan check --item N\.$/u);
-  // A built plan not running (stopped, say): the whole run may go.
+  // A proven plan not running (stopped, say): the whole run may go.
   await writePlanState(f.context, null);
   assert.equal(await policy.wholeCheckRefusal("session-1"), null);
 });

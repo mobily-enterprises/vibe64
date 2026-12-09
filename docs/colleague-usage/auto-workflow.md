@@ -96,7 +96,7 @@ Once you approve a plan, it runs to the end. Junior works every ready item at
 the same time, each split again into subagents, and works items one after
 another only when one needs another's result or they share files, a database
 or a Preview. It runs each item's own focused checks, never
-the full test suite: once every item is built, Vibe64 runs it once itself,
+the full test suite: once every item is proven, Vibe64 runs it once itself,
 before the plan's Review and Deslop (see [The plan's
 Verification](full-test-suite.md)).
 When the plan changes during Implementation, because Junior hands an item to
@@ -285,7 +285,7 @@ a plan completed.
 Executing the current plan requires it to be Active. A missing or Completed plan
 is explained without reviving an old task. Independent work does not need a plan.
 Junior updates Progress and existing checklist marks as work goes: a half tick once an item is built, a full tick once
-the plan's Review and Deslop proves it (see [Checklist marks](plans.md#checklist-marks-and-item-statuses)). Only Senior can manage the plan’s
+it is proven (see [Checklist marks](plans.md#checklist-marks-and-item-statuses)). Only Senior can manage the plan’s
 lifecycle, and only the plan's Review and Deslop marks it Completed, after verifying the evidence, once every item is proven.
 
 

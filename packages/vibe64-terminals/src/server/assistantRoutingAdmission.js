@@ -114,7 +114,8 @@ const worksPlan = (request) => planBound(request) || request?.resumeImplementati
 /**
  * What the person's Retry or Fix it starts (shared/planState.js). Retry (Resume after a message) continues the step the
  * plan was in: a plan its Review and Deslop completed goes to its final check, however it stopped; else its Review and
- * Deslop once every item is built, else its implementation. Fix it is Building, the AI told what
+ * Deslop once every item is proven, else its implementation, which proves the items built but not yet proven (a plan an
+ * earlier editor sent to its Review and Deslop with items only built comes back to it). Fix it is Building, the AI told what
  * stopped the plan; a plan its Review and Deslop completed opens again for the fix. Refused only where nothing can go
  * on: no plan, one done, one not approved yet (Implement plan starts it), Fix it at a plan that didn't stop, a
  * Custom chat's implementation (its one model only reads a plan), or an implementation outside Auto in a chat whose
@@ -139,8 +140,8 @@ async function planActionStep(context, action, mode, request, reviewsPlan) {
   if (action === "fix" && current.state !== "stopped") throw refuse("Fix it goes on with a plan that stopped.", "vibe64_assistant_routing_plan_not_stopped");
   // Resume (Retry) continues the step the plan was in: a completed plan's next step is its final check (E75, 8 Dec
   // 2026: a message paused Katie's plan in its Review and Deslop, which then completed it; Resume reopened it as
-  // "Continue implementing", and each report started another Review and Deslop), every item built is its Review and
-  // Deslop, and otherwise it builds.
+  // "Continue implementing", and each report started another Review and Deslop), every item proven is its Review and
+  // Deslop, and otherwise it builds and proves (the owner, 9 Dec 2026: only proven things go to Review and Deslop).
   if (action === "continue" && plan.status === "completed") return { kind: "check" };
   if (action === "continue" && step.step === "review") return { kind: "review" };
   if (["custom", "fix"].includes(mode)) {

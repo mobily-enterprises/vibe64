@@ -22,7 +22,7 @@ import { vibe64Error } from "@local/vibe64-core/server/core";
 import { serializeByKey, writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { sessionCheckCopiesPath, sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
-import { workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { MANUAL_PROOF_FORM, workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { readItemChecks, readPlanState, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
 import { commitNamed, planStartCommit, sourceGit } from "./afterPlanBase.js";
 import { turnSourceStart } from "./planSourceChanges.js";
@@ -316,7 +316,8 @@ async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, s
     return {
       item: number,
       refactor: true,
-      message: `Item ${number} changes no behaviour (Tests: refactor): it names no tests of its own and needs no red run; the plan's whole Verification at its end proves it.`
+      message: `Item ${number} changes no behaviour (Tests: refactor): it names no tests of its own and needs no red run; the plan's whole ` +
+        `Verification at its end proves it. No item check covers it, so full-tick it with a line under it saying how you proved it: "  ${MANUAL_PROOF_FORM}".`
     };
   }
   if (!tests?.files.length) {
@@ -394,9 +395,9 @@ async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, s
 }
 
 /**
- * Why the host's check refuses the whole Verification now: a plan's turns never run it, in Implementation or once every
- * item is built while the plan is Building (its Review and Deslop, or a fix after its final check failed). Null when it
- * may run.
+ * Why the host's check refuses the whole Verification now: a plan's turns never run it, in Implementation (until every
+ * item is proven) or once every item is proven while the plan is Building (its Review and Deslop, or a fix after its
+ * final check failed). Null when it may run.
  * @param {object} context the plan's context
  */
 async function wholeCheckRefusal(context) {

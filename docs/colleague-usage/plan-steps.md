@@ -31,14 +31,13 @@ runs after it: run passes from [Passes](passes.md) when you want them.
     says **Senior is changing the plan. Implementation continues once the
     change is saved.**, and the implementation goes on once Senior saves it.
   - The Review and Deslop, Building's last step: once the implementing turn
-    reports every item built (Vibe64 refuses that report while an item is not
-    built, naming each one), one turn on Senior (a **Custom** chat runs it on
+    reports every item proven (Vibe64 refuses that report while an item is not
+    built or only built, naming each one), one turn on Senior (a **Custom** chat runs it on
     its own Custom model) reads every page of Plan and Progress, checks the
     plan's changes against them, verifies every item against the code as it is
     now, fixes what it finds within the plan, each fix proven by a test that
     failed first, then deslops the same changes without changing what they do,
-    runs the focused tests for what changed, full-ticks each item its review
-    proves and completes the plan. Genesis's own Review and Deslop requests over
+    runs the focused tests for what changed and completes the plan. Genesis's own Review and Deslop requests over
     the plan's changes end its message. Substantial rework goes back to the
     implementation, whose next finished report starts a fresh Review and
     Deslop. Fix it with AI and lessons never start it by themselves.
@@ -99,7 +98,8 @@ one line, and **More** shows the whole of it.
 |---|---|---|
 | **Plan ready: 6 items** and **Implement plan starts Replies join their thread and Credit grants.** | **Implement plan**, **View plan** | Senior made the plan; it waits for your go-ahead, also after other messages you send meanwhile: nothing builds it before you approve it |
 | **Plan: building · 2 of 6 built** | **Stop**, while the AI's turn runs | The AI builds the plan's items. It goes on from turn to turn by itself |
-| **Plan: building · Review and Deslop** | **Stop**, while the AI's turn runs | Every item is built: the plan's Review and Deslop runs |
+| **Plan: building · 6 of 6 built, 4 proven** | **Stop**, while the AI's turn runs | Every item is built; the AI proves the rest (their checks, or a proof by hand) before the review |
+| **Plan: building · Review and Deslop** | **Stop**, while the AI's turn runs | Every item is proven: the plan's Review and Deslop runs |
 | **Plan: waiting on background commands · the full test suite, part 2 of 4 (unit tests)** (or **Plan: waiting on background commands · the full test suite**, when the host doesn't say which part runs) ▶ and **Stop**, with or without an AI turn | Vibe64 runs the project's whole Verification, one part after another, every part, and reports every part that fails; **Stop** stops it and reports no failure. See [The plan's final check](full-test-suite.md) |
 | **Plan stopped: unit tests failed** (or **Plan stopped: the final check couldn't run**, with the check and the reason under it) | **Fix it**, **Retry** | Something stopped the plan; see [When the plan stops](#when-the-plan-stops) |
 | **Plan waiting: the AI asked you something** | none | The AI asked you something and the plan waits: your answer in chat carries it on, with no **Retry** |
@@ -156,7 +156,7 @@ message was received. Press 'Resume'.** with **Resume** alone.
   what stopped the plan.** as your message.
 - **Retry** (and **Resume**, after a message) continues the step the plan
   was in: a stopped final check, or a plan its Review and Deslop already
-  completed, runs the whole Verification again; a plan with every item built
+  completed, runs the whole Verification again; a plan with every item proven
   goes on with its Review and Deslop; otherwise the AI goes on building, told
   that nothing failed. It never reopens a completed plan. The chat shows **Resume the plan where it stopped.** as your message.
 

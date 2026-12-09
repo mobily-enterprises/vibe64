@@ -47,7 +47,7 @@ test("only proven items go to Review and Deslop: every item built with one not p
   // turn hears which items to prove, how, and why the review waits.
   const note = workPlanStartNote(step);
   assert.match(note, /^Every item is built, but the plan's Review and Deslop starts only once every item is proven \(- \[x\]\)\. Prove these now: item 1, “One thread per contact”\./u);
-  assert.match(note, /run vibe64-helper plan check --item N and full-tick it \(- \[x\]\) once its check passes; where no automated check can cover it, write under it "  Checked: by hand — <why no automated check can cover it, and how it was proven>" and full-tick it\./u);
+  assert.match(note, /run vibe64-helper plan check --item N and full-tick it \(- \[x\]\) once its check passes; where no automated check can cover it, write under it " {2}Checked: by hand — <why no automated check can cover it, and how it was proven>" and full-tick it\./u);
   // Review starts once every item is proven, by a recorded check or by hand alike.
   assert.deepEqual(workPlanStep(plan(["- [x] One thread per contact", "  Checked: by hand — a real phone only: tapped through it on one",
     "- [x] Replies join their thread"])), { step: "review", items: 2 });

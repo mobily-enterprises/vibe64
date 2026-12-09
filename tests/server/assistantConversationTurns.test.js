@@ -253,8 +253,8 @@ for (const [label, setup, says] of [
 
 test("the plan's Review and Deslop says that an unfinished check reports continue through the workflow outcome command", async t => {
   const f = await fixture(t, { mode: "auto", autoSave: true });
-  // A plan whose one item Junior has built: its finish report starts the Review and Deslop.
-  await publishPlanFixture(f.context, "Status: active\n# Required-field validation\n\nThe agreed required-field rule.\n\n- [~] Required-name validation\n");
+  // A plan whose one item Junior has built and proven: its finish report starts the Review and Deslop.
+  await publishPlanFixture(f.context, "Status: active\n# Required-field validation\n\nThe agreed required-field rule.\n\n- [x] Required-name validation\n");
   await f.service.send("session-1", { messageId: "request-1", message: "Execute the plan", submissionKind: "send" }, f.context);
   await reportOutcome(f, "handoff", { involved: true });
   replied(f, "Added the check.");

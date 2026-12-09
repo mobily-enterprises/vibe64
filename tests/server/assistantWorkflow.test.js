@@ -76,14 +76,21 @@ test("a refused automatic save leaves a short note and keeps the completed plan"
 
 test("Senior can reconcile checklist ticks during review and archive the completed pair", async t => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
-  // Built by Junior, so its handoff reaches Senior's review.
-  await manageWorkPlan(f.context, { operation: "new", text: "# FDA controls\n\n- [~] Block invoice\n- [~] Block transaction\n- [~] Block shortcut\n- [~] Allow no FDA\n- [~] Cancel\n- [~] Transfers unchanged\n- [~] Browser verification\n" }, "senior");
-  await review(f);
+  // Proven by Junior (only proven items go to Review and Deslop), so its handoff reaches Senior's review.
+  await manageWorkPlan(f.context, { operation: "new", text: "# FDA controls\n\n- [x] Block invoice\n- [x] Block transaction\n- [x] Block shortcut\n- [x] Allow no FDA\n- [x] Cancel\n- [x] Transfers unchanged\n- [~] Browser verification\n" }, "senior");
   let plan = await readWorkPlan(f.context);
+  await manageWorkPlan(f.context, { operation: "write", text: plan.text.replace("- [~] Browser verification", "- [x] Browser verification\n  Checked: by hand — a browser only: clicked through it in Preview"),
+    expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "junior");
+  await review(f);
+  plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "progress-write", progressText: "# Progress\n\nVerified blocked and allowed controls in Preview.\n",
     expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "review");
   plan = await readWorkPlan(f.context);
-  await manageWorkPlan(f.context, { operation: "write", text: plan.text.replaceAll("- [~]", "- [x]"),
+  // The review reconciles the ticks: a claim it can't confirm goes back to - [~], and comes back with its proof.
+  await manageWorkPlan(f.context, { operation: "write", text: plan.text.replace("- [x] Cancel", "- [~] Cancel"),
+    expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "review");
+  plan = await readWorkPlan(f.context);
+  await manageWorkPlan(f.context, { operation: "write", text: plan.text.replace("- [~] Cancel", "- [x] Cancel"),
     expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "review");
   plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "complete", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "review");
@@ -121,8 +128,8 @@ test("Senior saves necessary rework, Junior implements it, then Senior reviews a
   assert.equal(f.state().stage, "implementation"); assert.equal(f.sends[2].selection.modelId, f.assignments.junior.modelId);
   const reworked = await readWorkPlan(f.context);
   assert.match(reworked.text, /Repair an exposed edge case/);
-  // Junior builds the repair, so the plan leaves Implementation again.
-  await manageWorkPlan(f.context, { operation: "write", text: reworked.text.replace("- [ ] Repair", "- [~] Repair"),
+  // Junior builds and proves the repair, so the plan leaves Implementation again.
+  await manageWorkPlan(f.context, { operation: "write", text: reworked.text.replace("- [ ] Repair", "- [x] Repair"),
     expectedRevision: reworked.revision, expectedProgressRevision: reworked.progressRevision || "" }, "junior");
   await finish(f, "handoff"); assert.equal(f.state().stage, "review");
   assert.equal(f.sends[3].selection.modelId, f.assignments.senior.modelId); assert.equal(f.helperCalls(), 1);
@@ -143,7 +150,7 @@ for (const stage of ["implementation", "review"]) test(`wait at ${stage} stops t
   assert.equal(f.state().status, "complete"); assert.equal(await stopReason(f), "ended"); assert.equal(f.sends.length, count);
   await f.restart().reconcile("session-1", f.context); assert.equal(f.sends.length, count);
   await f.service.send("session-1", retry(), f.context);
-  // Every item is built: Retry goes on with its Review and Deslop.
+  // Every item is proven: Retry goes on with its Review and Deslop.
   assert.equal(f.sends.length, count + 1); assert.equal(f.state().stage, "review");
 });
 

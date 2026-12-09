@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { publishPlanFixture, reportOutcome } from "./assistantRouting.js";
 import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 
-// A plan's way through the real routing service (fixture in assistantRouting.js): Auto's Junior implements it, reports
-// it finished, and the plan's Review and Deslop completes it, each step a turn that reports its outcome and ends as an
-// agent's would.
+// A plan's way through the real routing service (fixture in assistantRouting.js): Auto's Junior implements it, proves
+// it, reports it finished, and the plan's Review and Deslop completes it, each step a turn that reports its outcome and
+// ends as an agent's would.
 
 const request = { messageId: "request-1", message: "Execute the plan", submissionKind: "send" };
 /** The end of the request's turn, as the native turn reports it. */
@@ -22,8 +22,8 @@ const noticeTexts = (f) => [...f.notices.values()].map((turn) => turn.system.tex
 // The request a turn sends: its message's last paragraph, after the role's instructions, where Genesis reads it.
 const requestOf = (send) => send.input.message.split("\n\n").at(-1);
 
-/** A plan whose one item Junior has built. */
-const planWith = () => "Status: active\n# Required-field validation\n\nReject a blank name.\n\n- [~] Required-name validation\n\n" +
+/** A plan whose one item Junior has built and proven: only proven items go to Review and Deslop. */
+const planWith = () => "Status: active\n# Required-field validation\n\nReject a blank name.\n\n- [x] Required-name validation\n\n" +
   "## Technical details\nAdd the check to src/form.js.\n";
 
 /** Writes the plan as role does, changing only its text, by `edit` of the current text. */
@@ -32,7 +32,7 @@ async function writePlan(f, edit, role = "review") {
   return manageWorkPlan(f.context, { operation: "write", text: edit(plan.text), expectedRevision: plan.revision,
     expectedProgressRevision: plan.progressRevision || "" }, role);
 }
-/** The plan's Review and Deslop full-ticks the plan's own item. */
+/** The plan's Review and Deslop writes the plan's ticks, keeping its proven item full-ticked. */
 const tickItems = (f) => writePlan(f, (text) => text.replace("- [~] Required-name", "- [x] Required-name"));
 /** The plan's Review and Deslop completes the plan, as only it may. */
 async function completePlan(f, role = "review") {
@@ -40,7 +40,10 @@ async function completePlan(f, role = "review") {
   return manageWorkPlan(f.context, { operation: "complete", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, role);
 }
 
-/** Auto's work on the plan: Router sends it to Junior, who implements it and reports it finished (handoff). */
+/**
+ * Auto's work on the plan: Router sends it to Junior, who implements it, proves it (only proven items go to Review and
+ * Deslop) and reports it finished (handoff).
+ */
 async function implement(f) {
   await publishPlanFixture(f.context, planWith());
   await f.service.send("session-1", request, f.context);

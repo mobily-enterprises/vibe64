@@ -204,12 +204,14 @@ test("Junior changes only the ticks, Passes heading or not; only the plan's Revi
   assert.equal((await f.change("complete", "review")).status, "completed");
 });
 
-test("plan guidance asks for a half tick once an item is built and a full tick once Senior's review proves it, and no item for the whole-project checks", () => {
+test("plan guidance asks for a half tick once an item is built and a full tick once it is proven, by its check or by hand, and no item for the whole-project checks", () => {
   for (const role of ["senior", "junior", "review"]) {
     const guidance = workPlanInstructions(role);
-    assert.match(guidance, /- \[ \] not done yet, - \[~\] built \(implemented, and its own focused checks pass\) and - \[x\] proven by the plan's Review and Deslop/);
+    assert.match(guidance, /- \[ \] not done yet, - \[~\] built \(implemented, and its own focused checks pass\) and - \[x\] proven: its check Vibe64 recorded passed, or, where no automated check can cover it, a Checked line under it says how it was proven by hand/);
     assert.match(guidance, /Half-tick each item \(- \[~\]\) as soon as it is implemented and its own focused checks pass/);
-    assert.match(guidance, /full-tick it \(- \[x\]\) once the plan's Review and Deslop proves it: its reading of the changes against the plan and the focused tests for what changed, or the proof the plan states/);
+    assert.match(guidance, /full-tick it \(- \[x\]\) as soon as it is proven: once its plan check passes, or, where no automated check can cover it, once its Checked line says how you proved it by hand\. Vibe64 refuses a full tick without either, naming the item\./);
+    // The owner, 9 Dec 2026: only proven items go to Review and Deslop.
+    assert.match(guidance, /once every item is proven \(- \[x\]\), report handoff with the plan's revisions; Vibe64 refuses that report while an item is - \[ \] or - \[~\], naming the items to build or prove\. Only proven items go to Review and Deslop\./);
     assert.match(guidance, /Never write the whole-project checks \(such as one whole run of the test suite\) as a checklist item or a step: no step of a plan runs them: once the plan is reported finished and its Review and Deslop has completed it, Vibe64 runs them once itself as the plan's final check/);
     assert.match(guidance, /Never ask the person whether to run the Review and Deslop, Save or the whole-project checks: Vibe64 does each itself/);
     assert.match(guidance, /a plan has no Passes section, so never write one/);
@@ -219,7 +221,7 @@ test("plan guidance asks for a half tick once an item is built and a full tick o
     assert.match(guidance, /moves back to - \[~\] or - \[ \]/);
     assert.doesNotMatch(guidance, /Leave partial or unverified items unchecked/);
   }
-  assert.match(workPlanInstructions("junior"), /change existing checklist marks among - \[ \], - \[~\] and - \[x\], and items' State lines, only/);
+  assert.match(workPlanInstructions("junior"), /change existing checklist marks among - \[ \], - \[~\] and - \[x\], items' State lines and an item's proof by hand \(its Checked line\), only/);
   for (const role of ["senior", "junior", "review"]) {
     const guidance = workPlanInstructions(role);
     // Planning writes every item's dependencies; implementing starts every ready item together and records each item's state.
@@ -227,7 +229,7 @@ test("plan guidance asks for a half tick once an item is built and a full tick o
     assert.match(guidance, /' {2}State: working' the moment it starts the item/);
     assert.match(guidance, /Under EVERY item also write an indented Tests line naming the test files that prove it/);
     assert.match(guidance, /' {2}Tests: refactor' for an item that changes no behaviour/);
-    assert.match(guidance, /never a Checked line, which Vibe64 refuses\. Once an item is built and its named tests are written, run vibe64-helper plan check --item N/);
+    assert.match(guidance, /' {2}Checked: by hand — <why no automated check can cover it, and how it was proven>'; Vibe64 refuses any other Checked line\. Once an item is built and its named tests are written, run vibe64-helper plan check --item N/);
     assert.match(guidance, /Never run the whole suite \(the Stack's Verification, or a runner given no files\) during Implementation/);
     assert.match(guidance, /Implementing a plan starts every ready item together in the same turn/);
     assert.ok(guidance.includes(PLAN_ITEMS_TOGETHER), "planning and implementing split the plan finely, in the one owner's words");
