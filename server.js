@@ -53,6 +53,7 @@ import {
   configureCodexAttachmentHostRoot
 } from "@local/vibe64-runtime/server/codexAttachmentPaths";
 import { configureVibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
+import { CONVERSATIONS_ONE_SERVER_ENV } from "@local/vibe64-core/server/conversationTurnLeases";
 import { readVibe64WorkingTurns } from "@local/vibe64-runtime/server/workingTurns";
 import { recordUntracedStops, startCrashWatch } from "@local/vibe64-core/server/crashWatch";
 import { BASELINE_LEDGER_EXISTS, BASELINE_STATE_WITHOUT_LEDGER, convertFormerLedger, convertFormerStoresAtStart, recordStateUpgradeBaseline } from "@local/vibe64-core/server/stateUpgrades";
@@ -543,7 +544,12 @@ async function createServer(options = {}) {
     ),
     [VIBE64_PROJECTS_ROOT_ENV]: projectContext.projectsRoot,
     [VIBE64_SYSTEM_ROOT_ENV]: systemRoot,
-    [VIBE64_TARGET_ROOT_ENV]: targetRoot || undefined
+    [VIBE64_TARGET_ROOT_ENV]: targetRoot || undefined,
+    // The editor is one server per state folder. Its conversations run local engines (Claude, Codex, OpenCode) as
+    // processes on this machine, which JSKIT's Run on more than one server guide says are bound to the host running
+    // them, and Colleague's records are read from this process's memory, so turn leases would add nothing. Only the
+    // features get it, never the process env, and commands drop it (resolveCommandEnv's editor-only names).
+    [CONVERSATIONS_ONE_SERVER_ENV]: "true"
   };
   configureVibe64SessionDebugLog(providerEnv);
   const { createInstalledRuntime: createRuntime = createInstalledRuntime } = options;

@@ -82,10 +82,14 @@ const BASE_ENV_POLICY_NAMES = new Set([
 // mark on a browser test server (JSKIT_BROWSER_TEST_SERVER), which `jskit
 // browser tests` gives the editor when Vibe64's own browser tests start it: a
 // project's JSKIT app takes it only with APP_ENV=test and stops its start under
-// any other, and a project's own test server gets it from its own launcher.
+// any other, and a project's own test server gets it from its own launcher. Nor
+// does the editor's say-so that it runs as one server
+// (JSKIT_ASSISTANT_CONVERSATIONS_STAGING_OR_PRODUCTION_ACK), which its features
+// get: a project's JSKIT app on Staging or Production says that of itself.
 const EDITOR_ONLY_ENV_NAMES = new Set([
   "APP_ENV",
   "HOST",
+  "JSKIT_ASSISTANT_CONVERSATIONS_STAGING_OR_PRODUCTION_ACK",
   "JSKIT_BROWSER_TEST_SERVER",
   "JSKIT_SERVER_SURFACE",
   "MOBILYNET_EDGE_ADDRESSES",

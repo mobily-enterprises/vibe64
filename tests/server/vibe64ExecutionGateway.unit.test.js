@@ -967,6 +967,9 @@ test("a managed host's editor environment never reaches what a session runs, but
     // tests start it: only APP_ENV=test takes it, so a Development command or Preview of a project's JSKIT app that
     // inherited it would stop at its start, and a project's test server would lift its rate limits.
     JSKIT_BROWSER_TEST_SERVER: "1",
+    // The editor's say-so that it runs as one server, which its features get: a project's JSKIT app on Staging or
+    // Production says that of itself.
+    JSKIT_ASSISTANT_CONVERSATIONS_STAGING_OR_PRODUCTION_ACK: "true",
     // The addresses a hosting provider's edge reaches the editor from, which the editor believes as JSKIT reads them.
     MOBILYNET_EDGE_ADDRESSES: "10.64.3.1",
     PORT: "3000",
@@ -1018,11 +1021,17 @@ test("a managed host's editor environment never reaches what a session runs, but
     baseEnv: { ...process.env }, request: { actor: "person", envPolicy: "session", purpose: "terminal" },
     resolvedGitIdentityEnv: {} });
   assert.deepEqual(editorPart(helperChildEnv(personCommand, person, "daemon_user", "vibe64-command")), kept);
+  // The features' env, which a caller may start a process from, holds the one-server say-so with a value the editor's
+  // process env lacks: a command started from it still drops it.
+  const fromFeatures = resolve({ JSKIT_ASSISTANT_CONVERSATIONS_STAGING_OR_PRODUCTION_ACK: "from-the-features" },
+    { envPolicy: "session", purpose: "terminal" });
+  assert.equal(Object.hasOwn(fromFeatures, "JSKIT_ASSISTANT_CONVERSATIONS_STAGING_OR_PRODUCTION_ACK"), false);
 
   // A standalone editor's environment is its person's own shell, but for the editor's own address and server settings.
   configureVibe64Host(PACK_HOST);
   const { HOST: _host, PORT: _port, TRUSTED_PROXIES: _proxies, MOBILYNET_EDGE_ADDRESSES: _edge,
-    JSKIT_BROWSER_TEST_SERVER: _browserTestServer, ...standalone } = editor;
+    JSKIT_BROWSER_TEST_SERVER: _browserTestServer, JSKIT_ASSISTANT_CONVERSATIONS_STAGING_OR_PRODUCTION_ACK: _oneServer,
+    ...standalone } = editor;
   assert.deepEqual(editorPart(resolve({ ...process.env }, { envPolicy: "session", purpose: "terminal" })), standalone);
 });
 

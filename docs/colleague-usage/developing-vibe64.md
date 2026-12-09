@@ -63,7 +63,9 @@ on port 3000 (`APP_ENV=development PORT=3000 npm start`). `npm start`, like
 `npx vibe64`, runs Vibe64 as production (`APP_ENV=production` and
 `NODE_ENV=production`) unless `APP_ENV` is already set, and production sends
 Vibe64's own email for real; a Vibe64 session already gives its commands
-`APP_ENV=development`. `npm run dev` and `npm run dev:example` run as
+`APP_ENV=development`. Vibe64 tells its own features that it runs as one server
+(`JSKIT_ASSISTANT_CONVERSATIONS_STAGING_OR_PRODUCTION_ACK=true`), so neither
+you nor a host sets that for it. `npm run dev` and `npm run dev:example` run as
 development unless `APP_ENV` is already set. That server lets in only requests
 that
 carry the access key it prints after **Vibe64 is running at** (see

@@ -12,6 +12,7 @@ import {
 import {
   VIBE64_RUNTIME_NAMESPACE_ENV
 } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
+import { CONVERSATIONS_ONE_SERVER_ENV } from "@local/vibe64-core/server/conversationTurnLeases";
 import { configureVibe64Host } from "../../packages/vibe64-execution/src/server/hostProfile.js";
 import { ownEditorRoots } from "../fixtures/ownEditorRoots.js";
 import { createServer, resolveListenTarget, startServer } from "../../server.js";
@@ -300,8 +301,13 @@ test("composed server startup removes the private state of a project whose names
   }
 });
 
-test("Vibe64 gives its own features no SIDE_EFFECTS, which APP_ENV replaced, and leaves its own APP_ENV to the process", async (t) => {
-  const systemRoot = await mkdtemp(path.join(tmpdir(), "vibe64-side-effects-system-"));
+/**
+ * A composed editor started as production, as a host serves it, with the env its features got. The test restores
+ * the process's APP_ENV and NODE_ENV, and must close the editor before removing `systemRoot`.
+ * @param {import("node:test").TestContext} t
+ */
+async function startInProduction(t) {
+  const systemRoot = await mkdtemp(path.join(tmpdir(), "vibe64-production-system-"));
   // A production start, which JSKIT refuses without NODE_ENV=production.
   const before = { APP_ENV: process.env.APP_ENV, NODE_ENV: process.env.NODE_ENV };
   Object.assign(process.env, { APP_ENV: "production", NODE_ENV: "production" });
@@ -327,10 +333,30 @@ test("Vibe64 gives its own features no SIDE_EFFECTS, which APP_ENV replaced, and
       return createInstalledRuntime(options);
     }
   });
+  return { app, featureEnv, systemRoot };
+}
+
+test("Vibe64 gives its own features no SIDE_EFFECTS, which APP_ENV replaced, and leaves its own APP_ENV to the process", async (t) => {
+  const { app, featureEnv, systemRoot } = await startInProduction(t);
   try {
     assert.equal(Object.hasOwn(featureEnv, "SIDE_EFFECTS"), false);
     assert.equal(featureEnv.APP_ENV, "production");
     assert.equal(process.env.APP_ENV, "production");
+  } finally {
+    await app.close();
+    await rm(systemRoot, { force: true, recursive: true });
+  }
+});
+
+test("a production start with Colleague starts, telling only its own features that it runs as one server", async (t) => {
+  assert.equal(process.env[CONVERSATIONS_ONE_SERVER_ENV], undefined, "The host sets nothing for it");
+  // Colleague keeps its conversations in a storage without turn leases, which JSKIT's assistant runtime refuses in
+  // production unless the app says it runs as one server.
+  const { app, featureEnv, systemRoot } = await startInProduction(t);
+  try {
+    assert.equal(app.vibe64CapabilityRuntime.diagnostics().capabilityIds.includes("vibe64.colleague"), true);
+    assert.equal(featureEnv[CONVERSATIONS_ONE_SERVER_ENV], "true");
+    assert.equal(process.env[CONVERSATIONS_ONE_SERVER_ENV], undefined, "Never in the env commands start from");
   } finally {
     await app.close();
     await rm(systemRoot, { force: true, recursive: true });

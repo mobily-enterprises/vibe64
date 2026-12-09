@@ -13,4 +13,10 @@ function combinedMissingTurnLeaseMethods(owners) {
   return Object.freeze([...new Set(reported.flat())]);
 }
 
-export { combinedMissingTurnLeaseMethods };
+/**
+ * JSKIT assistant-runtime's setting that says, in staging and production, that an application keeping its own
+ * conversations runs as one server, so its conversation storage needs no turn leases.
+ */
+const CONVERSATIONS_ONE_SERVER_ENV = "JSKIT_ASSISTANT_CONVERSATIONS_STAGING_OR_PRODUCTION_ACK";
+
+export { CONVERSATIONS_ONE_SERVER_ENV, combinedMissingTurnLeaseMethods };

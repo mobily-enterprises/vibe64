@@ -670,7 +670,10 @@ Nor does a command take the editor's own address, `HOST` and `PORT`, or its
 `JSKIT_BROWSER_TEST_SERVER`: a project's
 server reads the same names, and its dev server would try the editor's own port
 (a project's JSKIT app takes the mark only with `APP_ENV=test`, and stops its
-start under any other).
+start under any other). Nor does it take the editor's say-so that it runs as one
+server, `JSKIT_ASSISTANT_CONVERSATIONS_STAGING_OR_PRODUCTION_ACK`, which only
+the editor's features get, from any `baseEnv`: a project's JSKIT app on Staging
+or Production says that of itself.
 A Preview gives the application its own address.
 
 On a managed host (`execHelperPath` configured) the editor is the host's service,
