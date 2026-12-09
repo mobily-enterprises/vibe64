@@ -83,7 +83,7 @@ it("renders nothing extra without a provided component, without a session, or fo
 });
 
 // The host shows its icon in the chat, not above the card: beside the plan line's actions while a next step shows,
-// else at the start of the message box's icon row. Exactly one of the two places exists at a time.
+// else in the message box's icon row, after the chat mode button. Exactly one of the two places exists at a time.
 it("tells the host where its icon goes: the plan line's place with a next step, the message box's without one", async () => {
   nextStepHosts.length = 0;
   const withStep = await renderComposer({ sessionChecks: HostChecks, nextStep: { state: "waiting", headline: "Waits for you" } });
@@ -95,14 +95,29 @@ it("tells the host where its icon goes: the plan line's place with a next step, 
   expect(nextStepHosts).toEqual(["plan-checks", "plan-checks", ""]);
 });
 
-it("keeps the message box's place for the host's icon first in its icon row, only with a host and no next step", () => {
+// The message box's icons read [chat mode ✦] [checks] [+ Add to message] [☆ Starred] … (the owner, 10 Dec 2026): the chat
+// mode button stays first, and the checks icon comes straight after it.
+it("keeps the message box's place for the host's icon right after the chat mode button, before Add to message, only with a host and no next step", () => {
   const actions = findElement(descriptor.template.ast, (node) =>
     node.tag === "div" && node.props.some((prop) => prop.name === "class" && prop.value?.content === "studio-autopilot__composer-actions"));
-  const first = actions.children.find((child) => child.type === NodeTypes.ELEMENT);
-  expect(first.tag).toBe("span");
-  expect(first.props.find((prop) => prop.name === "if")?.exp?.content).toBe("sessionChecks && !nextStep");
-  expect(first.props.find((prop) => prop.name === "bind" && prop.arg?.content === "id")?.exp?.content).toBe("checksComposerHostId");
-  expect(first.props.find((prop) => prop.name === "class")?.value?.content).toBe("studio-autopilot__composer-checks");
+  const row = actions.children.filter((child) => child.type === NodeTypes.ELEMENT);
+  expect(row[0].tag, "the chat mode button comes first").toBe("Vibe64ChatModeControls");
+  const place = row[1];
+  expect(place.tag).toBe("span");
+  expect(place.props.find((prop) => prop.name === "if")?.exp?.content).toBe("sessionChecks && !nextStep");
+  expect(place.props.find((prop) => prop.name === "bind" && prop.arg?.content === "id")?.exp?.content).toBe("checksComposerHostId");
+  expect(place.props.find((prop) => prop.name === "class")?.value?.content).toBe("studio-autopilot__composer-checks");
+  // Then Add to message: the menu whose activator is the + button.
+  expect(row[2].tag).toBe("v-menu");
+  expect(row[2].loc.source).toMatch(/aria-label="Add to message"[^>]*icon="\$add"/u);
+  // Chat mode draws one button in the row, its menu's activator; its dialogs open over the page, so nothing of it comes
+  // between that button and the checks icon.
+  const modes = parse(readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64ChatModeControls.vue", import.meta.url),
+    "utf8")).descriptor.template.ast.children.filter((child) => child.type === NodeTypes.ELEMENT);
+  expect(modes.map((child) => child.tag)).toEqual(["v-menu", "v-dialog"]);
+  const activator = findElement(modes[0], (node) => node.tag === "template"
+    && node.props.some((prop) => prop.name === "slot" && prop.arg?.content === "activator"));
+  expect(activator.children.filter((child) => child.type === NodeTypes.ELEMENT).map((child) => child.tag)).toEqual(["v-btn"]);
   // Both ids are made as the chat's other ids are, unique to each chat.
   const script = descriptor.scriptSetup.content;
   expect(script).toMatch(/const checksPlanHostId = `[^`]*\$\{useId\(\)\}`;/u);
