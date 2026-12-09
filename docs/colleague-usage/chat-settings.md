@@ -196,24 +196,34 @@ lessons have no switch: their requests always carry the line.
 
 Under **Work in parallel**, **Chat settings** shows **Run full test suite after
 plan**, on for new chats and for chats from before it existed, with the line
-**Once a plan's Review and Deslop completes it, Vibe64 runs the project's full
-test suite once before the plan is Done. Turn it off when the suite takes too
-long: each item's own tests still run while it is built.**
+**On, Vibe64 runs the project's full test suite once a plan's Review and Deslop
+completes it, before the plan is Done. Off, Vibe64 runs only the project's
+quick check, in the workspace before saving (jskit check for a JSKIT project, a
+few seconds), where the host has one.**
 
 Turning it on saves at once. Turning it off asks first, in the same dialog
 automatic save uses: **Turn off the full test suite after plans?** explains
 that Vibe64 runs the project's full test suite once before a plan is Done;
 that without it, **a plan is Done and saved without the full suite proving
-it**; and that each item's own tests still run while it is built. **Cancel
-keeps it on**; **Turn off the full test suite** saves it off for this chat.
-While the dialog is open the switch shows off.
+it**; and that, off, Vibe64 runs only the project's quick check in the
+workspace before saving. **Cancel keeps it on**; **Turn off the full test
+suite** saves it off for this chat. While the dialog is open the switch shows
+off.
 
-With it off, a plan its Review and Deslop completes is **Done** at once: never
-**Checking**, archived and, with **Automatically save changes** on, saved, and
-the chat notes **The full test suite is off for this chat: the plan is Done
-without it.** The AI is told so too: its plan instructions say the plan is Done
-once its Review and Deslop completes it, rather than promise a final check.
-Nothing records a passing suite, so the [Full test suite
+With it off, a plan its Review and Deslop completes never runs the full test
+suite. Where the host has a quick check (`jskit check` for a JSKIT project, a
+few seconds), Vibe64 runs it in the workspace first, and the chat notes **The
+plan is built and reviewed: the full test suite is off for this chat, so
+Vibe64 runs the project's quick check before saving.** Passed, the plan is
+**Done**: archived and, with **Automatically save changes** on, saved. Failed
+or unable to run, the plan stops unsaved, as a failed final check does, with
+**Fix it** and **Retry** and the reason under its headline (see [The plan's
+final check](full-test-suite.md)). Where the host has none, the plan is
+**Done** at once and the chat notes **The full test suite is off for this
+chat: the plan is Done without it.** Each item's own tests still run while it
+is built, either way. The AI's plan instructions say the plan is Done once its
+Review and Deslop completes it, rather than promise a final check. Nothing
+records a passing suite, so the [Full test suite
 reminder](passes.md#the-full-test-suite-reminder) still comes due. **Retry** of
 a final check that stopped before you turned it off finishes the plan the same
 way. The plan reads the switch once, as its Review and Deslop completes it.

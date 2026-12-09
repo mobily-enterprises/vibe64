@@ -43,12 +43,18 @@ const autoSaveText = {
   lost: "Without it, finished work stays only in this session until you choose Save.",
   after: "Archiving a session never saves its work."
 };
-// What turning Run full test suite after plan off says, in automatic save's shape.
+// What Run full test suite after plan's help line and its off confirmation say, in automatic save's shape. Off, Vibe64
+// runs the project's quick check in the workspace before saving (the host's runner's runQuickCheck: the owner, 9 Dec
+// 2026), so neither says that only each item's own tests run.
+const QUICK_CHECK_WHEN_OFF = "Off, Vibe64 runs only the project's quick check, in the workspace before saving (jskit check for a JSKIT " +
+  "project, a few seconds), where the host has one.";
 const fullTestSuiteText = {
+  help: "On, Vibe64 runs the project's full test suite once a plan's Review and Deslop completes it, before the plan is Done. " +
+    QUICK_CHECK_WHEN_OFF,
   offTitle: "Turn off the full test suite after plans?", offAction: "Turn off the full test suite",
   what: "Once a plan's Review and Deslop completes it, Vibe64 runs the project's full test suite once before the plan is Done.",
   lost: "Without it, a plan is Done and saved without the full suite proving it.",
-  after: "Each item's own tests still run while it is built."
+  after: QUICK_CHECK_WHEN_OFF
 };
 const offConfirmTexts = { autoSave: autoSaveText, fullTestSuite: fullTestSuiteText };
 // The switch whose off position the one dialog is confirming ("" while it is closed), and the text it shows; the
@@ -269,10 +275,7 @@ function configure() {
                 :model-value="shownFullTestSuite" :disabled="disabled || saving || connecting || !switchesAvailable"
                 :label="FULL_TEST_SUITE_SETTING" hide-details color="primary" density="compact" @update:model-value="changeSetting('fullTestSuite', $event)"
               />
-              <p class="text-body-small">
-                Once a plan's Review and Deslop completes it, Vibe64 runs the project's full test suite once before the plan
-                is Done. Turn it off when the suite takes too long: each item's own tests still run while it is built.
-              </p>
+              <p class="text-body-small">{{ fullTestSuiteText.help }}</p>
               <p v-if="switchesDescription" class="text-body-small">{{ switchesDescription }}</p>
             </template>
           </div>

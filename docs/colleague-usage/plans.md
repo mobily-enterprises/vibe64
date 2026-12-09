@@ -187,8 +187,10 @@ code. Nothing runs again by itself:
 choose **Fix it** (the AI is told what failed, fixes it, and the Review and
 Deslop and the final check run again) or **Retry** (the final check runs again).
 A chat can turn the full test suite off with **Run full test suite after plan**
-in [Chat settings](chat-settings.md#run-full-test-suite-after-plan): then the
-plan is Done once its Review and Deslop completes it.
+in [Chat settings](chat-settings.md#run-full-test-suite-after-plan): then
+Vibe64 runs only the project's quick check (`jskit check` for a JSKIT project,
+a few seconds) in the workspace before saving, where the host has one, and the
+plan is Done once it passes (at once where the host has none).
 While the plan is building, the whole Verification is refused to the AI: Vibe64
 runs it itself.
 
