@@ -152,6 +152,8 @@ test("app-owned CI verifies the application on Node 26", async () => {
   for (const part of jskitVerify.parts) {
     assert.match(workflowSource, new RegExp(`^ +run: npm run ${part}(?: |$)`, "mu"), `CI runs npm run ${part}`);
   }
+  // jskit verify runs JSKIT's own rules before its parts; CI runs them as a step of their own.
+  assert.match(workflowSource, /^ +run: npm run jskit:check$/mu, "CI runs npm run jskit:check");
   assert.match(workflowSource, /^ +run: npm run test:full -- --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}$/mu);
   assert.match(workflowSource, /fail-fast: false/u);
   // A newer commit on the same pull request cancels the run it supersedes. A run on main always finishes: the platform

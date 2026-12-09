@@ -43,6 +43,12 @@ jobs:
       - id: lint
         name: Lint
         run: npm run lint
+      # JSKIT's own rules (npm run verify runs them first, through jskit verify): test time bounds (a bound for a file
+      # that no longer exists, a reason for each one added or raised) and the Playwright config keeping JSKIT's time
+      # reporter and teardown.
+      - id: jskit-check
+        name: JSKIT check
+        run: npm run jskit:check
       - id: genesis-check
         name: Genesis check
         run: npm run verify:genesis
