@@ -5,7 +5,7 @@
 // so. A host's check runner asks these rules and reports to them; it keeps none of its own.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -237,6 +237,15 @@ test("the check policy answers a check the host gave as it asked it, records its
   // A whole run of the Stack's only entry, asked as the host asked it: the full test suite passed.
   const whole = { check: null, files: [], argv: ["npm", "test"], cwd: session, treeRoot: session };
   const { key } = await policy.namedCheckRecord("session-1", whole);
+  // Review, 10 Dec 2026: the entry run from a folder below the checkout's root (cd packages/web && npm test) is no run of
+  // the entry as declared: it counts toward no full test suite.
+  const below = path.join(session, "packages", "web");
+  await mkdir(below, { recursive: true });
+  const elsewhere = { ...whole, cwd: below };
+  const { key: belowKey } = await policy.namedCheckRecord("session-1", elsewhere);
+  await policy.recordWholeRun("session-1", { ...elsewhere, check: ["npm", "test"], key: belowKey, command: "npm test", exit: 0, runId: "chk_below" });
+  assert.equal(await readFullTestSuitePass(stateRoot), null);
+  assert.equal((await policy.namedCheckRecord("session-1", whole)).run, true, "nor answers the entry at the root");
   await policy.recordWholeRun("session-1", { ...whole, check: ["npm", "test"], key, command: "npm test", exit: 0, runId: "chk_2" });
   assert.ok(await readFullTestSuitePass(stateRoot));
 });
@@ -391,6 +400,15 @@ test("the key reads a checkout from its repository's top, its root's .env files,
   await check(asked);
   await check(asked);
   assert.equal(runs(), 3, "a new .env at its root runs it again, once");
+  // An .env that links elsewhere is keyed by what it links to.
+  await rm(path.join(app, ".env"));
+  await writeFile(path.join(root, "shared.env"), "SHOP=1\n");
+  await symlink(path.join(root, "shared.env"), path.join(app, ".env"));
+  await check(asked);
+  assert.equal(runs(), 3, "a link to the same content is the same input");
+  await writeFile(path.join(root, "shared.env"), "SHOP=2\n");
+  await check(asked);
+  assert.equal(runs(), 4, "a change to the file it links to runs it again");
   // A whole entry run through a managed runner answers the entry as declared.
   const managed = { session: {}, argv: ["vibe64-helper", "playwright", "npm-run", "test"], cwd: app, treeRoot: app };
   const before = await records.consult(managed);
@@ -398,18 +416,38 @@ test("the key reads a checkout from its repository's top, its root's .env files,
   assert.equal((await records.consult({ ...managed, argv: ["npm", "run", "test"] })).answer?.runId, "chk_managed");
 });
 
-test("a records file that can't be read is moved aside with a warning; a failure of many tests keeps only their files", async (t) => {
+// Review, 10 Dec 2026: a records file was moved aside by whichever read found it unreadable, outside the lock.
+test("a records file that can't be read is moved aside only by the next record, under the lock, with a warning", async (t) => {
   const warnings = [];
-  const { stateRoot, session, records, check } = await checks(t, { "a.spec.ts": "export {};\n" }, { warn: (text) => warnings.push(text) });
-  await mkdir(path.join(stateRoot, "checks"), { recursive: true });
-  await writeFile(path.join(stateRoot, "checks", "check-runs.json"), "{ not json");
+  const { stateRoot, records, check } = await checks(t, { "app.js": "export {};\n" }, { warn: (text) => warnings.push(text) });
+  const file = path.join(stateRoot, "checks", "check-runs.json");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, "{ not json");
+  // An old one moved aside over a week ago goes as another is moved aside.
+  await writeFile(`${file}.unreadable-1000`, "old");
   assert.deepEqual(await records.readRecords(), []);
+  await check({ argv: ["npm", "test"] }, { during: async () => {
+    assert.equal(await readFile(file, "utf8"), "{ not json", "asking moves nothing");
+    assert.deepEqual(warnings, []);
+  } });
   assert.match(warnings[0], /could not be read, so they were moved to \S+check-runs\.json\.unreadable-\d+ and start again empty\./u);
   assert.equal(await readFile(warnings[0].match(/moved to (\S+) and/u)[1], "utf8"), "{ not json", "kept as it was");
-  const many = ["Running 101 tests", "  101 failed", ...Array.from({ length: 101 }, (unused, n) => `    [chromium] › a.spec.ts:${n + 1}:1 › t${n}`)].join("\n");
+  assert.equal((await records.readRecords()).length, 1, "the record that moved it is the file's first");
+  assert.equal(await readFile(`${file}.unreadable-1000`, "utf8").catch(() => null), null);
+});
+
+// Review, 10 Dec 2026: a record capped to its files (no tests) made the rerun builders throw, and the check unrecordable.
+test("a failure of many tests keeps only their files: asked again it runs those files, then whole, and that pass answers", async (t) => {
+  const { session, check, runs } = await checks(t, { "a.spec.ts": "export {};\n" });
+  const many = ["  101 failed", ...Array.from({ length: 101 }, (unused, n) => `    [chromium] › a.spec.ts:${n + 1}:1 › t${n}`)].join("\n");
   await writeFile(path.join(session, "package.json"), JSON.stringify({ scripts: { e2e: "playwright test" } }));
-  const ran = await check({ argv: ["npm", "run", "e2e"], narrowable: true, command: ["npm", "run", "e2e"] }, { exit: 1, output: many });
+  const browser = { argv: ["npm", "run", "e2e"], narrowable: true, command: ["npm", "run", "e2e"] };
+  const ran = await check(browser, { exit: 1, output: many });
   assert.deepEqual([ran.record.failing.tests, ran.record.failing.files], [undefined, ["a.spec.ts"]]);
+  assert.deepEqual((await check(browser)).before.narrow.runArgv, ["npm", "run", "e2e", "--", "(?:^|/)a\\.spec\\.ts$"]);
+  assert.equal((await check(browser)).record.exit, 0, "after the narrowed pass, the whole check");
+  assert.ok((await check(browser)).answered);
+  assert.equal(runs(), 3);
 });
 
 test("the project's quick check keeps its pass in the records: a restarted Vibe64 answers it from there", async (t) => {
@@ -476,4 +514,44 @@ test("the plan's final check goes on where it stopped on exactly the same inputs
   await appendFile(path.join(source, "app.js"), "// changed\n");
   await runner.runWhole({ session });
   assert.deepEqual(ran.slice(4), ["jskit check", "lint", "unit tests"], "a changed tree runs every part");
+});
+
+// Review, 10 Dec 2026: a final check stopped during part 3 (Stop, a lost test machine) answered a refusal with no parts,
+// so Retry on the same tree ran parts 1 and 2 again (E79 again). The host now answers the parts finished so far.
+test("a final check stopped during part 3 keeps parts 1 and 2: Retry on the same inputs answers them and runs from part 3", async (t) => {
+  const root = await scratch(t);
+  const source = path.join(root, "sessions", "active", "session-1", "source");
+  await repository(source, { "app.js": "export {};\n" });
+  const session = { sessionId: "session-1", metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: source } };
+  const verification = ["one", "two", "three", "four"].map((label) => ({ label, argv: ["npm", "run", label] }));
+  let stopAt = "three";
+  let next = 0;
+  const ran = [];
+  const host = {
+    async runNamedFiles() { return assert.fail("no item runs"); },
+    async runWhole({ answered = {} }) {
+      const parts = [];
+      for (const { label, argv } of verification) {
+        if (answered[label]) {
+          parts.push({ label, ...answered[label] });
+          continue;
+        }
+        ran.push(label);
+        if (label === stopAt) return { refusal: { reason: "stopped", fix: "" }, parts };
+        next += 1;
+        parts.push({ label, command: `vibe64-helper check -- ${argv.join(" ")}`, exit: 0, counts: null, runId: `chk_${next}` });
+      }
+      return { command: "all", counts: null, exit: 0, runId: "", parts };
+    }
+  };
+  const runner = createRecordedCheckRunner(host, {
+    records: createCheckRecords({ stateRoot: async () => path.join(root, "state"), environment: async () => ({}), copiesOf: () => [] }),
+    stack: async () => ({ verification, testFiles: [] })
+  });
+  const stopped = await runner.runWhole({ session });
+  assert.deepEqual([stopped.refusal.reason, stopped.parts.map(({ label }) => label)], ["stopped", ["one", "two"]]);
+  stopAt = "";
+  const retried = await runner.runWhole({ session });
+  assert.deepEqual(ran, ["one", "two", "three", "three", "four"], "Retry ran from part 3");
+  assert.deepEqual(retried.parts.map(({ label, runId }) => [label, runId]), [["one", "chk_1"], ["two", "chk_2"], ["three", "chk_3"], ["four", "chk_4"]]);
 });

@@ -136,8 +136,9 @@ async function releaseProjectLock(lock) {
 }
 
 /**
- * Runs `operation` holding the project's lock `lockName` (under its runtime root's locks folder), across processes: a
- * lock left by a process that is gone, or held past the lock's time limit, is taken over.
+ * Runs `operation` holding the project's lock `lockName` (under its runtime root's locks folder), across processes. A
+ * lock is never taken over while its owner's process lives: only one whose owner is gone, or, with no owner it can read,
+ * one older than the lock's time limit. Waiting longer than that limit fails with the options' timeout error.
  * @param {string} projectRuntimeRoot
  * @param {string} lockName
  * @param {() => Promise<unknown>} operation

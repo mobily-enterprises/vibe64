@@ -92,6 +92,8 @@ function createRecordedCheckRunner(runner, { records, stack = readStackChecks })
       if (before?.answer) answered[label] = passAnswer(before.answer);
     }
     const answer = await runner.runWhole({ ...request, answered });
+    // Every part that ran to its exit is recorded, also when the check stopped or couldn't go on after it (its answer a
+    // refusal with the parts finished so far), so Retry on the same inputs goes on where it stopped (E79).
     const parts = [];
     for (const part of answer?.parts || []) {
       const entry = entries.find((candidate) => candidate.label === part.label);
@@ -102,16 +104,15 @@ function createRecordedCheckRunner(runner, { records, stack = readStackChecks })
       }
       const testFiles = (declared.testFiles || []).find((candidate) => candidate.label === part.label);
       const runnerCommand = testFiles?.argv || entry.argv;
-      const read = withFailedFiles(part, { runnerCommand, scripts: declared.scripts || {}, cwd: source, asked: entry.argv });
-      parts.push(read);
+      parts.push(withFailedFiles(part, { runnerCommand, scripts: declared.scripts || {}, cwd: source, asked: entry.argv }));
       if (!Number.isInteger(part.exit)) continue;
+      // Its record keeps no failures to narrow a later check by: a final check's parts run with the host's failure cap,
+      // which may have stopped them before their other tests ran.
       await quiet(records.record({ session: request.session, argv: entry.argv, cwd: source, treeRoot: source, key: keys[part.label] }, {
         command: part.command,
         counts: part.counts,
         exit: part.exit,
-        runId: part.runId,
-        output: part.output,
-        runnerCommand
+        runId: part.runId
       }));
     }
     return answer?.parts ? { ...answer, parts } : answer;

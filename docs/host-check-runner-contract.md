@@ -153,10 +153,10 @@ Its `request` holds:
 | Field | Type | Meaning |
 |---|---|---|
 | `session` | object | As above. |
-| `signal` | AbortSignal | Aborts when the plan stops while the check runs (the person pressed Stop; a message never stops a running check). Stop the run and answer anything (a refusal, say): Vibe64 ignores it. |
+| `signal` | AbortSignal | Aborts when the plan stops while the check runs (the person pressed Stop; a message never stops a running check). Stop the run and answer a refusal with the parts finished so far (`parts`, below): Vibe64 keeps their passes, so Retry goes on where it stopped. |
 | `onPart` | function, optional | Call it once per part, as the part's check is made, with `{ label, index, count, checkId? }` (`index` 1-based, `count` the declared parts, `checkId` the part's check, which `vibe64-helper check follow <checkId>` follows): the plan's record keeps it with the part's start, which `plan read` gives the AI (no person-facing text shows the id); the plan bar shows "Plan: waiting on background commands · the full test suite, part N of M (label)", and the chat's working line "Still working · waiting on background commands (the full test suite, part N of M)…". |
-| `tree` | string | The session's tree as one id (each checkout's content and installed dependencies, the tree's part of a check's key below), "" when it can't be read. A part that passed on the same tree needn't run again: answer its earlier run in `parts` and start at the first part without one, so Retry or Resume goes on where the check stopped; on another tree, run every part. Call `onPart` only for the parts that run. |
-| `answered` | object, optional | The parts that passed on exactly what they check, by label: each `{ command, counts, exit: 0, runId, failedFiles: [] }`, that pass's run. Answer it in `parts` as the part's run and don't run the part; call `onPart` only for the parts that run. A runner that ignores it runs every part. |
+| `tree` | string | The session's tree as one id (each checkout's content and installed dependencies, the tree's part of a check's key below), "" when it can't be read. For the host's information: which parts need not run again is `answered`'s. |
+| `answered` | object | The parts that passed on exactly what they check (the project's check records, which Vibe64 keeps from every part that ran to its exit, also before a stop), by label: each `{ command, counts, exit: 0, runId, failedFiles: [] }`, that pass's run. Answer it in `parts` as the part's run and don't run the part, so Retry or Resume goes on where the check stopped; call `onPart` only for the parts that run. A runner that ignores it runs every part. |
 
 It answers one of:
 
@@ -178,9 +178,10 @@ It answers one of:
     none. The plan's message then leads with "Stopped after 20 failing tests:
     something systemic is likely." and its headline says "stopped after 20
     failures in" the failing parts.
-- `{ refusal: { reason, fix, part?, runId? } }`, the check couldn't run (refused,
-  lost, stopped by a time limit): `part` the part it was in, `runId` the run to
-  follow.
+- `{ refusal: { reason, fix, part?, runId? }, parts? }`, the check couldn't go
+  on (refused, lost, stopped by a time limit or by Stop): `part` the part it was
+  in, `runId` the run to follow, and `parts` the parts that ran to their exit
+  before it, as above, whose passes Vibe64 keeps.
 
 Vibe64 reads every failing part (or the refusal): the plan stops with one
 message naming each failing part, its command and exit, the files its output

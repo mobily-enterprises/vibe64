@@ -28,7 +28,7 @@
 // processes, by atomic replacement; one that can't be read is moved aside, with a warning, never replaced unseen.
 // Records of the checks before these (named-checks.json, and a host's own) are not read: each check runs once more.
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, readlink, realpath, rename } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { failedOnly, failedOnlyRun } from "@local/vibe64-genesis/server";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
@@ -47,6 +47,8 @@ const PATHS_PER_CALL = 200;
 const GIT_TIMEOUT_MS = 60_000;
 const STATUS_BUFFER_BYTES = 64 * 1024 * 1024;
 const RECORDS_LOCK = "check-runs.lock";
+// A records file moved aside because it couldn't be read is kept this long, for whoever looks into why.
+const UNREADABLE_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 // A run is noticeably longer than its last pass when it took over half as long again and over 30 s more. The same
 // suite in the same place varies by well under half its time from run to run (a busy machine, cold caches); under 30 s
 // of difference, a container's start or a cold cache alone can make a short check half as long again with nothing grown.
@@ -122,10 +124,13 @@ async function checkoutContent(root) {
   }
   const ids = await contentIds(top, files);
   for (const file of files) changes[file] = `${ids[file]}${changes[file]}`;
+  // An .env file that is a link is keyed by what it links to: the app reads that.
   const envFiles = [];
   for (const name of (await readdir(root)).filter((entry) => ENV_FILE.test(entry)).sort()) {
     const where = path.join(root, name);
-    if ((await lstat(where)).isFile()) envFiles.push([name, sha256(await readFile(where))]);
+    const info = await stat(where).catch(() => null);
+    if (!info) envFiles.push([name, "unreadable"]);
+    else if (info.isFile()) envFiles.push([name, sha256(await readFile(where))]);
   }
   return { head, changes, envFiles };
 }
@@ -232,36 +237,65 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
     return path.join(await stateRoot(), "checks", "check-runs.json");
   }
 
-  async function readRecords() {
+  /** The records file as it is: its records, and its text when it can't be read (`unreadable`). */
+  async function readRecordsFile() {
     const filePath = await recordsPath();
     let text;
     try {
       text = await readFile(filePath, "utf8");
     } catch (error) {
-      if (error?.code === "ENOENT") return [];
+      if (error?.code === "ENOENT") return { filePath, records: [], unreadable: null };
       throw error;
     }
     try {
       const parsed = JSON.parse(text);
-      if (Array.isArray(parsed?.records)) return parsed.records.filter((record) => record?.kind === "check-run");
+      if (Array.isArray(parsed?.records)) {
+        return { filePath, records: parsed.records.filter((record) => record?.kind === "check-run"), unreadable: null };
+      }
     } catch {
-      // Not JSON: moved aside below.
+      // Not JSON: unreadable below.
     }
+    return { filePath, records: [], unreadable: text };
+  }
+
+  /** The records, none while the file can't be read (the next record, under the lock, moves it aside). */
+  async function readRecords() {
+    return (await readRecordsFile()).records;
+  }
+
+  /**
+   * Under the records lock: moves an unreadable records file aside when it still holds the text that couldn't be read,
+   * with a warning naming where it went, and removes such files moved aside over UNREADABLE_KEPT_MS ago.
+   */
+  async function moveAside(filePath, unreadable) {
+    if (await readFile(filePath, "utf8").catch(() => null) !== unreadable) return;
     const aside = `${filePath}.unreadable-${Date.now()}`;
-    await rename(filePath, aside).catch((error) => (error?.code === "ENOENT" ? null : Promise.reject(error)));
+    await rename(filePath, aside);
     warn(`Vibe64's check records at ${filePath} could not be read, so they were moved to ${aside} and start again empty.`);
-    return [];
+    const folder = path.dirname(filePath);
+    const prefix = `${path.basename(filePath)}.unreadable-`;
+    for (const name of await readdir(folder)) {
+      const at = name.startsWith(prefix) ? Number(name.slice(prefix.length)) : NaN;
+      if (Number.isSafeInteger(at) && Date.now() - at > UNREADABLE_KEPT_MS) await rm(path.join(folder, name), { force: true });
+    }
   }
 
   async function saveRecord(record) {
     const root = await stateRoot();
     return runProjectOperationExclusive(root, RECORDS_LOCK, async () => {
-      const filePath = await recordsPath();
-      const records = [record, ...await readRecords()].slice(0, RECORDS_KEPT);
+      const { filePath, records: kept, unreadable } = await readRecordsFile();
+      if (unreadable !== null) await moveAside(filePath, unreadable);
+      const records = [record, ...kept].slice(0, RECORDS_KEPT);
       await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
       await writeFileAtomic(filePath, JSON.stringify({ schemaVersion: 1, records }) + "\n");
       return record;
-    }, { operation: "check-records", timeoutErrorMessage: "Vibe64's check records are still being written by another check." });
+    }, {
+      operation: "check-records",
+      rootErrorCode: "vibe64_check_records_lock_root_invalid",
+      rootErrorLabel: "Vibe64's check records",
+      timeoutErrorCode: "vibe64_check_records_lock_timeout",
+      timeoutErrorMessage: "Vibe64's check records are still being written by another check."
+    });
   }
 
   /**
@@ -312,7 +346,8 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
     const inputs = await inputsOf(check);
     const pass = await passOf(inputs.key);
     if (pass) return { answer: pass, key: inputs.key };
-    const narrow = check.narrowable && Array.isArray(check.command) ? await narrowing(check, inputs) : null;
+    // Narrowing that fails (a record it can't use) runs the check whole: it never keeps the check from running.
+    const narrow = check.narrowable && Array.isArray(check.command) ? await narrowing(check, inputs).catch(() => null) : null;
     return narrow ? { narrow, key: inputs.key } : { run: true, key: inputs.key };
   }
 
@@ -348,8 +383,9 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
    * @param {{ session: object, argv: string[], cwd: string, treeRoot: string, key?: string | null, toolset?: string }} check
    * @param {{ command: string, counts?: object | null, exit: number, runId: string, output?: string, durationMs?: number,
    *   where?: string, narrowed?: object | null, runnerCommand?: string[], failing?: object | null, entry?: string[],
-   *   quick?: { label: string } }} run entry: the Verification entry a whole run is of, as declared, when it was asked
-   *   otherwise (through a managed runner); quick: the project's quick check, which the next one asks as this one ran
+   *   quick?: { label: string }, failureCap?: number }} run entry: the Verification entry a whole run is of, as declared,
+   *   when it was asked otherwise (through a managed runner), counted only for a run from its checkout's root; quick: the
+   *   project's quick check, which the next one asks as this one ran; failureCap: the failure limit the host ran it with
    */
   async function record(check, run) {
     const inputs = await inputsOf(check);
@@ -359,7 +395,9 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
     let failing = run.failing ?? null;
     if (!failing && run.exit !== 0 && typeof run.output === "string" && Array.isArray(run.runnerCommand)) {
       const scripts = await packageScripts(check.cwd);
-      failing = failedOnly({ argv: run.runnerCommand, scripts, output: run.output, cwd: check.cwd, exit: run.exit, asked: check.argv });
+      failing = failedOnly({
+        argv: run.runnerCommand, scripts, output: run.output, cwd: check.cwd, exit: run.exit, asked: check.argv, failureCap: run.failureCap
+      });
     }
     failing = keptFailing(failing);
     if (failing) failing = { ...failing, ids: await fileIds(check.cwd, failing.files) };
@@ -371,7 +409,8 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
     const records = await readRecords();
     const lastPass = records.find((kept) => kept.named === inputs.named && kept.exit === 0 && !kept.narrowed &&
       Number.isFinite(kept.durationMs) && (kept.where || "") === (run.where || ""));
-    const entryKey = Array.isArray(run.entry) && key
+    // A whole entry's run counts as the entry's only from its checkout's root, where the entry runs as declared.
+    const entryKey = Array.isArray(run.entry) && key && inputs.folder === "."
       ? keyOf({ argv: run.entry, folder: ".", tree: inputs.tree, values: inputs.values, toolset: check.toolset })
       : null;
     const saved = await saveRecord({
@@ -404,11 +443,14 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
     return kept ? { argv: kept.argv, label: kept.label || "" } : null;
   }
 
-  /** Whether each of `argv`s (whole Verification entries, as declared) passed on `tree` with `values`, from the check's root. */
-  async function entriesPassed(tree, values, entries) {
+  /**
+   * Whether each of `argv`s (whole Verification entries, as declared) passed on `tree` with `values` (and the host's
+   * `toolset`, when it names one), from the checkout's root.
+   */
+  async function entriesPassed(tree, values, entries, toolset = "") {
     const records = await readRecords();
     return entries.every((argv) => {
-      const key = keyOf({ argv, folder: ".", tree, values });
+      const key = keyOf({ argv, folder: ".", tree, values, toolset });
       return key && records.some((kept) => (kept.key === key || kept.entryKey === key) && kept.exit === 0 && !kept.narrowed);
     });
   }

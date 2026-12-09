@@ -245,3 +245,22 @@ test("a run its command asks to stop at its first failures, or whose summary cou
   assert.equal(read(["vendor/bin/pest", "--bail"], phpunit, { cwd: "/app" }), null);
   assert.equal(read(["npx", "playwright", "test", "-x"], PLAYWRIGHT), null);
 });
+
+// Review, 10 Dec 2026: a record that kept only its failing files (too many tests to keep) made these runners throw.
+test("what failed named by files only reruns those files where the runner takes files, and nothing for go test and cargo test", () => {
+  assert.deepEqual(narrowed(["npx", "playwright", "test"], { runner: "playwright test", files: ["e2e/a.spec.ts"] }),
+    ["npx", "playwright", "test", "(?:^|/)e2e/a\\.spec\\.ts$"]);
+  assert.deepEqual(narrowed(["pytest"], { runner: "pytest", files: ["tests/test_a.py"] }), ["pytest", "tests/test_a.py"]);
+  assert.deepEqual(narrowed(["rspec"], { runner: "rspec", files: ["spec/a_spec.rb"] }), ["rspec", "spec/a_spec.rb"]);
+  assert.equal(narrowed(["go", "test", "./..."], { runner: "go test", files: [] }), null);
+  assert.equal(narrowed(["cargo", "test"], { runner: "cargo test", files: [] }), null);
+});
+
+// Review, 10 Dec 2026: a run that reached its host's failure cap (V64_TEST_MAX_FAILURES, which a runner may read from its
+// own configuration) may have stopped there.
+test("a run whose failures reach the failure cap its host set runs whole", () => {
+  const report = "test at tests/b.test.js:3:1\nℹ fail 12\n\ntest at tests/c.test.js:3:1\nℹ fail 8\n";
+  assert.deepEqual(read(["node", "--test"], report), { runner: "node --test", files: ["tests/b.test.js", "tests/c.test.js"] });
+  assert.equal(read(["node", "--test"], report, { failureCap: 20 }), null, "20 failures counted, at the cap");
+  assert.ok(read(["node", "--test"], report, { failureCap: 21 }));
+});

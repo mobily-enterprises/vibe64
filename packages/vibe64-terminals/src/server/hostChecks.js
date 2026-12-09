@@ -154,7 +154,7 @@ function createCheckPolicy({ project, stack = readStackChecks }) {
     const check = checkOf(session, run);
     const record = await records.record({ ...check, key: run.key }, runOf({ ...run, entry: run.check }));
     const { tree, values } = await records.inputsOf(check);
-    if (record.key && entries.length > 0 && await records.entriesPassed(tree, values, entries)) {
+    if (record.key && entries.length > 0 && await records.entriesPassed(tree, values, entries, check.toolset)) {
       await recordFullTestSuitePass(context.runtime.stateRoot, new Date());
     }
     return record;

@@ -347,30 +347,43 @@ const playwrightFile = (file) => `(?:^|/)${escapeRegExp(file)}$`;
 /**
  * How each runner takes what failed, after its command: the words that run those tests (or files) alone. Location
  * runners (Playwright, rspec) run a whole file whose content changed since the failed run (`changed`), as its tests'
- * lines may have moved.
+ * lines may have moved. What failed may name files only (a record keeps no more than so many tests): a runner that
+ * takes files then runs those files; go test and cargo test, which name no files, then give nothing to run alone.
  */
 const NARROWERS = Object.freeze({
   "jskit test": ({ files }) => files,
   "node --test": ({ files }) => files,
   jest: ({ files }) => files,
-  "playwright test": ({ tests, files }, { changed }) => [
+  "playwright test": ({ tests, files }, { changed }) => (tests ? [
     ...files.filter((file) => changed.includes(file)).map(playwrightFile),
     ...tests.filter((test) => !changed.includes(test.replace(/:\d+:\d+$/u, "")))
       .map((test) => `${playwrightFile(test.replace(/:\d+:\d+$/u, ""))}${test.match(/:\d+:\d+$/u)[0]}`)
-  ],
-  pytest: ({ tests }) => tests,
+  ] : files.map(playwrightFile)),
+  pytest: ({ tests, files }) => tests || files,
   phpunit: ({ tests, files }) => (tests ? ["--filter", `/(?:${tests.map(escapePcre).join("|")})\\b/`, ...files] : files),
-  rspec: ({ tests, files }, { changed }) => [
+  rspec: ({ tests, files }, { changed }) => (tests ? [
     ...files.filter((file) => changed.includes(file)),
     ...tests.filter((test) => !changed.includes(test.replace(/(?::\d+|\[[\d:]+\])$/u, "")))
-  ],
+  ] : files),
   vitest: ({ tests, files }) => (tests ? [...files, "-t", tests.map(escapeRegExp).join("|")] : files),
   "go test": ({ tests }) => {
+    if (!tests) return [];
     const names = unique(tests.map((test) => test.split(" ")[1]));
     return [`-run=^(?:${names.map(escapeRegExp).join("|")})$`, ...unique(tests.map((test) => test.split(" ")[0]))];
   },
-  "cargo test": ({ tests }, { tokens }) => (tokens.includes("--") ? [...tests, "--exact"] : ["--", "--exact", ...tests])
+  "cargo test": ({ tests }, { tokens }) => {
+    if (!tests) return [];
+    return tokens.includes("--") ? [...tests, "--exact"] : ["--", "--exact", ...tests];
+  }
 });
+
+// The number of failures a runner's report counts, where it counts more than it names (node's `ℹ fail N` per file,
+// jest's `Tests: N failed`), else the failures it names: what a host's failure cap is compared with.
+const FAILED_COUNT = /^(?:ℹ fail|Tests:)\s+(\d+)(?: failed\b|\s*$)/u;
+function failureCount(lines, failing) {
+  const counted = lines.reduce((sum, line) => sum + Number(FAILED_COUNT.exec(line)?.[1] || 0), 0);
+  return Math.max(counted, (failing.tests || failing.files).length);
+}
 
 // What runs every package of a Go module: the operand a whole run gives, which a narrowed run replaces by its packages.
 const GO_EVERY_PACKAGE = /^\.?\.\.\.$|^\.\/\.\.\.$/u;
@@ -378,21 +391,28 @@ const GO_EVERY_PACKAGE = /^\.?\.\.\.$|^\.\/\.\.\.$/u;
 /**
  * What a failed check's runner says failed, from the end of its output.
  * @param {{ argv: string[], scripts?: Record<string, string>, output: string, cwd?: string, exit: number,
- *   asked?: string[] }} input argv: the command its runner runs before any files (the Stack's Test files entry, or the
- *   check's own command); asked: the check as it was asked
+ *   asked?: string[], failureCap?: number }} input argv: the command its runner runs before any files (the Stack's Test
+ *   files entry, or the check's own command); asked: the check as it was asked; failureCap: the failure limit its host
+ *   ran it with, if any
  * @returns {{ runner: string, tests?: string[], files: string[] } | null} tests: each failing test in the runner's own
  *   words for it; files: the failing tests' files, as the check names them; null: nothing to narrow to
  */
-function failedOnly({ argv, scripts = {}, output, cwd = "", exit, asked = [] }) {
+function failedOnly({ argv, scripts = {}, output, cwd = "", exit, asked = [], failureCap = 0 }) {
   // Ended by a signal (killed, out of memory, stopped): whatever it printed is no account of its run.
   if (!Number.isInteger(exit) || exit === 0 || exit >= 128) return null;
   const runner = runnerOf({ argv, scripts });
   const read = runner && READERS[runner.name];
   const words = (Array.isArray(asked) ? asked : []).map(String);
+  // The check as asked, its script resolved: a stop option in the script counts as in the command.
+  const askedTokens = runnerOf({ argv: words, scripts })?.tokens || words;
   const stopsEarly = STOPS_EARLY[runner?.name];
-  if (!read || (stopsEarly && [...runner.tokens, ...words].some((word) => stopsEarly.test(word)))) return null;
-  const failing = read(linesOf(output), { cwd, asked: words });
-  return failing ? { runner: runner.name, ...failing } : null;
+  if (!read || (stopsEarly && [...runner.tokens, ...askedTokens].some((word) => stopsEarly.test(word)))) return null;
+  const lines = linesOf(output);
+  const failing = read(lines, { cwd, asked: words });
+  // A run that reached the failure cap its host set (`V64_TEST_MAX_FAILURES`, which a runner may read from its own
+  // configuration) may have stopped there, its other tests never run.
+  if (!failing || (Number.isSafeInteger(failureCap) && failureCap > 0 && failureCount(lines, failing) >= failureCap)) return null;
+  return { runner: runner.name, ...failing };
 }
 
 /**

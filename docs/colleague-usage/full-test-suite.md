@@ -10,8 +10,10 @@ as if you had pressed it, and the check runs again. If it fails again, or the
 check couldn't run, the plan stops, the AI explains why in the chat, and nothing
 runs again until you choose **Fix it** or **Retry** above the message box (see
 [When it fails](#when-it-fails)). A part that already passed on exactly the
-same code, installed dependencies and Development Env isn't run again; the
-final check never runs only part of a part. Once 20 tests have failed, the
+same code, installed dependencies and Development Env isn't run again, also
+when the check stopped after it (Stop, a lost test machine), so **Retry** goes
+on from the part where it stopped; the final check never runs only part of a
+part. Once 20 tests have failed, the
 check stops early (see [Stopped after 20 failures](#stopped-after-20-failures)).
 
 Before the final check, while the AI works, a check that failed and is asked
