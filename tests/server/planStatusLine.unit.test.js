@@ -91,7 +91,7 @@ test("the plan bar gives four texts: building, waiting on background commands, d
   assert.equal(workPlanStatusLine({ step: "completed" }), "Plan done");
   const stopped = (fields) => ({ ...implementing, planState: { state: "stopped", stopped: planStopRecord({ message: "", ...fields }) } });
   // A failed check's line names no part (the owner, 9 Dec 2026: a short plain headline, no internal labels).
-  assert.equal(workPlanStatusLine(stopped({ reason: "check-failed", part: "mercbot's tests (its connected copy, else at the pin)", stoppedIn: "checking" })),
+  assert.equal(workPlanStatusLine(stopped({ reason: "check-failed", part: "shop's tests (its connected copy, else at the pin)", stoppedIn: "checking" })),
     "Plan stopped: the final check failed");
   assert.equal(workPlanStatusLine(stopped({ reason: "check-failed", part: "unit tests", summary: PLAN_STOP_AFTER_FIX, stoppedIn: "checking" })),
     "Plan stopped: tests still failing after one fix");

@@ -270,7 +270,9 @@ test("only the person accepts a part as it is, with a reason the plan shows; com
     .replace("- [ ] Cross-subsystem pass", "- [~] Part 3: the big file\n  Files: `src/client/big.js`") }), { code: "vibe64_deep_run_unread" });
   // Completing the plan needs every part read in full or accepted.
   for (const name of ["src/server/orders.js", "src/server/users.js", "README.md"]) await f.read(name);
-  const proven = PLAN.replaceAll("- [ ] ", "- [x] ");
+  // A pass's lens item (no Files line) is no part: like any item, its full tick needs a recorded pass or a proof by hand.
+  const proven = PLAN.replaceAll("- [ ] ", "- [x] ").replace("- [x] Cross-subsystem pass",
+    "- [x] Cross-subsystem pass\n  Checked: by hand — a reading across the parts, which no automated check covers: read where the client calls the server");
   await f.agent("write", "review", { text: proven });
   await f.agent("complete", "review");
   assert.equal((await readWorkPlan(f.context)).status, "completed");

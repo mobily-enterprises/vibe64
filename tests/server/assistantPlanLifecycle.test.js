@@ -42,6 +42,8 @@ async function fixture(t) {
 const openText = "# Reporting tree\n\n- [ ] Save the supervisor\n- [ ] Prove access restrictions\n";
 const checkedText = openText.replaceAll("[ ]", "[x]") + "\nEvidence: focused checks pass.\n";
 const provenText = openText.replaceAll("[ ]", "[x]");
+// An agent's full tick needs a recorded pass or a proof by hand under the item (the owner, 9 Dec 2026).
+const handProvenText = openText.replace(/- \[ \] (.+)/gu, "- [x] $1\n  Checked: by hand — shown on screen only: checked it there");
 
 test("stable scope and separate progress retain explicit Senior completion and reopen", async t => {
   const f = await fixture(t);
@@ -355,7 +357,7 @@ test("the installed plan command uses the admitted role, emits live changes and 
     readThrough: first.readThrough });
   assert.equal(ticked.checked, 0);
   assert.equal(ticked.progressText, checkedText);
-  const proven = await command("write", { text: provenText, expectedRevision: ticked.revision, expectedProgressRevision: ticked.progressRevision,
+  const proven = await command("write", { text: handProvenText, expectedRevision: ticked.revision, expectedProgressRevision: ticked.progressRevision,
     readThrough: ticked.readThrough });
   assert.equal(proven.checked, 2);
   // Through the installed helper too, Progress under a name the command does not read (text, the Plan's name) is

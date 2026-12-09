@@ -474,11 +474,11 @@ it("shows a stopped plan as its headline and Fix it and Retry: no message, error
 // Fix it and Retry: no part's internal label and no explanation under it, even when its record has them.
 it("shows a plan its final check stopped as its short headline and Fix it and Retry: no part label, nothing under it", async () => {
   const cases = [
-    [planStopRecord({ reason: "check-failed", stoppedIn: "checking", summary: PLAN_STOP_AFTER_FIX, part: "mercbot's tests (its connected copy, else at the pin)",
-      message: "The plan's final check failed in one part: mercbot's tests (its connected copy, else at the pin) (npm test) exited 1." }),
+    [planStopRecord({ reason: "check-failed", stoppedIn: "checking", summary: PLAN_STOP_AFTER_FIX, part: "shop's tests (its connected copy, else at the pin)",
+      message: "The plan's final check failed in one part: shop's tests (its connected copy, else at the pin) (npm test) exited 1." }),
     "Plan stopped: tests still failing after one fix"],
-    [planStopRecord({ reason: "check-failed", stoppedIn: "checking", part: "mercbot's tests (its connected copy, else at the pin)",
-      message: "The plan's final check failed in one part: mercbot's tests (its connected copy, else at the pin) (npm test) exited 1." }),
+    [planStopRecord({ reason: "check-failed", stoppedIn: "checking", part: "shop's tests (its connected copy, else at the pin)",
+      message: "The plan's final check failed in one part: shop's tests (its connected copy, else at the pin) (npm test) exited 1." }),
     "Plan stopped: the final check failed"],
     [planStopRecord({ reason: "check-not-run", stoppedIn: "checking", part: "jskit check",
       message: "The plan's final check couldn't run (jskit check): the test machine refused the check: its /dev/shm is 64 MB." }),

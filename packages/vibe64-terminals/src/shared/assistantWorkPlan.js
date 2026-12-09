@@ -459,9 +459,9 @@ function workPlanStopped(step) {
  * sessions.inspect and the session list for Colleague's tools, its watches and the MCP list): its chat's request waits
  * for them (a question, a step they stopped), or its plan is Stopped, which only their Retry, Fix it, Resume or answer
  * carries on (shared/planState.js; 9 Dec 2026: a plan stopped at its final check read as finished, its request ended).
- * `waitsFor` is the stopped plan's line and why ("Plan stopped: the final check couldn't run. The plan's final check
- * couldn't run (jskit check): …"), "" for a waiting request, whose question the chat shows. An archived session waits for
- * no one.
+ * `waitsFor` is the stopped plan's line and why ("Plan stopped: 2 turns without progress. Two turns reported no
+ * progress: …"; a final check's stop is its line alone, "Plan stopped: the final check couldn't run", planStopWhy), ""
+ * for a waiting request, whose question the chat shows. An archived session waits for no one.
  * @param {{ status?: string, metadata?: object, planStopped?: { reason: string, summary?: string, message?: string } }
  *   | null} session a session as the session list and sessions.inspect give it: its metadata and, while its plan is
  *   Stopped, its Stopped record (`planStopped`)

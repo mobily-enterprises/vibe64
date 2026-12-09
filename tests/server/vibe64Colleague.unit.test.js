@@ -1745,10 +1745,10 @@ test("a session whose plan is Stopped needs the person, with its stop's line, an
   assert.deepEqual([done.status, done.needsUser, done.attention, done.waitsFor], ["completed", false, false, undefined]);
   watch.cursor = watchUpdate(watch, done).cursor;
   for (const [stopped, waitsFor] of [
+    // A final check's stop, not run or failed, is its short line alone; its message is the AI's to explain (planStopWhy).
     [{ reason: "check-not-run", summary: "the final check couldn't run",
       message: "The plan's final check couldn't run (jskit check): the test machine refused the check." },
-    "Plan stopped: the final check couldn't run. The plan's final check couldn't run (jskit check): the test machine refused the check."],
-    // A failed check's line names its parts; its message is the AI's.
+    "Plan stopped: the final check couldn't run"],
     [{ reason: "check-failed", summary: "unit tests failed", message: "unit tests (npm test) exited 1; its log: vibe64-helper check follow c-1" },
       "Plan stopped: unit tests failed"],
     [{ reason: "stalled", summary: "2 turns without progress", message: "Two turns reported no progress: the tests need a database." },
