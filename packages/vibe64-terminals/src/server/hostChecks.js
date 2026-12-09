@@ -1,35 +1,76 @@
 // What a composed host builds its checks on (docs/host-check-runner-contract.md): the check runner it provides
 // (TERMINALS_CHECK_RUNNER_TOKEN: runNamedFiles and runWhole), and the check policy Vibe64 provides it
 // (TERMINALS_CHECK_POLICY_TOKEN), which its own `vibe64-helper check` calls by session id before and after each run: the
-// whole Verification is refused while the session's plan is in Implementation or Building, and a named-files check that
-// already passed on the session's tree is not run again but its record returned. The policy works out the tree itself,
-// from the session's source and connected copies, as `vibe64-helper plan check` does, so both agree on "the same tree".
-// A person's whole run of one Verification entry is recorded too (recordWholeRun), and once every entry passed on the
-// same tree the project's full test suite passed (fullTestSuiteRecord.js).
+// whole Verification is refused while the session's plan is in Implementation or Building; a check that passed on
+// exactly what it checks answers that pass and runs nothing; a check whose last run failed runs only what failed; and
+// each run is recorded, with a warning when it took noticeably longer than its command's last pass (the project's check
+// records, checkRecords.js, one key for what a check checks). The policy works out the tree itself, from the session's
+// source and connected copies, as `vibe64-helper plan check` does, so both agree on "the same tree". A person's whole
+// run of one Verification entry is recorded too (recordWholeRun), and once every entry passed on the same tree the
+// project's full test suite passed (fullTestSuiteRecord.js).
+//
+// A host that gives the policy a check as it asked it (`argv`, its folder `cwd` and checkout `treeRoot`) gets the
+// rules for every check it runs, its answers richer (`answer`, `narrow` or `run`, with the check's `key`); one that
+// gives only a named check (`check` and `files`) gets that check's passed record, as before.
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
+import { createCheckRecords } from "./checkRecords.js";
 import { recordFullTestSuitePass } from "./fullTestSuiteRecord.js";
 import {
-  NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, namedCheckRecord, namedChecksPassed, readStackChecks, recordNamedCheck,
-  wholeCheckRefusal
+  NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, connectedCopiesOf, namedCheckRecord, namedChecksPassed, readStackChecks,
+  recordNamedCheck, wholeCheckRefusal
 } from "./planItemChecks.js";
 
 const TERMINALS_CHECK_POLICY_TOKEN = "vibe64.terminals.check-policy";
 
 /**
+ * The project's check records over the project service: its state root, and each session's Development Env values.
+ * @param {{ createRuntimeWithoutSource: () => Promise<{ stateRoot: string }>,
+ *   projectInspectionEnvironment: (input: { sessionId: string }) => Promise<Record<string, string>> }} project
+ */
+function projectCheckRecords(project) {
+  return createCheckRecords({
+    stateRoot: async () => (await project.createRuntimeWithoutSource()).stateRoot,
+    environment: (session) => project.projectInspectionEnvironment({ sessionId: session.sessionId }),
+    copiesOf: connectedCopiesOf
+  });
+}
+
+// A host's check as it asked it: its command with its files, its folder and the checkout it runs from.
+const asked = (input) => Array.isArray(input?.argv);
+const checkOf = (session, input) => ({ session, argv: input.argv.map(String), cwd: input.cwd, treeRoot: input.treeRoot || input.cwd });
+// What a run's record keeps from a host's report of it.
+const runOf = (input) => ({
+  command: input.command,
+  counts: input.counts ?? null,
+  exit: input.exit,
+  runId: input.runId,
+  output: input.output,
+  durationMs: input.durationMs,
+  where: input.where,
+  narrowed: input.narrowed ?? null,
+  runnerCommand: input.runnerCommand,
+  ...(input.entry ? { entry: input.entry } : {})
+});
+
+/**
  * The check policy, keyed by session id. Call it inside the session's project, as a host's vibe64-helper group runs
  * (its `run`): the project's session store opens the session by id there.
  * @param {{ project: { createSessionStore: (options: { sessionId: string }) => Promise<object>,
- *   createRuntimeWithoutSource: () => Promise<{ stateRoot: string }> },
+ *   createRuntimeWithoutSource: () => Promise<{ stateRoot: string }>,
+ *   projectInspectionEnvironment?: (input: { sessionId: string }) => Promise<Record<string, string>> },
  *   stack?: (sourceRoot: string) => Promise<{ verification: { label: string, argv: string[] }[] }> }} dependencies stack:
  *   the Stack's checks in the session's source (readStackChecks)
  */
 function createCheckPolicy({ project, stack = readStackChecks }) {
+  const records = projectCheckRecords(project);
+
   /** The session's plan context and the session with its metadata (its source and connected copies). */
   async function sessionOf(sessionId) {
     const store = await project.createSessionStore({ sessionId });
     const descriptor = await store.readSessionSourceDescriptor(sessionId);
     const session = { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId };
-    return { context: { runtime: { store }, session: { sessionId } }, session };
+    const { stateRoot } = await project.createRuntimeWithoutSource();
+    return { context: { runtime: { store, stateRoot }, session: { sessionId } }, session };
   }
 
   /**
@@ -44,24 +85,43 @@ function createCheckPolicy({ project, stack = readStackChecks }) {
   }
 
   /**
-   * The record of a named-files check that passed on the session's tree as it is now, which the host's check returns
-   * instead of running it again; null when none did.
+   * Before a check runs. Given the check as the host asked it (`argv`, `cwd`, `treeRoot`, and for a check that may run
+   * only what failed `narrowable`, `command`, `filter` and `files`): `{ answer, key }` with the pass of exactly what it
+   * checks, `{ narrow, key }` with the command that runs only what its last run failed and the line that says so, or
+   * `{ run: true, key }`. Given only a named check (`check`, `files`): the record of that check passed on the session's
+   * tree as it is now, or null.
    * @param {string} sessionId
-   * @param {{ check: string[], files: string[] }} named the Verification command (or Test files entry) as declared, and the files
+   * @param {{ check?: string[] | null, files?: string[], argv?: string[], cwd?: string, treeRoot?: string, narrowable?: boolean,
+   *   command?: string[], filter?: string[] }} named
    */
-  async function passedNamedCheck(sessionId, { check, files }) {
+  async function passedNamedCheck(sessionId, named) {
     const { context, session } = await sessionOf(sessionId);
-    return namedCheckRecord(context, session, { argv: check, files });
+    if (!asked(named)) return namedCheckRecord(context, session, { argv: named.check, files: named.files });
+    return records.consult({
+      ...checkOf(session, named),
+      narrowable: Boolean(named.narrowable),
+      command: named.command,
+      filter: named.filter || [],
+      files: named.files || []
+    });
   }
 
   /**
-   * Records a named-files check the host ran, on the session's tree as it is now; answers the record.
+   * Records a check the host ran to its exit, on what it checked as it is now (a pass only when that is still what it
+   * was at the `key` the policy answered before it ran); answers the record, with `warning` when it took noticeably
+   * longer than its command's last pass. Given only a named check, its record on the session's tree.
    * @param {string} sessionId
-   * @param {{ check: string[], files: string[], command: string, counts?: object, exit: number, runId: string }} run
+   * @param {{ check?: string[] | null, files?: string[], command: string, counts?: object, exit: number, runId: string,
+   *   argv?: string[], cwd?: string, treeRoot?: string, key?: string | null, output?: string, durationMs?: number,
+   *   where?: string, narrowed?: object | null, runnerCommand?: string[] }} run
    */
-  async function recordNamedRun(sessionId, { check, files, command, counts, exit, runId }) {
+  async function recordNamedRun(sessionId, run) {
     const { context, session } = await sessionOf(sessionId);
-    return recordNamedCheck(context, session, { argv: check, files, command, counts, exit, runId });
+    if (!asked(run)) {
+      const { check, files, command, counts, exit, runId } = run;
+      return recordNamedCheck(context, session, { argv: check, files, command, counts, exit, runId });
+    }
+    return records.record({ ...checkOf(session, run), key: run.key }, runOf(run));
   }
 
   /**
@@ -69,15 +129,27 @@ function createCheckPolicy({ project, stack = readStackChecks }) {
    * now; once every entry the Stack declares has passed on that tree, the project's full test suite passed. One entry's
    * pass is not the suite's: a whole run is one entry per check (`vibe64-helper check -- <entry>`). Answers the record.
    * @param {string} sessionId
-   * @param {{ check: string[], command: string, exit: number, runId: string }} run the entry's argv as declared
+   * @param {{ check: string[], command: string, exit: number, runId: string, argv?: string[], cwd?: string,
+   *   treeRoot?: string, key?: string | null, output?: string, durationMs?: number, where?: string }} run the entry's
+   *   argv as declared (`check`), and how the host asked it
    */
-  async function recordWholeRun(sessionId, { check, command, exit, runId }) {
+  async function recordWholeRun(sessionId, run) {
     const { context, session } = await sessionOf(sessionId);
-    const record = await recordNamedCheck(context, session, { argv: check, files: [], command, exit, runId });
-    if (exit !== 0) return record;
-    const { verification = [] } = await stack(sessionSourcePath(session));
-    if (verification.length > 0 && await namedChecksPassed(context, record.tree, verification.map(({ argv }) => ({ argv, files: [] })))) {
-      await recordFullTestSuitePass((await project.createRuntimeWithoutSource()).stateRoot, new Date());
+    const { verification = [] } = run.exit === 0 ? await stack(sessionSourcePath(session)) : {};
+    const entries = verification.map(({ argv }) => argv);
+    if (!asked(run)) {
+      const entry = { argv: run.check, files: [], command: run.command, exit: run.exit, runId: run.runId };
+      const record = await recordNamedCheck(context, session, entry);
+      if (entries.length > 0 && await namedChecksPassed(context, record.tree, entries.map((argv) => ({ argv, files: [] })))) {
+        await recordFullTestSuitePass(context.runtime.stateRoot, new Date());
+      }
+      return record;
+    }
+    const check = checkOf(session, run);
+    const record = await records.record({ ...check, key: run.key }, runOf({ ...run, entry: run.check }));
+    const { tree, values } = await records.inputsOf(check);
+    if (record.key && entries.length > 0 && await records.entriesPassed(tree, values, entries)) {
+      await recordFullTestSuitePass(context.runtime.stateRoot, new Date());
     }
     return record;
   }
@@ -90,4 +162,6 @@ function createCheckPolicy({ project, stack = readStackChecks }) {
   });
 }
 
-export { NO_CHECK_RUNNER, TERMINALS_CHECK_POLICY_TOKEN, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, createCheckPolicy };
+export {
+  NO_CHECK_RUNNER, TERMINALS_CHECK_POLICY_TOKEN, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, createCheckPolicy, projectCheckRecords
+};

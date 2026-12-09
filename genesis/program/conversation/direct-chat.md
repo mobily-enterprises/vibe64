@@ -2853,8 +2853,8 @@ copy left in `.worktrees/`: E61, 8 Dec 2026), with the session's `genesis/stack.
 the source holds put there through Git's own objects, removed after, so both runs
 route by the session's Stack; the session's `node_modules` mirrored there as hard
 links, never changed, with `red.dependencies` saying when the base's lockfile differs), and records the run per item in the plan's
-`item-checks.json` with the tree's id (each repository's HEAD and changed files'
-contents). A named file the source holds and the base doesn't is new in the plan
+`item-checks.json` with the tree's id (each checkout's content and installed
+dependencies: `treeIdentityOf` in `checkRecords.js`, the tree's part of a check's key). A named file the source holds and the base doesn't is new in the plan
 and counts as failing there without a run (`red.newOnBase`); so does a file whose Verification part (by label or
 command) the base's own Stack, read before the session's is put there, doesn't declare: the green run's parts show
 which part ran it (`newPartFiles`, `red.newPartOnBase`). A part the base declares but can't run still refuses with
@@ -2887,9 +2887,22 @@ terminals feature provides the check policy (`vibe64.terminals.check-policy`,
 session id: `wholeCheckRefusal(sessionId)` refuses the whole Verification while
 the plan is in Implementation or Building ("A plan's turns never run the whole
 Verification: run an item's own tests with vibe64-helper plan check --item N."),
-`namedCheckRecord`/`recordNamedCheck` keep
-named-files runs per tree, the tree worked out by Vibe64 itself, so a passed one
-is not rerun, and `recordWholeRun(sessionId, { check, command, exit, runId })`
+`namedCheckRecord`/`recordNamedCheck` read and keep the project's check records
+(`checkRecords.js`: one record per run for the whole project, under one key of
+the command as asked, its folder in its checkout, that checkout's and each
+connected copy's content and installed dependencies, and the Development Env's
+digest; the tree worked out by Vibe64 itself), so a check given as the host asked
+it answers a pass of exactly what it checks and runs nothing, runs only what its
+last run failed (as its runner's own report named it: `failedOnly` and
+`failedOnlyRun` in `@local/vibe64-genesis/server`, every runner of the table; a
+report that doesn't name every failure runs whole; such a run keeps no pass) and
+is recorded with a warning when it took over half as long again and over 30 s
+more than its command's last pass in the same place; a named check given only as
+`check` and `files` gets its passed record, as before. Vibe64's own plan runs meet
+the same records around the host's runner (`checkRunnerRecords.js`): an item's
+run answers a pass and, on the session's tree after a failure, runs only the files
+that failed; the final check's parts that passed go to `runWhole` as `answered`;
+the quick check answers a pass. `recordWholeRun(sessionId, { check, command, exit, runId })`
 keeps a whole run of one Verification entry the person's agent ran on the
 session's own source as that entry's run of no files on the tree, and once every
 entry the Stack declares has passed on that tree records the project's full test
