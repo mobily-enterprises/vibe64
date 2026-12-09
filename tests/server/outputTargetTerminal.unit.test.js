@@ -3,7 +3,7 @@ import { execFile, spawn } from "node:child_process";
 import http from "node:http";
 import crypto from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -370,6 +370,50 @@ test("HTTP launch readiness allows slow startup and still enforces its deadline"
       }
     });
   }
+});
+
+// A long first start (a workspace copy of several GB) took longer than five minutes while it kept printing progress,
+// and the probe stopped it. A launch that reports progress keeps the probe waiting: its five minutes count from the
+// latest report. Here the launch reports until minute 6 (the server touches the file the wrapper gave the launch), so
+// the probe gives up at minute 11, not 5.
+test("HTTP launch readiness counts its limit from the launch's latest progress report", async (t) => {
+  const { createServer } = await import("node:http");
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-readiness-progress-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const clock = path.join(root, "clock");
+  const preload = path.join(root, "clock.cjs");
+  const named = path.join(root, "progress-file");
+  await writeFile(clock, "0");
+  await writeFile(preload, `Date.now = () => Number(require('node:fs').readFileSync(${JSON.stringify(clock)}, 'utf8'));`);
+  let requests = 0;
+  const server = createServer(async (_request, response) => {
+    requests += 1;
+    const now = requests * 60_000;
+    await writeFile(clock, String(now));
+    if (requests <= 6 && existsSync(named)) {
+      const progress = await readFile(named, "utf8");
+      if (progress) await utimes(progress, now / 1000, now / 1000);
+    }
+    response.writeHead(503);
+    response.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const command = commandWithHttpReadiness({
+    command: `printf '%s' "$VIBE64_LAUNCH_PROGRESS_FILE" > ${JSON.stringify(named)}; exec sleep 60`,
+    expectedStatus: 200,
+    href: `http://127.0.0.1:${server.address().port}/api/health`,
+    marker: "[[NEVER-READY]]",
+    method: "GET"
+  });
+  await assert.rejects(execFileAsync("bash", ["-c", command], {
+    env: { ...process.env, NODE_OPTIONS: `--require=${preload}` }, timeout: 9_000
+  }), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, /did not become ready/u);
+    return true;
+  });
+  assert.equal(requests, 11);
 });
 
 test("HTTP readiness stops probing a launch that exited before the probe started", async () => {

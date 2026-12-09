@@ -172,7 +172,8 @@ function launchReadinessMarker({
 }
 
 // `moreHrefs`: the same check on a test target's other app servers, every one of which must answer before the launch
-// is ready.
+// is ready. A launch that reports its progress, by touching the file VIBE64_LAUNCH_PROGRESS_FILE names (the wrapper
+// makes one for each launch), keeps the check waiting: its time limit counts from the latest report, or from its start.
 function httpReadinessProbeCommand({
   expectedStatus = 200,
   href = "",
@@ -189,6 +190,10 @@ function httpReadinessProbeCommand({
     "const waiting = new Set([process.argv[1], ...process.argv.slice(6)]);",
     "const deadline = Date.now() + timeoutMs;",
     "const statusFile = process.env.VIBE64_READINESS_STATUS_FILE || '';",
+    "const progressFile = process.env.VIBE64_LAUNCH_PROGRESS_FILE || '';",
+    "function reportedAt() {",
+    "  try { return require('node:fs').statSync(progressFile).mtimeMs; } catch { return 0; }",
+    "}",
     "const launchPid = Number(process.env.VIBE64_READINESS_LAUNCH_PID || 0);",
     // A recorded launch shows this check as its own row, not as a request.
     `const headers = process.env.${USAGE_RECORDING_ENVIRONMENT.directory} ? { ${JSON.stringify(USAGE_RECORDING_REQUEST_HEADER)}: ${JSON.stringify(USAGE_READINESS_REQUEST_ID)} } : {};`,
@@ -202,7 +207,7 @@ function httpReadinessProbeCommand({
     "  process.exit(status);",
     "}",
     "async function retry() {",
-    "  if (Date.now() >= deadline) {",
+    "  if (Date.now() >= Math.max(deadline, (progressFile ? reportedAt() : 0) + timeoutMs)) {",
     "    console.error(`[studio] Launch target did not become ready: ${method} ${[...waiting][0]} did not return ${expectedStatus}.`);",
     "    finish(1);",
     "  }",
@@ -281,6 +286,9 @@ function commandWithHttpReadiness({
     "    set +e",
     "    exit \"$1\"",
     "  }",
+    // The launch reports its progress by touching this file (httpReadinessProbeCommand).
+    "  VIBE64_LAUNCH_PROGRESS_FILE=\"$(mktemp \"${TMPDIR:-/tmp}/vibe64-launch-progress.XXXXXX\")\"",
+    "  export VIBE64_LAUNCH_PROGRESS_FILE",
     `  (${command}) &`,
     "  vibe64_launch_pid=$!",
     "  vibe64_readiness_pid=",
@@ -297,7 +305,7 @@ function commandWithHttpReadiness({
     "      done",
     "      kill -KILL \"$vibe64_launch_pid\" 2>/dev/null || true",
     "    fi",
-    "    rm -f \"$vibe64_readiness_status_file\"",
+    "    rm -f \"$vibe64_readiness_status_file\" \"$VIBE64_LAUNCH_PROGRESS_FILE\"",
     "  }",
     "  trap cleanup_vibe64_launch EXIT HUP INT TERM",
     `  ( exec env VIBE64_READINESS_STATUS_FILE="$vibe64_readiness_status_file" VIBE64_READINESS_LAUNCH_PID="$vibe64_launch_pid" ${httpReadinessProbeCommand({

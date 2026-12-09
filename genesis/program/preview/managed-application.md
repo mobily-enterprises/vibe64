@@ -635,7 +635,11 @@ isolated schema, apply pending migrations and reset fixture data. Fresh-schema
 proofs are separate from ordinary browser checks. Shared guidance asks agents to
 batch related cases and measure slow startup before retrying. The web readiness probe allows five minutes;
 the managed waiter has another thirty seconds to observe its final status and
-cleanup instead of racing the probe's deadline. The probe stops when its launch
+cleanup instead of racing the probe's deadline. A launch that reports its
+progress, by touching the file `VIBE64_LAUNCH_PROGRESS_FILE` names (the wrapper
+makes one for each launch), keeps the probe waiting: its five minutes count from
+the latest report, so a long first start that keeps reporting is not stopped. The
+probe stops when its launch
 process exits, including when that process exits before the probe starts.
 The launch then ends with the launch's own exit status, or the probe's when the
 probe failed: the launch runs in a login shell, whose `exit` reads
