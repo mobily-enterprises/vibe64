@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { __testables, manageWorkPlan, readPlanState, readWorkPlan, readWorkPlanPage, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { createCheckRecords } from "../../packages/vibe64-terminals/src/server/checkRecords.js";
+import { createRecordedCheckRunner } from "../../packages/vibe64-terminals/src/server/checkRunnerRecords.js";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { end, finish, fixedOnce, implement, implementAndReview, noticeTexts, planWith, tickItems, completePlan, writePlan } from "../fixtures/assistantPlanFlow.js";
@@ -69,8 +72,8 @@ const message = (messageId, text, extra = {}) => ({ messageId, message: text, su
 // What Router reads of the chat: the agreed rule it checks for (the fixture's own conversation).
 const ROUTER_TAIL = async () => [{ user: { text: "Please propose validation." }, messages: [{ role: "assistant", text: "Add the agreed required-field rule." }] }];
 
-async function checked(t, runner) {
-  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner });
+async function checked(t, runner, options = {}) {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, ...options });
   await implementAndReview(f);
   f.context.runtime.store.readConversationTail = ROUTER_TAIL;
   return f;
@@ -542,9 +545,17 @@ test("Fix it goes back to Building, telling the AI what failed; its finished rep
 
 test("Retry re-enters the state the plan stopped in: Checking runs the whole final check again", async (t) => {
   const runner = hostRunner(FAILED, FAILED, PASSED);
-  const f = await checked(t, runner);
+  // The host's runner as Vibe64 receives it (Vibe64TerminalsFeature.js): wrapped over the project's check records, in
+  // the session's own source.
+  const state = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-check-records-"));
+  t.after(() => rm(state, { force: true, recursive: true }));
+  const records = createCheckRecords({ stateRoot: async () => state, environment: async () => ({}), copiesOf: () => [] });
+  const verification = ["lint", "unit tests", "browser tests"].map((label) => ({ label, argv: ["npm", "run", label.replace(" ", ":")] }));
+  const f = await checked(t, createRecordedCheckRunner(runner, { records, stack: async () => ({ verification, testFiles: [] }) }), { source: true });
   await fixedOnce(f);
-  // E79: each run names the session's tree, on which the host skips the parts that passed there.
+  // E79: the host is given the parts that passed on exactly what they check (`answered`: lint, in the first run), which
+  // it doesn't run again, and the session's tree beside them.
+  assert.deepEqual(runner.calls.requests.slice(0, 2).map((request) => Object.keys(request.answered)), [[], ["lint"]]);
   assert.match(runner.calls.requests[1].tree, /^[a-f0-9]{64}$/u);
   const sends = f.sends.length;
   const answer = await f.service.send("session-1", message("retry-1", "Retry the plan.", { passAction: "continue" }), f.context);
@@ -552,7 +563,8 @@ test("Retry re-enters the state the plan stopped in: Checking runs the whole fin
   // The check runs after the delivery lock; wait for its end.
   for (let tries = 0; tries < 100 && await readWorkPlan(f.context); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(runner.calls.whole, 3);
-  assert.equal(runner.calls.requests[2].tree, runner.calls.requests[1].tree, "the same tree: the host goes on where it stopped");
+  assert.deepEqual(Object.keys(runner.calls.requests[2].answered), ["lint"], "the host goes on where it stopped: lint passed, unit tests run");
+  assert.equal(runner.calls.requests[2].tree, runner.calls.requests[1].tree, "on the same tree");
   assert.equal(f.sends.length, sends, "no AI turn: the host ran the check");
   assert.equal(await readWorkPlan(f.context), null);
 });
