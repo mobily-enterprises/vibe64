@@ -26,6 +26,28 @@ import { macosDataMoveMessage } from "../../bin/server.js";
 
 after(() => configureVibe64Host(null));
 
+/**
+ * The server's own environment for the rest of test `t`, with `values` set and those undefined removed: a test describes
+ * a person's computer, never the shell its runner happens to have (a Vibe64 session's carries a host's packs on PATH
+ * and its Playwright settings).
+ * @param {import("node:test").TestContext} t @param {Record<string, string | undefined>} values
+ */
+function withServerEnv(t, values) {
+  const saved = Object.fromEntries(Object.keys(values).map((name) => [name, process.env[name]]));
+  const put = (entries) => {
+    for (const [name, value] of Object.entries(entries)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  };
+  put(values);
+  t.after(() => put(saved));
+}
+
+// A person's shell: their own tools on PATH, and none of a host's pack settings.
+const PERSON_SHELL = Object.freeze({ PATH: "/home/person/bin:/usr/local/bin:/usr/bin:/bin", PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: undefined,
+  VIBE64_PLAYWRIGHT_VERSION: undefined, VIBE64_SHARED_CACHE_ROOT: undefined, VIBE64_RUNTIME_PACK_ROOT: undefined });
+
 function withPlatform(t, platform) {
   const original = Object.getOwnPropertyDescriptor(process, "platform");
   Object.defineProperty(process, "platform", { ...original, value: platform });
@@ -96,8 +118,9 @@ test("a host profile is validated, frozen and replaces the local defaults", (t) 
   assert.equal(process.umask(), previousUmask, "resetting the host restores the process umask");
 });
 
-test("commands use the person's own tools without pinned-pack settings", async () => {
+test("commands use the person's own tools without pinned-pack settings", async (t) => {
   configureVibe64Host(null);
+  withServerEnv(t, PERSON_SHELL);
   const result = await runVibe64Command({
     command: process.execPath,
     args: ["-e", "console.log(JSON.stringify(process.env))"],
@@ -119,11 +142,13 @@ test("commands use the person's own tools without pinned-pack settings", async (
 
 test("without packs the runtime path keeps the server's PATH and Homebrew on macOS", (t) => {
   configureVibe64Host(null);
+  withServerEnv(t, PERSON_SHELL);
   withPlatform(t, "darwin");
   const parts = resolveRuntimePath({ env: {}, existingPath: "/caller/bin", runtimes: ["node26", "git"] }).split(":");
   assert.equal(parts[0], "/caller/bin");
   assert.ok(parts.includes("/opt/homebrew/bin"));
   assert.ok(!parts.some((part) => part.includes("node26")));
+  for (const part of PERSON_SHELL.PATH.split(":")) assert.ok(parts.includes(part), `${part} stays reachable`);
 });
 
 test("pinned packs and an explicit option take precedence over the person's tools", (t) => {

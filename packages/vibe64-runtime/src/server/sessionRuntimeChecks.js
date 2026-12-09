@@ -216,7 +216,7 @@ async function inspectSessionSource(runtime, session = {}) {
   }
   if (!runtime.sourceInspectionAvailable || runtime.sourceInspectionError) {
     return {
-      ...sourceInspectionFailure(),
+      ...sourceInspectionFailure({ cause: runtime.sourceInspectionError }),
       status: "error"
     };
   }
@@ -231,9 +231,11 @@ async function inspectSessionSource(runtime, session = {}) {
       };
     }
     return null;
-  } catch {
+  } catch (error) {
+    // The person sees that the application could not be inspected; the inspection keeps why (the Git command's own
+    // error), which the refusal it leads to carries on.
     return {
-      ...sourceInspectionFailure(),
+      ...sourceInspectionFailure({ cause: error }),
       status: "error"
     };
   }

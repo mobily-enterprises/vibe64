@@ -14,6 +14,7 @@ import { targetedTestArguments, withoutHostSession, withTestAppEnvironment } fro
 import { loadTimeBudgets } from "../../tooling/test-time-budgets.mjs";
 import { BUDGET_VARIABLE, testConcurrency } from "@jskit-ai/jskit-catalog/test-budget";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
+import { processRuns } from "../fixtures/processGroupMembers.js";
 
 const runnerPath = fileURLToPath(new URL("../../tooling/run-targeted-tests.mjs", import.meta.url));
 
@@ -120,6 +121,8 @@ test("tests run without the Vibe64 session the shell belongs to, keeping the res
   const wrapper = path.join(os.tmpdir(), "v64-managed-git");
   const shell = {
     VIBE64_SYSTEM_ROOT: "/host/system",
+    // The session editor's own application: a Vibe64 a test starts is this checkout's.
+    VIBE64_APP_ROOT: "/host/app",
     GENESIS_PROJECT_ROOT: "/host/project",
     GENESIS_SESSION_ID: "host-session",
     VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR: wrapper,
@@ -137,7 +140,7 @@ test("tests run without the Vibe64 session the shell belongs to, keeping the res
   assert.equal(shell.VIBE64_SYSTEM_ROOT, "/host/system", "the shell's own environment is left as it was");
   // The full server suite takes the same environment.
   const { env } = serverTestRun(shell);
-  for (const name of ["VIBE64_SYSTEM_ROOT", "GENESIS_PROJECT_ROOT", "GENESIS_SESSION_ID", "VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR",
+  for (const name of ["VIBE64_SYSTEM_ROOT", "VIBE64_APP_ROOT", "GENESIS_PROJECT_ROOT", "GENESIS_SESSION_ID", "VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR",
     "VIBE64_CODEX_GIT_COMMAND_SOCKET"]) {
     assert.equal(name in env, false, name);
   }
@@ -269,13 +272,7 @@ test("a server run past its deadline is stopped with every process it started", 
   };
   const childStopped = async () => {
     for (let attempt = 0; attempt < 50; attempt += 1) {
-      try {
-        process.kill(childPid, 0);
-      } catch (error) {
-        if (error.code === "ESRCH") return true;
-        throw error;
-      }
-      if (await killedOnLinux()) return true;
+      if (!processRuns(childPid) || await killedOnLinux()) return true;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     return false;

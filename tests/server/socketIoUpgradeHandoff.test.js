@@ -10,11 +10,13 @@ import {
 import {
   createServer
 } from "../../server.js";
+import { ownEditorRoots } from "../fixtures/ownEditorRoots.js";
 
 process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
 
-test("socket.io websocket upgrades are not handled by fastify websocket fallback", async () => {
+test("socket.io websocket upgrades are not handled by fastify websocket fallback", async (t) => {
   const app = await createServer({
+    ...await ownEditorRoots(t),
     browserLifecycleShutdownDelayMs: 0
   });
   let socket = null;
@@ -66,7 +68,7 @@ test("socket.io websocket upgrades are not handled by fastify websocket fallback
 });
 
 test("native browser sockets reject foreign origins and oversized input frames", async (t) => {
-  const app = await createServer({ browserLifecycleShutdownDelayMs: 0 });
+  const app = await createServer({ ...await ownEditorRoots(t), browserLifecycleShutdownDelayMs: 0 });
   t.after(() => app.close());
   await app.listen({ host: "127.0.0.1", port: 0 });
   const origin = `http://127.0.0.1:${app.server.address().port}`;

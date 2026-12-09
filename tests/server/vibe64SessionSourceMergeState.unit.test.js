@@ -7,6 +7,8 @@ import test from "node:test";
 import { promisify } from "node:util";
 
 import { inspectSessionSourceMergeState } from "../../packages/vibe64-runtime/src/server/sessionSourceGit.js";
+import { inspectSessionSource } from "../../packages/vibe64-runtime/src/server/sessionRuntimeChecks.js";
+import { assertSourceInspectionHealthy } from "../../packages/vibe64-runtime/src/server/sessionSourceInspection.js";
 
 const execFileAsync = promisify(execFile);
 const REAL_GIT = (await execFileAsync("sh", ["-c", "command -v git"])).stdout.trim();
@@ -77,4 +79,46 @@ test("a session's conflicts are listed again only after its Git index changes", 
   await git(source, ["add", "app.txt"]);
   assert.deepEqual(await inspectSessionSourceMergeState(source), { conflictedFiles: [], hasConflicts: false });
   assert.equal(await checks(), 3, "resolving the conflict rewrote the index");
+});
+
+test("an inspection that fails keeps its command's own error beside the person-facing message", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-inspection-cause-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  // A managed session source, where the editor keeps one.
+  const source = path.join(root, "sessions", "active", "failing", "source");
+  await mkdir(source, { recursive: true });
+  await git(source, ["init", "--initial-branch=main"]);
+  // Git that fails the conflict listing, as a command the editor cannot start (ENOENT) or that refuses does.
+  await mkdir(path.join(root, "bin"));
+  await writeFile(path.join(root, "bin", "git"), [
+    "#!/bin/sh",
+    "case \"$*\" in *--diff-filter=U*) echo 'simulated: git cannot list conflicts' >&2; exit 128 ;; esac",
+    `exec '${REAL_GIT}' "$@"`,
+    ""
+  ].join("\n"), { mode: 0o755 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${path.join(root, "bin")}:${previousPath}`;
+  t.after(() => { process.env.PATH = previousPath; });
+  const session = {
+    manifest: { runtimeKind: "genesis" },
+    metadata: { source_kind: "session_clone", source_path: source, source_path_authority: "managed_session_source" },
+    sessionId: "failing"
+  };
+
+  const inspection = await inspectSessionSource({ sourceInspectionAvailable: true }, session);
+  assert.equal(inspection.status, "error");
+  assert.equal(inspection.error.message, "Vibe64 could not inspect this application right now.");
+  assert.match(inspection.error.cause, /Cannot inspect session source conflicts: simulated: git cannot list conflicts/u);
+  assert.throws(() => assertSourceInspectionHealthy(inspection), (error) => {
+    assert.equal(error.code, "vibe64_source_inspection_unavailable");
+    assert.equal(error.message, "Vibe64 could not inspect this application right now.");
+    assert.equal(error.cause, inspection.error.cause);
+    assert.deepEqual(error.details, { cause: inspection.error.cause });
+    return true;
+  });
+
+  // A runtime whose inspection is unavailable says why the same way.
+  const unavailable = await inspectSessionSource({ sourceInspectionAvailable: true,
+    sourceInspectionError: new Error("Controlled unavailable inspection") }, session);
+  assert.equal(unavailable.error.cause, "Controlled unavailable inspection");
 });

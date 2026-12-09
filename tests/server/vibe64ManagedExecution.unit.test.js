@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, openSync, readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { createServer } from "node:net";
@@ -625,10 +625,7 @@ test("standalone detached execution stops and drains its exact process group", a
     scopeEmpty: true,
     stopped: true
   });
-  assert.throws(
-    () => process.kill(result.pid, 0),
-    (error) => error?.code === "ESRCH"
-  );
+  assert.equal(processRuns(result.pid), false);
 });
 
 // A member that has exited stays in its process group until its parent reaps it, and an orphan's parent is init,
@@ -719,6 +716,7 @@ test("a detached stop counts its group's exited members as ended, though their p
   assert.equal(stop.late, undefined, `the stop was still waiting after ${stop.ms} ms`);
   assert.equal(stop.value, true, "the group's members have all exited");
   assert.ok(stop.ms < 1_000, `the stop waited ${stop.ms} ms for members that had exited`);
+  // kill-0: the group's unreaped members, which this test proves are left, answer it.
   assert.doesNotThrow(() => process.kill(-groupId, 0), "the exited members are still unreaped");
 });
 
@@ -730,6 +728,7 @@ test("a managed runner's stop counts its group's exited members as ended too", {
   const stop = await waitWithPoolHeld(t, () => awaitManagedExecutionGroupExit({ pid: groupId }, Date.now()));
   assert.equal(stop.late, undefined, `the runner was still waiting after ${stop.ms} ms`);
   assert.ok(stop.ms < 1_000, `the runner waited ${stop.ms} ms for members that had exited`);
+  // kill-0: the group's unreaped members, which this test proves are left, answer it.
   assert.doesNotThrow(() => process.kill(-groupId, 0), "the exited members are still unreaped");
 });
 
@@ -743,12 +742,17 @@ test("a stopped group whose members have exited, though unreaped, has none left 
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   assert.deepEqual(left, [], "both members have exited");
+  // kill-0: the group's unreaped members, which this test proves are left, answer it.
   assert.doesNotThrow(() => process.kill(-stopped, 0), "the exited members are still unreaped");
   const running = await unreapedGroup(t);
   const members = liveProcessGroupMembers(running);
+  // The kernel's name of the python3 on PATH: the interpreter's own, or the one a wrapper script execs (a host's
+  // runtime pack's python3 is a script that runs python3.13).
+  const python = readFileSync(`/proc/${running}/comm`, "utf8").trim();
+  assert.match(python, /^python3/u);
   assert.deepEqual(members.map(({ command, state, exiting }) => ({ command, state, exiting })), [
-    { command: "python3", state: "S", exiting: false },
-    { command: "python3", state: "S", exiting: false }
+    { command: python, state: "S", exiting: false },
+    { command: python, state: "S", exiting: false }
   ]);
   assert.ok(members.every(({ pid, parent }) => pid > 1 && parent > 1), JSON.stringify(members));
   assert.ok(members.some(({ pid }) => pid === running), "the leader is a member");
@@ -961,7 +965,9 @@ for (const [grandchildCase, onTerm] of [
   ["a grandchild that takes a moment to exit", "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 300));"],
   ["a grandchild that ignores SIGTERM", "process.on('SIGTERM', () => {});"]
 ]) test(`managed service runner stops its process tree, with ${grandchildCase}, when the owning controller disappears`, async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "v64-managed-controller-lease-"));
+  // Under /tmp, as every test holding a socket keeps it: the real lease is in the daemon's short runtime folder, and
+  // below a long TMPDIR (a Vibe64 session's is 47 bytes) this path would pass the 107 bytes a socket's path holds.
+  const root = await mkdtemp("/tmp/v64-mcl-");
   const leaseName = path.join(root, "resource-controller.sock");
   const sockets = new Set();
   const server = createServer((socket) => {

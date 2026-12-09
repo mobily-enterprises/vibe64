@@ -32,8 +32,19 @@ function studioToolHomeSetupLines() {
     requiredLine(NPM_CONFIG_PREFIX_ENV),
     requiredLine(VIBE64_SHARED_CACHE_ROOT_ENV),
     requiredLine(PLAYWRIGHT_BROWSERS_PATH_ENV),
-    "mkdir -p \"$HOME\" \"$NPM_CONFIG_PREFIX\""
+    ...madeFolderLines("HOME", NPM_CONFIG_PREFIX_ENV)
   ];
+}
+
+/**
+ * Makes each folder the named variables give, or stops naming the folder, the variable, and who the command runs as:
+ * some mkdir builds say only "mkdir: Permission denied" (uutils coreutils, Ubuntu 26.04's), so a command whose home
+ * cannot be made (an account whose home is /nonexistent) failed without saying which folder or whose.
+ * @param {...string} names
+ */
+function madeFolderLines(...names) {
+  return names.map((name) => `mkdir -p -- "$${name}" || { printf 'Vibe64 could not make %s, this command'"'"'s ${name}, ` +
+    `as %s (uid %s, HOME=%s).\n' "$${name}" "$(id -un 2>/dev/null || echo unknown)" "$(id -u)" "$HOME" >&2; exit 1; }`);
 }
 
 function studioMysqlClientConfigSetupLines() {

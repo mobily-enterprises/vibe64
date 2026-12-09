@@ -40,7 +40,9 @@ export function withTestAppEnvironment(env = process.env) {
 }
 
 // Tests run without the Vibe64 session the shell may belong to, as CI runs them: its system root and Genesis host
-// context never reach the code under test (it would read the host's own state and AI sign-ins), nor does its managed
+// context never reach the code under test (it would read the host's own state and AI sign-ins), nor does its editor's
+// application folder (VIBE64_APP_ROOT, which a server under test would take as its own and boot the host's installed
+// release instead of this checkout: its realtime socket answered 404), nor does its managed
 // Git wrapper, first on its PATH, which sends each Git call through the editor (2026-12-05: 0.66 s a call against
 // 6 ms for plain Git; a test file on throwaway repositories took 915 s with it and 119 s without). A test that needs
 // one of these sets its own.
@@ -48,7 +50,7 @@ export function withoutHostSession(env = process.env) {
   const own = { ...env };
   const managedGitDirectory = String(own.VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR || "").trim();
   for (const name of Object.keys(own)) {
-    if (name === "VIBE64_SYSTEM_ROOT" || name.startsWith("GENESIS_") || name.startsWith("VIBE64_CODEX_GIT_COMMAND_")) {
+    if (name === "VIBE64_SYSTEM_ROOT" || name === "VIBE64_APP_ROOT" || name.startsWith("GENESIS_") || name.startsWith("VIBE64_CODEX_GIT_COMMAND_")) {
       delete own[name];
     }
   }

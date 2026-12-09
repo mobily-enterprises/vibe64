@@ -23,8 +23,11 @@ import { DAEMON_USERNAME_PREFIX, MANAGED_ROOT, workspaceTempRoot } from "../../p
 import { resolveCommandEnv } from "../../packages/vibe64-execution/src/server/env/resolveCommandEnv.js";
 import { normalizeVibe64CommandRequest } from "../../packages/vibe64-execution/src/server/request.js";
 
+// Under /tmp, as every test holding a socket keeps it: a test's editor TMPDIR is its root's tmp, and a real editor's is
+// its workspace's short temporary folder, which a session's folder below must leave room for a socket in. Below the
+// runner's own TMPDIR it would be as long as the runner's allows (a Vibe64 session's is 47 bytes), and refused.
 async function withRoot(t) {
-  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "vibe64-session-temp-")));
+  const root = await realpath(await mkdtemp("/tmp/v64-st-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   return root;
 }

@@ -56,6 +56,7 @@ import {
 import {
   launchRestartRulesMatcher
 } from "../../packages/vibe64-core/src/server/launchRestartRules.js";
+import { processRuns } from "../fixtures/processGroupMembers.js";
 
 const { launchRestartState } = launchRestartTestables;
 const { commandWithHttpReadiness, httpReadinessProbeCommand } = launchTargetTerminalTestables;
@@ -894,16 +895,10 @@ async function waitForLaunchTest(predicate, {
   assert.fail("Timed out waiting for launch terminal state.");
 }
 
+// A process that has exited but waits to be reaped has ended (processEnded, the one rule): the launch's child, orphaned
+// when its shell ends, waits for its process space's init, which under a host's managed runner never reaps it.
 function processIsAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error?.code === "ESRCH") {
-      return false;
-    }
-    throw error;
-  }
+  return processRuns(pid);
 }
 
 async function createLaunchSpecFixture() {

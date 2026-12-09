@@ -13,9 +13,11 @@ import { surfaceRuntime } from "./surfaceRuntime.js";
 
 const DEFAULT_PORT = 3000;
 
+// A port, or 0 for one the system picks when the server listens (PORT=0, as a release's start-up check asks: a port
+// chosen beforehand could be taken before the server binds it); anything else is the default.
 function toPort(value) {
   const parsed = Number.parseInt(String(value || "").trim(), 10);
-  if (Number.isInteger(parsed) && parsed > 0) {
+  if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 65535) {
     return parsed;
   }
   return DEFAULT_PORT;

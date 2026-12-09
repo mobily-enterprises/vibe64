@@ -7,6 +7,7 @@ import {
   VIBE64_RUNTIME_NAMESPACE_ENV
 } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
 import { startServer } from "../../server.js";
+import { ownEditorRoots } from "../fixtures/ownEditorRoots.js";
 import {
   LOCAL_ACCESS_HEADER,
   LOCAL_ACCESS_QUERY_PARAMETER,
@@ -30,10 +31,10 @@ async function upgradeStatus(url, headers = {}) {
   return outcome;
 }
 
-test("a TCP server lets in only requests that carry this start's access key", async () => {
+test("a TCP server lets in only requests that carry this start's access key", async (t) => {
   const previousToken = process.env[LOCAL_ACCESS_TOKEN_ENV];
   delete process.env[LOCAL_ACCESS_TOKEN_ENV];
-  const app = await startServer({ host: "127.0.0.1", port: 0, strictPort: false });
+  const app = await startServer({ ...await ownEditorRoots(t), host: "127.0.0.1", port: 0, strictPort: false });
   try {
     const startUrl = new URL(app.vibe64Url);
     const token = startUrl.searchParams.get(LOCAL_ACCESS_QUERY_PARAMETER);
@@ -90,10 +91,10 @@ test("only a local editor on a TCP port needs a start's access key", () => {
 
 // PORT=0 asks the system for a free port, so a caller that starts Vibe64 reads the one it bound from what it reports,
 // never choosing one first that another process may take before the server binds it.
-test("a server told to listen on port 0 reports the port it bound, in its address and its listen record", async () => {
+test("a server told to listen on port 0 reports the port it bound, in its address and its listen record", async (t) => {
   const previousToken = process.env[LOCAL_ACCESS_TOKEN_ENV];
   delete process.env[LOCAL_ACCESS_TOKEN_ENV];
-  const app = await startServer({ host: "127.0.0.1", port: 0, strictPort: true });
+  const app = await startServer({ ...await ownEditorRoots(t), host: "127.0.0.1", port: 0, strictPort: true });
   try {
     const bound = app.server.address().port;
     assert.notEqual(bound, 0);
