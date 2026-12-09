@@ -82,6 +82,7 @@ function createMcpWatches({ watchReading, watchSources, events, personContext, d
       ...(observation.status ? { status: observation.status } : {}),
       ...(observation.answer ? { reply: observation.answer, truncated: observation.truncated === true } : {}),
       ...(observation.needsUser ? { needsPerson: true } : {}),
+      ...(observation.waitsFor ? { waitsFor: observation.waitsFor } : {}),
       ...(observation.error ? { error: observation.error } : {}),
       ...(observation.summary ? { summary: observation.summary } : {}),
       at: new Date().toISOString()

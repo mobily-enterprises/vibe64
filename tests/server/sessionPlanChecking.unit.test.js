@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { sessionTool } from "../../packages/vibe64-sessions/src/server/assistantContracts.js";
-import { planChecking, readPlanState, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { readPlanState, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { sessionWaitsForPerson } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { createSessionsService } from "./vibe64SessionsTestHelpers.js";
@@ -50,7 +50,6 @@ async function sessionsWithPlans(t, { terminals } = {}) {
     },
     terminals: terminals || {
       // As the terminals service exposes it: the session's Main chat plan.
-      planChecking: (sessionId, { runtime: sessionRuntime }) => planChecking({ runtime: { store: sessionRuntime.store }, session: { sessionId } }),
       planState: (sessionId, { runtime: sessionRuntime }) => readPlanState({ runtime: { store: sessionRuntime.store }, session: { sessionId } })
     }
   });
@@ -119,7 +118,6 @@ test("the session list and detail carry a Stopped plan's record, and a Stopped p
 test("a plan read that fails reads as not Checking, in the list and the detail", async (t) => {
   const service = await sessionsWithPlans(t, {
     terminals: {
-      planChecking: async () => { throw new Error("unreadable"); },
       planState: async () => { throw new Error("unreadable"); }
     }
   });

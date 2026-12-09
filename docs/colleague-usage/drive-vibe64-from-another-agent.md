@@ -35,13 +35,16 @@ same page, and you approve it.
 
 - **list_projects** and **list_sessions**: your projects, and each session with
   its chat's state (working; background, waiting on background commands such as
-  the plan's full test suite; waiting for you with its question; finished or
-  failed), whether it waits for you, whether its work is saved, and whether it
-  is behind main.
+  the plan's full test suite; waiting for you, with its question or with its
+  plan stopped until you choose **Retry** or **Fix it**; finished or failed),
+  whether it waits for you (`needsUser`) and, for a stopped plan, why it
+  stopped (`waitsFor`, such as **Plan stopped: the final check couldn't run.
+  The plan's final check couldn't run (jskit check): …**), whether its work is
+  saved, and whether it is behind main.
 - **read_chat**: a chat's recent messages, whether the AI is working, whether
-  the session is waiting on background commands, and the questions it waits on
-  with their options. Its cursor returns only newer
-  messages next time.
+  the session is waiting on background commands, the questions it waits on
+  with their options, and whether its stopped plan waits for you, with why.
+  Its cursor returns only newer messages next time.
 - **send_message**: a message to a chat, exactly as if you typed it. An idle
   chat starts a turn with it; while the AI works, it joins the running turn, as
   **Steer** does, and the AI reads it at its next step. The chat shows it with an
@@ -50,7 +53,8 @@ same page, and you approve it.
   option, or in its own words, with optional context, as the question panel
   does.
 - **stop_turn**: stops the running AI turn, as **Stop** does.
-- **watch**: tells the agent when a chat replies, asks a question, finishes
+- **watch**: tells the agent when a chat replies, asks a question or stops its
+  plan for you (with why, `waitsFor`), finishes
   (including any background commands it waits on, such as the plan's full test
   suite), fails or is saved, or when a watch source changes (such as a project's release
   on its **Packages** page). Events arrive as MCP notifications on the agent's

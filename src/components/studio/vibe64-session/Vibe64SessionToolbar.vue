@@ -15,6 +15,7 @@
           'studio-ai-sessions__tab--active': sessionItem.sessionId === selectedSessionId,
           'studio-ai-sessions__tab--thinking': !sessionItem.archiving && (sessionItem.agentThinking || sessionItem.planChecking),
           'studio-ai-sessions__tab--checking': !sessionItem.archiving && sessionItem.planChecking,
+          'studio-ai-sessions__tab--needs-you': needsYou(sessionItem),
           'studio-ai-sessions__tab--archiving': sessionItem.archiving
         }"
         :size="compact ? 'small' : 'large'"
@@ -151,6 +152,7 @@
 <script setup>
 import { computed, inject, onMounted, ref, useId, watch } from "vue";
 import { VIBE64_AGENT_PROVIDERS } from "@local/vibe64-runtime/shared";
+import { sessionWaitsForPerson } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 import Vibe64RenameSessionDialog from "./Vibe64RenameSessionDialog.vue";
 import Vibe64SessionSaveTarget from "./Vibe64SessionSaveTarget.vue";
 import Vibe64CreateSessionButton from "@/components/studio/vibe64-session/Vibe64CreateSessionButton.vue";
@@ -291,8 +293,10 @@ function sessionInfoFacts(sessionItem) {
       label: "Status",
       value: sessionItem.agentThinking ? "Working"
         : sessionItem.planChecking ? BACKGROUND_WORK_SHORT
-          : vibe64SessionStatusLabel(sessionItem.status)
+          : needsYou(sessionItem) ? NEEDS_YOU
+            : vibe64SessionStatusLabel(sessionItem.status)
     },
+    { key: "waits-for", label: "Waits for", value: needsYou(sessionItem) ? sessionWaitsForPerson(sessionItem).waitsFor : "" },
     {
       key: "assistant",
       label: "Assistant",
@@ -323,6 +327,20 @@ function sessionTabLabel(sessionItem = {}) {
   return vibe64SessionDisplayTitle(sessionItem);
 }
 
+// A session that waits for the person: its tab's status, and what its accessible name adds.
+const NEEDS_YOU = "Needs you";
+
+/**
+ * Whether a session's tab shows it needs the person (sessionWaitsForPerson: its request waits for their reply, or its
+ * plan is Stopped until their Retry or Fix it; 9 Dec 2026: a plan stopped at its final check looked like any idle
+ * session), while nothing of it runs: an AI at work or the plan's suite in the background shows that instead.
+ * @param {object} sessionItem
+ */
+function needsYou(sessionItem = {}) {
+  if (sessionItem.archiving || sessionItem.agentThinking || sessionItem.planChecking) return false;
+  return sessionWaitsForPerson(sessionItem).needsPerson;
+}
+
 function sessionTabAriaLabel(sessionItem = {}) {
   if (sessionItem.archiving) {
     return `${sessionTabLabel(sessionItem)}. Inactive. Archiving session.`;
@@ -331,7 +349,9 @@ function sessionTabAriaLabel(sessionItem = {}) {
   const background = sessionItem.planChecking && !sessionItem.agentThinking
     ? `, ${BACKGROUND_WORK_SHORT.toLowerCase()}`
     : "";
-  return `${sessionTabLabel(sessionItem)}. ${work}${background}.`;
+  const waitsFor = needsYou(sessionItem) ? sessionWaitsForPerson(sessionItem).waitsFor.replace(/\.$/u, "") : "";
+  const waiting = needsYou(sessionItem) ? `, ${NEEDS_YOU.toLowerCase()}${waitsFor ? `: ${waitsFor}` : ""}` : "";
+  return `${sessionTabLabel(sessionItem)}. ${work}${background}${waiting}.`;
 }
 
 const allSessions = computed(() => Array.isArray(props.toolbar.sessions) ? props.toolbar.sessions : []);
@@ -635,6 +655,12 @@ const visibleSessions = computed(() => {
 .studio-ai-sessions__status-dot--blocked,
 .studio-ai-sessions__status-dot--failed {
   background: rgb(var(--v-theme-error));
+}
+
+/* A session that waits for the person (a question, or a plan stopped until Retry or Fix it): its dot in the warning
+   colour, its status and accessible name saying so. */
+.studio-ai-sessions__tab--needs-you .studio-ai-sessions__status-dot {
+  background: rgb(var(--v-theme-warning));
 }
 
 @keyframes studio-ai-sessions-thinking-pulse {

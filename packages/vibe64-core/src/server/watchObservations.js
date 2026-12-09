@@ -10,6 +10,8 @@ function conversationObservation({
   messages = [],
   error = "",
   needsUser = false,
+  // What the person is waited for on, when the chat says (a stopped plan's line); "" when it doesn't.
+  waitsFor = "",
   replyDuringWork = false,
   revision = "",
   details = null
@@ -39,6 +41,7 @@ function conversationObservation({
     attention: attention.has(status) || Boolean(error) || needsUser,
     answered: (settled || replyDuringWork) && replyRoles.includes(latest?.role),
     error: String(error).slice(0, 512),
+    ...(needsUser && waitsFor ? { waitsFor: String(waitsFor).slice(0, 1024) } : {}),
     answer: String(answer?.text || "").slice(0, 4000),
     truncated: String(answer?.text || "").length > 4000,
     ...(revision !== "" ? { revision: String(revision) } : {}),

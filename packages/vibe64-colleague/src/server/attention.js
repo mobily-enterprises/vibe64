@@ -1,6 +1,7 @@
 import { conversationObservation, watchUpdate } from "@local/vibe64-core/server/watch-observations";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
+import { sessionWaitsForPerson } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 
 const working = new Set(["starting", "inProgress", "working", "preparing"]);
 const attention = new Set(["failed", "interrupted", "cancelled", "closing", "archived", "uncertain", "waiting"]);
@@ -19,7 +20,7 @@ async function readWatchedConversation(actions, watch, context) {
     }
     return result;
   };
-  let status, runId, messages, error, route;
+  let status, runId, messages, error, route, waits;
   if (watch.conversationId) {
     const result = await execute("vibe64.terminals.temporary-conversation.read", {
       sessionId: watch.sessionId,
@@ -31,6 +32,7 @@ async function readWatchedConversation(actions, watch, context) {
     error = result.error || "";
     messages = result.messages || [];
     route = assistantRoutingRequestForDisplay(result.routingMetadata);
+    waits = { needsPerson: route?.status === "waiting", waitsFor: "" };
   } else {
     const session = await execute("vibe64.sessions.inspect", { sessionId: watch.sessionId });
     const turn = session.agentSession?.turn;
@@ -43,16 +45,19 @@ async function readWatchedConversation(actions, watch, context) {
     if (status !== "archived" && session.planChecking === true && !turn?.active) status = "background";
     runId = turn?.id || "";
     error = session.agentSession?.error || turn?.error || route?.error || "";
+    // Main chat waits for the person when its request does or its plan is Stopped (9 Dec 2026: a plan stopped at its
+    // final check, its request ended, read as finished): the session's one rule, with the stop's line.
+    waits = sessionWaitsForPerson(session);
     const log = await execute("vibe64.sessions.conversation-log.read", { sessionId: watch.sessionId, limit: "3" });
     messages = (log.conversationLog || []).flatMap((item) => item.messages || []);
   }
-  const needsUser = route?.status === "waiting";
   return conversationObservation({
     status,
     runId,
     messages,
     error,
-    needsUser,
+    needsUser: waits.needsPerson,
+    waitsFor: waits.waitsFor,
     replyDuringWork: watch.condition === "reply" && !watch.assignmentId
   });
 }

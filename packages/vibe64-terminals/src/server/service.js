@@ -51,11 +51,14 @@ import { createHeldAgentSessionPreparation } from "./heldAgentSessionPreparation
 import { createRestartResumeQueue } from "./restartResumeQueue.js";
 import { createHeldProjectRuntimeOpen } from "./heldProjectRuntimeOpen.js";
 import { createServicePlannedRestart } from "./servicePlannedRestart.js";
-import { planChecking } from "./assistantWorkPlan.js";
+import { readPlanState } from "./assistantWorkPlan.js";
 
-/** Whether the session's Main chat plan is Checking (its final check runs), from the plan's own state record. */
-function sessionPlanChecking(sessionId, { runtime }) {
-  return planChecking({ runtime: { store: runtime.store }, session: { sessionId } });
+/**
+ * The session's Main chat plan's state record (`{ state, at, part?, stopped? }`, null when the plan isn't running),
+ * which the session list and sessions.inspect read once per session: whether it is Checking, and its Stopped record.
+ */
+function sessionPlanState(sessionId, { runtime }) {
+  return readPlanState({ runtime: { store: runtime.store }, session: { sessionId } });
 }
 
 /** @typedef {import("./types.js").ServiceGoals} ServiceGoals */
@@ -726,7 +729,7 @@ function createService({
     // The turn lease methods the storage of the Main conversation runtime, which both open through, lacks.
     mainConversationMissingTurnLeaseMethods: mainConversations.missingTurnLeaseMethods,
     agentSessionState: assistant.agentSessionState,
-    planChecking: sessionPlanChecking,
+    planState: sessionPlanState,
     sessionAssistantWorking,
     noteMainChat,
     prepareAssistantChangeover: assistantPreparation.prepareAssistantChangeover,

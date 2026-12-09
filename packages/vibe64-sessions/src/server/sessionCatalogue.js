@@ -139,14 +139,23 @@ function createSessionCatalogue({
   }
 
   /**
-   * Whether each session's Main chat plan is Checking (its final check runs), one small record read per session; an
-   * archived session is never Checking, and a read that fails reads as not Checking.
+   * Each session's Main chat plan as every place that shows a session reads it, from the plan's one state record (one
+   * small read per session): `planChecking`, whether it is Checking (its final check runs), and, while it is Stopped,
+   * `planStopped`, its Stopped record's reason, summary and message, from which the session's wait for the person is
+   * read (sessionWaitsForPerson). An archived session has neither, and a read that fails reads as neither.
    */
-  async function plansChecking(runtime, sessions) {
+  async function sessionPlans(runtime, sessions) {
     const reads = await Promise.allSettled(sessions.map(async (session) => (
-      session.status !== "archived" && await terminals.planChecking(session.sessionId, { runtime, session }) === true
+      session.status === "archived" ? null : await terminals.planState(session.sessionId, { runtime, session })
     )));
-    return reads.map((read) => read.status === "fulfilled" && read.value);
+    return reads.map((read) => {
+      const plan = read.status === "fulfilled" ? read.value : null;
+      const stopped = plan?.state === "stopped" ? plan.stopped : null;
+      return {
+        planChecking: plan?.state === "checking",
+        ...(stopped ? { planStopped: { reason: stopped.reason, summary: stopped.summary, message: stopped.message } } : {})
+      };
+    });
   }
 
   async function inspectSession(sessionId) {
@@ -154,7 +163,7 @@ function createSessionCatalogue({
       // Realtime chat refreshes read state; source operations own their Git checks.
       const runtime = await project.createRuntimeWithoutSource();
       const session = await runtime.getSessionWithoutSource(sessionId);
-      const [agentSession, conversation, [planChecking]] = await Promise.all([
+      const [agentSession, conversation, [plan]] = await Promise.all([
         session.status !== "archived"
           ? terminals.agentSessionState(sessionId, {
             runtime,
@@ -162,11 +171,11 @@ function createSessionCatalogue({
           })
           : null,
         runtime.readConversationLogPage(sessionId, { limit: 1 }),
-        plansChecking(runtime, [session])
+        sessionPlans(runtime, [session])
       ]);
       return publicSession(session, {
         ...(agentSession?.ok === false ? {} : { agentSession }),
-        planChecking,
+        ...plan,
         renewalAdvisory: sessionRenewalAdvisory({
           contextUsage: sessionContextUsageFromMetadata(session.metadata, {
             expectedThreadId: session.metadata?.agent_identity_conversation_id
@@ -188,9 +197,9 @@ function createSessionCatalogue({
       const sessions = summaries.filter((session) => !session.unavailable);
       const openSessions = await sessionsOccupyingPolicySlots(runtime, sessions);
       const policy = await project.developmentDatabasePolicy({ openSessions });
-      const [activityReads, planChecking] = await Promise.all([
+      const [activityReads, plans] = await Promise.all([
         Promise.allSettled(sessions.map(async (session) => runtime.store.readAgentRunActivity(session.sessionId))),
-        plansChecking(runtime, sessions)
+        sessionPlans(runtime, sessions)
       ]);
       return {
         creation: policy.creation,
@@ -206,7 +215,7 @@ function createSessionCatalogue({
               active: activity.status === "fulfilled" ? activity.value.active : null,
               revision: session.revision
             },
-            planChecking: planChecking[index]
+            ...plans[index]
           };
         }),
         unavailableSessions: summaries.filter((session) => session.unavailable)

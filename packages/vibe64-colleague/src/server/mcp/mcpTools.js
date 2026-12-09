@@ -8,6 +8,7 @@ import {
 import { ErrorCode, UrlElicitationRequiredError } from "@modelcontextprotocol/sdk/types.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { secretArgumentRefusal } from "@local/vibe64-terminals/shared/secureRequests";
+import { sessionWaitsForPerson } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 
 // The tools of Colleague's MCP door. Each runs the same application actions Colleague's own tools and the editor's
 // pages run, under the person's current access (their action context, resolved afresh for every action), so it
@@ -219,6 +220,7 @@ function createMcpTools({
       state: observation ? chatState(observation) : "unknown",
       ...(observation?.error ? { error: observation.error } : {}),
       ...(observation?.needsUser ? { needsUser: true } : {}),
+      ...(observation?.waitsFor ? { waitsFor: observation.waitsFor } : {}),
       ...(observation && questionsIn(observation.answer) ? { question: observation.answer.slice(0, 2000) } : {}),
       saved: work.status === "fulfilled" ? work.value.unsaved !== true : null,
       behindMain: work.status === "fulfilled" ? Boolean(work.value.newerSaved) : null
@@ -317,8 +319,9 @@ function createMcpTools({
       name: "list_sessions",
       title: "List sessions",
       description: "List a project's open sessions, each with its chat's state (working, background (waiting on background commands, such as the " +
-        "plan's full test suite), waiting-for-person with its question, finished, failed; needsUser when the chat waits for the " +
-        "person), whether its work is saved, and whether it is behind main.",
+        "plan's full test suite), waiting-for-person with its question or its stopped plan, finished, failed; needsUser when the chat waits " +
+        "for the person: a question, or a plan stopped until their Retry or Fix it, whose waitsFor says why it stopped), whether its work " +
+        "is saved, and whether it is behind main.",
       inputSchema: object({ projectSlug: PROJECT }, ["projectSlug"]),
       annotations: { readOnlyHint: true },
       async run(call, args) {
@@ -339,7 +342,8 @@ function createMcpTools({
       title: "Read a chat",
       description: "Read a session's chat: its recent messages (after the `since` cursor when given), whether the AI is working, " +
         "whether the session is waiting on background commands, such as the plan's full test suite (background), " +
-        "and the questions it waits on the person for, with their options. Pass the returned cursor as `since` next time.",
+        "the questions it waits on the person for, with their options, and needsUser with waitsFor when its plan stopped until " +
+        "their Retry or Fix it. Pass the returned cursor as `since` next time.",
       inputSchema: object({
         projectSlug: PROJECT,
         sessionId: SESSION,
@@ -360,11 +364,14 @@ function createMcpTools({
         const after = since ? messages.findIndex(message => message.id === since) : -1;
         const shown = after >= 0 ? messages.slice(after + 1) : messages;
         const turn = session.agentSession?.turn;
+        const waits = sessionWaitsForPerson(session);
         return {
           projectSlug,
           sessionId,
           working: Boolean(turn?.active),
           background: session.planChecking === true,
+          ...(waits.needsPerson ? { needsUser: true } : {}),
+          ...(waits.waitsFor ? { waitsFor: waits.waitsFor } : {}),
           ...(session.agentSession?.error || turn?.error ? { error: String(session.agentSession?.error || turn?.error) } : {}),
           messages: shown,
           pendingQuestions: pendingQuestions(log),

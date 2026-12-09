@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { createVibe64SessionStore } from "../../packages/vibe64-runtime/src/server/sessionStore.js";
-import { planChecking, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { readPlanState, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { createSessionsService as createService } from "./vibe64SessionsTestHelpers.js";
 import { projectRuntimeRoot, withTemporaryRoot } from "./vibe64TestHelpers.js";
 
@@ -48,7 +48,7 @@ async function listCounts(t, sessionCount, { historyCount = 1 } = {}) {
         async developmentDatabasePolicy() { return { creation: {}, limits: {} }; }
       },
       terminals: {
-        planChecking: (sessionId, { runtime }) => planChecking({ runtime: { store: runtime.store }, session: { sessionId } })
+        planState: (sessionId, { runtime }) => readPlanState({ runtime: { store: runtime.store }, session: { sessionId } })
       },
       setupRunner: { isRunning: () => false, wait: () => null }
     });
