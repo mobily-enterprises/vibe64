@@ -3003,8 +3003,9 @@ for (const width of [390, 820, 1280]) {
       await modes.getByRole("button", { name: /^Auto/ }).click();
       await expect(trigger).toHaveAttribute("aria-label", /^Chat mode: Auto\./);
       await expect(trigger).toHaveAttribute("aria-label", /Automatic save on$/);
-      // Changing the mode keeps the chat's save choice as saved.
-      await expect.poll(() => JSON.parse(session.metadata.assistant_routing)).toEqual({ mode: "auto", autoSave: true, workInParallel: true });
+      // Changing the mode keeps the chat's save choice as saved, with every Chat setting it sends (Run full test suite after
+      // plan's included, on by default).
+      await expect.poll(() => JSON.parse(session.metadata.assistant_routing)).toEqual({ mode: "auto", autoSave: true, workInParallel: true, fullTestSuite: true });
       // Turning save off asks first; Cancel keeps it on.
       await autoSave.click();
       const confirm = page.getByRole("dialog").filter({ hasText: "Turn off automatic save?" });
