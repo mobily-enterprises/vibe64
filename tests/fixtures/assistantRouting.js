@@ -138,6 +138,8 @@ async function fixture(t, preferences = { mode: "auto" }, {
     ...(preferences ? { assistant_routing: JSON.stringify({ ...ASSISTANT_FINISHING_DEFAULTS, ...preferences }) } : {}) };
   const receipts = new Map();
   const notices = new Map();
+  // The session's temporary chats and AI tasks, as its store lists them: none unless a test adds one.
+  const conversations = [];
   const session = { sessionId: "session-1", metadata };
   const store = {
     mutateSession: async (_id, operation) => operation(),
@@ -145,6 +147,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
     readMetadataValue: async (_id, name) => metadata[name],
     writeMetadataValue: async (_id, name, value) => { metadata[name] = value; },
     readSession: async () => ({ sessionId: session.sessionId, metadata }),
+    listSessionConversations: async () => conversations,
     conversationMessageIdExists: async (_id, messageId) => receipts.has(messageId),
     readConversationTail: async () => [{ user: { text: "Please propose validation." },
       messages: [{ role: "assistant", text: "Add the agreed required-field rule." }, { role: "thinking", text: "PRIVATE THOUGHT" }] }],
@@ -278,7 +281,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
     } };
   const service = createAssistantRouting(routingOptions);
   return { service, context, metadata, agent, router, sends, events, notices, catalog, catalogs, connections, assignments, configuration,
-    interrupts, discards, receipts, genesis, passReads, recordedPasses, source: sourceRepository,
+    interrupts, discards, receipts, genesis, passReads, recordedPasses, source: sourceRepository, conversations,
     // Another operation (such as a sibling chat's slow startup) holds the agent-write lock until released.
     // The next native dispatch waits, inside the write lock, until released.
     holdDispatch() {

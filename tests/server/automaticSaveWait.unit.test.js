@@ -14,13 +14,19 @@ import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planS
 
 const AT = "2026-12-09T07:00:00.000Z";
 
-async function session(t) {
+/** A session whose temporary chats and AI tasks are `conversations`, as its store lists them. */
+async function session(t, conversations = []) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-automatic-save-wait-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   const sessionRoot = path.join(root, "session-1");
-  const store = { paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") }) };
+  const store = {
+    paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") }),
+    listSessionConversations: async () => conversations
+  };
   return { runtime: { store }, session: { sessionId: "session-1" } };
 }
+/** The context of one of the session's temporary chats, whose plan it keeps beside its own records. */
+const chat = (context, conversationId) => ({ ...context, routingConversationId: conversationId });
 
 test("automatic saves run while no plan runs or the plan is being built", async (t) => {
   const context = await session(t);
@@ -45,7 +51,7 @@ test("automatic saves wait while the plan is Checking or Stopped, saying what ca
   ]) {
     const context = await session(t);
     await writePlanState(context, planState);
-    assert.deepEqual(await automaticSaveWait(context), { state: planState.state, notice }, name);
+    assert.deepEqual(await automaticSaveWait(context), { state: planState.state, plan: "the plan", notice }, name);
   }
 });
 
@@ -54,4 +60,42 @@ test("a temporary chat's save reads the session's Main chat plan: automatic save
   await writePlanState(context, { state: "checking", at: AT });
   const temporary = { ...context, routingConversationId: "temporary-1" };
   assert.equal((await automaticSaveWait(temporary))?.state, "checking");
+});
+
+// The owner, 9 Dec 2026: "fix EVERYTHING". A temporary chat keeps its own plan, and its work is in the same source that
+// automatic save saves, so an open temporary chat's plan Checking or Stopped holds automatic saves too, naming the chat.
+test("an open temporary chat's plan Checking or Stopped holds automatic saves too, naming the chat; once it is Done they run", async (t) => {
+  const stopped = { state: "stopped", at: AT, stopped: planStopRecord({ reason: "ended", message: "Every item is built. Retry starts its review." }) };
+  const context = await session(t, [
+    { conversationId: "closing-1", number: 1, state: "closing" },
+    { conversationId: "task-1", status: "ready", task: { active: false, kind: "save", title: "Fix Save" } },
+    { conversationId: "chat-2", number: 2, status: "ready", title: "Try the menu" },
+    { conversationId: "chat-3", number: 3, status: "ready" }
+  ]);
+  // A closing chat's plan no longer counts, and an AI task is not a temporary chat.
+  await writePlanState(chat(context, "closing-1"), stopped);
+  await writePlanState(chat(context, "task-1"), stopped);
+  assert.equal(await automaticSaveWait(context), null);
+  await writePlanState(chat(context, "chat-2"), stopped);
+  assert.deepEqual(await automaticSaveWait(context), {
+    state: "stopped",
+    plan: 'the plan in the chat "Try the menu"',
+    notice: 'Automatic save waits: the plan in the chat "Try the menu" stopped before its final check passed. ' +
+      "Automatic save runs again once that plan is Done."
+  });
+  // Done (archived) drops the plan's state: the next chat's plan is the one that holds, an untitled chat by its number.
+  await writePlanState(chat(context, "chat-2"), null);
+  await writePlanState(chat(context, "chat-3"), { state: "checking", at: AT });
+  assert.deepEqual(await automaticSaveWait(context), {
+    state: "checking",
+    plan: 'the plan in the chat "Temporary 3"',
+    notice: 'Automatic save waits: the plan in the chat "Temporary 3" is running its final check. ' +
+      "Automatic save runs again once that plan is Done."
+  });
+  await writePlanState(chat(context, "chat-3"), null);
+  assert.equal(await automaticSaveWait(context), null, "every plan Done: automatic saves run");
+  // Main chat's plan is named first.
+  await writePlanState(chat(context, "chat-2"), stopped);
+  await writePlanState(context, { state: "checking", at: AT });
+  assert.equal((await automaticSaveWait(context)).plan, "the plan");
 });

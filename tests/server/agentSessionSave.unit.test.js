@@ -22,11 +22,14 @@ const aiTask = (kind, title, fields = {}) => ({ conversationId: `task-${kind}`, 
 
 /**
  * The helper over a scripted Save, in a session whose main chat turn runs (`agentRuns`) with Automatically save
- * changes on unless `metadata` or `session` say otherwise, and whose Main chat plan is in `planState` (none: not
- * running). Each Save takes the next result and records its input.
+ * changes on unless `metadata` or `session` say otherwise, whose Main chat plan is in `planState` (none: not
+ * running) and whose temporary chats' plans are in `chatPlanStates`, by conversation. Each Save takes the next result
+ * and records its input.
  * @param {import("node:test").TestContext} t
  */
-async function scriptedSave(t, { conversations = [], metadata: extra = {}, planState = null, results = [], session: fields = {} } = {}) {
+async function scriptedSave(t, {
+  chatPlanStates = {}, conversations = [], metadata: extra = {}, planState = null, results = [], session: fields = {}
+} = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-agent-session-save-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   const metadata = {
@@ -47,7 +50,11 @@ async function scriptedSave(t, { conversations = [], metadata: extra = {}, planS
   await mkdir(session.sourcePath, { recursive: true });
   const sessionRoot = path.join(root, "state", "session-1");
   const paths = () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") });
-  if (planState) await writePlanState({ runtime: { store: { paths } }, session: { sessionId: session.sessionId } }, planState);
+  const planContext = { runtime: { store: { paths } }, session: { sessionId: session.sessionId } };
+  if (planState) await writePlanState(planContext, planState);
+  for (const [conversationId, chatPlan] of Object.entries(chatPlanStates)) {
+    await writePlanState({ ...planContext, routingConversationId: conversationId }, chatPlan);
+  }
   const calls = [];
   const commandService = createAgentSessionCommandService({
     logger: silentLogger,
@@ -207,32 +214,42 @@ test("session save refuses outside the main chat's own turn with automatic save 
 });
 
 // 9 Dec 2026: a plan stopped before its final check passed, and its unchecked files were saved by an automatic save. A
-// plan's work is never saved that no check looked at: while the session's plan is Checking or Stopped, the AI's own Save
-// refuses, as Automatically save changes waits; the person's Save button stays theirs.
-test("session save refuses while the session's plan is Checking or Stopped, and saves while it is being built", async (t) => {
+// plan's work is never saved that no check looked at: while a plan in the session (Main chat's or an open temporary
+// chat's) is Checking or Stopped, the AI's own Save refuses, as Automatically save changes waits; the person's Save
+// button stays theirs.
+test("session save refuses while a plan in the session is Checking or Stopped, and saves while it is being built", async (t) => {
   const cases = [
     {
       name: "Checking",
       planState: { state: "checking", at: "2026-12-09T07:00:00.000Z" },
-      message: "Not saved: the plan's final check is running, and a plan's work is saved only once its check has passed.",
-      next: "Don't run it again: Vibe64 saves the work automatically once the check passes."
+      message: "Not saved: the final check of the plan is running, and a plan's work is saved only once its check has passed.",
+      next: "Don't run it again until that check has passed."
     },
     {
       name: "Stopped: its check couldn't run",
       planState: { state: "stopped", at: "2026-12-09T07:00:00.000Z", stopped: planStopRecord({ reason: "check-not-run", stoppedIn: "checking",
         message: "The plan's final check couldn't run (jskit check): the test machine refused the check." }) },
       message: "Not saved: the plan stopped before its final check passed, and a plan's work is saved only once its check has passed.",
-      next: "Don't run it again while the plan is stopped. Tell the person this work is saved once the plan goes on and its " +
-        "final check passes, or when they choose Save."
+      next: "Don't run it again while that plan is stopped. Tell the person this work waits for that plan's final check to " +
+        "pass, or for them to choose Save."
     },
     {
       name: "Stopped: the person's Stop",
       planState: { state: "stopped", at: "2026-12-09T07:00:00.000Z", stopped: planStopRecord({ reason: "stop", message: "Stopped at your request." }) },
       message: "Not saved: the plan stopped before its final check passed, and a plan's work is saved only once its check has passed."
+    },
+    {
+      name: "an open temporary chat's plan Stopped",
+      conversations: [temporaryChat({ status: "ready", title: "Try the menu" })],
+      chatPlanStates: { "temporary-1": { state: "stopped", at: "2026-12-09T07:00:00.000Z",
+        stopped: planStopRecord({ reason: "ended", message: "Every item is built. Retry starts its review." }) } },
+      message: 'Not saved: the plan in the chat "Try the menu" stopped before its final check passed, and a plan\'s work is ' +
+        "saved only once its check has passed."
     }
   ];
   for (const entry of cases) {
-    const f = await scriptedSave(t, { planState: entry.planState, results: [{ ok: true, saveCommit: OWN_COMMIT }] });
+    const { planState, conversations = [], chatPlanStates = {} } = entry;
+    const f = await scriptedSave(t, { planState, conversations, chatPlanStates, results: [{ ok: true, saveCommit: OWN_COMMIT }] });
     const refused = await f.helper(["save", "--json"]);
     assert.equal(refused.code, 1, entry.name);
     const answer = JSON.parse(refused.stdout);

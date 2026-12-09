@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { __testables, readPlanState, readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { __testables, manageWorkPlan, readPlanState, readWorkPlan, readWorkPlanPage, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { end, finish, implement, implementAndReview, noticeTexts, planWith, tickItems, completePlan, writePlan } from "../fixtures/assistantPlanFlow.js";
@@ -202,6 +203,35 @@ test("a request that finishes while the plan's final check runs saves nothing th
   await ending;
   assert.equal(await readWorkPlan(f.context), null, "its pass made the plan Done");
   assert.deepEqual(f.saves, [0], "the plan's work is saved once, after its check passed");
+});
+
+// The owner, 9 Dec 2026: "fix EVERYTHING". A temporary chat's plan keeps its built work in the same source: while it is
+// Stopped, Main chat's automatic save waits for it too, naming the chat, and saves once that plan is Done.
+test("a Main chat request that finishes while an open temporary chat's plan is Stopped saves nothing, naming that chat; once that plan is Done it saves", async (t) => {
+  const f = await saving(t, hostRunner(PASSED));
+  // Its item built, the chat's plan stopped before its Review and Deslop, which a temporary chat never starts by itself.
+  f.conversations.push({ conversationId: "chat-2", number: 2, status: "ready", title: "Try the menu" });
+  const chat = { ...f.context, routingConversationId: "chat-2" };
+  await publishPlanFixture(chat, planWith());
+  await writePlanState(chat, { state: "stopped", at: new Date().toISOString(), stopped: planStopRecord({ reason: "ended",
+    summary: "its Review and Deslop waits for Retry", message: "Every item is built. Its Review and Deslop doesn't start by itself in this chat: Retry starts it." }) });
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("m-1", "Rename the Save button"), f.context);
+  await finish(f, "handoff", { involved: false });
+  assert.equal(f.state().status, "complete", "the request finished");
+  assert.deepEqual(f.saves, [], "nothing was saved");
+  const waits = 'Automatic save waits: the plan in the chat "Try the menu" stopped before its final check passed. ' +
+    "Automatic save runs again once that plan is Done.";
+  assert.ok(noticeTexts(f).includes(waits), noticeTexts(f).join("\n"));
+  // Done: the chat's plan is archived, which drops its state.
+  const plan = await readWorkPlan(chat);
+  await manageWorkPlan(chat, { operation: "archive", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "user");
+  assert.equal(await readPlanState(chat), null);
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("m-2", "Also rename the Cancel button"), f.context);
+  await finish(f, "handoff", { involved: false });
+  assert.equal(f.state().status, "complete", "the next request finished");
+  assert.deepEqual(f.saves, [0], "saved once the chat's plan is Done");
 });
 
 // Item 26 (8 Dec 2026): a failed full test suite gets one short report turn. It checks the environment first, tells the
