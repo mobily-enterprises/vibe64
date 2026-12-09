@@ -321,8 +321,8 @@ test("Stop of a final check with no AI turn stops it and reports success without
 });
 
 // Review, 10 Dec 2026: a stopped final check whose runner answered only after Retry began the next one ended the new
-// check with the old one's stop.
-test("a stopped final check that answers after Retry began the next one neither stops nor changes it", async (t) => {
+// check with the old one's stop, also once a message had replaced the new check's request (E81).
+test("a stopped final check that answers after Retry began the next one and a message came neither stops nor changes it", async (t) => {
   const runner = slowRunner({ stopAnswersLate: true });
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
   t.after(() => runner.release());
@@ -335,15 +335,21 @@ test("a stopped final check that answers after Retry began the next one neither 
   await f.service.stop("session-1", f.context);
   assert.equal(first.request.signal.aborted, true, "Stop stops the running check");
   assert.equal((await readPlanState(f.context)).state, "stopped");
-  // Retry while the stopped check is still being torn down: the next check starts.
+  // Retry while the stopped check is still being torn down: the next check starts, and a message reaches the AI beside
+  // it, its request the chat's now.
   await f.service.send("session-1", message("retry-1", "Retry the plan.", { passAction: "continue" }), f.context);
   const second = await runner.started(1);
+  assert.equal((await f.service.send("session-1", message("m-1", "Why is this taking so long?"), f.context)).delivered, true);
   // The stopped check's answer arrives now.
   runner.answer(0, { refusal: { reason: "check c-0 was stopped", runId: "c-0" } });
   await checking;
   assert.equal(second.request.signal.aborted, false, "the new check runs on");
-  const now = await readPlanState(f.context);
-  assert.deepEqual([now.state, now.stopped], ["checking", undefined], "the plan is the new check's");
+  assert.equal((await readPlanState(f.context)).state, "checking", "the plan is the new check's");
+  // The new check's own end is the plan's.
+  runner.answer(1, failAtLint("c-9"));
+  await until(async () => (await readPlanState(f.context)).state !== "checking", "the new check's end");
+  const ended = await readPlanState(f.context);
+  assert.deepEqual([ended.state, ended.stopped?.reason], ["stopped", "check-failed"]);
 });
 
 // Routing's Stop beside a message's answer (E81): it says there is no turn left to interrupt only once the message's

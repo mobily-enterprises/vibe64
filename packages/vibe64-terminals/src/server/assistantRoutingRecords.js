@@ -118,7 +118,10 @@ function createAssistantRoutingRecords({
   }
   /** Whether this server runs the session's final check now. */
   const checkRunning = (context) => runningChecks.has(keyFor(context.session.sessionId, context));
-  /** A final check now running for the session: its signal aborts when the plan stops; `end` forgets it. */
+  /**
+   * A final check now running for the session: its signal aborts when the plan stops; `end` forgets it, answering
+   * whether it was still the session's check (false once Stop forgot it or a newer check took its place).
+   */
   function startCheck(context) {
     const key = keyFor(context.session.sessionId, context);
     const controller = new AbortController();

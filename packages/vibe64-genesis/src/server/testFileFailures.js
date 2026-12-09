@@ -391,13 +391,14 @@ const GO_EVERY_PACKAGE = /^\.?\.\.\.$|^\.\/\.\.\.$/u;
 /**
  * What a failed check's runner says failed, from the end of its output.
  * @param {{ argv: string[], scripts?: Record<string, string>, output: string, cwd?: string, exit: number,
- *   asked?: string[], failureCap?: number }} input argv: the command its runner runs before any files (the Stack's Test
- *   files entry, or the check's own command); asked: the check as it was asked; failureCap: the failure limit its host
- *   ran it with, if any
+ *   asked?: string[], failureCap?: number, failedCount?: number }} input argv: the command its runner runs before any
+ *   files (the Stack's Test files entry, or the check's own command); asked: the check as it was asked; failureCap: the
+ *   failure limit its host ran it with, if any; failedCount: the failed tests its host counted in the run's whole output,
+ *   if it did (`output` may be only its end)
  * @returns {{ runner: string, tests?: string[], files: string[] } | null} tests: each failing test in the runner's own
  *   words for it; files: the failing tests' files, as the check names them; null: nothing to narrow to
  */
-function failedOnly({ argv, scripts = {}, output, cwd = "", exit, asked = [], failureCap = 0 }) {
+function failedOnly({ argv, scripts = {}, output, cwd = "", exit, asked = [], failureCap = 0, failedCount = null }) {
   // Ended by a signal (killed, out of memory, stopped): whatever it printed is no account of its run.
   if (!Number.isInteger(exit) || exit === 0 || exit >= 128) return null;
   const runner = runnerOf({ argv, scripts });
@@ -409,9 +410,15 @@ function failedOnly({ argv, scripts = {}, output, cwd = "", exit, asked = [], fa
   if (!read || (stopsEarly && [...runner.tokens, ...askedTokens].some((word) => stopsEarly.test(word)))) return null;
   const lines = linesOf(output);
   const failing = read(lines, { cwd, asked: words });
+  if (!failing) return null;
   // A run that reached the failure cap its host set (`V64_TEST_MAX_FAILURES`, which a runner may read from its own
   // configuration) may have stopped there, its other tests never run.
-  if (!failing || (Number.isSafeInteger(failureCap) && failureCap > 0 && failureCount(lines, failing) >= failureCap)) return null;
+  const counted = Number.isSafeInteger(failedCount) && failedCount >= 0 ? failedCount : null;
+  const capped = Number.isSafeInteger(failureCap) && failureCap > 0;
+  if (capped && Math.max(failureCount(lines, failing), counted ?? 0) >= failureCap) return null;
+  // The end of an output cut short names fewer failures than the run counted: the failing tests it names (or, from a
+  // runner that names only files, its summaries there) must account for every one.
+  if (counted !== null && (failing.tests ? failing.tests.length : failureCount(lines, failing)) < counted) return null;
   return { runner: runner.name, ...failing };
 }
 

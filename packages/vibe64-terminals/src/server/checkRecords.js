@@ -396,7 +396,15 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
     if (!failing && run.exit !== 0 && typeof run.output === "string" && Array.isArray(run.runnerCommand)) {
       const scripts = await packageScripts(check.cwd);
       failing = failedOnly({
-        argv: run.runnerCommand, scripts, output: run.output, cwd: check.cwd, exit: run.exit, asked: check.argv, failureCap: run.failureCap
+        argv: run.runnerCommand,
+        scripts,
+        output: run.output,
+        cwd: check.cwd,
+        exit: run.exit,
+        asked: check.argv,
+        failureCap: run.failureCap,
+        // The host's count from the run's whole output, of which `output` may be only the end.
+        failedCount: run.counts?.failed
       });
     }
     failing = keptFailing(failing);

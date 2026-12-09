@@ -20,6 +20,8 @@ Before the final check, while the AI works, a check that failed and is asked
 again runs only what failed, as its test runner reported it (the failing tests,
 or their files), saying so; once that passes, the next ask runs the whole check
 once. A report that doesn't name every failure, such as a crash, runs it whole.
+A check of several parts (lint and tests, say) reruns only its failed test
+files; its other parts run at the final check.
 A check that takes over half as long again, and over 30 seconds more, than its
 last pass in the same place says so, naming both times, so a test that grew
 slow is noticed. Passes belong to a Development Env, so another chat's session

@@ -645,3 +645,21 @@ test("a final check's failed part is kept with its failures: the agent's check o
   const asked = { session, argv: ["node", "--test"], cwd: source, treeRoot: source, narrowable: true, command: ["node", "--test"] };
   assert.deepEqual((await records.consult(asked)).narrow?.runArgv, ["node", "--test", "tests/b.test.js"]);
 });
+
+// Review, 10 Dec 2026: a part whose output was cut to its last 256 KiB narrowed to the failures that end named, fewer
+// than its host counted in the whole output.
+test("a run whose host counted more failures than the end of its output names, or as many as its cap, is asked again whole", async (t) => {
+  const { session, records } = await checks(t, { "b.test.js": "export {};\n" });
+  const command = ["node", "--test"];
+  const check = { session: {}, argv: command, cwd: session, treeRoot: session };
+  const asked = { ...check, narrowable: true, command };
+  const ran = async (runId, extra) => {
+    const { key } = await records.consult(asked);
+    await records.record({ ...check, key }, { command: "node --test", exit: 1, runId, output: B_FAILS, runnerCommand: command, ...extra });
+    return records.consult(asked);
+  };
+  const counts = (failed) => ({ counts: { passed: 1, failed, skipped: 0 } });
+  const asks = [await ran("chk_1", counts(1)), await ran("chk_2", counts(3)), await ran("chk_3", { ...counts(20), failureCap: 20 })];
+  // Every failure it counted named: only that file; 3 failed with 1 named, or 20 at a cap of 20: whole.
+  assert.deepEqual(asks.map((answer) => answer.narrow?.runArgv ?? (answer.run && "whole")), [[...command, "b.test.js"], "whole", "whole"]);
+});
