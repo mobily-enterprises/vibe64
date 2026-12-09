@@ -149,6 +149,6 @@ test("the status line shows progress, not position, with every item in progress 
   assert.equal(workPlanStatusLine({ ...step, planState: { state: "building" } }), "Plan: building · 1 of 4 built");
   const unstarted = workPlanStep(plan(["- [ ] Console message", "  Depends on: none", "- [ ] Credit grants", "  Depends on: none"]));
   assert.equal(workPlanStatusLine(unstarted, { request: { status: "complete" } }), "Plan ready: approve it to start Console message and Credit grants");
-  assert.equal(workPlanStatusLine({ step: "review", items: 1, planState: { state: "building" } }), "Plan: building · 1 of 1 built");
+  assert.equal(workPlanStatusLine({ step: "review", items: 1, planState: { state: "building" } }), "Plan: building · Review and Deslop");
   assert.equal(workPlanStatusLine(workPlanStep(plan(["- [x] Console message"], "completed"))), "Plan done");
 });
