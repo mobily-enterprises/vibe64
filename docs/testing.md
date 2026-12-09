@@ -23,6 +23,13 @@ floor for small files, and each suite's run a wall-clock bound of about three
 times its parallel run on a busy test host. Each suite prints its ten slowest
 files against their budgets.
 
+Each browser test also has JSKIT's own budget in `test-time-bounds.json`:
+`browser.testMs` (JSKIT's 30 s), or its measured exception in `browser.tests`,
+by spec and title, with its measured time and reason. JSKIT's browser test time
+reporter, one of `browserTestConfig()`'s reporters, fails a run naming each
+test past its budget. A `--reporter` on Playwright's command line replaces the
+config's reporters, so the nightly run's names that one too.
+
 ## Hangs
 
 A hang fails fast instead of holding a run. A single-file run

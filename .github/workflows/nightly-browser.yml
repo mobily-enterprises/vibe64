@@ -42,8 +42,14 @@ jobs:
       #   integrations.spec.ts alone takes about an hour. Each shard runs the
       #   config's workers, each against its own server.
       # --forbid-only: a stray test.only would otherwise shrink the record and pass.
-      # --global-timeout: a shard holds 54 tests of at most 60 s, so only a hang
-      #   reaches this. It stops the run with a failure and keeps its report.
+      # --global-timeout: each test stops at its Playwright timeout (the largest
+      #   budget in test-time-bounds.json, or a longer one the test sets itself),
+      #   so only a hang reaches this. It stops the run with a failure and keeps
+      #   its report.
+      # --reporter: a list on the command line replaces the config's reporters,
+      #   so it names each one the run keeps: list, blob for the merged report,
+      #   the suite's time budget reporter, and JSKIT's browser test time
+      #   reporter, which holds each test to its budget in test-time-bounds.json.
       - id: browser-tests
         name: Run browser tests
         timeout-minutes: 65
@@ -54,7 +60,7 @@ jobs:
           --max-failures=0
           --forbid-only
           --global-timeout=3600000
-          --reporter=list,blob,./tests/e2e/support/time-budget-reporter.mjs
+          --reporter=list,blob,./tests/e2e/support/time-budget-reporter.mjs,@jskit-ai/jskit-catalog/browser-test-times
       - id: upload-shard-report
         name: Upload shard report
         if: ${{ !cancelled() }}
