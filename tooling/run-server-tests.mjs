@@ -7,6 +7,7 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 
 import { withHostPathGuard, withoutHostSession, withPreload, withSkippedDiskFlush, withTestAppEnvironment } from "./run-targeted-tests.mjs";
+import { sessionTestsRefusal } from "./session-tests.mjs";
 import { loadTimeBudgets } from "./test-time-budgets.mjs";
 import { testConcurrency } from "@jskit-ai/jskit-catalog/test-budget";
 
@@ -170,7 +171,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const options = serverTestOptions(process.argv.slice(2));
   const taken = options?.files ? serverTestFiles(options.files) : [];
   const untaken = (options?.files || []).filter((file) => !taken.includes(plainFile(file)));
-  if (options?.list) {
+  // A run, never a listing, goes through the session's check in a session's own shell (session-tests.mjs).
+  const words = process.argv.slice(2);
+  const refusal = options?.list ? "" : sessionTestsRefusal(`npm run test:full${words.length ? ` -- ${words.join(" ")}` : ""}`);
+  if (refusal) {
+    console.error(refusal);
+    process.exitCode = 1;
+  } else if (options?.list) {
     process.stdout.write(`${[...taken, `Total: ${taken.length} ${taken.length === 1 ? "file" : "files"}`].join("\n")}\n`);
   } else if (options && untaken.length === 0) {
     const budgets = loadTimeBudgets("server");

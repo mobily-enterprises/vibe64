@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { runSourceDevelopment, sourceDevelopmentSelected } from "./development/run.mjs";
+import { sessionTestsRefusal } from "./session-tests.mjs";
 
 const TEST_FILE_PATTERN = /\.test\.(?:c|m)?js$/u;
 // A test still running after this long fails by name (node:test's --test-timeout), unless its file has its own bound in
@@ -109,6 +110,10 @@ function jskitCommand() {
 }
 
 async function run() {
+  // In a session's own shell, the file runs through the session's check (session-tests.mjs).
+  const files = process.argv.slice(2).filter((argument) => !argument.startsWith("-"));
+  const refusal = sessionTestsRefusal(`npm run test:full -- ${files.join(" ") || "<test files>"}`);
+  if (refusal) throw new Error(refusal);
   const testArguments = targetedTestArguments(process.argv.slice(2));
   const target = testArguments.at(-1);
 

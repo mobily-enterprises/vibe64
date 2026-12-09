@@ -206,6 +206,13 @@ and the Stack's declared names from the Development Env, and its databases
 (`TEST_DB_NAME`, `BROWSER_TEST_DB_NAME`) from the host's development
 provisioning, a set of its own on another machine.
 
+Every command the host runs for a check, a listing included, gets the check's
+id as `VIBE64_CHECK_ID`. Vibe64's own test runners (`npm test`, `npm run
+test:full`, `npm run test:client:file`) refuse to run in the shell of a session
+whose `vibe64-helper` has a `check` group unless it is set, printing the check
+to run instead: there, tests run only through the host's check, every file in
+one check, which the session's check terminal shows.
+
 ### The before-change worktree
 
 For an item that adds behaviour, Vibe64 prepares the red run's worktree itself,

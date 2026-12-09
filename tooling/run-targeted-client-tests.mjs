@@ -6,6 +6,7 @@ import { runSourceDevelopment, sourceDevelopmentSelected } from "./development/r
 import { runWithDeadline } from "./run-server-tests.mjs";
 import { withHostPathGuard, withoutHostSession } from "./run-targeted-tests.mjs";
 import { loadTimeBudgets } from "./test-time-budgets.mjs";
+import { sessionTestsRefusal } from "./session-tests.mjs";
 
 // Vitest fails a stuck test (testTimeout) or hook (hookTimeout) by name, and ends a run whose workers do not close
 // (teardownTimeout), but waits forever on a file whose import never settles. So a single file's run stops at the file's
@@ -21,7 +22,12 @@ export function clientFileDeadline(target, budgets = loadTimeBudgets("client")) 
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [target, ...extra] = process.argv.slice(2);
-  if (extra.length || !/^tests\/client\/[a-zA-Z0-9_-]+\.vitest\.js$/u.test(target || "") || !statSync(target).isFile()) {
+  // In a session's own shell, the file runs through the session's check (session-tests.mjs).
+  const refusal = sessionTestsRefusal(`npm run test:client:file -- ${target || "<test file>"}`);
+  if (refusal) {
+    console.error(refusal);
+    process.exitCode = 1;
+  } else if (extra.length || !/^tests\/client\/[a-zA-Z0-9_-]+\.vitest\.js$/u.test(target || "") || !statSync(target).isFile()) {
     console.error("Pass exactly one client test file: npm run test:client:file -- tests/client/example.vitest.js");
     process.exitCode = 1;
   } else {
