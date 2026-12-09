@@ -1,3 +1,4 @@
+import { combinedMissingTurnLeaseMethods } from "@local/vibe64-core/server/conversationTurnLeases";
 import { failure } from "./colleagueFailure.js";
 import { colleagueBrowserState, releaseObserver } from "./colleaguePresentation.js";
 import {
@@ -197,6 +198,8 @@ function createColleagueBrowserConversations({
 
   return Object.freeze({
     open,
+    // A thread's conversation runs on the API or the native runtime: what their storage lacks.
+    missingTurnLeaseMethods: combinedMissingTurnLeaseMethods([conversations.runtime, conversations.nativeRuntime]),
     conversationDataSchema: colleagueConversationDataSchema,
     conversationSelectionSchema: colleagueConversationSelectionSchema
   });

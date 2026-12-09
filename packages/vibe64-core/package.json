@@ -18,6 +18,7 @@
     "./server/atomicFile": "./src/server/atomicFile.js",
     "./server/crashRecords": "./src/server/crashRecords.js",
     "./server/crashWatch": "./src/server/crashWatch.js",
+    "./server/conversationTurnLeases": "./src/server/conversationTurnLeases.js",
     "./server/personalStars": "./src/server/personalStars.js",
     "./server/keyedOperations": "./src/server/keyedOperations.js",
     "./server/heldWork": "./src/server/heldWork.js",

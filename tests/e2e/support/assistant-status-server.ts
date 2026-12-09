@@ -231,6 +231,8 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
   };
   if (temporary) aiTaskWorld.boot();
   const terminals = {
+    // This fixture's Main conversation keeps no storage; with temporary conversations, their runtime says what its lacks.
+    mainConversationMissingTurnLeaseMethods: [],
     ...temporary?.terminals,
     async openBrowserConversation(sessionId: string) {
       requireSession(sessionId);
@@ -874,6 +876,7 @@ async function temporaryConversationsFixtureAt(root, { engineId, session, action
     },
     terminals: {
       ...service,
+      mainConversationMissingTurnLeaseMethods: common.missingTurnLeaseMethods,
       async createTemporaryConversation(sessionId, input, ...options) {
         captured.temporaryCreates.push({ ...commandInput(input), conversationId: input.conversationId });
         return service.createTemporaryConversation(sessionId, input, ...options);

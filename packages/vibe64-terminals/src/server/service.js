@@ -723,6 +723,8 @@ function createService({
     continueGoalsAfterAccountSet: createServiceGoalsAfterAccountSet({ ...openChats, goals }),
     openBrowserConversation: assistant.openBrowserConversation,
     openTemporaryBrowserConversation: assistant.openTemporaryBrowserConversation,
+    // The turn lease methods the storage of the Main conversation runtime, which both open through, lacks.
+    mainConversationMissingTurnLeaseMethods: mainConversations.missingTurnLeaseMethods,
     agentSessionState: assistant.agentSessionState,
     planChecking: sessionPlanChecking,
     sessionAssistantWorking,

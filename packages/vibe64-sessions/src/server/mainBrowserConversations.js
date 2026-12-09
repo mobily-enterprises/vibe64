@@ -199,6 +199,8 @@ function createMainBrowserConversations({ actions, inspectHeldMessage, terminals
   }
 
   return Object.freeze({
+    // Main and temporary conversations open through the terminals' Main conversation runtime: what its storage lacks.
+    missingTurnLeaseMethods: terminals.mainConversationMissingTurnLeaseMethods,
     // Main and temporary conversations share one transport; each accepts its own envelope.
     conversationDataSchema: conversationTransportSchema([mainConversationDataSchema, terminals.temporaryConversationDataSchema]),
     conversationSelectionSchema: conversationTransportSchema([mainConversationSelectionSchema,

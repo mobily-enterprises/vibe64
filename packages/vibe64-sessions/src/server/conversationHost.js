@@ -1,5 +1,6 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { authenticatedVibe64User, WORKSPACE_OPERATION } from "@local/vibe64-core/server/actionContext";
+import { combinedMissingTurnLeaseMethods } from "@local/vibe64-core/server/conversationTurnLeases";
 import { isTrustedStudioWebSocketRequest, requireLocalStudioRequest } from "@local/vibe64-core/server/localStudioRequest";
 import { mainConversationTarget, temporaryConversationTarget } from "../shared/conversationIdentity.js";
 import { conversationTransportSchema } from "./conversationTransportSchema.js";
@@ -18,13 +19,15 @@ function conversationUnavailable() {
 }
 
 /**
- * Without Colleague, no conversation besides Main and temporary ones opens and
- * the transport carries only their envelopes.
+ * Without Colleague, no conversation besides Main and temporary ones opens,
+ * none is kept in a storage of its own, and the transport carries only their
+ * envelopes.
  */
 const NO_COLLEAGUE_CONVERSATIONS = Object.freeze({
   open() {
     throw conversationUnavailable();
   },
+  missingTurnLeaseMethods: Object.freeze([]),
   conversationDataSchema: null,
   conversationSelectionSchema: null
 });
@@ -86,6 +89,8 @@ function createConversationHost({ colleagueConversations, http, localhostCheckBy
     }),
     conversations: Object.freeze({
       open,
+      // What the storages of both sides' runtimes lack, which the assistant runtime checks as it starts.
+      missingTurnLeaseMethods: combinedMissingTurnLeaseMethods([mainConversations, colleagueConversations]),
       conversationDataSchema: conversationTransportSchema([
         mainConversations.conversationDataSchema,
         colleagueConversations.conversationDataSchema
