@@ -161,7 +161,7 @@
     "codemirror": "^6.0.2",
     "diff": "^8.0.4",
     "diff2html": "^3.4.56",
-    "dompurify": "3.4.16",
+    "dompurify": "3.5.1",
     "fastify": "^5.7.4",
     "get-port": "^7.2.0",
     "json-rest-schema": "^1.0.16",
@@ -220,6 +220,11 @@
     },
     "@local/vibe64-runtime": {
       "ws": "^8.23.0"
+    },
+    "socket.io-client": {
+      "engine.io-client": {
+        "ws": "^8.23.0"
+      }
     }
   }
 }
