@@ -2,7 +2,9 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, unref, watch, watchEffect } from "vue";
 import { useShellWebErrorRuntime } from "@jskit-ai/shell-web/client/error";
 import { parseLongTextReviewBlocks } from "@jskit-ai/assistant-core/shared/conversation";
-import { parseWorkPlanLines, workPlanFreshness, workPlanItems, workPlanStateWord, workPlanStopped } from "@local/vibe64-terminals/shared/assistantWorkPlan";
+import {
+  parseWorkPlanLines, planStopFailed, workPlanFreshness, workPlanItems, workPlanStateWord, workPlanStopped
+} from "@local/vibe64-terminals/shared/assistantWorkPlan";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import { useRealtimeEvent } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
@@ -121,9 +123,10 @@ const planStateWord = computed(() => (archiveId.value ? "" : workPlanStateWord(s
 // A Stopped plan's line and why it stopped, under its chip, in full where the card above the message box cuts it (9 Dec
 // 2026); a final check's stop shows its line alone, as the card does: the AI's reply in the chat says why.
 const planStopped = computed(() => (archiveId.value ? null : workPlanStopped(step.value)));
-// Its banner's tone, as the card above the message box draws it: a question or a message the plan waits on (the person's
-// reply carries it on) is information; any other stop is an error, as its Stopped chip and the card's stop icon are.
-const planStoppedWaits = computed(() => ["question", "message"].includes(step.value?.planState?.stopped?.reason));
+// Its banner's and chip's tone, as the card above the message box draws it (planStopFailed): a real failure is an error,
+// with the stop icon; a stop that only waits for the person (their Stop, a message, a question, a turn that ended or was
+// interrupted) is information, with the clock.
+const planStoppedWaits = computed(() => Boolean(step.value?.planState?.stopped) && !planStopFailed(step.value.planState.stopped));
 // When the AI last brought the active plan up to date and how many files changed since: the facts that keep a plan
 // behind its work from looking current. The minutes move on with the clock; the count with each change event.
 const now = ref(Date.now());
@@ -369,8 +372,9 @@ watch(() => props.active, (active) => {
           <div class="d-flex align-center flex-wrap ga-3 mb-5" role="status">
             <v-chip
               v-if="planStateWord"
-              :color="planStateWord === 'Done' ? 'success' : planStateWord === 'Stopped' ? 'error' : 'warning'" variant="tonal" size="small"
-              :prepend-icon="planStateWord === 'Done' ? '$checkCircle' : planStateWord === 'Stopped' ? '$stopCircle' : undefined"
+              :color="planStateWord === 'Done' ? 'success' : planStateWord === 'Stopped' ? (planStoppedWaits ? 'info' : 'error') : 'warning'"
+              variant="tonal" size="small"
+              :prepend-icon="planStateWord === 'Done' ? '$checkCircle' : planStateWord === 'Stopped' ? (planStoppedWaits ? '$pending' : '$stopCircle') : undefined"
             >
               <span class="text-high-emphasis">{{ planStateWord }}</span>
             </v-chip>

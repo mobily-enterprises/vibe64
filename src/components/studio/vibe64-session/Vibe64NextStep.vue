@@ -3,7 +3,7 @@
     v-if="step"
     ref="card"
     class="vibe64-next-step mb-2"
-    :class="{ 'vibe64-next-step--one-row': step.stopped }"
+    :class="{ 'vibe64-next-step--one-row': step.stopped, 'vibe64-next-step--failed': step.stopped && step.icon === '$stopCircle' }"
     role="status"
     data-testid="vibe64-next-step"
     :data-state="step.state"
@@ -15,8 +15,9 @@
          ids, file lists and error lines are the AI's to read, never the card's. -->
     <template v-if="step.stopped">
       <div class="vibe64-next-step__row vibe64-next-step__row--stopped" data-testid="vibe64-plan-stopped">
-        <!-- The stop circle is in the error colour; a plan that waits on the person's answer or message ($pending) is not
-             an error, and keeps the card's own icon colour. -->
+        <!-- A real failure (the stop circle: a final check that failed or couldn't run, 2 turns without progress) is on the
+             error container, its icon in the error colour; a stop that only waits for the person ($pending: their Stop, a
+             message, a question, a turn that ended or was interrupted) keeps the card's own look and icon colour. -->
         <v-icon
           class="vibe64-next-step__icon" :class="{ 'vibe64-next-step__icon--stopped': step.icon === '$stopCircle' }"
           :icon="step.icon" size="20" aria-hidden="true"
@@ -290,6 +291,17 @@ watch(() => [props.request?.messageId, props.request?.status], ([id, status], [p
   max-width: 100%;
   min-width: 0;
   padding: 4px 8px 4px 12px;
+}
+
+/* A real failure: the whole card on the error container (Material 3), its text and its why in the on-error-container
+   colour. */
+.vibe64-next-step--failed {
+  background: rgb(var(--v-theme-error-container));
+  color: rgb(var(--v-theme-on-error-container));
+}
+
+.vibe64-next-step--failed .vibe64-next-step__stopped-why {
+  color: rgb(var(--v-theme-on-error-container)) !important;
 }
 
 .vibe64-next-step__row {

@@ -1,7 +1,7 @@
 import { assistantRoutingRequestCanBeReplaced, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { workPlanCurrent, workPlanStatusLine, workPlanTitles, workPlanWaitingWork, workPlanWork } from "./assistantWorkPlan.js";
-import { planStopLine, planStopWhy, workPlanState } from "./planState.js";
+import { planStopFailed, planStopLine, planStopWhy, workPlanState } from "./planState.js";
 import { turnStopSentence } from "./turnStopText.js";
 
 // When an action held by other work becomes available: during the assistant's turn, while the person's message is
@@ -26,10 +26,6 @@ const PROGRESS = Object.freeze({
 // The secondary action that stops what runs or waits: the composer's Stop while an answer runs, else the stop of the
 // work that waits (the chat's pressNextStepSecondary); both are the server's one Stop (stopSessionWork).
 const STOP = Object.freeze({ kind: "stop", label: "Stop" });
-// The reasons a plan stops where something failed for the AI to fix: there Fix it comes first, with Retry beside it;
-// for every other reason (the person's message or Stop, a turn that ended or was interrupted) Retry alone; at a question,
-// nothing: the person's answer in chat carries the plan on (item 33).
-const FIXABLE_STOPS = Object.freeze(["check-failed", "check-not-run", "stalled"]);
 // The one line of a plan a message paused.
 const MESSAGE_PAUSE = "Plan is paused. A message was received. Press 'Resume'.";
 // The goal statuses that wait for Continue, which resumes them (the server's RESUMABLE_GOAL_STATUSES).
@@ -216,9 +212,12 @@ function assistantNextStep({
     }
     // The AI asked the person something: the answer carries the plan on, so the card only says it waits (item 33).
     if (reason === "question") return { ...facts("stopped", "$pending", planStopLine(planNow.stopped), "", behindLine(freshness)), stopped: { part } };
-    const fixable = FIXABLE_STOPS.includes(reason);
+    // Where something failed for the AI to fix (planStopFailed): Fix it first, with Retry beside it, and the stop circle;
+    // for every other reason (the person's Stop, a turn that ended or was interrupted) Retry alone, and the clock: it
+    // only waits for them.
+    const fixable = planStopFailed(planNow.stopped);
     return {
-      ...facts("stopped", "$stopCircle", planStopLine(planNow.stopped), planStopWhy(planNow.stopped), behindLine(freshness)),
+      ...facts("stopped", fixable ? "$stopCircle" : "$pending", planStopLine(planNow.stopped), planStopWhy(planNow.stopped), behindLine(freshness)),
       primary: planContinues ? hold(fixable ? "fix" : "retry", fixable ? "Fix it" : "Retry", options) : null,
       secondary: planContinues && fixable ? hold("retry", "Retry", options) : null,
       stopped: { part }

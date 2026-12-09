@@ -20,6 +20,7 @@
         }"
         :size="compact ? 'small' : 'large'"
         :aria-label="sessionTabAriaLabel(sessionItem)"
+        :aria-describedby="sessionWaitsFor(sessionItem) ? `${infoId}-waits-${sessionItem.sessionId}` : undefined"
         :disabled="sessionItem.archiving"
         :data-vibe64-session-id="sessionItem.sessionId"
         variant="flat"
@@ -42,6 +43,9 @@
             class="studio-ai-sessions__status-dot"
             :class="`studio-ai-sessions__status-dot--${sessionItem.status}`"
           />
+          <!-- What the session waits for, its accessible description: read after its short name, never as part of it. -->
+          <span v-if="sessionWaitsFor(sessionItem)" :id="`${infoId}-waits-${sessionItem.sessionId}`" class="d-sr-only">{{
+            sessionWaitsFor(sessionItem) }}</span>
           <span class="studio-ai-sessions__tab-label">{{ sessionItem.archiving ? `${sessionTabLabel(sessionItem)} · Archiving…`
             : sessionItem.archiveError ? `${sessionTabLabel(sessionItem)} · Archive stopped` : sessionTabLabel(sessionItem) }}</span>
           <!-- The work-state icon is the tab's info button on every device: a click, tap, Enter or Space opens
@@ -307,7 +311,7 @@ function sessionInfoFacts(sessionItem) {
           : needsYou(sessionItem) ? NEEDS_YOU
             : vibe64SessionStatusLabel(sessionItem.status)
     },
-    { key: "waits-for", label: "Waits for", value: needsYou(sessionItem) ? sessionWaitsForPerson(sessionItem).waitsFor : "" },
+    { key: "waits-for", label: "Waits for", value: sessionWaitsFor(sessionItem) },
     {
       key: "assistant",
       label: "Assistant",
@@ -352,6 +356,16 @@ function needsYou(sessionItem = {}) {
   return sessionWaitsForPerson(sessionItem).needsPerson;
 }
 
+/**
+ * What a session that needs the person waits for (a stopped plan's line, and why where no AI says it), the tab's
+ * accessible description; "" for one that waits for a reply in chat, or needs no one.
+ */
+function sessionWaitsFor(sessionItem = {}) {
+  return needsYou(sessionItem) ? sessionWaitsForPerson(sessionItem).waitsFor : "";
+}
+
+// The tab's accessible name stays short (Material 3 review, 9 Dec 2026: the whole stop message was its name, read on every
+// focus): what it waits for is its description (sessionWaitsFor).
 function sessionTabAriaLabel(sessionItem = {}) {
   if (sessionItem.archiving) {
     return `${sessionTabLabel(sessionItem)}. Inactive. Archiving session.`;
@@ -360,8 +374,7 @@ function sessionTabAriaLabel(sessionItem = {}) {
   const background = sessionItem.planChecking && !sessionItem.agentThinking
     ? `, ${BACKGROUND_WORK_SHORT.toLowerCase()}`
     : "";
-  const waitsFor = needsYou(sessionItem) ? sessionWaitsForPerson(sessionItem).waitsFor.replace(/\.$/u, "") : "";
-  const waiting = needsYou(sessionItem) ? `, ${NEEDS_YOU.toLowerCase()}${waitsFor ? `: ${waitsFor}` : ""}` : "";
+  const waiting = needsYou(sessionItem) ? `, ${NEEDS_YOU.toLowerCase()}` : "";
   return `${sessionTabLabel(sessionItem)}. ${work}${background}${waiting}.`;
 }
 

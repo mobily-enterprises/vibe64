@@ -22,6 +22,17 @@ const PLAN_STOP_SUMMARIES = Object.freeze({
   interrupted: "the AI's turn was interrupted"
 });
 
+// The stops where something failed for the AI to fix: Fix it is offered first, and the card and the plan view show an
+// error (Material 3 review, 9 Dec 2026). Every other stop only waits for the person (their Stop, a message, a question,
+// a turn that ended or was interrupted): it keeps the calm look, with the clock.
+const PLAN_STOPS_FAILED = Object.freeze(["check-failed", "check-not-run", "stalled"]);
+
+/**
+ * Whether a stop is a real failure (PLAN_STOPS_FAILED), not one that only waits for the person.
+ * @param {{ reason?: string } | null | undefined} stopped the plan's Stopped record
+ */
+const planStopFailed = (stopped) => PLAN_STOPS_FAILED.includes(stopped?.reason);
+
 /** The words after "Plan stopped: " when the final check failed again after its one automatic fix. */
 const PLAN_STOP_AFTER_FIX = "tests still failing after one fix";
 
@@ -107,4 +118,6 @@ function planStopWhy(stopped) {
   return String(stopped.message || "").trim();
 }
 
-export { PLAN_STATES, PLAN_STOP_AFTER_FIX, PLAN_STOP_SUMMARIES, checkLog, planStopLine, planStopRecord, planStopWhy, workPlanState };
+export {
+  PLAN_STATES, PLAN_STOP_AFTER_FIX, PLAN_STOP_SUMMARIES, checkLog, planStopFailed, planStopLine, planStopRecord, planStopWhy, workPlanState
+};

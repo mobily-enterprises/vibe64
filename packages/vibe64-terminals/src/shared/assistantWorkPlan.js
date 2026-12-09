@@ -1,6 +1,6 @@
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
-import { planStopLine, planStopWhy, workPlanState } from "./planState.js";
+import { planStopFailed, planStopLine, planStopWhy, workPlanState } from "./planState.js";
 
 /**
  * Keep checklist recognition identical in stored progress and the plan viewer.
@@ -519,5 +519,7 @@ export {
   workPlanTitleInText,
   workPlanWaitingWork,
   workPlanWork,
-  workPlanScope
+  workPlanScope,
+  // Whether a stop is a real failure, for the plan view's tone (planState.js owns it).
+  planStopFailed
 };
