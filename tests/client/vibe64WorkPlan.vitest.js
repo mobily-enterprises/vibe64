@@ -89,6 +89,26 @@ it("exposes the current plan's step from its summary read, for the chat's status
   expect(workPlanStatusLine(f.exposed().step)).toBe("");
 });
 
+// 9 Dec 2026: the plan panel's Stopped chip said nothing of why the plan stopped. Under it, the stop's line and why, in
+// full: for a final check that couldn't run, which check and the reason its runner gave.
+it("shows a Stopped plan's line and why it stopped under its chip", async () => {
+  const at = "2026-12-09T09:12:03.000Z";
+  const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check.";
+  const stoppedStep = (stopped) => ({ step: "completed", planState: { state: "stopped", at, stopped } });
+  const f = mount({ ...active, current: { status: "active", step: stoppedStep({ reason: "check-not-run",
+    summary: "the final check couldn't run", message: refused, stoppedIn: "checking" }) } });
+  expect(f.state().planStateWord).toBe("Stopped");
+  expect(f.state().planStopped).toEqual({ line: "Plan stopped: the final check couldn't run", why: refused });
+  // A failed check's line names the parts that failed; its message (commands, check ids, error lines) stays the AI's.
+  mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "check-failed", summary: "unit tests failed",
+    message: "unit tests (npm test) exited 1; its log: vibe64-helper check follow c-1", stoppedIn: "checking" }) } };
+  await nextTick();
+  expect(f.state().planStopped).toEqual({ line: "Plan stopped: unit tests failed", why: "" });
+  mocks.resource.data.value = { ...active, current: { status: "active", step: { step: "completed", planState: { state: "checking", at } } } };
+  await nextTick();
+  expect(f.state().planStopped).toBe(null);
+});
+
 it("exposes how current the plan is from its summary's facts, for the dialog and the status line, as the clock and the plan move", async () => {
   vi.useFakeTimers({ now: Date.parse("2026-11-24T12:00:00Z") });
   try {

@@ -281,9 +281,10 @@ test("a plan a message paused is one line with Resume alone, disabled without a 
   assert.equal(next({ step: paused }).primary, null, "where Main chat can't go on with a plan, it only says so");
 });
 
-// The stopped card is its headline and its actions (8 Dec 2026): the failure's message, first error lines and log stay
-// in the plan's record, for the AI, and never reach the card.
-test("a stopped plan offers Fix it and Retry under its headline alone; nothing goes on by itself", () => {
+// The stopped card is its headline and its actions (8 Dec 2026): a failed check's message, first error lines and log
+// stay in the plan's record, for the AI, and never reach the card. Every other stop says why under its headline (9 Dec
+// 2026: a quick check a test machine refused read only "the final check couldn't run").
+test("a stopped plan offers Fix it and Retry under its headline and why it stopped; nothing goes on by itself", () => {
   const message = "The plan's final check stopped at its first failing part: unit tests (npm test) exited 1.";
   const stopped = { ...built, planState: { state: "stopped", stopped: { reason: "check-failed", summary: "unit tests failed", message,
     stoppedIn: "checking", part: "unit tests", firstLines: ["✖ rejects a blank name"], checkId: "c-8", log: "vibe64-helper check follow c-8" } } };
@@ -293,14 +294,19 @@ test("a stopped plan offers Fix it and Retry under its headline alone; nothing g
   assert.deepEqual(card.secondary, { kind: "retry", label: "Retry", enabled: true, waits: "", progress: "" });
   assert.deepEqual(card.stopped, { part: "unit tests" });
   assert.doesNotMatch(JSON.stringify(card), /vibe64-helper|rejects a blank name|npm test|c-8/u);
-  // A check that couldn't run says only that too; so does every other stop: the card is one row, its headline and actions.
+  // A check that couldn't run says which check and why under its headline: the stop's own message.
+  const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check: its /dev/shm is 64 MB.";
   const notRun = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "check-not-run", summary: "the final check couldn't run",
-    message: "The plan's final check couldn't run (unit tests): vibe64-helper check c-9 was lost.", stoppedIn: "checking", checkId: "c-9",
-    log: "vibe64-helper check follow c-9" } } }, planContinues: true });
-  assert.deepEqual([notRun.supporting, notRun.stopped], ["", { part: "" }]);
+    message: refused, stoppedIn: "checking", checkId: "c-9", log: "vibe64-helper check follow c-9" } } }, planContinues: true });
+  assert.deepEqual([notRun.headline, notRun.supporting, notRun.stopped], ["Plan stopped: the final check couldn't run", refused, { part: "" }]);
+  assert.deepEqual([notRun.primary.label, notRun.secondary.label], ["Fix it", "Retry"]);
   const stalled = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "stalled", summary: "2 turns without progress",
     message: "Two turns reported no progress: the tests need a database." } } }, planContinues: true });
-  assert.equal(stalled.supporting, "");
+  assert.equal(stalled.supporting, "Two turns reported no progress: the tests need a database.");
+  // So does a stop where nothing failed: what stopped it and what Retry does.
+  const interrupted = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "interrupted", summary: "Vibe64 restarted during the final check",
+    message: "The plan's final check stopped when Vibe64 restarted: Retry runs it again.", stoppedIn: "checking" } } }, planContinues: true });
+  assert.equal(interrupted.supporting, "The plan's final check stopped when Vibe64 restarted: Retry runs it again.");
   // While the answer to the message that stopped it runs, both wait for it: the reason is each action's own (its tooltip
   // and accessible description), never a line of the card.
   const held = next({ step: stopped, planContinues: true, running: true, busy: "turn" });

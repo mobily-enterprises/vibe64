@@ -8,7 +8,7 @@ import { touchTarget } from "./support/touch-target";
 // The owner's simple plan machine (7 Dec 2026): "A failure in the tests should stop things, with the correct message,
 // and then the retry is up to the user." A plan whose full test suite failed shows its headline where the next step is,
 // and Fix it and Retry. Nothing else: the failure's message, first error lines and log stay in the plan's record, for
-// the AI (8 Dec 2026).
+// the AI (8 Dec 2026). A plan whose final check couldn't run says which check and why under its headline (9 Dec 2026).
 const owner = "plan-stopped-owner";
 const session = `/vibe64/sessions/${directChatSessionId}`;
 const idlePreview = { available: false, disabledReason: "Run an output target first.", href: "", kind: "url" };
@@ -17,7 +17,12 @@ const STOPPED = { state: "stopped", at: new Date().toISOString(), stopped: {
   reason: "check-failed", summary: "unit tests failed", stoppedIn: "checking", part: "unit tests",
   message: "The plan's final check stopped at its first failing part: unit tests (npm test) exited 1.",
   firstLines: FIRST_LINES, checkId: "c-1234", log: "vibe64-helper check follow c-1234" } };
-const STEP = { step: "implementation", items: 6, built: 6, tested: 6, working: [], ready: [], blocked: [], waiting: [], planState: STOPPED };
+// 9 Dec 2026: a quick check a test machine refused stopped a plan whose card read only "the final check couldn't run".
+const REFUSED = "The plan's final check couldn't run (jskit check): the test machine refused the check: its /dev/shm is 64 MB, " +
+  "under the 1 GB a browser check needs.";
+const NOT_RUN = { state: "stopped", at: new Date().toISOString(), stopped: {
+  reason: "check-not-run", summary: "the final check couldn't run", stoppedIn: "checking", part: "jskit check", message: REFUSED } };
+const step = (planState: object) => ({ step: "implementation", items: 6, built: 6, tested: 6, working: [], ready: [], blocked: [], waiting: [], planState });
 // The reads an open session's page makes beyond mockDirectChatSession's, answered as a ready session with nothing
 // running (as session-idle-quiet.spec.ts answers them), and the plan, stopped.
 const SESSION_READS = [
@@ -45,9 +50,9 @@ const SESSION_READS = [
     previewTarget: { ...idlePreview, label: "Preview", targetHref: "" } }]
 ] as const;
 
-function planRead() {
+function planRead(planState: object = STOPPED) {
   const text = "Status: active\n# Threads report\n\n- [~] Item 1\n- [~] Item 2\n- [~] Item 3\n- [~] Item 4\n- [~] Item 5\n- [~] Item 6\n";
-  const current = { title: "Threads report", status: "active", revision: "a".repeat(64), progressRevision: "b".repeat(64), step: STEP,
+  const current = { title: "Threads report", status: "active", revision: "a".repeat(64), progressRevision: "b".repeat(64), step: step(planState),
     updatedAt: new Date().toISOString(), updatedHow: "updated", changedSince: { files: 0, more: false } };
   const total = Array.from(text).length;
   return { ok: true, sessionId: directChatSessionId, available: true, status: "active", title: current.title, revision: current.revision,
@@ -113,6 +118,42 @@ for (const viewport of [{ width: 390, phone: true }, { width: 1280, phone: false
         await retry.click();
         await expect.poll(() => sent.length).toBe(2);
         expect(sent[1]).toMatchObject({ message: "Resume the plan where it stopped.", passAction: "continue" });
+        expect(errors).toEqual([]);
+      } finally {
+        await page.close();
+        await conversationOwner.close();
+      }
+    });
+
+    test("@plan-stopped says under its headline which check couldn't run and why, and keeps Fix it and Retry on its row", async ({ page }, info) => {
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await mockDirectChatSession(page);
+      for (const [endpoint, payload] of SESSION_READS) await routeApiEndpoint(page, endpoint, (route) => fulfillJson(route, payload));
+      await routeApiEndpoint(page, `${session}/work-plan`, (route) => fulfillJson(route, planRead(NOT_RUN)));
+      const conversationOwner = await assistantStatusServer({ session: structuredClone(directChatSessionPayload) });
+      await relayConversation(page, conversationOwner);
+      try {
+        await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}?session=${directChatSessionId}`);
+        await expect(page.getByLabel("Message AI assistant")).toBeVisible();
+        const card = page.getByTestId("vibe64-next-step");
+        await expect(card).toHaveAttribute("data-state", "stopped");
+        await expect(card.getByText("Plan stopped: the final check couldn't run", { exact: true })).toBeVisible();
+        const why = card.getByTestId("vibe64-plan-stopped-why");
+        await expect(why).toBeVisible();
+        await expect(why).toHaveText(REFUSED);
+        // Under the headline, three lines at most, and the message box still in view.
+        const headline = await card.getByText("Plan stopped: the final check couldn't run", { exact: true }).boundingBox();
+        const whyBox = await why.boundingBox();
+        expect(headline && whyBox && whyBox.y >= headline.y + headline.height - 1).toBe(true);
+        const lineHeight = await why.evaluate((element) => Number.parseFloat(getComputedStyle(element).lineHeight));
+        expect(whyBox && whyBox.height <= lineHeight * 3 + 4 + 1).toBe(true);
+        await expect(page.getByLabel("Message AI assistant")).toBeInViewport();
+        await expect(card.getByRole("button", { name: "Fix it", exact: true })).toBeVisible();
+        await expect(card.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+        expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+        await page.screenshot({ path: info.outputPath(`plan-stopped-not-run-${viewport.width}.png`), animations: "disabled" });
         expect(errors).toEqual([]);
       } finally {
         await page.close();

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  BACKGROUND_WORK_SHORT, workPlanBackgroundWork, workPlanFreshness, workPlanStateWord, workPlanStatusLine, workPlanStep
+  BACKGROUND_WORK_SHORT, workPlanBackgroundWork, workPlanFreshness, workPlanStateWord, workPlanStatusLine, workPlanStep, workPlanStopped
 } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
-import { planStopRecord, workPlanState } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { planStopRecord, planStopWhy, workPlanState } from "../../packages/vibe64-terminals/src/shared/planState.js";
 
 const plan = (items, status = "active") => ({
   status,
@@ -73,6 +73,27 @@ test("the plan bar gives four texts: building, waiting on background commands, d
   assert.equal(workPlanStatusLine(building, { freshness: { behind: true, changed: "2 files changed since" } }),
     "Plan: building · 1 of 3 built · 2 files changed since the plan's last update");
   assert.equal(workPlanStatusLine(null), "");
+});
+
+// 9 Dec 2026: a plan stopped at a quick check a test machine refused read only "the final check couldn't run". Why it
+// stopped is the stop's own message, for every stop but a failed check (its message is the AI's: commands, check ids,
+// file lists, error lines), a question and a message, whose cards say what waits.
+test("a stopped plan's why is its stop's message, except a failed check's, a question's and a message's", () => {
+  const stopped = (fields) => ({ step: "completed", planState: { state: "stopped", stopped: planStopRecord(fields) } });
+  const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check.";
+  assert.deepEqual(workPlanStopped(stopped({ reason: "check-not-run", stoppedIn: "checking", message: refused })),
+    { line: "Plan stopped: the final check couldn't run", why: refused });
+  for (const reason of ["stalled", "ended", "interrupted", "stop"]) {
+    assert.equal(workPlanStopped(stopped({ reason, message: `Why: ${reason}.` })).why, `Why: ${reason}.`, reason);
+  }
+  const failed = "The plan's final check failed in one part: unit tests (npm test) exited 1; its log: vibe64-helper check follow c-1.";
+  for (const reason of ["check-failed", "question", "message"]) {
+    assert.equal(workPlanStopped(stopped({ reason, part: "unit tests", message: failed })).why, "", reason);
+  }
+  assert.equal(workPlanStopped(stopped({ reason: "check-failed", part: "unit tests", message: failed })).line, "Plan stopped: unit tests failed");
+  assert.equal(planStopWhy(null), "");
+  assert.equal(workPlanStopped({ step: "completed", planState: { state: "checking" } }), null);
+  assert.equal(workPlanStopped(null), null);
 });
 
 test("a plan not running is ready: it waits for Implement plan", () => {

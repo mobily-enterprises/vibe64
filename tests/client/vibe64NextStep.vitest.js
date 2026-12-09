@@ -461,15 +461,41 @@ it("shows a stopped plan as its headline and Fix it and Retry: no message, error
     expect(buttons[1].attributes, label).toMatch(/v-btn--variant-flat/u);
     expect(buttons[0].attributes, label).not.toMatch(/v-btn--variant-flat/u);
   }
-  // No stop's message shows either, even when a step carries one: the headline says it.
+  // Every other stop's card says why under its headline (9 Dec 2026), the step's supporting line: its message.
   const stalled = await renderStopped(stoppedStep({ reason: "stalled", headline: "Plan stopped: 2 turns without progress",
     supporting: "Two turns reported no progress: the tests need a database.", firstLines: [], log: "" }));
-  expect(text(stalled)).not.toContain("Two turns reported no progress");
+  expect(text(stalled)).toContain("Two turns reported no progress: the tests need a database.");
+});
+
+// 9 Dec 2026: a plan stopped at a quick check a test machine refused showed only "Plan stopped: the final check couldn't
+// run", with Retry and Fix it; the stop's message, which check and why, never reached the person.
+it("says under a stopped plan's headline which check couldn't run and why, three lines at most, whole for screen readers", async () => {
+  const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check: its /dev/shm is 64 MB, " +
+    "under the 1 GB a browser check needs.";
+  const step = assistantNextStep({ step: { step: "review", items: 3, planState: { state: "stopped", stopped: { reason: "check-not-run",
+    summary: "the final check couldn't run", message: refused, stoppedIn: "checking" } } }, planContinues: true });
+  for (const width of [360, 1280]) {
+    const label = `at ${width} px`;
+    const html = await renderStopped(step, {}, width);
+    expect(text(html), label).toContain("Plan stopped: the final check couldn't run");
+    const why = html.match(/<p\b([^>]*\bvibe64-next-step__stopped-why\b[^>]*)>([\s\S]*?)<\/p>/u);
+    expect(why, label).toBeTruthy();
+    // Whole in the page, cut only on screen (its class clamps it at three lines): its accessible name is all of it.
+    expect(text(why[2]).trim(), label).toBe(refused);
+    expect(why[1], label).toMatch(/data-testid="vibe64-plan-stopped-why"/u);
+    // Still one row, its actions on it, and the why outside it, under the headline.
+    expect(rows(html), label).toHaveLength(1);
+    expect(html.search(/vibe64-next-step__stopped-why/u), label).toBeGreaterThan(html.search(/vibe64-next-step__stopped-actions/u));
+    const buttons = [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/gu)].map(([, inner]) => text(inner).trim());
+    expect(buttons, label).toEqual(["Retry", "Fix it"]);
+  }
 });
 
 // The owner, 8 Dec 2026: "I just want to be able to *talk* about shit." A stopped card sat in the composer with no
 // height limit and pushed the message box out of view. Every stopped card, whatever stopped it, is one compact row:
-// its icon, its headline and its actions, with no line repeating the headline and no line saying why an action waits.
+// its icon, its headline and its actions, with no line saying why an action waits; under it, why the plan stopped (its
+// stop's message, 9 Dec 2026), except for a failed check, a question and a message.
+const WITH_WHY = ["check-not-run", "stalled", "stop", "ended", "interrupted"];
 const STOP_REASONS = {
   "check-failed": "unit tests failed", "check-not-run": "the final check couldn't run", stalled: "2 turns without progress",
   question: "the AI asked you something", stop: "you pressed Stop", ended: "the AI's turn ended", interrupted: "the AI's turn was interrupted",
@@ -481,7 +507,7 @@ const rows = (html) => html.match(/class="[^"]*\bvibe64-next-step__row\b/gu) || 
 // What is inside the one row: from its opening to the end of the card.
 const inRow = (html) => html.slice(html.search(/<div[^>]*class="[^"]*\bvibe64-next-step__row\b/u));
 
-it("shows every stopped plan as one compact row: its headline and actions, no repeated message, no line saying why one waits", async () => {
+it("shows every stopped plan as one compact row: its headline and actions, why it stopped under it, no line saying why one waits", async () => {
   for (const width of [360, 1280]) {
     for (const reason of Object.keys(STOP_REASONS)) {
       for (const busy of ["", "turn"]) {
@@ -493,10 +519,13 @@ it("shows every stopped plan as one compact row: its headline and actions, no re
         const row = inRow(html);
         expect(text(row), label).toContain(step.headline);
         for (const action of [step.primary, step.secondary].filter(Boolean)) expect(row, label).toMatch(new RegExp(`<button[^>]*>[\\s\\S]*?${action.label}`, "u"));
-        // The headline says it: no stop's message, no second paragraph at all.
+        // A failed check's, a question's and a message's headline says it: no second paragraph. Every other stop's
+        // message is one paragraph under the row.
+        const why = WITH_WHY.includes(reason);
         expect(text(html), label).not.toContain("answer in chat");
-        expect(text(html), label).not.toContain(`Stopped: ${STOP_REASONS[reason]}.`);
-        expect(html.match(/<p\b/gu), label).toHaveLength(1);
+        expect(text(html).includes(`Stopped: ${STOP_REASONS[reason]}.`), label).toBe(why);
+        expect(html.match(/<p\b/gu), label).toHaveLength(why ? 2 : 1);
+        if (why) expect(html, label).toMatch(/<p\b[^>]*\bvibe64-next-step__stopped-why\b[^>]*>\s*Stopped: /u);
         // Why a held action waits is never a visible line.
         expect([...html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gu)].map(([, inner]) => text(inner)).join(" "), label).not.toContain("available");
       }
