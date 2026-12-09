@@ -100,6 +100,24 @@ async function captureSessionWorkSaveCheckpoint(runCommand, context, options = {
   };
 }
 
+/**
+ * The checkpoint Save would commit for the session's work as it is now, captured as Save captures it: a recorded
+ * commit message keeps its tree, so Save uses the message only for that work.
+ */
+async function captureSessionWorkSaveCheckpointDirect({
+  commandOptions = {},
+  operationId = crypto.randomUUID(),
+  project = {},
+  runCommand = runVibe64Command,
+  session = {}
+} = {}) {
+  const context = repositoryContext(session, project);
+  return captureSessionWorkSaveCheckpoint(scopedSessionWorkCommand(runCommand, context, project, {
+    label: "Capturing work for Save",
+    operationId
+  }), context, { commandOptions, operationId, project });
+}
+
 async function prepareSessionWorkSaveMessageDirect({
   commandOptions = {},
   derivedArtifactPaths = [],
@@ -591,6 +609,28 @@ async function prepareSessionWorkSaveMessage({
   });
 }
 
+/**
+ * `captureSessionWorkSaveCheckpointDirect` in the session work child, as Save runs its Git work.
+ */
+async function captureSessionWorkSaveCheckpointTree({
+  commandOptions = {},
+  operationId = crypto.randomUUID(),
+  project = {},
+  runCommand = runVibe64Command,
+  session = {}
+} = {}) {
+  const checkpoint = await runSessionWorkOperation({
+    commandOptions,
+    context: repositoryContext(session, project),
+    label: "Capturing work for Save",
+    operation: "save-checkpoint",
+    operationId,
+    project,
+    runCommand
+  });
+  return checkpoint.checkpointTree;
+}
+
 async function saveSessionWork({
   checkpoint = {},
   commandOptions = {},
@@ -658,6 +698,8 @@ async function saveSessionWork({
 }
 
 export {
+  captureSessionWorkSaveCheckpointDirect,
+  captureSessionWorkSaveCheckpointTree,
   inspectSessionChangeDiff,
   inspectSessionChangeDiffDirect,
   inspectSessionChanges,

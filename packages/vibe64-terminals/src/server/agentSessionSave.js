@@ -121,8 +121,9 @@ function agentSessionSaveRefusal({ session, conversations }) {
 /**
  * What Save saved: each repository it published (this session's own first) with its saved commit, the files saved
  * (a copy's as ../connected/<name>/...), the first ones listed, the files Save regenerated in the session, the files
- * written while it ran (still unsaved), and whether the session is on the saved version.
- * @param {{ changedPaths?: string[], connected?: object[], reconciled?: boolean, refreshedPaths?: string[], saveCommit?: string, unsavedPathCount?: number }} result
+ * written while it ran (still unsaved), whether the session is on the saved version, and, only when so, that the
+ * commit message the AI recorded was older than the work.
+ * @param {{ changedPaths?: string[], connected?: object[], reconciled?: boolean, recordedMessageOlder?: boolean, refreshedPaths?: string[], saveCommit?: string, unsavedPathCount?: number }} result
  */
 function savedBy(result) {
   const copies = result.connected || [];
@@ -136,7 +137,8 @@ function savedBy(result) {
     savedFiles: files.slice(0, LISTED_FILE_LIMIT),
     regeneratedFiles: (result.refreshedPaths || []).slice(0, LISTED_FILE_LIMIT),
     unsavedFileCount: result.unsavedPathCount || 0,
-    onSavedVersion: result.reconciled === true
+    onSavedVersion: result.reconciled === true,
+    ...(result.recordedMessageOlder === true ? { recordedMessageOlder: true } : {})
   };
 }
 
@@ -149,7 +151,10 @@ function savedLines(saved) {
     saved.unsavedFileCount
       ? `${fileCount(saved.unsavedFileCount)} changed while Save ran and ${saved.unsavedFileCount === 1 ? "stays" : "stay"} unsaved.`
       : "",
-    saved.onSavedVersion ? "" : "A Git commit was made in this session while Save ran, so the session stays on that commit, with every change kept."
+    saved.onSavedVersion ? "" : "A Git commit was made in this session while Save ran, so the session stays on that commit, with every change kept.",
+    saved.recordedMessageOlder
+      ? "The commit message you recorded was older than the work, so Save named the commit itself: record it after your last edit."
+      : ""
   ].filter(Boolean).join(" ");
 }
 

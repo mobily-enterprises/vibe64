@@ -207,6 +207,7 @@ async function twoSessions(t, { first = "alpha", sessionAgent = {} } = {}) {
     projectServices: { assertOpen() {}, ensure: async () => ({}) },
     publishAgentSessionChanged: async () => {},
     publishSessionChanged: { outputTarget: async () => {} },
+    recordSessionSaveMessage: terminalWork.recordSessionSaveMessage,
     recordWorkflowOutcome: async () => ({}),
     runCodexGitGatewayCommand: async () => ({}),
     savedEnvValueLinks: {},
@@ -354,9 +355,9 @@ test("a Save an in-process caller names is committed with exactly its message an
 });
 
 // The session's AI, which found and fixed what it saves, records the commit's story with `vibe64-helper session
-// save-message`; whichever way Save then starts, it commits that message word for word and no Helper names it. A
-// generic or malformed message is refused as the Helper's subject is, and records nothing. Once saved, the message is
-// spent: the next Save, of work with no message (a person's own edit), falls back to the Helper.
+// save-message` once its work is final; whichever way Save then starts, it commits that message word for word and no
+// Helper names it. A generic or malformed message is refused as the Helper's subject is, and records nothing. Once
+// saved, the message is spent: the next Save, of work with no message (a person's own edit), falls back to the Helper.
 test("a Save after the session's AI recorded its message commits it word for word; without one the Helper names it", async (t) => {
   const asked = [];
   const sessionAgent = new Proxy({}, { get: (_agent, name) => {
@@ -389,12 +390,12 @@ test("a Save after the session's AI recorded its message commits it word for wor
     "PATH, and a search found no other place that builds its own.",
     "Guard: a test starts the helper with a stripped PATH and fails if git is missing."
   ].join("\n");
+  const shared = path.join(alpha.sourcePath, "shared.txt");
+  await writeFile(shared, "fixed by the session's AI\n");
   const recorded = await p.helpers.alpha(["save-message"], `\n${story}\n\n`);
   assert.equal(recorded.code, 0, recorded.stderr);
   assert.equal((await p.helpers.alpha(["save-message", "--show"])).stdout, `${story}\n`);
 
-  const shared = path.join(alpha.sourcePath, "shared.txt");
-  await writeFile(shared, "fixed by the session's AI\n");
   const saved = await bounded(p.work.saveToCurrentDestination("alpha", { vibe64User: PERSON }), "the Save of the AI's message");
   assert.equal(saved.ok, true, saved.error);
   assert.equal(await p.canonicalMessage("main"), story);
@@ -406,6 +407,41 @@ test("a Save after the session's AI recorded its message commits it word for wor
   assert.equal(unnamed.ok, true, unnamed.error);
   assert.notEqual(asked.length, 0, "without a message Save asks its Helper to name it");
   assert.match(await p.canonicalMessage("main"), /^Save work [0-9a-f]{12}$/u);
+});
+
+// A recorded message describes only the work it was recorded on: Save compares the tree it commits with the one the
+// message was recorded on. Work changed since (the AI went on, or the person edited a file) is not what the message
+// says, so Save names the commit as it does without one, and its status line says the recorded message was older
+// than the work. A message recorded before messages kept their work's tree is never used either.
+test("a Save of work changed after the AI recorded its message does not use it, and says the message was older", async (t) => {
+  const asked = [];
+  const sessionAgent = new Proxy({}, { get: (_agent, name) => {
+    if (typeof name === "string") asked.push(name);
+    return undefined;
+  } });
+  const p = await twoSessions(t, { sessionAgent });
+  const { alpha } = p.sessions;
+  await writeFile(path.join(alpha.sourcePath, "shared.txt"), "the work the message describes\n");
+  const recorded = await p.helpers.alpha(["save-message"], "Describe the first half of the work");
+  assert.equal(recorded.code, 0, recorded.stderr);
+  await writeFile(path.join(alpha.sourcePath, "later.txt"), "work done after the message was recorded\n");
+
+  const saved = await bounded(p.work.saveToCurrentDestination("alpha", { vibe64User: PERSON }), "the Save of later work");
+  assert.equal(saved.ok, true, saved.error);
+  assert.match(await p.canonicalMessage("main"), /^Save work [0-9a-f]{12}$/u);
+  assert.equal(await p.canonicalFile("later.txt"), "work done after the message was recorded");
+  assert.notEqual(asked.length, 0, "Save asks its Helper to name it, as without a message");
+  assert.equal(saved.recordedMessageOlder, true);
+  assert.match(saved.operation.message, /^Session work was saved\.\nThe commit message recorded for this Save was older than the work, so it was not used\.$/u);
+  assert.equal(alpha.metadata.session_save_message, undefined, "the record is cleared once Save saved");
+
+  alpha.metadata.session_save_message = "Describe work in the record's earlier form";
+  assert.match((await p.helpers.alpha(["save-message", "--show"])).stdout, /^No commit message is recorded/u);
+  await writeFile(path.join(alpha.sourcePath, "shared.txt"), "a person's own edit\n");
+  const unrecorded = await bounded(p.work.saveToCurrentDestination("alpha", { vibe64User: PERSON }), "the Save of an earlier record");
+  assert.equal(unrecorded.ok, true, unrecorded.error);
+  assert.match(await p.canonicalMessage("main"), /^Save work [0-9a-f]{12}$/u);
+  assert.equal(unrecorded.recordedMessageOlder, true);
 });
 
 test("while automatic save is off the command saves nothing, through the real Save", async (t) => {

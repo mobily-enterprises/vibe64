@@ -10,6 +10,7 @@ import {
 } from "./sessionWorkUpdate.js";
 import { inspectSessionUpdateFailureDirect } from "./sessionWorkUpdateRecovery.js";
 import {
+  captureSessionWorkSaveCheckpointDirect,
   inspectSessionChangeDiffDirect,
   inspectSessionChangesDirect,
   inspectSessionWorkDirect,
@@ -30,6 +31,7 @@ const OPERATION_IMPLEMENTATIONS = {
       refreshDerivedArtifacts: refreshGenesisCities
     });
   },
+  "save-checkpoint": captureSessionWorkSaveCheckpointDirect,
   "save-maintenance": refreshSessionWorkSaveCacheDirect,
   "save-message": prepareSessionWorkSaveMessageDirect,
   "work": inspectSessionWorkDirect,

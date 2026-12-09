@@ -611,14 +611,36 @@ test("a Save of the session and a copy gives both commits the message the sessio
   await writeFile(path.join(copyPath(f, "library"), "work.txt"), "library work\n");
   await writeFile(path.join(f.session.sourcePath, "own.txt"), "own work\n");
   const story = "Fix the library's retry and its caller together\n\nSymptom: \"retry: undefined\".\nCause: the caller passed no options.\nClass: every caller; all pass them now.";
-  f.session.metadata.session_save_message = story;
+  assert.equal(await service.work.recordSessionSaveMessage(SESSION_ID, { message: story }), story);
 
   const saved = await service.work.saveSessionWork(SESSION_ID, { destinationReview: service.destinationReview, operationId: "save-1" });
 
   assert.equal(saved.status, "saved");
   assert.equal(await git(library.bare, ["log", "-1", "--format=%B", saved.connected[0].saveCommit]), story);
   assert.equal(await git(service.own.bare, ["log", "-1", "--format=%B", saved.saveCommit]), story);
+  assert.equal(saved.recordedMessageOlder, undefined);
   assert.equal(f.session.metadata.session_save_message, undefined, "the message is spent once saved");
+});
+
+// The message covers every repository Save commits: a copy edited after it was recorded makes it older than the work
+// in the copy and in the session's own repository alike, so Save names both commits itself.
+test("a Save after a copy changed since the AI recorded its message uses it in neither repository", async (t) => {
+  const f = await fixture(t);
+  const library = await githubRepository(f, "library");
+  await prepare(f, ["library"]);
+  const service = await sessionService(f);
+  await writeFile(path.join(copyPath(f, "library"), "work.txt"), "library work\n");
+  await writeFile(path.join(f.session.sourcePath, "own.txt"), "own work\n");
+  await service.work.recordSessionSaveMessage(SESSION_ID, { message: "Fix the library's retry and its caller together" });
+  await writeFile(path.join(copyPath(f, "library"), "later.txt"), "library work after the message\n");
+
+  const saved = await service.work.saveSessionWork(SESSION_ID, { destinationReview: service.destinationReview, operationId: "save-1" });
+
+  assert.equal(saved.status, "saved");
+  assert.match(await git(library.bare, ["log", "-1", "--format=%B", saved.connected[0].saveCommit]), /^Save work [0-9a-f]{12}$/u);
+  assert.match(await git(service.own.bare, ["log", "-1", "--format=%B", saved.saveCommit]), /^Save work [0-9a-f]{12}$/u);
+  assert.equal(saved.recordedMessageOlder, true);
+  assert.equal(f.session.metadata.session_save_message, undefined, "the record is cleared once Save saved");
 });
 
 test("Save refuses before any copy is pushed while the session's own repository, which has work, is behind its main", async (t) => {

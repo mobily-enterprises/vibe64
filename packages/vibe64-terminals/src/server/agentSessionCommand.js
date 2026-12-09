@@ -16,7 +16,7 @@ import { createAgentSecretCommand, secretCommandSource } from "./secretQuestions
 import { loadProjectExecutionEnv } from "./projectExecutionEnv.js";
 import { readAgentSessionStatus } from "./agentSessionStatus.js";
 import { runAgentSessionSave } from "./agentSessionSave.js";
-import { SESSION_SAVE_MESSAGE_METADATA, sessionSaveStory } from "./sessionSaveCommitMessage.js";
+import { recordedSessionSaveMessage } from "./sessionSaveCommitMessage.js";
 import { agentSessionUpdateAnswer } from "./agentSessionUpdate.js";
 import {
   WORKSPACE_SETUP_METADATA_NAME,
@@ -176,6 +176,8 @@ const commandServers = createSessionCommandServers({
  * @param {(sessionId: string, input: object) => Promise<object>} dependencies.updateSessionWork the session's own Update
  * @param {(sessionId: string, input: object) => Promise<object>} dependencies.saveSessionWork the session's own Save, to
  * the destination it has now
+ * @param {(sessionId: string, input: { message: unknown, vibe64User: object | null }) => Promise<string>}
+ *   dependencies.recordSaveMessage records the commit message for the session's next Save with the work it describes
  * @param {(sessionId: string, time: string) => boolean} dependencies.previewStartedBefore whether the session's
  * Preview runs in a process started before `time`
  * @param {() => import("./types.js").ProblemReportsRaise | null} dependencies.readProblemReports Report a problem's raise,
@@ -208,6 +210,7 @@ function createAgentSessionCommandService({
   retryWorkspaceSetup,
   updateSessionWork,
   saveSessionWork,
+  recordSaveMessage,
   previewStartedBefore,
   readProblemReports,
   readSecretQuestions,
@@ -434,18 +437,20 @@ function createAgentSessionCommandService({
   }
 
   /**
-   * `vibe64-helper session save-message`: records the commit message every Save of the session uses until one saves,
-   * checked as Save's Helper subject is, or answers the one recorded when no message is given.
+   * `vibe64-helper session save-message`: records the commit message the session's next Save uses for the work as it
+   * is now, checked as Save's Helper subject is, or answers the one recorded when no message is given.
    * @param {string} sessionId
    * @param {{ message?: string }} input
    */
   function saveMessage(sessionId, input = {}) {
-    return runSessionCommand(sessionId, "saveMessage", input, async ({ store }) => {
+    return runSessionCommand(sessionId, "saveMessage", input, async ({ binding, store }) => {
       if (input.message === undefined) {
-        return { ok: true, sessionId, message: await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA) };
+        return { ok: true, sessionId, message: await recordedSessionSaveMessage(store, sessionId) };
       }
-      const message = sessionSaveStory(input.message);
-      await store.writeMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA, message);
+      const message = await recordSaveMessage(sessionId, {
+        message: input.message,
+        vibe64User: await requestActor(store, sessionId, binding)
+      });
       return { ok: true, sessionId, message };
     });
   }

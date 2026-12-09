@@ -58,6 +58,9 @@ import { sessionTerminalAdmissionFailure } from "./serviceSessionTerminals.js";
  * @param {ServiceAssistant["sendAgentMessage"]} dependencies.sendAgentMessage
  * @param {ReturnType<typeof import("./mainChatNote.js").createMainChatNote>} dependencies.noteMainChat Vibe64's note to
  *   Main chat's running turn
+ * @param {(sessionId: string, input: object) => Promise<string>} dependencies.recordSessionSaveMessage the session
+ *   work's record of the commit message for the next Save, with the work it describes: session work is built after
+ *   the command services
  * @param {ServiceSessionAccess} dependencies.sessionAccess
  * @param {ServiceState} dependencies.state
  * @param {ServiceWorkspacePreparation} dependencies.workspacePreparation
@@ -85,6 +88,7 @@ function createServiceCommandServices({
   checkRunner,
   sendAgentMessage,
   noteMainChat,
+  recordSessionSaveMessage,
   sessionAccess,
   state,
   workspacePreparation,
@@ -188,6 +192,7 @@ function createServiceCommandServices({
           code: "vibe64_session_save_unavailable",
           error: "Save is unavailable while Vibe64 starts or stops."
         },
+    recordSaveMessage: recordSessionSaveMessage,
     previewStartedBefore,
     // Report a problem fills it; while it is absent, as Vibe64 starts or stops, raise-problem is unavailable.
     readProblemReports: () => state.slots.problemReports,

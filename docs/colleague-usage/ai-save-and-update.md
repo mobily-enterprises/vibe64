@@ -100,10 +100,12 @@ messages](project-messages.md), so they run Update before building on the old
 code.
 
 Before it saves, and whenever it finishes a piece of work, the AI records the
-commit's message with `vibe64-helper session save-message`: what changed and,
-for a fix, the symptom word for word, the cause and what else could fail the
-same way. Every Save uses it, yours included, in this session's repository and
-each connected one; [The commit message](github-work.md#the-commit-message)
+commit's message with `vibe64-helper session save-message`, after its last
+edit: what changed and, for a fix, the symptom word for word, the cause and what
+else could fail the same way. The next Save uses it, yours included, in this
+session's repository and each connected one, but only for the work it was
+recorded on: if files changed after it was recorded, by the AI or by you, Save
+names the commit itself. [The commit message](github-work.md#the-commit-message)
 says what it holds and when Save names the commit without it.
 
 When Save cannot save, the command refuses with Save's own reason and changes

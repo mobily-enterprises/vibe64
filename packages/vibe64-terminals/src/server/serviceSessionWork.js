@@ -9,7 +9,12 @@ import {
 } from "@local/vibe64-core/server/projectRepository";
 import { requireCompletedConversationRewind } from "./assistantChangeover.js";
 import { createSessionConnectedRelease } from "./sessionConnectedRelease.js";
-import { recoverConnectedCopySaves, saveConnectedCopies, updateConnectedCopies } from "./sessionConnectedCopies.js";
+import {
+  connectedCopyWork,
+  recoverConnectedCopySaves,
+  saveConnectedCopies,
+  updateConnectedCopies
+} from "./sessionConnectedCopies.js";
 import {
   connectedCopyOperations,
   conflictReviewFor,
@@ -23,6 +28,7 @@ import { throwIfUpdateCancelled, updateSessionWork as updateManagedSessionWork }
 import { carryPlanMarkOverUpdate } from "./planSourceChanges.js";
 import { recoverSessionWorkUpdate as recoverManagedSessionWorkUpdate } from "./sessionWorkUpdateRecovery.js";
 import {
+  captureSessionWorkSaveCheckpointTree,
   inspectSessionWork as inspectManagedSessionWork,
   prepareSessionPullRequestBranch,
   prepareSessionWorkSaveMessage as prepareManagedSessionWorkSaveMessage,
@@ -30,7 +36,12 @@ import {
   retireSessionWorkSave as retireManagedSessionWorkSave,
   saveSessionWork as saveManagedSessionWork
 } from "./sessionWorkSave.js";
-import { nameSessionSave, sessionSaveMessage } from "./sessionSaveCommitMessage.js";
+import {
+  OWN_REPOSITORY_TREE,
+  nameSessionSave,
+  recordSessionSaveMessage as recordSaveMessage,
+  sessionSaveMessage
+} from "./sessionSaveCommitMessage.js";
 import { recordSessionGitCommandActor as writeSessionGitCommandActor } from "./sessionGitCommandActor.js";
 import { createSessionSource as createManagedSessionSource } from "./sessionSource.js";
 import { GENESIS_DERIVED_ARTIFACT_PATHS } from "@local/vibe64-genesis/server";
@@ -53,6 +64,9 @@ import { withCrucialOperation } from "@local/vibe64-core/server/plannedRestart";
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").CodexGitCommandService} CodexGitCommandService */
 
+// Save's progress when the commit message the session's AI recorded describes less than the work it saves.
+const RECORDED_MESSAGE_OLDER = "The commit message recorded for this Save is older than the work, so it is not used.";
+
 /**
  * Logs a Save or Update whose derived artifacts Genesis could not regenerate.
  * @param {RuntimeLogger} logger
@@ -72,6 +86,95 @@ function logDerivedArtifactsKept(logger, result, operation, operationId, session
     operationId,
     sessionId
   }, "Genesis could not regenerate the project's derived artifacts; the work went ahead with the ones it had.");
+}
+
+/**
+ * Logs a Save's cache maintenance that failed and will be retried.
+ * @param {RuntimeLogger} logger
+ * @param {string} operationId
+ * @param {string} sessionId
+ */
+function cacheMaintenanceLog(logger, operationId, sessionId) {
+  return (cacheMaintenance = {}) => {
+    if (cacheMaintenance.retryable !== true) {
+      return;
+    }
+    logOperationalEvent(logger, "warn", {
+      code: cacheMaintenance.code,
+      component: "vibe64.session_save",
+      event: "vibe64.session_save.cache_maintenance_failed",
+      operationId,
+      reason: cacheMaintenance.reason,
+      sessionId
+    }, cacheMaintenance.message || "Vibe64 Save cache maintenance failed.");
+  };
+}
+
+/**
+ * The checkpoint tree Save would commit in the session's own repository, captured as Save captures it.
+ * @param {{ commandOptions: object, runCommand: Function }} execution the session's Git execution
+ * @param {object} projectRecord
+ * @param {object} session
+ */
+function ownSaveTree(execution, projectRecord, session) {
+  return captureSessionWorkSaveCheckpointTree({
+    commandOptions: execution.commandOptions,
+    project: projectRecord,
+    runCommand: execution.runCommand,
+    session
+  });
+}
+
+/**
+ * The checkpoint tree Save would commit now in each of a session's repositories: its own (`OWN_REPOSITORY_TREE`) and
+ * each connected copy, by its name, each through its own Git execution, as Save captures them.
+ * @param {object} input
+ * @param {CodexGitCommandService} input.codexGitCommand
+ * @param {RuntimeEnv} input.env
+ * @param {{ commandOptions: object, runCommand: Function }} input.execution the session's own Git execution
+ * @param {object} input.projectRecord
+ * @param {object} input.runtime
+ * @param {object} input.session
+ * @param {object | null} input.vibe64User
+ * @returns {Promise<Record<string, string>>}
+ */
+async function sessionSaveTrees({ codexGitCommand, env, execution, projectRecord, runtime, session, vibe64User }) {
+  const trees = { [OWN_REPOSITORY_TREE]: await ownSaveTree(execution, projectRecord, session) };
+  const { executionFor } = connectedCopyOperations({ codexGitCommand, env, runtime, session }, {
+    reason: "session-save-message",
+    runtime,
+    vibe64User
+  });
+  for (const copy of sessionConnectedCopies(session)) {
+    const work = connectedCopyWork(session, projectRecord, copy);
+    trees[copy.name] = await ownSaveTree(await executionFor(copy), work.project, work.session);
+  }
+  return trees;
+}
+
+/**
+ * `vibe64-helper session save-message`: records the commit message for the session's next Save with the tree Save
+ * would commit now in its own repository and in each connected copy (`sessionSaveTrees`), captured only once the
+ * message is checked: a refused one captures nothing.
+ * @param {object} dependencies
+ * @param {CodexGitCommandService} dependencies.codexGitCommand
+ * @param {RuntimeEnv} dependencies.env
+ * @param {ProjectService} dependencies.project
+ * @param {ServiceSessionAccess} dependencies.sessionAccess
+ * @param {Function} dependencies.sessionWorkExecution the session work's Git execution
+ * @param {string} sessionId
+ * @param {{ message: unknown, vibe64User?: object | null }} input
+ */
+async function recordSaveMessageWithTrees({ codexGitCommand, env, project, sessionAccess, sessionWorkExecution }, sessionId, input) {
+  const id = String(sessionId || "").trim();
+  const read = await sessionAccess.sessionContext(id, input);
+  return recordSaveMessage(read.runtime.store, id, input.message, async () => sessionSaveTrees({
+    ...await sessionWorkExecution(id, { ...input, ...read }, "session-save-message"),
+    codexGitCommand,
+    env,
+    projectRecord: await project.readCurrentProject(),
+    vibe64User: input.vibe64User || null
+  }));
 }
 
 /**
@@ -120,21 +223,9 @@ function createServiceSessionWork({
   const connectedRelease = createSessionConnectedRelease({ project, workspaceSetup });
   const nameSave = (prepared, options) => nameSessionSave(prepared, { ...options, agent: sessionAgent, logger });
 
-  function logCacheMaintenance(operationId, sessionId) {
-    return (cacheMaintenance = {}) => {
-      if (cacheMaintenance.retryable !== true) {
-        return;
-      }
-      logOperationalEvent(logger, "warn", {
-        code: cacheMaintenance.code,
-        component: "vibe64.session_save",
-        event: "vibe64.session_save.cache_maintenance_failed",
-        operationId,
-        reason: cacheMaintenance.reason,
-        sessionId
-      }, cacheMaintenance.message || "Vibe64 Save cache maintenance failed.");
-    };
-  }
+  const logCacheMaintenance = (operationId, sessionId) => cacheMaintenanceLog(logger, operationId, sessionId);
+  const recordSessionSaveMessage = (sessionId, input) =>
+    recordSaveMessageWithTrees({ codexGitCommand, env, project, sessionAccess, sessionWorkExecution }, sessionId, input);
 
   async function saveSessionWorkInsideWrite(sessionId, input, context) {
     const { onProgress = doNothing } = input;
@@ -144,8 +235,11 @@ function createServiceSessionWork({
       "session-save",
       { createsCommits: true }
     );
-    // Every repository this Save commits gets this message word for word; without one, the Helper names each commit.
-    const { message: commitMessage, spend } = await sessionSaveMessage(runtime.store, normalizedSessionId, input.commitMessage);
+    const copies = sessionConnectedCopies(session);
+    // Every repository this Save commits gets this message word for word, the AI's only while each one's work is the
+    // work it was recorded on; without one, the Helper names each commit.
+    const repositories = [OWN_REPOSITORY_TREE, ...copies.map(copy => copy.name)];
+    const story = await sessionSaveMessage(runtime.store, normalizedSessionId, input.commitMessage, repositories);
     const projectRecord = await project.readCurrentProject();
     const destination = assertSessionRepositoryReview(projectRecord, session, input.destinationReview);
     const assertWorkflow = async () => {
@@ -165,7 +259,6 @@ function createServiceSessionWork({
       session,
       vibe64User: input.vibe64User || null
     };
-    const copies = sessionConnectedCopies(session);
     // Copies push first, so the session's own work is checked before any push.
     const ownWork = async () => !copies.length || (await inspectManagedSessionWork({
       derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
@@ -181,6 +274,8 @@ function createServiceSessionWork({
       runtime,
       vibe64User: input.vibe64User || null
     });
+    // Save records the copies' pins in its own source before its own commit, so its own work is compared before then.
+    if (copies.length) await story.compare(OWN_REPOSITORY_TREE, () => ownSaveTree(execution, projectRecord, session));
     const release = await connectedRelease.planConnectedSave({
       copies,
       execution: operations,
@@ -207,11 +302,11 @@ function createServiceSessionWork({
       copies,
       derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
       ...operations,
-      nameSave: async (prepared) => commitMessage || (await nameSave(prepared, {
-        agentContext,
-        operationId: input.operationId,
-        sessionId: normalizedSessionId
-      })).subject,
+      nameSave: async (prepared, copy) => {
+        await story.compare(copy.name, () => prepared.checkpoint.checkpointTree);
+        return story.message ||
+          (await nameSave(prepared, { agentContext, operationId: input.operationId, sessionId: normalizedSessionId })).subject;
+      },
       onCacheMaintenance: logCacheMaintenance(input.operationId, normalizedSessionId),
       onProgress,
       operationId: input.operationId,
@@ -224,8 +319,8 @@ function createServiceSessionWork({
     const recorded = connectedLines.length ? { connectedLines } : {};
     ownUnsaved = ownUnsaved || await ownWork();
     // A Save of copies alone: the release changed nothing in the session's own source.
-    if (!ownUnsaved) return spend({ connected, ...recorded, ok: true, operationId: input.operationId, reconciled: true, status: "saved" });
-    return spend(await release.finishing(connected, async () => {
+    if (!ownUnsaved) return story.spend({ connected, ...recorded, ok: true, operationId: input.operationId, reconciled: true, status: "saved" });
+    return story.spend(await release.finishing(connected, async () => {
       const saveMessageInput = await prepareManagedSessionWorkSaveMessage({
         commandOptions: execution.commandOptions,
         derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
@@ -235,11 +330,15 @@ function createServiceSessionWork({
         runCommand: execution.runCommand,
         session
       });
+      if (!copies.length) await story.compare(OWN_REPOSITORY_TREE, () => saveMessageInput.checkpoint.checkpointTree);
+      const commitMessage = story.message;
       await onProgress({
         checkpointCommit: saveMessageInput.checkpoint.checkpointCommit,
         checkpointTree: saveMessageInput.checkpoint.checkpointTree,
         kind: "message",
-        message: commitMessage ? "Using the commit message this Save was given." : "Writing a concise name for this work.",
+        message: commitMessage
+          ? "Using the commit message this Save was given."
+          : `${story.older ? `${RECORDED_MESSAGE_OLDER} ` : ""}Writing a concise name for this work.`,
         sessionHead: saveMessageInput.checkpoint.sessionHead,
         stage: "message-writing"
       });
@@ -696,6 +795,7 @@ function createServiceSessionWork({
     createSessionPullRequest,
     createSessionSource,
     recordSessionGitCommandActor,
+    recordSessionSaveMessage,
     recoverSessionWorkSave,
     recoverSessionWorkUpdate,
     retireSessionWorkSave,

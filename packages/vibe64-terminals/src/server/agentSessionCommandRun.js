@@ -221,12 +221,13 @@ const usage = [
   "update runs this session's Update (rebase onto its saved version), as its Update button does; it never saves.",
   "save runs this session's Save, as its Save button does, only in the main chat with Automatically save changes on;",
   "elsewhere it refuses and says why. Save a finished, checked piece of work, never mid-edit.",
-  "save-message records, from stdin, the commit message every Save uses until one saves (the Save button's, save's and",
-  "automatic save's), in this session's repository and each connected one: a subject of at most 72 characters saying",
-  "what changed, then a blank line and a body covering all the work since the last Save. For a fix the body has",
-  "Symptom: (the exact error text, word for word), Cause:, Class: (what else could fail the same way, and what was",
-  "checked) and Guard: when a check now catches it. Each one replaces the last; --show prints the one recorded.",
-  "Without one, Save's Helper names the commit from the changed files alone.",
+  "save-message records, from stdin, the commit message the next Save uses (the Save button's, save's and automatic",
+  "save's), in this session's repository and each connected one: a subject of at most 72 characters saying what",
+  "changed, then a blank line and a body covering all the work since the last Save. For a fix the body has Symptom:",
+  "(the exact error text, word for word), Cause:, Class: (what else could fail the same way, and what was checked)",
+  "and Guard: when a check now catches it. It is used only for the work as it was when recorded, so record it after",
+  "your last edit: a Save of files changed since then names the commit itself. Each one replaces the last; --show",
+  "prints the one recorded. Without one, Save's Helper names the commit from the changed files alone.",
   "Without --session, the project's selected session is addressed; in your own project that is often your own session.",
   "To reach another session (by name, or \\"the other session\\"), first run list-project <project>, then pass its ID or name to --session.",
   "If exactly one other active session is listed, use it; ask the person only when several could be meant."
@@ -314,7 +315,7 @@ try {
   } else if (saveMessage) {
     console.log(args[1] === "--show"
       ? result.message || "No commit message is recorded since the last Save: Save's Helper would name the commit."
-      : "Recorded. Every Save uses this commit message until one saves; run save-message again to replace it.");
+      : "Recorded for the work as it is now. A Save of exactly this work uses it; after another edit, run save-message again.");
   } else {
     console.log(projectPreview ? result.url : JSON.stringify(status || setupRetry || messageProject || listProject ? result : { sessionName: result.sessionName }));
   }

@@ -111,7 +111,17 @@ it. Whichever way Save starts (the **Save** button, the AI's own save or
 automatic save), it commits that message word for word, in the session's own
 repository and in each [connected repository](connected-repositories.md) it
 saves with it, and the message is then used up. A message recorded while a Save
-runs waits for the next Save. The AI refuses itself a generic subject (such as
+runs waits for the next Save.
+
+The message describes only the work as it was when the AI recorded it. Vibe64
+keeps, with the message, the exact contents of every repository Save would
+commit at that moment. If any file changed afterwards (the AI kept working, or
+you edited a file), the message no longer covers everything being saved: Save
+does not use it, names the commit as it does without a message, and its status
+says **The commit message recorded for this Save was older than the work, so it
+was not used.** The AI's own save tells the AI the same, so it records the
+message after its last edit next time. Nothing else changes: Save still saves
+all the work, and the old message is cleared. The AI refuses itself a generic subject (such as
 **Update files**), a subject with control characters, quotes, a list mark or a
 trailing full stop, a subject longer than 72 characters, a body not set apart
 by a blank line or longer than 6000 characters, or a body with control
@@ -127,7 +137,8 @@ treating the naming notice as a failed push.
 
 A Save that the server itself starts, rather than a person or the coding agent,
 can carry the version name it was given; no assistant writes one then, and the
-session AI's recorded message waits for the next Save.
+session AI's recorded message is kept, still only for the work it was recorded
+on.
 
 If a push loses its response, Vibe64 checks the exact prepared commit on the
 remote before treating it as failed. If the remote cannot be read, restore access

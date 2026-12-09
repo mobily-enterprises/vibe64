@@ -13,8 +13,10 @@ import { doNothing } from "@local/vibe64-core/shared/doNothing";
 const MAX_COMMIT_SUBJECT_LENGTH = 72;
 // Room for a fix's symptom word for word, its cause and its class: what else could fail the same way, and what was checked.
 const MAX_COMMIT_BODY_LENGTH = 6000;
-// The session metadata value holding the commit message its AI recorded for the next Save.
+// The session metadata value holding the commit message its AI recorded for the next Save, with the work's trees.
 const SESSION_SAVE_MESSAGE_METADATA = "session_save_message";
+// The session's own repository among the trees a message was recorded on; each connected copy is there by its name.
+const OWN_REPOSITORY_TREE = "";
 const MAX_PROMPT_FILES = 40;
 const MAX_PROMPT_PATH_LENGTH = 180;
 const MAX_PROMPT_STATUS_LENGTH = 32;
@@ -171,23 +173,82 @@ function sessionSaveStory(value) {
   return body ? `${subject}\n\n${body}` : subject;
 }
 
+/** A stored record's message and the trees it was recorded on, or null for none or one without its trees. */
+function savedRecord(stored) {
+  try {
+    const record = JSON.parse(stored);
+    const trees = record?.trees;
+    return typeof record?.message === "string" && trees && typeof trees === "object" && !Array.isArray(trees)
+      ? { message: record.message, trees }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Records the commit message for the session's next Save (`vibe64-helper session save-message`), checked by
+ * `sessionSaveStory` before anything is captured, with the checkpoint tree Save would commit in each repository
+ * now: the session's own (`OWN_REPOSITORY_TREE`) and each connected copy's, by its name. Resolves to the message.
+ * @param {{ writeMetadataValue: Function }} store the session's store
+ * @param {string} sessionId
+ * @param {unknown} value the message as the AI wrote it
+ * @param {() => Promise<Record<string, string>>} captureTrees
+ */
+async function recordSessionSaveMessage(store, sessionId, value, captureTrees) {
+  const message = sessionSaveStory(value);
+  const trees = await captureTrees();
+  await store.writeMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA, JSON.stringify({ message, trees }));
+  return message;
+}
+
+/**
+ * The commit message the session's AI recorded, or "" when none is, or one was recorded without its work's trees.
+ * @param {{ readMetadataValue: Function }} store the session's store
+ * @param {string} sessionId
+ */
+async function recordedSessionSaveMessage(store, sessionId) {
+  return savedRecord(await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA))?.message || "";
+}
+
 /**
  * The message one Save commits: the one a caller in this process gives, else the one the session's AI recorded since
- * the last Save, else "" (the Helper names each commit). `spend` passes Save's result through once it saved, deleting
- * the recorded message it used unless the AI recorded a newer one while Save ran.
+ * the last Save, while it still describes the work, else "" (the Helper names each commit). A recorded message
+ * describes only the work it was recorded on: every repository Save commits is compared (`compare`) with the tree it
+ * had then, and once one differs, or the record has no trees or other repositories, the message is not used and
+ * `older` says so. `spend` passes Save's result through once it saved, marked `recordedMessageOlder` then, deleting
+ * the record unless the AI recorded a newer one while Save ran.
  * @param {{ readMetadataValue: Function, deleteMetadataValue: Function }} store the session's store
  * @param {string} sessionId
- * @param {string} [callerMessage]
+ * @param {string} callerMessage
+ * @param {string[]} repositories the repositories this Save may commit: `OWN_REPOSITORY_TREE` and each copy's name
  */
-async function sessionSaveMessage(store, sessionId, callerMessage = "") {
-  const recorded = callerMessage ? "" : await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA);
+async function sessionSaveMessage(store, sessionId, callerMessage, repositories) {
+  const stored = callerMessage ? "" : await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA);
+  const record = stored ? savedRecord(stored) : null;
+  const sameRepositories = record &&
+    JSON.stringify(Object.keys(record.trees).sort()) === JSON.stringify([...repositories].sort());
+  let older = Boolean(stored) && !sameRepositories;
   return {
-    message: callerMessage || recorded,
+    /**
+     * Compares one repository's tree, as Save commits it, with the one the message was recorded on.
+     * @param {string} repository
+     * @param {() => Promise<string> | string} tree read only while the message could still be used
+     */
+    async compare(repository, tree) {
+      if (record && !older && record.trees[repository] !== await tree()) older = true;
+    },
+    get message() {
+      return callerMessage || (record && !older ? record.message : "");
+    },
+    get older() {
+      return older;
+    },
     spend: async (result) => {
-      if (recorded && await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA) === recorded) {
+      if (stored && await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA) === stored) {
         await store.deleteMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA);
       }
-      return result;
+      return older ? { ...result, recordedMessageOlder: true } : result;
     }
   };
 }
@@ -256,10 +317,13 @@ async function nameSessionSave(prepared, { agent, agentContext, logger, onProgre
 const __testables = Object.freeze({ normalizeSessionSaveCommitMessage, sessionSaveCommitMessagePrompt });
 
 export {
+  OWN_REPOSITORY_TREE,
   SESSION_SAVE_MESSAGE_METADATA,
   cleanupSessionSaveCommitMessage,
   generateSessionSaveCommitMessage,
   nameSessionSave,
+  recordSessionSaveMessage,
+  recordedSessionSaveMessage,
   sessionSaveMessage,
   sessionSaveStory,
   __testables

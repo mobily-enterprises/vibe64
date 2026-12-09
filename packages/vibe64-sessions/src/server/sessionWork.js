@@ -411,6 +411,10 @@ function createSessionWork({
             message: [
               savedMessage,
               unsavedMessage,
+              // The AI's recorded message described less than this Save saved, so its commits were named as without one.
+              result.recordedMessageOlder === true
+                ? "The commit message recorded for this Save was older than the work, so it was not used."
+                : "",
               ...(result.connected || []).map(copy => `[Connected] ${copy.name} saved at ${copy.saveCommit.slice(0, 12)}.`)
             ].filter(Boolean).join("\n"),
             status: "ready"

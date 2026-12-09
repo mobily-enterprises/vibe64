@@ -94,7 +94,7 @@ function assistantContinuationInstruction(request) {
 }
 
 // Every Save commits the message the session's AI records, so its commit tells what the AI learned.
-const SAVE_MESSAGE_INSTRUCTION = " Whenever you finish a piece of work, and before `vibe64-helper session save`, record its commit message with `vibe64-helper session save-message` (the message on stdin), covering all the work since the last Save: every Save, the person's included, commits it word for word in this session's repository and each connected one, and keeps no message of a commit you make yourself. Its subject says what changed; for a fix its body gives `Symptom:` (the exact error text, word for word), `Cause:`, `Class:` (what else could fail the same way, and what was checked) and `Guard:` when a check now catches it.";
+const SAVE_MESSAGE_INSTRUCTION = " Whenever you finish a piece of work, and before `vibe64-helper session save`, record its commit message with `vibe64-helper session save-message` (the message on stdin) after your last edit, covering all the work since the last Save: the next Save, the person's included, commits it word for word in this session's repository and each connected one only while their files are as they were when you recorded it, and keeps no message of a commit you make yourself. Its subject says what changed; for a fix its body gives `Symptom:` (the exact error text, word for word), `Cause:`, `Class:` (what else could fail the same way, and what was checked) and `Guard:` when a check now catches it.";
 
 /**
  * What every workflow turn tells its agent about saving: with the chat's

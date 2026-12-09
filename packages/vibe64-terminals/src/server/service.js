@@ -299,6 +299,7 @@ function createService({
     checkRunner,
     sendAgentMessage: (sessionId, message, options) => assistant.sendAgentMessage(sessionId, message, options),
     noteMainChat: (sessionId, input, options) => noteMainChat(sessionId, input, options),
+    recordSessionSaveMessage: (sessionId, input) => sessionWork.recordSessionSaveMessage(sessionId, input),
     sessionAccess,
     state,
     workspacePreparation

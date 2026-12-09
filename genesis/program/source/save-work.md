@@ -620,7 +620,12 @@ refuses it.
 The session's AI, which holds the story of the work, records the message
 instead with `vibe64-helper session save-message` (stdin; `--show` answers the
 recorded one), held in the session's `session_save_message` metadata
-(`SESSION_SAVE_MESSAGE_METADATA`). `sessionSaveStory`
+(`SESSION_SAVE_MESSAGE_METADATA`) as JSON with the work it describes: the
+checkpoint tree Save would commit then in the session's own repository
+(`OWN_REPOSITORY_TREE`) and in each connected copy by its name, captured by
+Save's own checkpoint (`captureSessionWorkSaveCheckpointTree`, the session work
+child's `save-checkpoint`, through the session's Git execution;
+`recordSessionSaveMessage` in `serviceSessionWork.js`). `sessionSaveStory`
 (`sessionSaveCommitMessage.js`) checks it before anything is recorded: a subject
 held to the Quick helper's rules (at most 72 characters, no control characters,
 quotes, list or heading mark or trailing full stop, generic wording refused with
@@ -628,9 +633,19 @@ quotes, list or heading mark or trailing full stop, generic wording refused with
 of at most 6000 characters whose only control characters are line breaks
 (`vibe64_session_save_message_body_invalid`). Every Save, whether its button,
 `vibe64-helper session save` or automatic save starts it, reads it when no
-in-process caller named the commit, commits it word for word in the session's
-own repository and in each connected copy it saves, and asks no Quick helper;
-once saved it deletes the record unless a newer one replaced it while Save ran.
+in-process caller named the commit, and uses it only for the work it was
+recorded on (`sessionSaveMessage`): each copy's checkpoint tree as Save commits
+it, and the session's own, which is its commit's checkpoint without copies and,
+with them, is captured before any copy pushes, since Save then writes the
+copies' pins into it, must equal the recorded one, over the same repositories.
+While they do, Save commits it word for word in the session's own repository and
+in each connected copy it saves, and asks no Quick helper. Once one differs, or
+the record has no trees (one written before they were kept), the message is not
+used: the Quick helper names each later commit, its progress says so, and the
+result's `recordedMessageOlder` adds **The commit message recorded for this Save
+was older than the work, so it was not used.** to Save's status line and a line
+to `vibe64-helper session save`'s answer. No state or prompt is added. Once
+saved, Save deletes the record unless a newer one replaced it while Save ran.
 Without either message, each commit is named by the Quick helper as before. The
 main chat's context tells the AI to record one covering all the work since the
 last Save, with `Symptom:`, `Cause:`, `Class:` and `Guard:` for a fix
