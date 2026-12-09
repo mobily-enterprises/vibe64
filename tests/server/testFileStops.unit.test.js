@@ -7,6 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
 
+import { readTestTimeBounds } from "@jskit-ai/jskit-catalog/test-time-bounds";
+
 // 9 Dec 2026: a session's `npm test -- <file>` of an 11 s file never ended, twice, because something its tests left
 // open kept the file's process alive, and the person waited half an hour for an outer timeout. A test file that never
 // ends now fails within seconds, by name: in a single-file run (`jskit test` under the repository's own
@@ -95,6 +97,7 @@ describe("a test file that never ends fails fast, by name", { concurrency: true 
     const bounds = JSON.parse(await readFile(repositoryBounds, "utf8"));
     bounds.files = { "never-starts.test.js": 1_000 };
     await writeFile(path.join(directory, "test-time-bounds.json"), JSON.stringify(bounds));
+    const { lingerMs } = readTestTimeBounds(directory);
 
     const [passes, lingers, stuck, neverStarts] = await Promise.all([
       runNode(directory, [runner, "passes.test.js"]),
@@ -110,7 +113,7 @@ describe("a test file that never ends fails fast, by name", { concurrency: true 
     assert.equal(lingers.gaveUp, false, report(lingers));
     assert.equal(lingers.code, 1, report(lingers));
     assert.match(lingers.output, /stopped lingers\.test\.js \d+\.\d s after its last test and after hooks, held open by: Timeout/u);
-    assert.ok(lingers.seconds < bounds.lingerMs / 1000 + 15, `${lingers.seconds} s`);
+    assert.ok(lingers.seconds < lingerMs / 1000 + 15, `${lingers.seconds} s`);
 
     assert.equal(stuck.gaveUp, false, report(stuck));
     assert.equal(stuck.code, 1, report(stuck));
@@ -155,25 +158,33 @@ describe("a test file that never ends fails fast, by name", { concurrency: true 
 });
 
 test("a single-file run's tests fail by name at 10 s, or at their file's own bound in test-time-bounds.json", async (t) => {
-  const { TEST_TIMEOUT_MS, testTimeoutArgument } = await import("../../tooling/run-targeted-tests.mjs");
-  assert.ok(TEST_TIMEOUT_MS <= 10_000, `${TEST_TIMEOUT_MS}`);
+  const { testTimeoutArgument } = await import("../../tooling/run-targeted-tests.mjs");
+  // Without a bound of its own, a file's tests get jskit test's testMs from test-time-bounds.json (JSKIT's 10 s unless
+  // the file sets one), so the runner passes no --test-timeout for them.
+  const { testMs } = readTestTimeBounds(repositoryRoot);
+  assert.ok(testMs <= 10_000, `testMs ${testMs}`);
   const directory = await mkdtemp(path.join(os.tmpdir(), "v64-test-timeout-"));
   t.after(() => rm(directory, { force: true, recursive: true }));
-  assert.equal(testTimeoutArgument("tests/server/a.test.js", { cwd: directory }), `--test-timeout=${TEST_TIMEOUT_MS}`, "no bounds file");
+  assert.equal(testTimeoutArgument("tests/server/a.test.js", { cwd: directory }), null, "no bounds file");
   await writeFile(path.join(directory, "test-time-bounds.json"), JSON.stringify({ fileMs: 15_000, files: { "tests/server/slow.test.js": 40_000 } }));
-  assert.equal(testTimeoutArgument("tests/server/a.test.js", { cwd: directory }), `--test-timeout=${TEST_TIMEOUT_MS}`);
+  assert.equal(testTimeoutArgument("tests/server/a.test.js", { cwd: directory }), null);
   assert.equal(testTimeoutArgument("tests/server/slow.test.js", { cwd: directory }), "--test-timeout=40000");
   assert.equal(testTimeoutArgument("./tests/server/slow.test.js", { cwd: directory }), "--test-timeout=40000");
   assert.equal(testTimeoutArgument(path.join(directory, "tests/server/slow.test.js"), { cwd: directory }), "--test-timeout=40000");
+  // A bound may be written with its reason, as jskit check asks of one added or raised.
+  await writeFile(path.join(directory, "test-time-bounds.json"),
+    JSON.stringify({ files: { "tests/server/slow.test.js": { ms: 50_000, reason: "measured 21.3 s on CI" } } }));
+  assert.equal(testTimeoutArgument("tests/server/slow.test.js", { cwd: directory }), "--test-timeout=50000");
 });
 
 // Those bounds stay low, so nobody waits long on a file that never ends: a file without its own entry is stopped by
-// 30 s, a lingering one within 5 s. A file that needs more has its own measured entry, above the default.
-test("single-file runs stop a file without its own bound by 30 s, and a lingering one within seconds", async () => {
-  const bounds = JSON.parse(await readFile(repositoryBounds, "utf8"));
+// 30 s, a lingering one within 5 s. A file that needs more has its own measured entry, above the default. JSKIT's
+// readTestTimeBounds() reads each bound in either of its forms, a number of milliseconds or { ms, reason }.
+test("single-file runs stop a file without its own bound by 30 s, and a lingering one within seconds", () => {
+  const bounds = readTestTimeBounds(repositoryRoot);
   assert.ok(bounds.fileMs > 0 && 2 * bounds.fileMs <= 30_000, `fileMs ${bounds.fileMs}`);
   assert.ok(bounds.lingerMs > 0 && bounds.lingerMs <= 5_000, `lingerMs ${bounds.lingerMs}`);
-  for (const [file, ms] of Object.entries(bounds.files ?? {})) {
+  for (const [file, ms] of Object.entries(bounds.files)) {
     assert.match(file, /^tests\/server\/[^/]+\.test\.js$/u, file);
     assert.ok(existsSync(path.join(repositoryRoot, file)), `${file} in test-time-bounds.json no longer exists`);
     assert.ok(ms > bounds.fileMs, `${file}: an entry only raises the default bound`);
