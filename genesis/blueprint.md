@@ -1742,7 +1742,9 @@ its checklist and evidence intact, and removes that entry from History. Reopenin
 the current plan does not create a history duplicate. Session retention owns these runtime files.
 
 A document icon in the existing chat composer toolbar, beside the usage percentage,
-is highlighted in muted yellow while a plan is active. It adds no separate row.
+is highlighted in muted yellow while a plan still needs work or the person, and
+its tooltip says so in words: "View active plan: it still needs work or you". It
+adds no separate row.
 It opens a consistently sized dialog with labelled Current plan and History tabs;
 the selected tab is visibly highlighted. Both remain accessible after completion
 or a change of chat mode. Archived plans show their saved date, completion state

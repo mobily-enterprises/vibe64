@@ -43,13 +43,14 @@ const autoSaveText = {
   lost: "Without it, finished work stays only in this session until you choose Save.",
   after: "Archiving a session never saves its work."
 };
-// What Run full test suite after plan's help line and its off confirmation say, in automatic save's shape. Off, Vibe64
-// runs the project's quick check in the workspace before saving (the host's runner's runQuickCheck: the owner, 9 Dec
-// 2026), so neither says that only each item's own tests run.
-const QUICK_CHECK_WHEN_OFF = "Off, Vibe64 runs only the project's quick check, in the workspace before saving (jskit check for a JSKIT " +
-  "project, a few seconds), where the host has one.";
+// What Run full test suite after plan's help line and its off confirmation say, in automatic save's shape: when the
+// suite runs, and, off, what runs instead (the host's runner's runQuickCheck, in the workspace: the owner, 9 Dec 2026),
+// with an example and its time, and what happens without a quick check (the plan is Done at once), never "where the
+// host has one", which told the person nothing they could check.
+const QUICK_CHECK_WHEN_OFF = "Off, Vibe64 runs only the project's quick check, in the workspace before saving: jskit check in a " +
+  "JSKIT project, a few seconds. Without a quick check, the plan is Done straight away.";
 const fullTestSuiteText = {
-  help: "On, Vibe64 runs the project's full test suite once a plan's Review and Deslop completes it, before the plan is Done. " +
+  help: "After a plan's Review and Deslop, Vibe64 runs the project's full test suite once, before the plan is Done. " +
     QUICK_CHECK_WHEN_OFF,
   offTitle: "Turn off the full test suite after plans?", offAction: "Turn off the full test suite",
   what: "Once a plan's Review and Deslop completes it, Vibe64 runs the project's full test suite once before the plan is Done.",
@@ -258,14 +259,16 @@ function configure() {
             <p v-if="requiredMode" class="text-body-small">Repair chats use Fix it with AI, or a model you choose. Model changes apply to the next turn.</p>
             <template v-if="finishingShown">
               <p class="text-body-small font-weight-bold">Chat settings</p>
+              <!-- Comfortable switches: a 48px row whose label toggles it, Material 3's touch target, with the same switch
+                   drawn (compact made the row 40px, 9 Dec 2026). -->
               <v-switch
                 :model-value="shownAutoSave" :disabled="disabled || saving || connecting || !switchesAvailable"
-                :label="AUTO_SAVE_SETTING" hide-details color="primary" density="compact" @update:model-value="changeSetting('autoSave', $event)"
+                :label="AUTO_SAVE_SETTING" hide-details color="primary" density="comfortable" @update:model-value="changeSetting('autoSave', $event)"
               />
               <p class="text-body-small">Saves once a request's work is finished. A plan's work is finished once its Review and Deslop completes it.</p>
               <v-switch
                 :model-value="workInParallel" :disabled="disabled || saving || connecting || !switchesAvailable"
-                :label="WORK_IN_PARALLEL_SETTING" hide-details color="primary" density="compact" @update:model-value="save(mode, { workInParallel: $event })"
+                :label="WORK_IN_PARALLEL_SETTING" hide-details color="primary" density="comfortable" @update:model-value="save(mode, { workInParallel: $event })"
               />
               <p class="text-body-small">
                 Each request asks the AI to split all its work into the smallest independent pieces, one helper or subagent
@@ -273,7 +276,7 @@ function configure() {
               </p>
               <v-switch
                 :model-value="shownFullTestSuite" :disabled="disabled || saving || connecting || !switchesAvailable"
-                :label="FULL_TEST_SUITE_SETTING" hide-details color="primary" density="compact" @update:model-value="changeSetting('fullTestSuite', $event)"
+                :label="FULL_TEST_SUITE_SETTING" hide-details color="primary" density="comfortable" @update:model-value="changeSetting('fullTestSuite', $event)"
               />
               <p class="text-body-small">{{ fullTestSuiteText.help }}</p>
               <p v-if="switchesDescription" class="text-body-small">{{ switchesDescription }}</p>

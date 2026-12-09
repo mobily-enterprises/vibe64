@@ -2368,7 +2368,8 @@ pass ends and any other waits for the person's Continue), and strips the
 `## Passes` section from current active plans, leaving completed and archived
 plans as they are; schema seven is refused at runtime until it runs. The
 chat-mode menu shows Automatically save changes under Chat settings, then Work
-in parallel, then Run full test suite after plan; turning save or the full test
+in parallel, then Run full test suite after plan, each a comfortable switch on a
+48px row its label toggles; turning save or the full test
 suite off opens the one confirmation dialog (`offConfirm` names which switch,
 each with its own text, "Turn off automatic save?" or "Turn off the full test
 suite after plans?"), naming what is lost, and Cancel keeps it on. Work in

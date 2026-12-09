@@ -88,12 +88,20 @@ it("turning automatic save off asks first, naming what is lost; Cancel keeps it 
 // Run full test suite after plan (8 Dec 2026): on unless the chat turns it off; turning it off asks first in automatic
 // save's dialog, with its own text. Off, Vibe64 runs the project's quick check in the workspace before saving (the
 // owner, 9 Dec 2026): the switch's line and its dialog say so, never that only each item's own tests run.
-const QUICK_CHECK = "Off, Vibe64 runs only the project's quick check, in the workspace before saving (jskit check for a JSKIT project, " +
-  "a few seconds), where the host has one.";
+const QUICK_CHECK = "Off, Vibe64 runs only the project's quick check, in the workspace before saving: jskit check in a JSKIT project, " +
+  "a few seconds. Without a quick check, the plan is Done straight away.";
+// 9 Dec 2026: Chat settings' switches were compact, a 40px row under Material 3's 48px touch target. Comfortable keeps the
+// switch as drawn and gives each a 48px row its label toggles.
+it("draws Chat settings' three switches comfortable, a 48px row, never compact", () => {
+  const source = readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64ChatModeControls.vue", import.meta.url), "utf8");
+  const switches = source.match(/<v-switch[^>]*>/gu);
+  expect(switches).toHaveLength(3);
+  for (const control of switches) expect(control).toMatch(/ density="comfortable"/u);
+});
 it("Run full test suite after plan is on by default and turning it off asks first in the same dialog; Cancel keeps it on", async () => {
   const state = mount(undefined, false, routing({ mode: "senior" }));
   expect(FULL_TEST_SUITE_SETTING).toBe("Run full test suite after plan");
-  expect(state.fullTestSuiteText.help).toBe("On, Vibe64 runs the project's full test suite once a plan's Review and Deslop completes it, " +
+  expect(state.fullTestSuiteText.help).toBe("After a plan's Review and Deslop, Vibe64 runs the project's full test suite once, " +
     `before the plan is Done. ${QUICK_CHECK}`);
   expect(readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64ChatModeControls.vue", import.meta.url), "utf8"))
     .toMatch(/<p class="text-body-small">\{\{ fullTestSuiteText\.help \}\}<\/p>/u);

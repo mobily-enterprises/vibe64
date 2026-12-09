@@ -220,10 +220,10 @@ lessons have no switch: their requests always carry the line.
 
 Under **Work in parallel**, **Chat settings** shows **Run full test suite after
 plan**, on for new chats and for chats from before it existed, with the line
-**On, Vibe64 runs the project's full test suite once a plan's Review and Deslop
-completes it, before the plan is Done. Off, Vibe64 runs only the project's
-quick check, in the workspace before saving (jskit check for a JSKIT project, a
-few seconds), where the host has one.**
+**After a plan's Review and Deslop, Vibe64 runs the project's full test suite
+once, before the plan is Done. Off, Vibe64 runs only the project's quick check,
+in the workspace before saving: jskit check in a JSKIT project, a few seconds.
+Without a quick check, the plan is Done straight away.**
 
 Turning it on saves at once. Turning it off asks first, in the same dialog
 automatic save uses: **Turn off the full test suite after plans?** explains

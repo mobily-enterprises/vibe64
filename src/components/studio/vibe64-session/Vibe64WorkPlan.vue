@@ -106,6 +106,10 @@ const step = computed(() => overview.value?.current?.step || null);
 const currentActive = computed(() => overview.value?.current?.status === "active"
   || ["checking", "stopped"].includes(step.value?.planState?.state));
 const label = computed(() => currentActive.value ? "View active plan" : "View plan and history");
+// What the button's yellow means, in words a person sees: its Material 3 plain tooltip, on hover and keyboard focus (the
+// owner keeps the yellow on purpose, 9 Dec 2026: "this plan needs work or you"). Screen readers hear it as the button's
+// description, after its name.
+const tooltip = computed(() => currentActive.value ? "View active plan: it still needs work or you" : label.value);
 function showPlan(requestedView = "default") {
   archiveId.value = "";
   view.value = requestedView === "default" ? (overview.value?.current ? "current" : "history") : requestedView;
@@ -280,10 +284,14 @@ watch(() => props.active, (active) => {
 
 <template>
   <div v-if="visible" class="work-plan-control">
-    <v-btn
-      icon="$description" :variant="currentActive ? 'tonal' : 'text'" :color="currentActive ? 'warning' : undefined"
-      :aria-label="label" :title="label" size="small" @click="showPlan()"
-    />
+    <v-tooltip :text="tooltip" location="top">
+      <template #activator="{ props: tooltipProps }">
+        <v-btn
+          v-bind="tooltipProps" icon="$description" :variant="currentActive ? 'tonal' : 'text'"
+          :color="currentActive ? 'warning' : undefined" :aria-label="label" size="small" @click="showPlan()"
+        />
+      </template>
+    </v-tooltip>
     <span v-if="notice" class="d-sr-only" role="status">{{ notice }}</span>
   </div>
   <v-dialog v-model="open" max-width="880" height="min(760px, calc(100dvh - 48px))" scrollable aria-label="Plan and history">

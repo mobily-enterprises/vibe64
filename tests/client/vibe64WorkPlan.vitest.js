@@ -98,6 +98,8 @@ it("keeps the plan button yellow while a completed plan's final check runs or is
     message: "", stoppedIn: "checking" } }));
   expect(f.state().currentActive).toBe(true);
   expect(f.state().label).toBe("View active plan");
+  // What its yellow means is in words the person sees, its tooltip, not only its colour and its accessible name.
+  expect(f.state().tooltip).toBe("View active plan: it still needs work or you");
   mocks.resource.data.value = completed({ state: "checking", at });
   await nextTick();
   expect(f.state().currentActive).toBe(true);
@@ -105,6 +107,7 @@ it("keeps the plan button yellow while a completed plan's final check runs or is
   await nextTick();
   expect(f.state().currentActive).toBe(false);
   expect(f.state().label).toBe("View plan and history");
+  expect(f.state().tooltip).toBe("View plan and history");
 });
 
 // 9 Dec 2026: the plan panel's Stopped chip said nothing of why the plan stopped. Under it, the stop's line and why, in

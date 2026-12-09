@@ -55,8 +55,11 @@ steps](plan-steps.md#a-plans-steps)); run any other pass from
 ## Read the current plan
 
 1. Select the document icon beside the usage percentage inside the chat composer.
-   It is highlighted in muted yellow while the current plan is active. Its label
-   is **View active plan** or **View plan and history**.
+   It is highlighted in muted yellow while the current plan still needs work or
+   you: being built, or built with its final check running or stopped. Its label
+   is **View active plan** or **View plan and history**; pointing at it, or
+   reaching it with Tab, shows its tooltip, **View active plan: it still needs
+   work or you** while it is yellow.
 2. Select **Current plan**. The selected tab has a coloured underline.
 3. Read the **Active** or **Completed** status and the plan's progress, such as
    **6 built · 2 proven of 9 requirements**: built counts every item that is
