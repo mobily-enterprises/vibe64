@@ -55,19 +55,8 @@ test("only proven items go to Review and Deslop: every item built with one not p
 });
 
 test("a Checked line by hand says how an item no automated check covers was proven; a recorded pass stays the green Proven", () => {
-  const text = "# Plan
-
-- [x] Phone layout
-  Depends on: none
-  Checked: by hand — a real phone only: tapped through every screen on one
-" +
-    "- [x] Saves the draft
-  Depends on: none
-  Tests: `tests/server/draft.test.js`
-- [x] Old style
-  Depends on: none
-  Checked: npm test, 3 pass
-";
+  const text = "# Plan\n\n- [x] Phone layout\n  Depends on: none\n  Checked: by hand — a real phone only: tapped through every screen on one\n" +
+    "- [x] Saves the draft\n  Depends on: none\n  Tests: `tests/server/draft.test.js`\n- [x] Old style\n  Depends on: none\n  Checked: npm test, 3 pass\n";
   const { items } = workPlanItems(text, { passed: [2] });
   assert.deepEqual(items.map((entry) => [entry.status, entry.byHand]),
     [["byHand", "a real phone only: tapped through every screen on one"], ["proven", ""], ["proven", ""]]);
