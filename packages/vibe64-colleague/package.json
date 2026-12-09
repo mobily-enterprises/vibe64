@@ -71,12 +71,12 @@
     }
   },
   "dependencies": {
-    "@jskit-ai/assistant-core": "0.2.134",
-    "@jskit-ai/assistant-runtime": "0.2.147",
-    "@jskit-ai/assistant-voice": "0.2.147",
-    "@jskit-ai/kernel": "0.2.51",
-    "@jskit-ai/realtime": "0.2.89",
-    "@jskit-ai/shell-web": "0.2.85",
+    "@jskit-ai/assistant-core": "0.2.142",
+    "@jskit-ai/assistant-runtime": "0.2.157",
+    "@jskit-ai/assistant-voice": "0.2.157",
+    "@jskit-ai/kernel": "0.2.54",
+    "@jskit-ai/realtime": "0.2.96",
+    "@jskit-ai/shell-web": "0.2.88",
     "@local/studio-terminal-core": "0.1.0",
     "@local/vibe64-accounts": "0.1.0",
     "@local/vibe64-core": "0.1.0",

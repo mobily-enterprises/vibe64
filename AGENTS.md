@@ -7,9 +7,13 @@ library, `https://mobily-enterprises.github.io/jskit-ai/patterns/`, describe
 the current JSKIT release. `@jskit-ai/agent-docs` is not an app dependency, so
 the guide has no copy under `node_modules`. `npm run jskit:update` moves the app
 to the current release, so the two agree, unless this project's own rules say
-who moves its JSKIT versions: then follow them. A pattern whose owner runtime
-package is installed is also in that package's `patterns/` folder, at the app's
-version. Never install a runtime package only to read its documentation.
+who moves its JSKIT versions: then follow them. Told to update, upgrade or bump
+JSKIT, or anything like it, run `npm run jskit:update`, or follow those rules,
+and move no JSKIT version by hand: never edit an `@jskit-ai/*` version in a
+`package.json` or run `npm install @jskit-ai/<package>@<version>`; add one with
+`npx jskit add <package>`. A pattern whose owner runtime package is installed is
+also in that package's `patterns/` folder, at the app's version. Never install a
+runtime package only to read its documentation.
 
 Read the guide's page before the work it covers:
 
@@ -46,6 +50,11 @@ To fix a slow or failing suite, first run it whole, keeping each file's and
 test's time, and read that run, as the test pass guide above says, unless this
 project's own rules say when the whole suite runs: then follow them. A check
 that passed on the exact tree is never run again.
+
+Watch a long run's log (a test run, build, migration or CI job) as it runs. A
+process quiet far longer than its work needs has stalled: stop it by the
+process id you started, never by name, find out why and report what its log
+showed; never wait on it.
 
 Where the host provides a managed browser runner, such as Vibe64's, every
 Playwright suite runs through it from the first run, on a declared test target:
