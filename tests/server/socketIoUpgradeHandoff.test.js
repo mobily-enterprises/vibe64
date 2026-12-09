@@ -69,18 +69,23 @@ test("socket.io websocket upgrades are not handled by fastify websocket fallback
 
 test("native browser sockets reject foreign origins and oversized input frames", async (t) => {
   const app = await createServer({ ...await ownEditorRoots(t), browserLifecycleShutdownDelayMs: 0 });
-  t.after(() => app.close());
-  await app.listen({ host: "127.0.0.1", port: 0 });
-  const origin = `http://127.0.0.1:${app.server.address().port}`;
-  const endpoint = `${origin.replace("http:", "ws:")}/api/studio/browser-lifecycle/ws`;
-  const foreign = new WebSocket(endpoint, { origin: "https://foreign.example" });
-  t.after(() => foreign.terminate());
-  assert.equal((await once(foreign, "close"))[0], 1008);
-  const local = new WebSocket(endpoint, { origin });
-  t.after(() => local.terminate());
-  const state = await once(local, "message");
-  assert.equal(JSON.parse(String(state[0])).type, "browser-lifecycle-state");
-  const closed = once(local, "close");
-  local.send("x".repeat(1024 * 1024 + 1));
-  assert.equal((await closed)[0], 1009);
+  // Closed here, not in an after hook: those run in the order they were added, so the roots' removal would come first,
+  // while the editor still writes in them, and a removal that fails skips the hooks after it.
+  try {
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    const origin = `http://127.0.0.1:${app.server.address().port}`;
+    const endpoint = `${origin.replace("http:", "ws:")}/api/studio/browser-lifecycle/ws`;
+    const foreign = new WebSocket(endpoint, { origin: "https://foreign.example" });
+    t.after(() => foreign.terminate());
+    assert.equal((await once(foreign, "close"))[0], 1008);
+    const local = new WebSocket(endpoint, { origin });
+    t.after(() => local.terminate());
+    const state = await once(local, "message");
+    assert.equal(JSON.parse(String(state[0])).type, "browser-lifecycle-state");
+    const closed = once(local, "close");
+    local.send("x".repeat(1024 * 1024 + 1));
+    assert.equal((await closed)[0], 1009);
+  } finally {
+    await app.close();
+  }
 });
