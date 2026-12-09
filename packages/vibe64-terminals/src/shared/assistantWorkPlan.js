@@ -1,5 +1,5 @@
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { planStopLine, workPlanState } from "./planState.js";
+import { planStopLine, planStopWhy, workPlanState } from "./planState.js";
 
 /**
  * Keep checklist recognition identical in stored progress and the plan viewer.
@@ -399,6 +399,19 @@ function workPlanStateWord(step) {
   return PLAN_STATE_WORDS[current?.state] || "";
 }
 
+/**
+ * A Stopped plan as the plan panel shows it beside its Stopped chip: its line ("Plan stopped: <why>", planStopLine)
+ * and why it stopped (planStopWhy: the stop's message, "" for a failed check, a question or a message). Null when its
+ * plan isn't Stopped.
+ * @param {object | null} step the plan's step, with its planState
+ * @returns {{ line: string, why: string } | null}
+ */
+function workPlanStopped(step) {
+  const current = step?.planState ? workPlanState(step) : null;
+  if (current?.state !== "stopped") return null;
+  return { line: planStopLine(current.stopped), why: planStopWhy(current.stopped) };
+}
+
 function workPlanStepLine(step, request, running = false) {
   if (!step) return "";
   const current = workPlanState(step, request);
@@ -433,6 +446,7 @@ export {
   workPlanStateWord,
   workPlanStatusLine,
   workPlanStep,
+  workPlanStopped,
   workPlanTitleInText,
   workPlanWaitingWork,
   workPlanWork,

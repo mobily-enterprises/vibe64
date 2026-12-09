@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, unref, watch, watchEffect } from "vue";
 import { useShellWebErrorRuntime } from "@jskit-ai/shell-web/client/error";
 import { parseLongTextReviewBlocks } from "@jskit-ai/assistant-core/shared/conversation";
-import { parseWorkPlanLines, workPlanFreshness, workPlanItems, workPlanStateWord } from "@local/vibe64-terminals/shared/assistantWorkPlan";
+import { parseWorkPlanLines, workPlanFreshness, workPlanItems, workPlanStateWord, workPlanStopped } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import { useRealtimeEvent } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
@@ -110,6 +110,9 @@ const step = computed(() => overview.value?.current?.step || null);
 // The current plan's state in the plan machine's word (Building, Checking, Done or Stopped), never "Completed" while its
 // final check runs; an archived plan keeps Completed or Unfinished.
 const planStateWord = computed(() => (archiveId.value ? "" : workPlanStateWord(step.value)));
+// A Stopped plan's line and why it stopped, under its chip: the person reads there which check didn't run and why, in
+// full, where the card above the message box cuts it (9 Dec 2026).
+const planStopped = computed(() => (archiveId.value ? null : workPlanStopped(step.value)));
 // When the AI last brought the active plan up to date and how many files changed since: the facts that keep a plan
 // behind its work from looking current. The minutes move on with the clock; the count with each change event.
 const now = ref(Date.now());
@@ -369,6 +372,10 @@ watch(() => props.active, (active) => {
               </v-chip>
             </span>
           </div>
+          <div v-if="planStopped" class="work-plan-stopped mb-5" data-testid="vibe64-plan-stopped-reason">
+            <p class="text-title-small">{{ planStopped.line }}</p>
+            <p v-if="planStopped.why" class="text-body-medium">{{ planStopped.why }}</p>
+          </div>
           <Vibe64DeepRunParts
             v-if="!archiveId && plan.deepRun" :deep-run="plan.deepRun" :can-accept="plan.status === 'active'"
             :pending="!canChangePlan" @accept="acceptPart"
@@ -404,5 +411,6 @@ watch(() => props.active, (active) => {
 .work-plan-archive-copy { min-width: 0; }
 .work-plan-history-title { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .work-plan-file-warning { overflow-wrap: anywhere; }
+.work-plan-stopped { overflow-wrap: anywhere; }
 .work-plan-empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; min-height: 12rem; }
 </style>

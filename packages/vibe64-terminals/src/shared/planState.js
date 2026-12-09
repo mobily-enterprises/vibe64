@@ -85,4 +85,21 @@ function workPlanState(step, request = null) {
 const planStopLine = (stopped) =>
   `${stopped?.reason === "question" ? "Plan waiting" : "Plan stopped"}: ${stopped?.summary || PLAN_STOP_SUMMARIES.ended}`;
 
-export { PLAN_STATES, PLAN_STOP_SUMMARIES, checkLog, planStopLine, planStopRecord, workPlanState };
+// The stops whose message the person doesn't read under the plan's line: a failed check's is the AI's (its commands,
+// check ids, file lists and error lines: the owner, 8 Dec 2026), as its line names the parts that failed and its
+// report turn says why in words; a question's and a message's cards say what waits instead.
+const STOPS_WITHOUT_WHY = Object.freeze(["check-failed", "question", "message"]);
+
+/**
+ * Why a plan stopped, as the person reads it under its line ("Plan stopped: <why>"): the stop's own message, which
+ * says what stopped it and what Retry does; for a final check that couldn't run, which check and the reason its runner
+ * gave (9 Dec 2026: a quick check a test machine refused read only "the final check couldn't run"). "" for a failed
+ * check, a question or a message (STOPS_WITHOUT_WHY).
+ * @param {{ reason?: string, message?: string } | null | undefined} stopped the plan's Stopped record
+ */
+function planStopWhy(stopped) {
+  if (!stopped || STOPS_WITHOUT_WHY.includes(stopped.reason)) return "";
+  return String(stopped.message || "").trim();
+}
+
+export { PLAN_STATES, PLAN_STOP_SUMMARIES, checkLog, planStopLine, planStopRecord, planStopWhy, workPlanState };

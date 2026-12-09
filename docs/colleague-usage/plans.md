@@ -276,8 +276,9 @@ with its reason, until you choose **Fix it** or **Retry**. The card above the
 message box says which: **Plan: building · 2 of 6 built**, **Plan: waiting
 on background commands · the full test suite, part 2 of 4 (unit tests)**,
 **Plan done** or **Plan stopped: unit tests failed**, and a stopped plan's
-card shows its headline and **Fix it** and **Retry**; what failed in detail is
-the AI's to read. While the final check runs, the session is waiting on
+card shows its headline, why it stopped (a check that couldn't run names the
+check and the reason) and **Fix it** and **Retry**; a failed check's commands
+and error lines are the AI's to read. While the final check runs, the session is waiting on
 background commands: its tab shows a busy sign with the tooltip **Waiting on
 background commands**, and the session list, Colleague and agents driving
 Vibe64 say so too. See [Follow a plan's steps](plan-steps.md#the-next-step-above-the-message-box).

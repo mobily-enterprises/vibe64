@@ -1,7 +1,7 @@
 import { assistantRoutingRequestCanBeReplaced, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { workPlanCurrent, workPlanStatusLine, workPlanTitles, workPlanWaitingWork, workPlanWork } from "./assistantWorkPlan.js";
-import { planStopLine, workPlanState } from "./planState.js";
+import { planStopLine, planStopWhy, workPlanState } from "./planState.js";
 import { turnStopSentence } from "./turnStopText.js";
 
 // When an action held by other work becomes available: during the assistant's turn, while the person's message is
@@ -194,12 +194,13 @@ function assistantNextStep({
     const viewPlan = { kind: "view-plan", label: "View plan" };
     return { ...card("plan-ready", "$checklist", `Plan ready${at}`, starts, own.action, viewPlan), next: "" };
   }
-  // The plan stopped (shared/planState.js): one row, its headline and the person's actions: Fix it (Building, the AI
-  // told what stopped it) where something failed, and Retry (the state it stopped in). Whatever stopped it, the headline
-  // says it: no stop's message is a second line of the card (the owner, 8 Dec 2026: "I just want to be able to *talk*
-  // about shit"), and a check's commands, check ids, file lists and error lines stay in the plan's record, for the AI.
-  // Nothing goes on by itself; where Main chat can't go on with a plan (a goal holds it, or a team member's chat) it
-  // only says so.
+  // The plan stopped (shared/planState.js): one compact row, its headline and the person's actions: Fix it (Building,
+  // the AI told what stopped it) where something failed, and Retry (the state it stopped in). Whatever stopped it, the
+  // headline says it, and under it the stop's message says why (planStopWhy: a final check that couldn't run names the
+  // check and its runner's reason, 9 Dec 2026), cut to a few lines so the message box stays in view (the owner, 8 Dec
+  // 2026: "I just want to be able to *talk* about shit"). A failed check's commands, check ids, file lists and error
+  // lines stay in the plan's record, for the AI: its headline names the parts that failed. Nothing goes on by itself;
+  // where Main chat can't go on with a plan (a goal holds it, or a team member's chat) it only says so.
   const planNow = step ? workPlanState(step, request) : null;
   if (planNow?.state === "stopped") {
     const { reason, part = "" } = planNow.stopped;
@@ -216,7 +217,7 @@ function assistantNextStep({
     if (reason === "question") return { ...facts("stopped", "$pending", planStopLine(planNow.stopped), "", behindLine(freshness)), stopped: { part } };
     const fixable = FIXABLE_STOPS.includes(reason);
     return {
-      ...facts("stopped", "$stopCircle", planStopLine(planNow.stopped), "", behindLine(freshness)),
+      ...facts("stopped", "$stopCircle", planStopLine(planNow.stopped), planStopWhy(planNow.stopped), behindLine(freshness)),
       primary: planContinues ? hold(fixable ? "fix" : "retry", fixable ? "Fix it" : "Retry", options) : null,
       secondary: planContinues && fixable ? hold("retry", "Retry", options) : null,
       stopped: { part }

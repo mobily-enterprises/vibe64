@@ -84,8 +84,10 @@ is the runner's ordinary command.
     browser tests failed**, with **Fix it** and **Retry** (see [When it
     fails](#when-it-fails)).
   - When the check can't run (refused, a machine lost, a time limit), the plan
-    stops the same way: **Plan stopped: the final check couldn't run**, saying
-    why.
+    stops the same way: **Plan stopped: the final check couldn't run**, and
+    under it which check and why, such as **The plan's final check couldn't
+    run (jskit check): the test machine refused the check: …**. The plan view
+    shows the same under its **Stopped** chip.
 - **Where the host runs no checks**, one AI turn on Senior (**Run the plan's
   final check.**, labelled **The plan's final check**) runs each entry of the
   project's Verification once, in order, every entry even after one fails,

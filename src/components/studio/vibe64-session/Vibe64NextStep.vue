@@ -10,9 +10,9 @@
   >
     <!-- A stopped plan, whatever stopped it, is one compact row: its icon, its headline (two lines at most, cut with an
          ellipsis; its tooltip and screen readers have the whole of it) and its actions (Fix it and Retry, or Retry
-         alone), which wrap under the headline only where the row can't hold them. A held action says why as its
-         tooltip and accessible description, never as a line. A failed check's commands, check ids, file lists and
-         error lines are the AI's to read, never the card's. -->
+         alone), which wrap under the headline only where the row can't hold them; under it, why it stopped. A held
+         action says why as its tooltip and accessible description, never as a line. A failed check's commands, check
+         ids, file lists and error lines are the AI's to read, never the card's. -->
     <template v-if="step.stopped">
       <div class="vibe64-next-step__row vibe64-next-step__row--stopped" data-testid="vibe64-plan-stopped">
         <v-icon class="vibe64-next-step__icon vibe64-next-step__icon--stopped" :icon="step.icon" size="20" aria-hidden="true" />
@@ -50,6 +50,23 @@
           </v-tooltip>
         </div>
       </div>
+      <!-- Why it stopped, the stop's own message (planStopWhy): for a final check that couldn't run, which check and the
+           reason its runner gave. Three lines at most, cut with an ellipsis, so the message box stays in view; its
+           tooltip, screen readers and the plan view have the whole of it. A failed check's card has none: its headline
+           names the parts that failed. -->
+      <v-tooltip v-if="step.supporting" :model-value="whyOpen" :text="step.supporting" location="top" max-width="480" @update:model-value="requestWhy">
+        <template #activator="{ props: tooltip }">
+          <p
+            v-bind="whyProps(tooltip)"
+            class="text-body-small vibe64-next-step__stopped-why"
+            data-testid="vibe64-plan-stopped-why"
+            :tabindex="whyCut ? 0 : undefined"
+            v-on="whyEvents"
+          >
+            {{ step.supporting }}
+          </p>
+        </template>
+      </v-tooltip>
       <p v-if="actionError" class="text-body-small vibe64-next-step__error vibe64-next-step__stopped-error" role="alert">{{ actionError }}</p>
     </template>
     <!-- Closed, the card is one row: icon, headline cut with an ellipsis, More, and its actions. Nothing on it wraps. -->
@@ -156,9 +173,10 @@ import { useTruncatedTooltip } from "@/composables/useTruncatedTooltip.js";
 // no room for (Stop and No stay on it). It closes again whenever the step changes; an action's error stays in view as
 // one cut line. A stopped plan (the owner's simple plan machine, 7 Dec 2026: "A failure in the tests should stop
 // things, with the correct message, and then the retry is up to the user") is one compact row with nothing behind
-// More: its headline, two lines at most, and Retry beside the filled Fix it, so it never pushes the message box out of
-// view (8 Dec 2026: "I just want to be able to *talk* about shit"). What a failed check printed stays in the plan's
-// record, for the AI.
+// More: its headline, two lines at most, and Retry beside the filled Fix it, with why it stopped under it, three lines
+// at most (9 Dec 2026: "the final check couldn't run" alone never said which check or why), so it never pushes the
+// message box out of view (8 Dec 2026: "I just want to be able to *talk* about shit"). What a failed check printed
+// stays in the plan's record, for the AI.
 const props = defineProps({
   // assistantNextStep's step, null when nothing waits or runs.
   step: { type: Object, default: null },
@@ -248,6 +266,10 @@ watch(() => [props.step?.state, props.step?.headline, props.request?.messageId],
 const {
   activatorProps: headlineProps, truncated: headlineCut, open: headlineOpen, request: requestHeadline, on: headlineEvents
 } = useTruncatedTooltip(() => props.step?.headline);
+// A stopped plan's why, cut at its third line, has the same tooltip as its headline.
+const {
+  activatorProps: whyProps, truncated: whyCut, open: whyOpen, request: requestWhy, on: whyEvents
+} = useTruncatedTooltip(() => (props.step?.stopped ? props.step.supporting : ""));
 watch(() => [props.request?.messageId, props.request?.status], ([id, status], [previousId, previousStatus]) => {
   if (!props.active || !id || id !== previousId || status !== "waiting" || previousStatus === "waiting" || !props.request.stopped) return;
   feedback.report({ source: "vibe64.chat.review", message: "Paused at your request.", intent: "action-feedback",
@@ -365,6 +387,19 @@ watch(() => [props.request?.messageId, props.request?.status], ([id, status], [p
   padding: 0 4px 4px 28px;
 }
 
+/* Why it stopped, under the headline, from the headline's start: three lines at most, cut with an ellipsis; the whole
+   of it stays in the page. */
+.vibe64-next-step__stopped-why {
+  -webkit-box-orient: vertical;
+  color: rgb(var(--v-theme-on-surface-variant));
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding: 0 4px 4px 28px;
+}
+
 summary {
   align-content: center;
   cursor: pointer;
@@ -379,7 +414,8 @@ summary {
     min-height: 48px;
   }
 
-  .vibe64-next-step__headline {
+  .vibe64-next-step__headline,
+  .vibe64-next-step__stopped-why {
     -webkit-touch-callout: none;
     user-select: none;
   }

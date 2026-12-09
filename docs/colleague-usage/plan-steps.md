@@ -99,7 +99,7 @@ one line, and **More** shows the whole of it.
 | **Plan: building · 2 of 6 built** | **Stop**, while the AI's turn runs | The AI builds the plan's items. It goes on from turn to turn by itself |
 | **Plan: building · Review and Deslop** | **Stop**, while the AI's turn runs | Every item is built: the plan's Review and Deslop runs |
 | **Plan: waiting on background commands · the full test suite, part 2 of 4 (unit tests)** (or **Plan: waiting on background commands · the full test suite**, when the host doesn't say which part runs) ▶ and **Stop**, with or without an AI turn | Vibe64 runs the project's whole Verification, one part after another, every part, and reports every part that fails; **Stop** stops it and reports no failure. See [The plan's final check](full-test-suite.md) |
-| **Plan stopped: unit tests failed** | **Fix it**, **Retry** | Something stopped the plan; the card is the one message below |
+| **Plan stopped: unit tests failed** (or **Plan stopped: the final check couldn't run**, with the check and the reason under it) | **Fix it**, **Retry** | Something stopped the plan; see [When the plan stops](#when-the-plan-stops) |
 | **Plan waiting: the AI asked you something** | none | The AI asked you something and the plan waits: your answer in chat carries it on, with no **Retry** |
 | **Plan is paused. A message was received. Press 'Resume'.** | **Resume** | Your message arrived while the final check ran in an AI turn rather than on the host's check runner, between that check's turns: it went to the AI at once, and the plan paused. **Resume** carries the plan on from where it paused, as **Retry** does for other stops; while the AI's answer runs it is greyed out, with no line under it. A plan being built never pauses for a message |
 | **Needs you: 1 of 6 built, 0 tested · Replies join their thread** and **It asked 2 questions. Answer below; your reply goes back to it.** | **Stop**, while the work waits for your reply | The AI asked you something; your reply goes back to it |
@@ -108,18 +108,29 @@ one line, and **More** shows the whole of it.
 
 #### When the plan stops
 
-A stopped plan's card is its headline and its actions, all in view, on a
-phone too:
+A stopped plan's card is its headline, why it stopped and its actions, all in
+view, on a phone too:
 
 - what stopped it, such as **Plan stopped: unit tests failed** (with several
-  failing parts, each is named);
+  failing parts, each is named) or **Plan stopped: the final check couldn't
+  run**;
+- under it, why, in Vibe64's words: for a check that couldn't run, which
+  check and the reason the check runner gave, such as **The plan's final check
+  couldn't run (jskit check): the test machine refused the check: …**; for
+  2 turns without progress, what the AI reported; for your **Stop**, a turn
+  that ended or was interrupted, or a restart, what happened and what
+  **Retry** does;
 - **Retry** and **Fix it**, the one filled button. Nothing else is offered.
 
-A failed check's commands, check ids, file lists and error lines are not on
-the card: the plan keeps them for the AI, which **Fix it** tells, and which
-you can ask about in chat. Whatever stopped the plan, the card is one row: the
-headline (two lines at most; its tooltip shows all of it) and the buttons. A
-button that waits for the AI's answer says why in its tooltip.
+A failed check's card has no line under its headline: its commands, check ids,
+file lists and error lines are not on the card. The plan keeps them for the
+AI, which **Fix it** tells, which tells you in a sentence or two what failed,
+and which you can ask about in chat. Whatever stopped the plan, the card is
+one row: the headline (two lines at most; its tooltip shows all of it) and the
+buttons, with the reason under it (three lines at most; its tooltip and the
+plan view show all of it). A button that waits for the AI's answer says why in
+its tooltip. The plan view (**View active plan**) shows the same headline and
+reason, whole, under its **Stopped** chip.
 
 What stops a plan, each with its own words after **Plan stopped:**: a part of
 the final check failed; the check couldn't run; you
