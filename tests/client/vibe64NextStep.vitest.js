@@ -651,8 +651,10 @@ it("a refused Fix it or Retry says why beside them", async () => {
 });
 
 // A host shows its session-checks icon on the plan line (vibe64SessionChecks.js): given checksHostId, the card keeps one
-// empty place with that id before its actions, on the closed row and on a stopped one, and none without it.
-it("keeps one place for the host's checks icon before its actions, closed or stopped, and none without checksHostId", async () => {
+// empty place with that id first among its actions, on the closed row and on a stopped one, and none without it. On a
+// stopped row it is inside the actions, so where they wrap under the headline (a phone) the icon goes with Retry instead
+// of staying behind on the headline's line (the owner, 10 Dec 2026: beside the play or Retry button).
+it("keeps one place for the host's checks icon first among its actions, closed or stopped, and none without checksHostId", async () => {
   const id = "plan-checks-host";
   // Rendered without its comments, so what sits next to what reads plainly.
   const renderWith = async (step, props = {}) =>
@@ -669,18 +671,20 @@ it("keeps one place for the host's checks icon before its actions, closed or sto
     expect(places(html), label).toHaveLength(1);
     expect(places(html)[0], label).toMatch(/\bclass="vibe64-next-step__checks"/u);
     expect(places(html)[0], label).toMatch(/\bdata-testid="vibe64-next-step-checks"/u);
-    // Closed: the actions' first child, before Stop and Continue, or alone. Stopped: just before Retry and Fix it.
+    // Closed: the actions' first child, before Stop and Continue, or alone. Stopped: the stopped actions' first child,
+    // just before Retry and Fix it (each in its tooltip's wrapper).
     if (step === quiet) expect(html, label).toMatch(/<div class="vibe64-next-step__actions"[^>]*><span\b[^>]*id="plan-checks-host"[^>]*><\/span><\/div>/u);
     else if (step === closed) expect(html, label).toMatch(/<div class="vibe64-next-step__actions"[^>]*><span\b[^>]*id="plan-checks-host"[^>]*><\/span><button\b/u);
-    else expect(html, label).toMatch(new RegExp(`<span\\b[^>]*id="plan-checks-host"[^>]*></span><div class="${actions}"[^>]*>`, "u"));
+    else expect(html, label).toMatch(new RegExp(`<div class="${actions}"[^>]*><span\\b[^>]*id="plan-checks-host"[^>]*></span><span class="vibe64-next-step__held"`, "u"));
     const without = await renderWith(step);
     expect(without, label).not.toContain("vibe64-next-step__checks");
     expect(without, label).not.toContain("plan-checks-host");
   }
   // With no action and no host, the closed row has no actions at all, as before.
   expect(await renderWith(quiet)).not.toContain("vibe64-next-step__actions");
-  // A stopped row with no actions still keeps the place.
+  // A stopped row with no actions still keeps the place, alone where its actions go; with no host either, there is none.
   const waiting = await renderWith(stoppedStep({ primary: null, secondary: null }), { checksHostId: id });
   expect(places(waiting)).toHaveLength(1);
-  expect(waiting).not.toContain("vibe64-next-step__stopped-actions");
+  expect(waiting).toMatch(/<div class="vibe64-next-step__stopped-actions"[^>]*><span\b[^>]*id="plan-checks-host"[^>]*><\/span><\/div>/u);
+  expect(await renderWith(stoppedStep({ primary: null, secondary: null }))).not.toContain("vibe64-next-step__stopped-actions");
 });
