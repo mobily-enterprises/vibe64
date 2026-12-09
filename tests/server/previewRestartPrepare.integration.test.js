@@ -36,9 +36,10 @@ async function eventually(operation, attempts = 200) {
   throw failure;
 }
 
-/** The outcome of `promise` if it settles within `ms`, else "pending". */
+/** The outcome of `promise` if it settles within `ms`, else "pending". The wait ends with the race. */
 function settledWithin(promise, ms) {
-  return Promise.race([promise, delay(ms, "pending")]);
+  const decided = new AbortController();
+  return Promise.race([promise, delay(ms, "pending", { signal: decided.signal })]).finally(() => decided.abort());
 }
 
 /**

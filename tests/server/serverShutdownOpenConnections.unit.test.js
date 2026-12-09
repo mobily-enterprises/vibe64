@@ -108,10 +108,12 @@ test("a stop with an open WebSocket whose peer never answers, and an open event 
     });
 
     const startedAt = performance.now();
+    // The deadline is cleared once the stop ends, or it would hold the file's process 3.5 s after it.
+    let deadline;
     await Promise.race([
       handler("SIGTERM"),
-      new Promise(resolve => setTimeout(resolve, SHUTDOWN_TIMEOUT_MS + 500))
-    ]);
+      new Promise(resolve => { deadline = setTimeout(resolve, SHUTDOWN_TIMEOUT_MS + 500); })
+    ]).finally(() => clearTimeout(deadline));
     const elapsedMs = performance.now() - startedAt;
 
     assert.deepEqual(logged.filter(({ fields }) => fields?.event === "vibe64.server.shutdown_timeout")

@@ -131,7 +131,12 @@ async function startShareProcess(t, base, file) {
     },
     async stop() {
       child.send("stop");
-      return Promise.race([exited, delay(WAIT_MS).then(() => assert.fail(`the share's process did not stop:\n${report()}`))]);
+      // The wait ends once the process has, or it would hold the file's process WAIT_MS after its last test.
+      const stopped = new AbortController();
+      return Promise.race([
+        exited,
+        delay(WAIT_MS, undefined, { signal: stopped.signal }).then(() => assert.fail(`the share's process did not stop:\n${report()}`))
+      ]).finally(() => stopped.abort());
     }
   };
 }

@@ -504,7 +504,9 @@ setInterval(() => {}, 1000);
   }
   const exited = new Promise((resolve) => wrapper.once("exit", () => resolve(Date.now())));
   wrapper.kill("SIGHUP");
-  const exitedAt = await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5_000, 0))]);
+  let deadline;
+  const exitedAt = await Promise.race([exited, new Promise((resolve) => { deadline = setTimeout(resolve, 5_000, 0); })])
+    .finally(() => clearTimeout(deadline));
   assert.ok(exitedAt > 0, "the wrapper exits once the launch has cleaned up");
   assert.ok(existsSync(path.join(root, "cleaned")), "the launch was stopped and cleaned up before the wrapper exited");
   assert.ok(Number(await readFile(path.join(root, "cleaned"), "utf8")) <= exitedAt);
