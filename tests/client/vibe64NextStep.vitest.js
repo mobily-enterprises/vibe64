@@ -507,6 +507,8 @@ it("shows a plan its final check stopped as its short headline and Fix it and Re
 // stop's message, 9 Dec 2026), except for a final check's stop (its report turn's reply says why), a question and a
 // message.
 const WITH_WHY = ["stalled", "stop", "ended", "interrupted"];
+// The stops where something failed for the AI to fix: Fix it comes first, and the card is an error.
+const REAL_FAILURES = ["check-failed", "check-not-run", "stalled"];
 const STOP_REASONS = {
   "check-failed": "unit tests failed", "check-not-run": "the final check couldn't run", stalled: "2 turns without progress",
   question: "the AI asked you something", stop: "you pressed Stop", ended: "the AI's turn ended", interrupted: "the AI's turn was interrupted",
@@ -539,8 +541,13 @@ it("shows every stopped plan as one compact row: its headline and actions, why i
         if (why) expect(html, label).toMatch(/<p\b[^>]*\bvibe64-next-step__stopped-why\b[^>]*>\s*Stopped: /u);
         // Why a held action waits is never a visible line.
         expect([...html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gu)].map(([, inner]) => text(inner)).join(" "), label).not.toContain("available");
-        // The stop circle is in the error colour; a plan that waits on the person's answer or message is no error.
-        expect(html.includes("vibe64-next-step__icon--stopped"), label).toBe(!["question", "message"].includes(reason));
+        // A real failure (Material 3 review, 9 Dec 2026) is on the error container with the stop circle; a stop that only
+        // waits for the person (their Stop, a message, a question, a turn that ended or was interrupted) keeps the card's
+        // own look, with the clock, as the plan view's blue banner does.
+        const failed = REAL_FAILURES.includes(reason);
+        expect(html, label).toMatch(failed ? /<section\b[^>]*class="[^"]*\bvibe64-next-step--failed\b/u : /<section\b(?![^>]*vibe64-next-step--failed)[^>]*>/u);
+        expect(html.includes("vibe64-next-step__icon--stopped"), label).toBe(failed);
+        expect(step.icon, label).toBe(failed ? "$stopCircle" : "$pending");
       }
     }
   }

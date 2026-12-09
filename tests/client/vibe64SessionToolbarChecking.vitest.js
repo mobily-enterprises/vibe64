@@ -55,8 +55,11 @@ async function renderTab(session) {
   app.provide(VIBE64_SESSION_TOOLTIP_KEY, createVibe64SessionTooltipState());
   const html = await renderToString(app);
   const tab = html.match(/<button[^>]*class="studio-ai-sessions__tab[ "][^>]*>/u)?.[0] || "";
+  const describedBy = tab.match(/aria-describedby="([^"]*)"/u)?.[1] || "";
   return {
     ariaLabel: tab.match(/aria-label="([^"]*)"/u)?.[1] || "",
+    // What the tab's accessible description says: the element its aria-describedby names.
+    description: describedBy ? (html.match(new RegExp(`<[^>]+id="${describedBy}"[^>]*>([^<]*)<`, "u"))?.[1] || "") : "",
     classes: (tab.match(/class="([^"]*)"/u)?.[1] || "").split(/\s+/u),
     status: html.match(/<dt[^>]*>Status<\/dt><dd[^>]*>([^<]*)<\/dd>/u)?.[1] || "",
     // What marks its state where the dot is: the needs-you icon, or the dot.
@@ -95,7 +98,8 @@ describe("session tab while the plan's suite runs in the background", () => {
 // 9 Dec 2026: a session whose plan stopped at its final check, waiting for the person's Retry or Fix it, looked like
 // any idle session. A session that needs the person (its plan Stopped, or its request waiting for their reply) has the
 // needs-you tab: an icon in the warning colour where its dot is (its shape says it, not only its colour), "Needs you" as
-// its status and what it waits for in its accessible name.
+// its status, and a short accessible name with what it waits for as its description (Material 3 review, 9 Dec 2026: the
+// whole stop message was read as its name on every focus).
 describe("session tab that needs the person", () => {
   const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check.";
   const stopped = { ...base, metadata: { assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "complete",
@@ -108,9 +112,15 @@ describe("session tab that needs the person", () => {
     expect(tab.classes).not.toContain("studio-ai-sessions__tab--thinking");
     expect(tab.mark).toBe("needs-you icon");
     expect(tab.status).toBe("Needs you");
-    const label = tab.ariaLabel.replaceAll("&#39;", "'");
-    expect(label).toContain("needs you: Plan stopped: the final check couldn't run");
-    expect(label).not.toContain(refused);
+    expect(tab.ariaLabel).toMatch(/, needs you\.$/u);
+    expect(tab.ariaLabel).not.toMatch(/Plan stopped/u);
+    expect(tab.description.replaceAll("&#39;", "'")).toBe("Plan stopped: the final check couldn't run");
+    expect(tab.description).not.toContain("jskit check");
+    // A stop no AI explains keeps its why, in the description, never the name.
+    const stalled = await renderTab({ ...stopped, planStopped: { reason: "stalled", summary: "2 turns without progress",
+      message: "Two turns reported no progress: the tests need a database." } });
+    expect(stalled.ariaLabel).toBe(tab.ariaLabel);
+    expect(stalled.description).toBe("Plan stopped: 2 turns without progress. Two turns reported no progress: the tests need a database.");
   });
 
   it("marks a session whose request waits for the person's reply, as a question does", async () => {
@@ -119,6 +129,7 @@ describe("session tab that needs the person", () => {
     expect(tab.classes).toContain("studio-ai-sessions__tab--needs-you");
     expect(tab.status).toBe("Needs you");
     expect(tab.ariaLabel).toMatch(/, needs you\.$/u);
+    expect(tab.description, "a question is in the chat: nothing to describe").toBe("");
   });
 
   it("keeps Working while the AI is at work, and an idle session unmarked", async () => {

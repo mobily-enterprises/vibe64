@@ -134,12 +134,18 @@ it("shows a Stopped plan's line under its chip, and why where no AI says it", as
   await nextTick();
   expect(f.state().planStopped.line).toBe("Plan waiting: the AI asked you something");
   expect(f.state().planStoppedWaits).toBe(true);
+  // The person's Stop failed nothing: it waits for them, blue with the clock, as the card above the message box shows it.
+  mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "stop", summary: "you pressed Stop",
+    message: "Stopped at your request.", stoppedIn: "building" }) } };
+  await nextTick();
+  expect(f.state().planStoppedWaits).toBe(true);
   // A stop no AI explains keeps its why: 2 turns without progress.
   mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "stalled",
     summary: "2 turns without progress", message: "Two turns reported no progress: the tests need a database." }) } };
   await nextTick();
   expect(f.state().planStopped).toEqual({ line: "Plan stopped: 2 turns without progress",
     why: "Two turns reported no progress: the tests need a database." });
+  expect(f.state().planStoppedWaits).toBe(false);
   mocks.resource.data.value = { ...active, current: { status: "active", step: { step: "completed", planState: { state: "checking", at } } } };
   await nextTick();
   expect(f.state().planStopped).toBe(null);
