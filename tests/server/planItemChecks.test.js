@@ -508,7 +508,11 @@ test("the host's check reaches the rules by session id through the check policy,
   const { TERMINALS_CHECK_POLICY_TOKEN, createCheckPolicy } = await import("@local/vibe64-terminals/server/hostChecks");
   assert.equal(TERMINALS_CHECK_POLICY_TOKEN, "vibe64.terminals.check-policy");
   // The host's check runs inside the session's project, where the project's session store opens by id.
-  const policy = createCheckPolicy({ project: { createSessionStore: async ({ sessionId }) => (sessionId === "session-1" ? f.context.runtime.store : null) } });
+  const policy = createCheckPolicy({ project: {
+    createSessionStore: async ({ sessionId }) => (sessionId === "session-1" ? f.context.runtime.store : null),
+    // The project's check records live under its state root.
+    createRuntimeWithoutSource: async () => ({ stateRoot: f.context.runtime.stateRoot })
+  } });
   const refused = await policy.wholeCheckRefusal("session-1");
   assert.match(refused.refusal.reason, /^A plan's turns never run the whole Verification: run an item's own tests with vibe64-helper plan check --item N\.$/u);
   assert.match(refused.refusal.fix, /vibe64-helper plan check --item N/u);

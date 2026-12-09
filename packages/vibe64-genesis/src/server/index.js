@@ -43,6 +43,7 @@ import {
 import { VIBE64_PROJECT_SERVICES_SECTION, parseVibe64ProjectServicesLines, vibe64ProjectServicesInspection } from "./projectServices.js";
 import { VIBE64_BROWSER_SUITES_SECTION, vibe64BrowserSuitesInspection } from "./browserSuites.js";
 import { VIBE64_STAGING_DATA_SECTION, vibe64StagingDataInspection } from "./stagingData.js";
+import { failedOnly, failedOnlyRun } from "./testFileFailures.js";
 import { namedFilesPlan, runsWholeSuite } from "./testFileRunners.js";
 import { VIBE64_TEST_FILES_SECTION, parseVibe64TestFilesLines, vibe64TestFilesInspection } from "./testFiles.js";
 import {
@@ -736,6 +737,8 @@ export {
   parseVibe64ProjectServicesLines,
   inspectVibe64TestFiles,
   namedFilesPlan,
+  failedOnly,
+  failedOnlyRun,
   runsWholeSuite,
   parseVibe64TestFilesLines,
   inspectVibe64IntegrationSetup,

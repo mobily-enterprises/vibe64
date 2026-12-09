@@ -135,8 +135,12 @@ item, the item stays **Built** and says why and how to fix it, for example:
 - this host runs no checks for Vibe64 (a host provides them as described in
   [the host check runner contract](../host-check-runner-contract.md)).
 
-A check that already passed on the same code is not run again. A refactor
-item needs no tests of its own; the plan's full run at its end covers it.
+A check that already passed on the same code (with the same installed
+dependencies and Development Env) is not run again. An item's check that failed
+runs only the files that failed when it runs again, saying so; once those pass,
+the next check of the item runs all its files once, and the plan's final check
+runs everything. A refactor item needs no tests of its own; the plan's full run
+at its end covers it.
 
 An item's check runs its tests twice (on the session's code, then on the code
 before the plan), and a session's checks run one at a time, so the AI checks

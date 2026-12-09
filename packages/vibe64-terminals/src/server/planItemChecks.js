@@ -9,7 +9,7 @@
 // session's tree. A red run that ran nothing says why on the item. Only that record makes the item "Built, tests pass";
 // an agent's word never does. A runner Vibe64
 // doesn't know, or a host with no check runner, leaves the item Built with the reason and the fix. A check that passed
-// on the same tree is never run again: its record comes back.
+// on the same tree is never run again: its record comes back (the project's check records, checkRecords.js).
 //
 // The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
 // supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
@@ -19,13 +19,12 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { inspectGenesisVerification, inspectVibe64TestFiles, namedFilesPlan } from "@local/vibe64-genesis/server";
 import { vibe64Error } from "@local/vibe64-core/server/core";
-import { serializeByKey, writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
-import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
+import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { sessionCheckCopiesPath, sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { MANUAL_PROOF_FORM, workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { readItemChecks, readPlanState, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
 import { commitNamed, planStartCommit, sourceGit } from "./afterPlanBase.js";
-import { turnSourceStart } from "./planSourceChanges.js";
+import { createCheckRecords, treeIdentityOf } from "./checkRecords.js";
 
 /** @typedef {import("./types.js").CheckRunner} CheckRunner */
 
@@ -34,9 +33,6 @@ import { turnSourceStart } from "./planSourceChanges.js";
 // check, and an item stays Built.
 const TERMINALS_CHECK_RUNNER_TOKEN = "vibe64.terminals.check-runner";
 const NO_CHECK_RUNNER = null;
-const NAMED_CHECKS_KEPT = 200;
-// Each session's named-checks.json, one update at a time: checks that end together (parallel whole runs) lose no record.
-const namedChecksUpdates = new Map();
 
 /**
  * Checks a host's check runner when it is received.
@@ -66,9 +62,24 @@ async function readStackChecks(sourceRoot) {
   return { verification, testFiles, scripts };
 }
 
-/** The session's tree as one id: each repository's HEAD and what each changed file holds. */
+/**
+ * The session's connected copies; null when their records can't be read (Save and Update report those), so nothing that
+ * reads them is keyed as though the session had none.
+ */
+function connectedCopiesOf(session) {
+  try {
+    return sessionConnectedCopies(session);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The session's tree as one id, the tree's part of a check's key (checkRecords.js): its source's and each connected
+ * copy's content and installed dependencies. Null when one can't be read.
+ */
 async function treeIdentity(session) {
-  return sha256Hex(JSON.stringify(await turnSourceStart(session)));
+  return treeIdentityOf({ root: sessionSourcePath(session), copies: connectedCopiesOf(session) });
 }
 
 /**
@@ -344,7 +355,7 @@ async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, s
   }
   const tree = await treeIdentity(session);
   const earlier = (await readItemChecks(context)).find((check) => check.item === number && check.title === entry.title &&
-    JSON.stringify(check.files) === JSON.stringify(files) && check.tree === tree && check.passed === true);
+    JSON.stringify(check.files) === JSON.stringify(files) && Boolean(tree) && check.tree === tree && check.passed === true);
   if (earlier) return { item: number, check: earlier, already: true };
   let green;
   try {
@@ -409,18 +420,19 @@ async function wholeCheckRefusal(context) {
   return null;
 }
 
-function namedChecksPath(context) {
-  return path.join(context.runtime.store.paths(context.session.sessionId).sessionRoot, "checks", "named-checks.json");
+/**
+ * The project's check records as a plan's own calls reach them: over the project's state root in the context, with no
+ * Development Env (its named checks keyed as they always were: their command, files and tree).
+ */
+function recordsOf(context) {
+  return createCheckRecords({
+    stateRoot: async () => context.runtime.stateRoot,
+    environment: async () => ({}),
+    copiesOf: connectedCopiesOf
+  });
 }
-async function readNamedChecks(context) {
-  try {
-    const parsed = JSON.parse(await readFile(namedChecksPath(context), "utf8"));
-    return Array.isArray(parsed?.records) ? parsed.records : [];
-  } catch {
-    return [];
-  }
-}
-const namedKey = ({ argv, files }) => sha256Hex(JSON.stringify([argv, [...files].sort()]));
+// A named check as its runner was asked it, its files in one order.
+const namedArgv = ({ argv, files }) => (files.length > 0 ? [...argv, "--", ...[...files].sort()] : argv);
 
 /**
  * The passed record of a named-files check on the session's tree as it is now, which the host's check returns rather
@@ -430,8 +442,9 @@ const namedKey = ({ argv, files }) => sha256Hex(JSON.stringify([argv, [...files]
  * @param {{ argv: string[], files: string[] }} check
  */
 async function namedCheckRecord(context, session, check) {
-  const [tree, records] = await Promise.all([treeIdentity(session), readNamedChecks(context)]);
-  return records.find((record) => record.key === namedKey(check) && record.tree === tree && record.exit === 0) || null;
+  const records = recordsOf(context);
+  const source = sessionSourcePath(session);
+  return records.passOf((await records.inputsOf({ session, argv: namedArgv(check), cwd: source, treeRoot: source })).key);
 }
 
 /**
@@ -441,37 +454,25 @@ async function namedCheckRecord(context, session, check) {
  * @param {{ argv: string[], files: string[] }[]} checks
  */
 async function namedChecksPassed(context, tree, checks) {
-  const records = await readNamedChecks(context);
-  return checks.every((check) => records.some((record) => record.key === namedKey(check) && record.tree === tree && record.exit === 0));
+  return recordsOf(context).entriesPassed(tree, {}, checks.map(namedArgv));
 }
 
 /**
- * Records a named-files check the host ran, on the session's tree as it is now, one record at a time per session.
+ * Records a named-files check the host ran, on the session's tree as it is now: a host that gives only the named check
+ * reports it without the key it was asked under, so its record is of the tree as it is when reported, as it always was.
  * @param {object} context
  * @param {{ sessionId: string, metadata?: Record<string, string> }} session
  * @param {{ argv: string[], files: string[], command: string, counts?: object, exit: number, runId: string }} check
  */
 async function recordNamedCheck(context, session, check) {
-  const record = {
-    key: namedKey(check),
-    tree: await treeIdentity(session),
-    command: check.command,
-    counts: check.counts ?? null,
-    exit: check.exit,
-    runId: check.runId,
-    at: new Date().toISOString()
-  };
-  const filePath = namedChecksPath(context);
-  return serializeByKey(namedChecksUpdates, filePath, async () => {
-    const earlier = (await readNamedChecks(context)).filter((kept) => kept.key !== record.key);
-    const records = [record, ...earlier].slice(0, NAMED_CHECKS_KEPT);
-    await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
-    await writeFileAtomic(filePath, JSON.stringify({ schemaVersion: 1, records }) + "\n");
-    return record;
-  });
+  const source = sessionSourcePath(session);
+  const records = recordsOf(context);
+  const named = { session, argv: namedArgv(check), cwd: source, treeRoot: source };
+  const run = { command: check.command, counts: check.counts ?? null, exit: check.exit, runId: check.runId };
+  return records.record({ ...named, key: (await records.inputsOf(named)).key }, run);
 }
 
 export {
-  NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, namedCheckRecord, namedChecksPassed, plannedRuns,
-  readStackChecks, recordNamedCheck, redFailed, runNamed, treeIdentity, wholeCheckRefusal
+  NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, connectedCopiesOf, namedCheckRecord, namedChecksPassed,
+  plannedRuns, readStackChecks, recordNamedCheck, redFailed, runNamed, treeIdentity, wholeCheckRefusal
 };

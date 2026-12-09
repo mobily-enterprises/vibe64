@@ -118,14 +118,17 @@
  * @property {(request: { session: object, label: string, argv: string[], files: string[], runArgv: string[],
  *   listArgv: string[] | null, cwd: string, red: boolean, onStarted?: (runId: string) => void }) => Promise<CheckRun>} runNamedFiles
  * @property {(request: { session: object, signal?: AbortSignal, tree?: string,
- *   onPart?: (part: { label: string, index: number, count: number, checkId?: string }) => void }) => Promise<CheckRun>} runWhole
+ *   onPart?: (part: { label: string, index: number, count: number, checkId?: string }) => void,
+ *   answered?: Record<string, CheckRun> }) => Promise<CheckRun>} runWhole
  *   the plan's final check: every part, even after one fails, each announced once as its check is made (`checkId`),
  *   until the parts so far have failed 20 tests (`stoppedAfterFailures`, the rest in `notRun`); its `parts` may carry
- *   `firstLines`
+ *   `firstLines`; a part `answered` names (by label) passed on exactly what it checks and runs nothing, its answer
+ *   as given (checkRunnerRecords.js)
  */
 /**
- * @typedef {{ command: string, counts?: object, exit: number, runId: string } |
- *   { refusal: { reason: string, fix: string } }} CheckRun
+ * @typedef {{ command: string, counts?: object, exit: number, runId: string, output?: string } |
+ *   { refusal: { reason: string, fix: string } }} CheckRun output: the end of the run's output (up to 256 KiB), from
+ *   which Vibe64 reads what failed (testFileFailures.js)
  */
 /**
  * A composed host's own vibe64-helper group (vibe64.terminals.helper-command-groups, helperCommandGroups.js), run as

@@ -135,6 +135,24 @@ async function releaseProjectLock(lock) {
   return false;
 }
 
+/**
+ * Runs `operation` holding the project's lock `lockName` (under its runtime root's locks folder), across processes. A
+ * lock is never taken over while its owner's process lives: only one whose owner is gone, or, with no owner it can read,
+ * one older than the lock's time limit. Waiting longer than that limit fails with the options' timeout error.
+ * @param {string} projectRuntimeRoot
+ * @param {string} lockName
+ * @param {() => Promise<unknown>} operation
+ * @param {object} [options] acquireProjectOperationLock's options: its operation's name, time limit and errors
+ */
+async function runProjectOperationExclusive(projectRuntimeRoot, lockName, operation, options = {}) {
+  const lock = await acquireProjectOperationLock(projectRuntimeRoot, lockName, options);
+  try {
+    return await operation();
+  } finally {
+    await releaseProjectLock(lock);
+  }
+}
+
 async function runProjectSourceExclusive(projectRuntimeRoot, operation, options = {}) {
   if (typeof operation !== "function") {
     throw new TypeError("runProjectSourceExclusive requires an operation.");
@@ -160,6 +178,7 @@ async function runProjectSessionPolicyExclusive(projectRuntimeRoot, operation, o
 }
 
 export {
+  runProjectOperationExclusive,
   runProjectSessionPolicyExclusive,
   runProjectSourceExclusive
 };

@@ -172,7 +172,7 @@ function createAssistantRoutingPlanChecks({
    * Review and Deslop instead (null). A chat whose "Run full test suite after plan" is off never enters Checking: the
    * plan is Done now, without its suite (`skipped`, with what saveFinished does after the lock, null when the plan is
    * gone or its archive failed).
-   * @returns {Promise<{ messageId: string, session: object, running: { signal: AbortSignal, end: () => void } }
+   * @returns {Promise<{ messageId: string, session: object, running: { signal: AbortSignal, end: () => boolean } }
    *   | { skipped: true, finished: object | null } | null>}
    */
   async function beginPlanCheck(context, state) {
@@ -246,13 +246,14 @@ function createAssistantRoutingPlanChecks({
    * runner's signal) or a request replaced is left as it is. A check the chat's switch skipped runs nothing: its
    * finished plan is saved as automatic save says.
    * @param {string} sessionId
-   * @param {{ messageId: string, session: object, running: { signal: AbortSignal, end: () => void } }
+   * @param {{ messageId: string, session: object, running: { signal: AbortSignal, end: () => boolean } }
    *   | { skipped: true, finished: object | null } | null} pending what beginPlanCheck answered
    */
   async function runPlanCheck(sessionId, pending) {
     if (!pending || typeof pending !== "object") return;
     if (pending.skipped) return planFinish.saveFinished(sessionId, pending.finished);
     let answer;
+    let current = true;
     // The session's tree: a part that passed on the same tree doesn't run again, so Retry or Resume goes on at the
     // part where the check stopped (E79, 8 Dec 2026).
     const tree = await treeIdentity(pending.session).catch(() => "");
@@ -263,7 +264,9 @@ function createAssistantRoutingPlanChecks({
     } catch (error) {
       answer = { refusal: { reason: error.message } };
     } finally {
-      pending.running.end();
+      // Whether this run was still the session's final check as it ended: Stop forgets it, and a Retry after that runs
+      // a check of its own. A message replaces the request, never the check.
+      current = pending.running.end() !== false;
     }
     let finished = null;
     await exclusiveAtTurnEnd(sessionId, {}, async context => {
@@ -271,6 +274,9 @@ function createAssistantRoutingPlanChecks({
       // the check's request meanwhile (E81): then the plan ends with the check's own request as it was, and the
       // message's request goes on untouched.
       if ((await readPlanState(context))?.state !== "checking") return;
+      // A newer final check runs now (Retry after a Stop whose run took a while to end): this run's late answer is not
+      // its, and neither stops nor changes it, whatever request a message made meanwhile.
+      if (!current) return;
       const state = await read(context.runtime.store, sessionId);
       const own = state?.messageId === pending.messageId && state.planVerification?.status === "running" && !state.stopped;
       const request = own ? state : pending.request;

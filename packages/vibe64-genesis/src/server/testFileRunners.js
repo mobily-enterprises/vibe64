@@ -310,4 +310,28 @@ function runsWholeSuite(argv, { verification = [], scripts = {} } = {}) {
   return operands.every((word) => runner.name === "go test" && GO_EVERY_PACKAGE.test(word));
 }
 
-export { RUNNER_NAMES, namedFilesPlan, runsWholeSuite };
+/**
+ * The runner a command runs, behind its scripts and wrappers, with its words as they run (`tokens`, the runner at
+ * `at`) and the operands of its own there (`operands`: what it would run besides anything it is given, a script's own
+ * words included); null for a command Vibe64 can't read as one runner of the table.
+ * @param {{ argv: string[], scripts?: Record<string, string> }} input
+ * @returns {{ name: string, tokens: string[], at: number, operands: string[] } | null}
+ */
+function runnerOf({ argv, scripts = {} }) {
+  const resolved = resolveCommand((Array.isArray(argv) ? argv : []).map(String), scripts);
+  if (resolved.problem) return null;
+  const found = findRunner(resolved.tokens);
+  if (!found) return null;
+  const { runner, at } = found;
+  const words = resolved.tokens.slice(at + (RUNNER_WORDS[runner.name] || 1));
+  // cargo test hands what follows its `--` to the test binaries: their own options and filters, never a target.
+  const own = runner.name === "cargo test" && words.includes("--") ? words.slice(0, words.indexOf("--")) : words;
+  const operands = own.filter((word) => !option(word) && !(runner.name === "node --test" && word === "--test")
+    && !(runner.name === "vitest" && VITEST_RUN.has(word)));
+  // `jskit verify` runs several parts (lint, Genesis's check, the test suites), stops at the first that fails and gives
+  // its arguments to the last: its files are one part's, never the whole command's.
+  const multiPart = runner.name === "jskit test" && resolved.tokens[at + 1] === "verify";
+  return { name: runner.name, tokens: resolved.tokens, at, operands, multiPart };
+}
+
+export { RUNNER_NAMES, namedFilesPlan, runnerOf, runsWholeSuite };

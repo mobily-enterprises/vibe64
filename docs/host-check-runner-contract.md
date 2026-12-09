@@ -70,7 +70,12 @@ It answers one of:
   - `failedFiles` (string[]): the test files the runner's own output names as
     failed, as it printed them (a path from its own folder is fine); `[]` when
     it named none. Never a guess: a run that failed before naming a file (a
-    setup step, a crash, a time limit) answers `[]`.
+    setup step, a crash, a time limit) answers `[]`. When the answer carries
+    `output`, Vibe64 reads the failed files from it itself and this is not read.
+  - `output` (string, optional): a failed run's last 256 KiB of output. Vibe64
+    reads what failed from it with the runner's own knowledge (below), so an
+    item's run on the session's tree whose last run failed runs only the files
+    that failed. Without it, a failed item's run runs whole again.
 - `{ refusal: { reason, fix, listed } }`, nothing ran: the listing did not list
   exactly `files`, a file is missing, or the host can't run the check. When the
   listing names only some of `files`, `listed` (optional, string[]) names those
@@ -120,7 +125,11 @@ and it answers as `runWhole` does (one part, by the check's label), or
 `{ none: true }` for a project that has no quick check: the plan is then Done
 without one. Its failure stops the
 plan as a failed final check does, for example `jskit check` in a source with
-JSKIT installed. A runner without it: with the switch off, nothing runs.
+JSKIT installed. Its part may carry `argv` (string[]), the command it ran:
+Vibe64 keeps its pass under it, so the next quick check on exactly the same
+inputs is answered without running (without `argv`, Vibe64 reads it from
+`command` after its `--`). A runner without it: with the switch off, nothing
+runs.
 
 ### `runWhole(request)`
 
@@ -144,9 +153,11 @@ Its `request` holds:
 | Field | Type | Meaning |
 |---|---|---|
 | `session` | object | As above. |
-| `signal` | AbortSignal | Aborts when the plan stops while the check runs (the person pressed Stop; a message never stops a running check). Stop the run and answer anything (a refusal, say): Vibe64 ignores it. |
+| `signal` | AbortSignal | Aborts when the plan stops while the check runs (the person pressed Stop; a message never stops a running check). Stop the run and answer a refusal with the parts finished so far (`parts`, below): Vibe64 keeps their passes, so Retry goes on where it stopped. |
 | `onPart` | function, optional | Call it once per part, as the part's check is made, with `{ label, index, count, checkId? }` (`index` 1-based, `count` the declared parts, `checkId` the part's check, which `vibe64-helper check follow <checkId>` follows): the plan's record keeps it with the part's start, which `plan read` gives the AI (no person-facing text shows the id); the plan bar shows "Plan: waiting on background commands · the full test suite, part N of M (label)", and the chat's working line "Still working · waiting on background commands (the full test suite, part N of M)…". |
-| `tree` | string | The session's tree as one id (each repository's HEAD and what each changed file holds), "" when it can't be read. A part that passed on the same tree needn't run again: answer its earlier run in `parts` and start at the first part without one, so Retry or Resume goes on where the check stopped; on another tree, run every part. Call `onPart` only for the parts that run. |
+| `tree` | string | The session's tree as one id (each checkout's content and installed dependencies, the tree's part of a check's key below), "" when it can't be read. For the host's information: which parts need not run again is `answered`'s. |
+| `onPartEnd` | function, optional | Call it with each part's run as that part ends, before the next one starts: `{ label, command, exit, counts, runId, failedFiles, output? }`, as in `parts` below (it may return a promise; waiting for it is the host's choice). Vibe64 keeps the part's pass at once, so a Retry right after Stop answers the parts finished so far even while the stopped part is still being torn down. A part it was not given is kept from `parts` when the check answers. A failed part's failures are kept too, counting as cut short at the final check's limit (20), so the agent's check of that part asked again runs only what failed. |
+| `answered` | object | The parts that passed on exactly what they check (the project's check records, which Vibe64 keeps from every part that ran to its exit, also before a stop), by label: each `{ command, counts, exit: 0, runId, failedFiles: [] }`, that pass's run. Answer it in `parts` as the part's run and don't run the part, so Retry or Resume goes on where the check stopped; call `onPart` only for the parts that run. A runner that ignores it runs every part. |
 
 It answers one of:
 
@@ -157,7 +168,9 @@ It answers one of:
     `{ label, command, exit, counts, runId, failedFiles, firstLines? }`,
     `label` as the Stack declares it. `firstLines` (string[], optional): a
     failed part's first error lines from its own output, at most 20, colours
-    removed.
+    removed. `output` (string, optional): a failed part's last 256 KiB of
+    output, which Vibe64 keeps what failed from, so the agent's whole check of
+    that part asked again runs only what failed.
   - `notRun` (string[], optional): the labels of the parts not run because the
     parts before them failed 20 tests or more between them. Retry runs them: a
     part not run is never recorded as passed.
@@ -166,9 +179,10 @@ It answers one of:
     none. The plan's message then leads with "Stopped after 20 failing tests:
     something systemic is likely." and its headline says "stopped after 20
     failures in" the failing parts.
-- `{ refusal: { reason, fix, part?, runId? } }`, the check couldn't run (refused,
-  lost, stopped by a time limit): `part` the part it was in, `runId` the run to
-  follow.
+- `{ refusal: { reason, fix, part?, runId? }, parts? }`, the check couldn't go
+  on (refused, lost, stopped by a time limit or by Stop): `part` the part it was
+  in, `runId` the run to follow, and `parts` the parts that ran to their exit
+  before it, as above, whose passes Vibe64 keeps.
 
 Vibe64 reads every failing part (or the refusal): the plan stops with one
 message naming each failing part, its command and exit, the files its output
@@ -282,15 +296,88 @@ and runs no item check.
   Fix it (the AI fixes what failed, then the plan's Review and Deslop and the
   final check run again) or Retry (the final check again) goes on.
 
+## The project's check records
+
+Vibe64 keeps a record of every check a host ran, for the whole project (a
+workspace's sessions are not walled off from one another), under one key of
+exactly what the check checks: its command as asked, its files included; its
+folder in its checkout (the session's source, or a checkout inside it); that
+checkout's and each connected copy's content (HEAD's tree, every file Git
+reports changed or untracked by its content and mode, a link as its target, a
+repository inside it as its own content, and the `.env` files at its root,
+which Git usually ignores and the app reads) and installed dependencies
+(`node_modules/.package-lock.json`; other ecosystems' lockfiles, such as
+`composer.lock`, `poetry.lock`, `Gemfile.lock`, `go.sum` or `Cargo.lock`, are
+tracked files, so their content is in the key already); the Node.js that runs
+Vibe64, and the host's tool set when the host names it (`toolset`); and a
+digest of the session's Development Env values, never kept. A pass is the
+Env's: a session with other Env values never gets another's, so passes are
+rarely shared between sessions. The tree's part of the key is the plan's "same
+tree". A folder outside its checkout, a checkout Git can't read, or connected
+copies whose records can't be read have no key: the check runs and keeps no
+pass. The records live in the project's state (`checks/check-runs.json`),
+written under the project's lock by atomic replacement; one that can't be read
+is moved aside with a warning, never replaced unseen. Records of the checks
+before these (`named-checks.json`, and a host's own) are not read, so each
+check runs once more after the upgrade. Three rules read the records, for every
+check a host runs and every run of Vibe64's own plan (an item's runs, the final
+check and the quick check, which Vibe64 answers and records itself around the
+host's runner):
+
+- **A check that passed is never run again on exactly what it checked.** A
+  check with the same key answers that pass and runs nothing. A run reported
+  without the `key` it was asked under, or whose inputs changed while it ran
+  (an edit during the run), keeps no pass.
+- **A failed check runs only what failed.** Asked again from the same folder of
+  the same checkout with the same command, whatever it holds now, a check whose
+  last run failed runs only what its runner's own end-of-run report named
+  (`failedOnly` and `failedOnlyRun` in `@local/vibe64-genesis/server`): the
+  failing tests where the runner names each one in a form it takes back
+  (Playwright's `file:line:col`, its file escaped and anchored; pytest's node
+  ids; rspec's `file:line`; PHPUnit's `Class::method` through `--filter`;
+  vitest's test names through `-t` with their files; go test's names through
+  `-run=^(…)$` with their packages; cargo test's names with `--exact`), else the
+  failing files (node --test, jskit test, jest, Pest). A location runner runs a
+  whole file whose content changed since the failed run, or that can't be read
+  now or then (a file the runner names from its own test folder is looked for
+  in the checkout). A report that doesn't name every failure (no summary: a
+  crash, a global setup or web server that failed; a run cut short, by a
+  command that asks its runner to stop at its first failures, such as jest's
+  `--bail`, rspec's `--fail-fast`, vitest's `--bail`, go test's `-failfast`,
+  PHPUnit's `--stop-on-*`, Pest's `--bail`, pytest's `-x` or Playwright's `-x`,
+  or by a summary that counts fewer tests run than it has; an error outside any
+  test), a failure placed in a file that is no test file (Pest's `at` line in
+  the code under test, a PHPUnit trace that never reaches the test class's own
+  file, a class's setup error), a runner ended by a signal, a runner the table
+  doesn't know, or a command with operands of its own runs whole. A whole check
+  runs only what failed through the runner its host gives as `command` (for a
+  Verification check, its `## Test files` entry), never as a command of several
+  parts (`jskit verify` gives its files to one part): without one it runs
+  whole. A check of named files runs only those of them that failed; it runs
+  whole when a failure is in a file it didn't name (a helper, the code under
+  test), and, for a runner that names files only, as asked when every named
+  file failed. Such a run keeps no pass and counts toward no full test suite,
+  so the check asked again after it passes runs whole once; the plan's final
+  check and a run before an item's change never run only what failed. An
+  item's run narrows by files through `runNamedFiles`. A record keeps at most
+  100 failing tests (past that, their files) and 50 failing files (past that,
+  nothing: the check runs whole).
+- **A check that grows slow says so.** A run that took over half as long again
+  as its command's last pass from the same folder in the same place (the
+  host's `where`), and over 30 s more, is recorded with a warning naming both
+  times. It warns only.
+
 ## The check policy
 
 The host's own `vibe64-helper check` calls the policy, keyed by session id,
 from its group's `run`: inside the session's project, where Vibe64 opens the
 session's store by id. The policy reads the session's plan and works out the
-session's tree itself, from its source and its connected copies (each
-repository's HEAD and what each changed file holds), as `vibe64-helper plan
-check` does. The host never passes a tree id, and both sides agree on "the same
-tree".
+session's tree itself, from its source and its connected copies, as
+`vibe64-helper plan check` does. The host never passes a tree id, and both
+sides agree on "the same tree". A host that gives the policy each check as it
+asked it (`argv`, `cwd`, `treeRoot`) gets the records' rules for every check it
+runs; one that gives only a named check (`check`, `files`) gets that check's
+passed record, as before.
 
 ### `wholeCheckRefusal(sessionId)`
 
@@ -306,31 +393,71 @@ with no files).
   tests with vibe64-helper plan check --item N".
 - Answers `null` otherwise: the host runs it.
 
-### `namedCheckRecord(sessionId, { check, files })`
+### `namedCheckRecord(sessionId, check)`
 
-Call it before running a check of named files (`vibe64-helper check --
-<command> -- <file>...`).
+Call it before running any check: given the check as asked, for every check
+the host runs (its agent's, never Vibe64's own plan runs, which Vibe64 answers
+itself); given only `check` and `files`, before a check of named files.
 
-- `check` (string[]): the Verification command as declared, as the caller gave
-  it.
-- `files` (string[]): the named files, from the session source's root.
-- Answers the record of a run of the same `check` and `files` that passed
-  (exit `0`) on the session's tree as it is now: `{ key, tree, command, counts,
-  exit, runId, at }`. The host prints it, says it is that earlier run's result,
-  and runs nothing (exit 0).
-- Answers `null` when none did: the host runs the check.
+- `argv` (string[]): the check's command as asked, its files included.
+- `cwd` (string): the absolute folder it runs from; `treeRoot` (string): the
+  checkout that folder is in (the session's source, or a checkout inside it).
+- `narrowable` (boolean): whether it may run only what failed: a check the
+  Stack declares (a Verification check, whole, of named files or narrowed by
+  its runner's test-name filter, or a browser suite), never a run before an
+  item's change. With it, `command` (string[]): the runner that runs what
+  failed, before any files: for a Verification check its `## Test files` entry
+  (for named files without one, its own command); for a whole Verification
+  check without one, nothing, or its own command only when that is one runner
+  (a command of several parts, `jskit verify`, never narrows whole); for a
+  browser suite its own command. `filter` (string[]): its test-name filter
+  words (Playwright's `-g`, node's `--test-name-pattern=`), which a narrowed
+  run keeps; `files` (string[]): its named files, as asked.
+- `toolset` (string, optional): the host's tool set where the check runs, when
+  the host knows it before the run; part of the key.
+- `check` (string[] or null): the Verification command as declared, for a
+  named check or whole entry of the session's own source; null otherwise.
+  `files` (string[]): the named files, from the session source's root.
+- Given `argv`, answers one of, each with `key` (the check's key, or null),
+  which goes back with the run's record:
+  - `{ answer, key }`: `answer` is the record of the pass of exactly what it
+    checks, `{ key, tree, command, counts, exit, runId, at, … }`. The host
+    prints it, says it is that earlier run's result, and runs nothing (exit 0).
+  - `{ narrow, key }`: its last run failed. `narrow` holds `runArgv` (the
+    command that runs only what failed: run it instead of the check's own,
+    after the check's listing of its named files, if any; for a whole check
+    narrowed by files, list them with the check's Test files entry first and
+    run it whole if the listing doesn't take them all), `after` (the failed
+    run's id), `files` (what failed, by file), `tests` (by test, when the
+    runner names them) and `line` (what to print: "rerunning only …").
+  - `{ run: true, key }`: run the check as asked.
+- Given only `check` and `files`, answers the record of a run of the same
+  `check` and `files` that passed on the session's tree as it is now, or
+  `null`.
 
-### `recordNamedCheck(sessionId, { check, files, command, counts, exit, runId })`
+### `recordNamedCheck(sessionId, run)`
 
-Call it after every check of named files the host ran, passed or not.
+Call it after every check the host ran to its exit, passed or not, but a whole
+run of a Verification entry of the session's own source (`recordWholeRun`):
+given the check as asked when `namedCheckRecord` answered with `run`,
+`narrow` or `answer`, else (only `check` and `files`) after a check of named
+files.
 
-- `check` and `files`: as for `namedCheckRecord`.
+- `check`, `files`, `argv`, `cwd` and `treeRoot`: as for `namedCheckRecord`;
+  `key`: as it answered.
 - `command`, `counts`, `exit` and `runId`: as the runner's answer above.
+- `output` (string): the last 256 KiB of its output; `runnerCommand`
+  (string[]): its runner's command before any files (`command` above), which
+  reads what failed from it; `narrowed`: the `narrow` it ran, when it ran only
+  what failed; `durationMs` (number): how long its tests ran; `where`
+  (string): where they ran (a machine's name and CPUs, or the host's own
+  place), so only runs in the same place are compared.
 - Answers the record it kept, with the tree Vibe64 worked out (`tree`, a
-  64-hex-digit id). Only a record with `exit` `0` is ever returned by
-  `namedCheckRecord`.
+  64-hex-digit id), and `warning` (string) when the run took noticeably longer
+  than its command's last pass: print it. Only a record with `exit` `0`, not
+  narrowed and on inputs still as they were at `key` is a pass.
 
-### `recordWholeRun(sessionId, { check, command, exit, runId })`
+### `recordWholeRun(sessionId, run)`
 
 Call it after every whole run of one Verification entry the person's agent ran
 (`vibe64-helper check -- <command>` with no files) on the session's own source,
@@ -338,7 +465,8 @@ passed or not; never for Vibe64's own plan check, a check of named files, a
 Browser suite or a check from a worktree.
 
 - `check` (string[]): the Verification entry's command as declared.
-- `command`, `exit` and `runId`: as the runner's answer above.
+- `command`, `exit` and `runId`: as the runner's answer above; the check as
+  asked and its run's report as for `recordNamedCheck`.
 - Vibe64 keeps it as that check of no files on the session's tree as it is
   now (`namedCheckRecord(sessionId, { check, files: [] })` returns it once it
   passed). Once every entry the Stack's Verification declares has passed on

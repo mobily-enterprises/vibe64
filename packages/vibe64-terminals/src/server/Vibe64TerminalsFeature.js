@@ -22,7 +22,10 @@ import {
 } from "./stagingEnvironment.js";
 import { NO_SAVED_ENV_VALUE_LINKS, TERMINALS_SAVED_ENV_VALUE_LINKS_TOKEN, assertSavedEnvValueLinks } from "./savedEnvValueLinks.js";
 import { NO_HELPER_COMMAND_GROUPS, TERMINALS_HELPER_COMMAND_GROUPS_TOKEN, assertHelperCommandGroups } from "./helperCommandGroups.js";
-import { NO_CHECK_RUNNER, TERMINALS_CHECK_POLICY_TOKEN, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, createCheckPolicy } from "./hostChecks.js";
+import { createRecordedCheckRunner } from "./checkRunnerRecords.js";
+import {
+  NO_CHECK_RUNNER, TERMINALS_CHECK_POLICY_TOKEN, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, createCheckPolicy, projectCheckRecords
+} from "./hostChecks.js";
 import { NO_SERVICE_CONTROL, TERMINALS_SERVICE_CONTROL_TOKEN, assertServiceControl } from "./serviceControl.js";
 import {
   NO_PRODUCTION_ENVIRONMENT,
@@ -136,7 +139,8 @@ const Vibe64TerminalsFeature = defineFeature({
       savedEnvValueLinks: savedEnvValueLinks ?? NO_SAVED_ENV_VALUE_LINKS,
       helperCommandGroups: helperCommandGroups ?? NO_HELPER_COMMAND_GROUPS,
       serviceControl: serviceControl ?? NO_SERVICE_CONTROL,
-      checkRunner: checkRunner ?? NO_CHECK_RUNNER
+      // The plan's own runs answer passes and are recorded, as a host's agent checks are (checkRunnerRecords.js).
+      checkRunner: checkRunner ? createRecordedCheckRunner(checkRunner, { records: projectCheckRecords(project) }) : NO_CHECK_RUNNER
     });
     registerRoutes(http, {
       fastify,
