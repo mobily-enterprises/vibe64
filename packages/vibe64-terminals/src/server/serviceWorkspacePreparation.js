@@ -19,13 +19,15 @@ const RUNNING_PREPARATION_WAIT_MS = 20 * 60_000;
 
 /**
  * A session's workspace setup as the service runs it: prepared inside the agent write, for renewal
- * too, invalidated when sources change, and observed while it runs. Each run that succeeds
- * restarts a Preview that was running while it ran, so the Preview runs on what it installed.
+ * too, invalidated when sources change, and observed while it runs. Each run, failed or not,
+ * restarts a Preview that was running while it ran, so the Preview runs on what it installed; one
+ * whose restart is refused stops, saying why (`restartPreviewAfterSetup`).
  * @param {object} dependencies
  * @param {ServiceSessionAccess} dependencies.sessionAccess
  * @param {ProjectService} dependencies.project
  * @param {TerminalSessionChangedPublishers} dependencies.publishSessionChanged
- * @param {(sessionId: string, setup: { finishedAt: string }) => Promise<object>} dependencies.restartPreviewAfterSetup
+ * @param {(sessionId: string, setup: { finishedAt: string }) => Promise<object>} dependencies.restartPreviewAfterSetup the
+ *   Preview's restart after a run, which stops a Preview it cannot restart and says why
  * @param {WorkspaceSetupRunner} dependencies.workspaceSetup
  * @param {number} [dependencies.runningPreparationWaitMs] how long an Update waits for a running preparation
  */
@@ -123,14 +125,16 @@ function createServiceWorkspacePreparation({
   }
 
   /**
-   * Once a run succeeds, a Preview that was running while it ran restarts on what it installed.
+   * Once a run ends, a Preview that was running while it ran restarts on what it installed. A failed run too: its
+   * steps may have replaced that Preview's dependencies part way (an install, a connected copy's too), and its
+   * refused restart stops that Preview, saying why, rather than leave it serving what it built from them.
    * @param {string} sessionId
    * @param {Promise<object>} completion the run's final setup state
    * @param {object | null} requestContext the project the run belongs to
    */
   function restartPreviewAfterRun(sessionId, completion, requestContext) {
     const restart = async (state) => {
-      if (state?.status !== "succeeded") return;
+      if (!["succeeded", "failed"].includes(state?.status)) return;
       const restarted = await restartPreviewAfterSetup(sessionId, state);
       if (restarted?.ok === false) {
         vibe64SessionDebugLog("server.terminals.workspaceSetup.previewRestart.refused", {

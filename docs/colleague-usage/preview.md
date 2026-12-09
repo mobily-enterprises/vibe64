@@ -177,10 +177,12 @@ Preview checks the app automatically when setup finishes. If setup fails, its
 failure stays visible; fix the cause and use the preparation card's **Retry**.
 When preparation runs again while the app is already running, for example after
 **Update**, **Prepare workspace**, **Retry** or **Fix it with AI**, Vibe64
-restarts the Preview by itself once preparation succeeds, so the app runs on what
+restarts the Preview by itself once preparation finishes, so the app runs on what
 preparation installed; you do not need **Restart preview**. As with **Restart
-preview**, unsaved page state is lost. A stopped Preview stays stopped, and a
-failed preparation leaves the running app as it is, with the failure shown.
+preview**, unsaved page state is lost. A stopped Preview stays stopped. When
+preparation failed or the restart is refused, the running app stops instead,
+since it may have been built from half-installed files, and Preview says why;
+fix that, then use **Start preview**.
 Errors that remain after setup finishes are still reported as Preview errors.
 
 If automatic Preview opening meets a busy exercise preparation or assistant write

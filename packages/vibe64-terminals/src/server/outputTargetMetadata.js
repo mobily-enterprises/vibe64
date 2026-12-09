@@ -21,6 +21,8 @@ const OUTPUT_METADATA = Object.freeze({
 const OUTPUT_METADATA_NAMES = Object.freeze(Object.values(OUTPUT_METADATA));
 const PREVIEW_STOPPED_METADATA = "output_target_preview_stopped";
 const PREVIEW_STOP_ERROR_METADATA = "output_target_preview_stop_error";
+// Why Vibe64 stopped the Preview itself, in words the Preview shows while it stays stopped; a Start clears it.
+const PREVIEW_STOP_REASON_METADATA = "output_target_preview_stop_reason";
 // The restore a finished browser test leaves waiting for the agent's turn to end (outputTargetPreviewTests.js): the test
 // target it waits over and the person's saved target, as JSON, so a server restart hands that target back.
 const PREVIEW_RESTORE_METADATA = "output_target_preview_restore";
@@ -73,7 +75,8 @@ function previewStopState(metadata = {}) {
   }
   return {
     stopped: value === "true",
-    error: String(metadata[PREVIEW_STOP_ERROR_METADATA] || "").trim()
+    error: String(metadata[PREVIEW_STOP_ERROR_METADATA] || "").trim(),
+    reason: String(metadata[PREVIEW_STOP_REASON_METADATA] || "").trim()
   };
 }
 
@@ -82,12 +85,14 @@ function previewStopState(metadata = {}) {
  * @param {string} sessionId
  * @param {object} options
  * @param {boolean} options.stopped
- * @param {string} [options.error]
+ * @param {string} [options.error] why the stop's cleanup failed; a Start is refused until Stop succeeds
+ * @param {string} [options.reason] why Vibe64 stopped the Preview itself; it refuses no Start
  */
-async function writePreviewStopState(store, sessionId, { stopped, error = "" }) {
+async function writePreviewStopState(store, sessionId, { stopped, error = "", reason = "" }) {
   await store.mutateSession(sessionId, async () => {
     await store.writeMetadataValue(sessionId, PREVIEW_STOPPED_METADATA, stopped ? "true" : "false");
     await store.writeMetadataValue(sessionId, PREVIEW_STOP_ERROR_METADATA, String(error || ""));
+    await store.writeMetadataValue(sessionId, PREVIEW_STOP_REASON_METADATA, String(reason || ""));
   });
 }
 

@@ -654,8 +654,9 @@ refreshes outputs through the existing source-operation resume path. Setup
 failures remain visible, and errors from the fresh output read are not treated
 as successful preparation or hidden by package-specific exception rules.
 
-When setup runs again under a running web Preview and succeeds, the Preview
-restarts by itself through the ordinary restart, as
+When setup runs again under a running web Preview, the Preview restarts by itself
+through the ordinary restart, or stops, saying why, when the setup failed or the
+restart is refused, as
 [workspace preparation](../execution/workspace-setup.md) describes. The restart
 waits in the launch queue and applies only to a process that started before setup
 finished, so a Preview that the same setup prepared is not restarted twice, and a

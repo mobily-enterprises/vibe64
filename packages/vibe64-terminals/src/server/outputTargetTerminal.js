@@ -10,14 +10,26 @@ import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { startResourceWorkflow } from "./resourceWorkflow.js";
 import { createOutputTargetTerminalState } from "./outputTargetTerminalState.js";
 import { createOutputTargetLaunchCoordination } from "./outputTargetLaunchCoordination.js";
-import { createOutputTargetLaunchStart } from "./outputTargetLaunchStart.js";
+import { createOutputTargetLaunchStart, previewStartedBefore } from "./outputTargetLaunchStart.js";
 import { createOutputTargetPreviewTests } from "./outputTargetPreviewTests.js";
 import { createOutputTargetLaunchStatus } from "./outputTargetLaunchStatus.js";
 import { createOutputTargetTerminalSessions } from "./outputTargetTerminalSessions.js";
 import { currentProjectSlug } from "./terminalShared.js";
+import { latestLaunchTerminal } from "./launchPreviewStatus.js";
 
 // The starts of a session the outputs read reports: its latest few, each for as long as held work keeps its outcome.
 const REPORTED_STARTS = 5;
+
+/**
+ * What a Preview that Vibe64 stopped after a workspace preparation says while it stays stopped: that the preparation
+ * changed what it ran, why it could not restart (the preparation's failure, or what refused the start) and what to do.
+ * @param {string} refusal
+ */
+function previewStoppedAfterSetupReason(refusal) {
+  const why = String(refusal || "").trim().replace(/[.:]+$/u, "") || "Preview could not start";
+  return "Workspace preparation changed what this Preview runs, and Preview could not restart on it, so it stopped " +
+    `instead of serving an app built from half-installed files: ${why}. Fix that, then use Start preview.`;
+}
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -219,6 +231,30 @@ function createOutputTargetTerminalController({
   }
 
   /**
+   * After a workspace preparation finished, failed or not: a managed Preview whose process started before it finished
+   * restarts on what it left. Its steps may have replaced that process's dependencies (an install, in a connected copy
+   * too) while it ran, so when the restart is refused (the preparation failed, or the start is) the process stops
+   * rather than go on serving what it built from half-installed files, and Preview says why until a Start runs it
+   * again. A Preview that browser tests own, or whose session's terminals are frozen or closing, stays as it is.
+   * @param {string} sessionId
+   * @param {{ finishedAt: string }} setup the preparation's final state
+   */
+  async function restartPreviewAfterWorkspaceSetup(sessionId, setup) {
+    const restarted = await launchStart.restartPreviewAfterWorkspaceSetup(sessionId, setup);
+    if (restarted?.ok !== false || !previewStartedBefore(sessionId, setup.finishedAt)) return restarted;
+    const stale = latestLaunchTerminal(sessionId);
+    const runtime = await project.createRuntimeWithoutSource();
+    const session = await runtime.getSessionWithoutSource(sessionId);
+    if (launchCoordination.launchAdmissionFailure(sessionId, session)) return restarted;
+    const stopped = await terminalSessions.stopRunAfterWorkspaceSetup(
+      sessionId,
+      stale.id,
+      previewStoppedAfterSetupReason(restarted.error)
+    );
+    return stopped?.ok === false ? restarted : { ...restarted, previewStopped: true };
+  }
+
+  /**
    * The agent's turn ended: the Preview a finished browser test left waiting is restored now.
    * @param {string} sessionId
    */
@@ -247,7 +283,7 @@ function createOutputTargetTerminalController({
     retryPreviewTestCleanup: previewTests.retryPreviewTestCleanup,
     previewTestRunAdmission: previewTests.previewTestRunAdmission,
     restartPreview,
-    restartPreviewAfterWorkspaceSetup: launchStart.restartPreviewAfterWorkspaceSetup,
+    restartPreviewAfterWorkspaceSetup,
     usageRecordingTargets: outputStatus.usageRecordingTargets,
     openOutputTarget: outputStatus.openOutputTarget,
     readResult: terminalSessions.readResult,

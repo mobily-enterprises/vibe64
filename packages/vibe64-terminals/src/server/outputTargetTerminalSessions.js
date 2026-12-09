@@ -118,7 +118,24 @@ function createOutputTargetTerminalSessions({
     });
   }
 
-  function stopTerminalInLock(sessionId, terminalSessionId) {
+  /**
+   * Stops the session's Preview run that a workspace preparation left serving what it built before it, when that run
+   * is still the one running, and records `reason` as why Preview is stopped. It waits for a start in progress
+   * instead of interrupting it, and a newer run that start began is left alone.
+   * @param {string} sessionId
+   * @param {string} terminalSessionId the run started before the preparation finished
+   * @param {string} reason
+   */
+  function stopRunAfterWorkspaceSetup(sessionId, terminalSessionId, reason) {
+    return stopTerminalInLock(sessionId, terminalSessionId, { reason });
+  }
+
+  /**
+   * @param {string} sessionId
+   * @param {string} terminalSessionId the run to stop, "" for whichever runs
+   * @param {{ reason?: string }} [options] why Vibe64 stopped the Preview itself, for the Preview to show
+   */
+  function stopTerminalInLock(sessionId, terminalSessionId, { reason = "" } = {}) {
     return vibe64Result(async () => launchCoordination.withLaunchStartLock(sessionId, async () => {
       if (state.previewTestRuns.has(sessionId)) {
         return {
@@ -138,7 +155,7 @@ function createOutputTargetTerminalSessions({
       }
       const runtime = await project.createRuntime();
       const projectSlug = currentProjectSlug(project);
-      await writePreviewStopState(runtime.store, sessionId, { stopped: true });
+      await writePreviewStopState(runtime.store, sessionId, { reason, stopped: true });
       const activeId = active?.id && (!requestedId || active.id === requestedId) ? active.id : "";
       let result = { ok: true, id: requestedId, running: false, status: "exited" };
       try {
@@ -157,12 +174,12 @@ function createOutputTargetTerminalSessions({
         await state.launchPreviewProxies.stop({ sessionId });
         const browserCleanup = await stopPreviewBrowsers(sessionId);
         if (browserCleanup?.ok === false) throw new Error(browserCleanup.error || "Managed Preview browser did not stop.");
-        await writePreviewStopState(runtime.store, sessionId, { stopped: true });
+        await writePreviewStopState(runtime.store, sessionId, { reason, stopped: true });
         launchCoordination.publishLaunchCleanup(sessionId, projectSlug, "preview-stopped");
         return result;
       } catch (error) {
         const message = String(error?.message || error || "Preview cleanup failed.");
-        await writePreviewStopState(runtime.store, sessionId, { stopped: true, error: message });
+        await writePreviewStopState(runtime.store, sessionId, { error: message, reason, stopped: true });
         launchCoordination.publishLaunchCleanup(sessionId, projectSlug, "preview-stop-failed");
         return { ok: false, code: "vibe64_preview_stop_incomplete", error: message };
       }
@@ -194,6 +211,7 @@ function createOutputTargetTerminalSessions({
     closeTerminal,
     readResult,
     readTerminal,
+    stopRunAfterWorkspaceSetup,
     stopTerminal,
     subscribeTerminal,
     writeTerminal,

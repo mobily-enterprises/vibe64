@@ -89,7 +89,8 @@ function createOutputTargetLaunchStatus({
       // A Stop during the run's Prepare steps cut one: say so, since a migration or seed may be half done.
       const prepareCut = !stopState.error && previewStatus.activeTerminal?.metadata?.launchPrepareCut === true;
       response.preview.state = stopState.error ? "failed" : "stopped";
-      response.preview.message = stopState.error || (prepareCut
+      // Vibe64's own stop (a restart after workspace preparation was refused) says why.
+      response.preview.message = stopState.error || stopState.reason || (prepareCut
         ? "Preview was stopped during its database step (Prepare), which may be half done. Start it to run the application."
         : "Preview is stopped. Start it to run the application.");
       if (prepareCut) response.preview.reason = "prepare_cut";
