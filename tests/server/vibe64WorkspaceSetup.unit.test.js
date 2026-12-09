@@ -22,7 +22,8 @@ import { createWorkspaceSetupRunner } from "../../packages/vibe64-terminals/src/
 import { WORKSPACE_SETUP_COMMAND_TIMEOUT_MS } from "../../packages/vibe64-terminals/src/server/workspaceSetupRules.js";
 import {
   initializeGenesisProject,
-  inspectVibe64WorkspaceSetup
+  inspectVibe64WorkspaceSetup,
+  parseVibe64WorkspaceSetupLines
 } from "../../packages/vibe64-genesis/src/server/index.js";
 import {
   managedSessionSourceRoot,
@@ -771,6 +772,60 @@ test("a failed step is never recorded: it runs again, while a step that succeede
     f.failing = "";
     assert.deepEqual((await f.prepare()).ran, ["Migrate database", "Build assets"]);
     assert.deepEqual((await f.current()).preparedSteps, recorded);
+  });
+});
+
+test("a step that names a connected repository's files beside the source runs again only when they change", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const { runtime, session, sourceRoot } = await workspaceSession(targetRoot);
+    const libraryRoot = path.join(path.dirname(sourceRoot), "connected", "library");
+    await gitRepository(sourceRoot);
+    const library = await gitRepository(libraryRoot);
+    await writeFile(path.join(libraryRoot, "package-lock.json"), "{\"lockfileVersion\":3}\n");
+    await library("add", ".");
+    await library("commit", "--quiet", "-m", "lock");
+    const entry = (inputs) => `- Prepare \`Install the library's dependencies\` from ${inputs} with \`nodejs\`: \`npm\` \`ci\``;
+    for (const input of ["../connected/../package.json", "../elsewhere/package.json", "../connected/library", "../connected/Library/package.json"]) {
+      assert.throws(() => parseVibe64WorkspaceSetupLines([entry(`\`${input}\``)]), { code: "VIBE64_WORKSPACE_SETUP_INVALID" }, input);
+    }
+    const steps = [
+      ...parseVibe64WorkspaceSetupLines([entry("`package.json` `../connected/library/package-lock.json`")]),
+      { argv: ["npm", "run", "build"], label: "Build assets", runtimeRequirements: ["nodejs"], workdir: "." }
+    ];
+    const ran = [];
+    const runner = createWorkspaceSetupRunner({
+      async connectedPreparation({ mode }) {
+        return mode === "inspect" ? { inputsHash: "sha256:connected", sourceRoots: [libraryRoot] } : { inputsHash: "sha256:connected", lines: [] };
+      },
+      project: {
+        ...readyProject(),
+        inspectWorkspaceSetup: () => readySetup({ connectedDevelopment: { inputsHash: "sha256:connected" }, steps }),
+        async projectExecutionEnvironment() { return { environment: {}, resourceConfigurationFingerprint: "c".repeat(64) }; }
+      },
+      async runCommand(request) {
+        ran.push(request.execution.label);
+        return { exitCode: 0, ok: true, output: "" };
+      }
+    });
+    const current = () => runtime.getSessionWithoutSource(session.sessionId);
+    const afterUpdate = async () => {
+      await runner.invalidate({ runtime, session: await current(), diagnostic: "Source updated.", sourceChange: true });
+      ran.length = 0;
+      const started = await runner.start({ runtime, session: await current() });
+      assert.equal((await started.completion).status, "succeeded");
+      return [...ran];
+    };
+
+    assert.equal((await (await runner.start({ runtime, session })).completion).status, "succeeded");
+    assert.deepEqual(ran, ["Install the library's dependencies", "Build assets"]);
+    await writeFile(path.join(sourceRoot, "README.md"), "changed\n");
+    assert.deepEqual(await afterUpdate(), ["Build assets"], "the session's own unnamed file");
+    await writeFile(path.join(libraryRoot, "README.md"), "changed\n");
+    assert.deepEqual(await afterUpdate(), ["Build assets"], "the connected repository's unnamed file");
+    await writeFile(path.join(libraryRoot, "package-lock.json"), "{\"lockfileVersion\":3,\"packages\":{}}\n");
+    assert.deepEqual(await afterUpdate(), ["Install the library's dependencies", "Build assets"], "its uncommitted lockfile");
+    await library("commit", "--quiet", "-am", "lock");
+    assert.deepEqual(await afterUpdate(), ["Build assets"], "the same lockfile committed");
   });
 });
 

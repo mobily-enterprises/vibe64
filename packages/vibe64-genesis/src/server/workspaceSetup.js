@@ -2,10 +2,11 @@ import { access } from "node:fs/promises";
 import path from "node:path";
 
 import {
+  backtickedArguments,
   invalidStackOperation,
   isExplicitlyEmptyStackSection,
+  isProjectGlob,
   oneLineText,
-  projectGlobs,
   stackCommand,
   stackOperationHash,
   uniqueSorted
@@ -19,8 +20,33 @@ const PREPARE_LINE = /^- Prepare `([^`\r\n]+)` (.+)$/u;
 // The files a step reads, before its runtimes: from `package.json` `package-lock.json` with ...
 const INPUTS_CLAUSE = /^from ((?:`[^`\r\n]+`[ \t]+)+)(with .+)$/u;
 
+// A connected repository's file a step reads, named where the session keeps its copy, beside its source:
+// ../connected/<name>/<glob>, <name> being the copy's folder (the repository's name, in lower case).
+const CONNECTED_INPUT = /^\.\.\/connected\/([a-z0-9._-]+)\/(.+)$/u;
+
 function invalid(setupPath, message, line, details = {}) {
   invalidStackOperation(ERROR_CODE, setupPath, message, line, details);
+}
+
+/**
+ * The connected copy and the glob within it that a step's input names, or null for one of the project's own files.
+ * @param {string} input
+ * @returns {{ name: string, glob: string } | null}
+ */
+function connectedSetupInput(input) {
+  const match = String(input).match(CONNECTED_INPUT);
+  return match && ![".", ".."].includes(match[1]) ? { name: match[1], glob: match[2] } : null;
+}
+
+/** A step's `from` files, each named once: project globs, or a connected repository's beside the source. */
+function setupInputs(source, setupPath, line) {
+  const values = backtickedArguments(source, ERROR_CODE, setupPath, "Workspace setup inputs", line);
+  if (values.some((value) => !isProjectGlob(connectedSetupInput(value)?.glob ?? value))) {
+    invalid(setupPath, "Workspace setup inputs must be canonical project-relative globs using only * and ** wildcards, "
+      + "or a connected repository's beside the source, `../connected/<name>/<glob>`.", line);
+  }
+  if (new Set(values).size !== values.length) invalid(setupPath, "Workspace setup inputs must name each path once.", line);
+  return values;
 }
 
 function parseVibe64WorkspaceSetupLines(lines, options = {}) {
@@ -50,7 +76,7 @@ function parseVibe64WorkspaceSetupLines(lines, options = {}) {
 
     steps.push({
       label: oneLineText(entry[1], ERROR_CODE, setupPath, "Workspace setup step label", line),
-      ...(inputs ? { inputs: projectGlobs(inputs[1].trimEnd(), ERROR_CODE, setupPath, "Workspace setup inputs", line) } : {}),
+      ...(inputs ? { inputs: setupInputs(inputs[1].trimEnd(), setupPath, line) } : {}),
       ...stackCommand(inputs ? inputs[2] : entry[2], ERROR_CODE, setupPath, "Workspace setup", line, {
         form: WORKSPACE_SETUP_ENTRY_FORM,
         observed: source
@@ -121,6 +147,7 @@ async function vibe64WorkspaceSetupInspection({ projectRoot, section = {} } = {}
 
 export {
   WORKSPACE_SETUP_ENTRY_FORM,
+  connectedSetupInput,
   VIBE64_WORKSPACE_SETUP_CONTRACT,
   VIBE64_WORKSPACE_SETUP_SECTION,
   parseVibe64WorkspaceSetupLines,

@@ -6,7 +6,9 @@ import { createHash } from "node:crypto";
 import { lstat, readlink } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { sessionConnectedCopyPath } from "@local/vibe64-core/server/projectRepository";
 import { isBeneathRefusal, openFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import { connectedSetupInput } from "@local/vibe64-genesis/server";
 
 import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
 
@@ -140,23 +142,19 @@ async function blobEntry(root, file, algorithm) {
 }
 
 /**
- * What a step's named `inputs` hold in the session source: the mode and blob of every file they
- * match (a folder covers every file below it, `*` matches within one path segment and `**`
- * across segments), ignored files left out. Tracked files come from one `git ls-files`, and only
- * the files one `git status` lists as changed or untracked are read, so the digest is the same
- * whether a file is committed, staged or not. Null when it cannot be read.
- * @param {object} input
- * @param {string} input.sourcePath
- * @param {string[]} input.inputs
- * @param {typeof runSourceCommand} [input.runCommand]
+ * What `globs` hold in the repository at `root`: the mode and blob of every file they match (a folder
+ * covers every file below it, `*` matches within one path segment and `**` across segments), ignored
+ * files left out. Tracked files come from one `git ls-files`, and only the files one `git status`
+ * lists as changed or untracked are read, so the digest is the same whether a file is committed,
+ * staged or not. Null when it cannot be read.
  */
-async function readStepInputs({ sourcePath, inputs, runCommand = runSourceCommand }) {
+async function repositoryInputs(root, globs, runCommand) {
   // Each input is a glob, never a pathspec with magic of its own.
-  const pathspecs = ["--", ...inputs.map(input => `:(glob)${input}`)];
+  const pathspecs = ["--", ...globs.map(input => `:(glob)${input}`)];
   try {
     const [tracked, status] = await Promise.all([
-      runCommand("git", ["ls-files", "--stage", "-z", ...pathspecs], gitOptions(sourcePath)),
-      runCommand("git", [...GIT_STATUS_ARGS, ...pathspecs], gitOptions(sourcePath))
+      runCommand("git", ["ls-files", "--stage", "-z", ...pathspecs], gitOptions(root)),
+      runCommand("git", [...GIT_STATUS_ARGS, ...pathspecs], gitOptions(root))
     ]);
     const changed = tracked.ok && status.ok && changedEntries(status.stdout);
     if (!changed) return null;
@@ -167,7 +165,7 @@ async function readStepInputs({ sourcePath, inputs, runCommand = runSourceComman
     const commit = status.stdout.split("\0").find(entry => entry.startsWith("# branch.oid ")) || "";
     const algorithm = /^# branch\.oid [0-9a-f]{64}$/u.test(commit) ? "sha256" : "sha1";
     for (const { file } of changed) {
-      const entry = await blobEntry(sourcePath, file, algorithm);
+      const entry = await blobEntry(root, file, algorithm);
       if (entry) files.set(file, entry);
       else files.delete(file);
     }
@@ -177,6 +175,35 @@ async function readStepInputs({ sourcePath, inputs, runCommand = runSourceComman
   } catch {
     return null;
   }
+}
+
+/**
+ * What a step's named `inputs` hold (repositoryInputs): the session source's own files, and a
+ * connected repository's named beside it (`../connected/<name>/<glob>`) in the session's copy of
+ * it. A step that names only the source's files keeps the digest it had before connected inputs
+ * existed. Null when any of them cannot be read, a copy the session lacks included.
+ * @param {object} input
+ * @param {string} input.sourcePath
+ * @param {string[]} input.inputs
+ * @param {typeof runSourceCommand} [input.runCommand]
+ */
+async function readStepInputs({ sourcePath, inputs, runCommand = runSourceCommand }) {
+  const byRepository = new Map();
+  for (const input of inputs) {
+    const connected = connectedSetupInput(input);
+    const name = connected ? connected.name : "";
+    byRepository.set(name, [...(byRepository.get(name) || []), connected ? connected.glob : input]);
+  }
+  const names = [...byRepository.keys()].sort();
+  const digests = [];
+  for (const name of names) {
+    const root = name ? sessionConnectedCopyPath(sourcePath, name) : sourcePath;
+    const digest = await repositoryInputs(root, byRepository.get(name), runCommand);
+    if (!digest) return null;
+    digests.push(digest);
+  }
+  if (names.length === 1 && names[0] === "") return digests[0];
+  return `sha256:${createHash("sha256").update(names.map((name, index) => `${name}\0${digests[index]}`).join("\0")).digest("hex")}`;
 }
 
 export { readPreparedTree, readStepInputs };

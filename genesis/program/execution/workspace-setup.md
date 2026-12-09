@@ -169,8 +169,10 @@ readable Markdown: each `Prepare` entry declares a label, the files it reads
 after an optional `from`, runtimes, optional working directory and path
 condition, then separate backticked argv values. Those inputs are canonical
 project-relative paths or globs (`*` within a segment, `**` across segments; a
-folder covers every file below it), parsed by the same `projectGlobs` rule as
-Deployment's Recreate on restore paths.
+folder covers every file below it), checked by the same `isProjectGlob` rule as
+Deployment's Recreate on restore paths, or a connected repository's, named
+where the session keeps its copy beside the source: `../connected/<name>/` and
+such a glob (`connectedSetupInput`).
 Vibe64 parses that opaque Stack section mechanically and runs the normalized
 argv with the project's resolved environment. It runs once for a fresh recipe,
 records progress and exact recipe identity, waits before dependent work, and
@@ -224,7 +226,9 @@ the step ran, with the identity of the resources it ran on. `readStepInputs`
 reads that with one `git ls-files --stage` and one `git status` over the inputs'
 `:(glob)` pathspecs, hashing only the files status lists, as Git blobs, so a
 file reads the same committed, staged or not; ignored files are excluded and
-more than a thousand listed files records nothing. A matching step adds
+more than a thousand listed files records nothing. A connected repository's
+inputs are read the same way in the session's copy of it; a copy it lacks
+records nothing. A matching step adds
 `[label] Skipped: what it reads and runs is unchanged since it last succeeded.`
 and runs nothing; a step without `from` runs whenever preparation runs. A failed
 or cancelled step drops its record and every later step's; records of steps no

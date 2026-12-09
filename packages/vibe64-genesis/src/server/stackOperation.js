@@ -122,19 +122,24 @@ function projectPath(value, code, operationPath, label, line, options = {}) {
   return value;
 }
 
+/** A canonical project-relative path whose only wildcards are `*` (within one path segment) and `**` (across segments). */
+function isProjectGlob(value) {
+  return !(
+    value.startsWith("/")
+    || value.includes("\\")
+    || value.includes("***")
+    || /[?[\]{}!]/u.test(value)
+    || value.split("/").some((segment) => !segment || [".", ".."].includes(segment))
+  );
+}
+
 /**
  * Backticked project-relative paths, each named once, whose only wildcards are `*` (within one path
  * segment) and `**` (across segments).
  */
 function projectGlobs(source, code, operationPath, label, line) {
   const values = backtickedArguments(source, code, operationPath, label, line);
-  if (values.some((value) => (
-    value.startsWith("/")
-    || value.includes("\\")
-    || value.includes("***")
-    || /[?[\]{}!]/u.test(value)
-    || value.split("/").some((segment) => !segment || [".", ".."].includes(segment))
-  ))) {
+  if (values.some((value) => !isProjectGlob(value))) {
     invalidStackOperation(
       code,
       operationPath,
@@ -288,6 +293,7 @@ export {
   httpReadinessLine,
   isExplicitlyEmptyStackSection,
   invalidStackOperation,
+  isProjectGlob,
   oneLineText,
   processArguments,
   projectGlobs,

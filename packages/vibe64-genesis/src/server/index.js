@@ -45,7 +45,12 @@ import { VIBE64_BROWSER_SUITES_SECTION, vibe64BrowserSuitesInspection } from "./
 import { VIBE64_STAGING_DATA_SECTION, vibe64StagingDataInspection } from "./stagingData.js";
 import { namedFilesPlan, runsWholeSuite } from "./testFileRunners.js";
 import { VIBE64_TEST_FILES_SECTION, parseVibe64TestFilesLines, vibe64TestFilesInspection } from "./testFiles.js";
-import { VIBE64_WORKSPACE_SETUP_SECTION, parseVibe64WorkspaceSetupLines, vibe64WorkspaceSetupInspection } from "./workspaceSetup.js";
+import {
+  VIBE64_WORKSPACE_SETUP_SECTION,
+  connectedSetupInput,
+  parseVibe64WorkspaceSetupLines,
+  vibe64WorkspaceSetupInspection
+} from "./workspaceSetup.js";
 import { vibe64Driver } from "./promptContext.js";
 import {
   VIBE64_RESOURCE_ESTIMATES_SECTION,
@@ -782,6 +787,7 @@ export {
   parseVibe64DeploymentLines,
   parseVibe64PackagingLines,
   resolveVibe64PackagingEnvironment,
+  connectedSetupInput,
   parseVibe64WorkspaceSetupLines,
   refreshGenesisCities,
   inspectVibe64ArchitectureInspection,

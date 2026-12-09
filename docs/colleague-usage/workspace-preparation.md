@@ -80,7 +80,10 @@ lists them after `from`, for example
 ``- Prepare `Install dependencies` from `package.json` `package-lock.json` with `nodejs`: `npm` `ci` ``.
 After an Update that changed only documentation, that step adds
 `[Install dependencies] Skipped: what it reads and runs is unchanged since it last succeeded.`
-to the preparation output and installs nothing. A changed file it names, a
+to the preparation output and installs nothing. A step can name a connected
+repository's files too, where the session keeps its copy beside the source, for
+example ``from `../connected/library/package.json` `../connected/library/package-lock.json` ``:
+it installs that copy's dependencies again only when they changed. A changed file it names, a
 changed command, new or recreated databases, or a failure of that step the last
 time runs it again. A step without `from` runs every time, as before. Genesis's
 Stack technologies propose `from` for their install and database steps; a
