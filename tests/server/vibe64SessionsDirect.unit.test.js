@@ -5826,6 +5826,7 @@ test("the session's AI saves with the Save automatic save runs, to the destinati
     terminals: {
       setPlanCompleted(handler) { planCompleted = handler; },
       setSessionSave(handler) { sessionSave = handler; },
+      setSessionStart() {},
       async inspectSessionWork() { return { unsaved, destination }; },
       async noteMainChat(_sessionId, note) {
         notes.push(note.message);

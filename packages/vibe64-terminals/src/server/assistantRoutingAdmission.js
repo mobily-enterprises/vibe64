@@ -3,7 +3,12 @@ import { manageWorkPlan, readPlanState, readWorkPlan } from "./assistantWorkPlan
 import { workPlanStep, workPlanWork } from "../shared/assistantWorkPlan.js";
 import { workPlanState } from "../shared/planState.js";
 import { listSessionPasses, passesRunRequest } from "./planPasses.js";
-import { sameVibe64AssistantSelection, vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
+import {
+  VIBE64_ASSISTANT_SELECTION_METADATA,
+  sameVibe64AssistantSelection,
+  serializeVibe64AssistantSelection,
+  vibe64AssistantSelectionFromMetadata
+} from "@local/vibe64-runtime/shared";
 import {
   assistantRoutingRequestCanBeReplaced,
   assistantRoutingRequestIsUnresolved,
@@ -329,6 +334,26 @@ async function afterStoppedTurn(agent, sessionId, context, state, native) {
 }
 
 /**
+ * A session with no AI chosen (one restored from an archive made before its choice became a trusted record, or copied
+ * without its private records) chooses it with its first message, as a new session does: the sessions owner's
+ * resolveSessionStart, for the session's own chat mode and the workspace's routing, as the person sending. The choice is
+ * recorded (the store keeps it in its trusted place) before the message goes on; a routing that can't give one refuses
+ * the message with its own reason. Returns the context, carrying the recorded choice.
+ * @param {(input: object, options: object) => Promise<{ assistantSelection: object } | null>} resolveSessionStart
+ * @param {string} sessionId
+ * @param {object} context
+ */
+async function withSessionSelection(resolveSessionStart, sessionId, context) {
+  if (vibe64AssistantSelectionFromMetadata(context.session.metadata, { required: false })) return context;
+  const start = await resolveSessionStart({}, { session: context.session, vibe64User: context.vibe64User || null });
+  if (!start) return context;
+  const value = serializeVibe64AssistantSelection(start.assistantSelection);
+  await context.runtime.store.writeMetadataValue(sessionId, VIBE64_ASSISTANT_SELECTION_METADATA, value);
+  const metadata = { ...context.session.metadata, [VIBE64_ASSISTANT_SELECTION_METADATA]: value };
+  return { ...context, session: { ...context.session, metadata } };
+}
+
+/**
  * Sending: a message's admission into a new or resumed request, its routing and delivery, and the
  * shutdown that closes the requests still being prepared.
  * @param {object} dependencies
@@ -346,6 +371,8 @@ async function afterStoppedTurn(agent, sessionId, context, state, native) {
  * @param {import("./types.js").WritesWhileAssistantWorks} dependencies.writesWhileAssistantWorks
  * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} dependencies.listPasses
  * @param {(timing: object) => void} dependencies.onTiming
+ * @param {Parameters<typeof withSessionSelection>[0]} dependencies.resolveSessionStart the sessions owner's choice of a
+ *   new session's AI, which the first message of a session with none records
  * @param {{ begin: Function, run: Function }} dependencies.planChecker the plan's final check (outcomes'
  *   beginPlanCheck and runPlanCheck), which the person's Retry runs again at a plan stopped in it
  */
@@ -363,6 +390,7 @@ function createAssistantRoutingAdmission({
   writesWhileAssistantWorks,
   listPasses,
   onTiming,
+  resolveSessionStart,
   logger,
   planChecker
 }) {
@@ -480,6 +508,7 @@ function createAssistantRoutingAdmission({
           { delivery: "not-sent" }
         );
       }
+      context = await withSessionSelection(resolveSessionStart, sessionId, context);
       const preferences = assistantRoutingFromMetadata(context.session.metadata) ||
         (options.purpose || explicitTask ? { mode: options.purpose || "senior" } : null);
       if (!routingState.allowAuto && preferences?.mode === "auto") {

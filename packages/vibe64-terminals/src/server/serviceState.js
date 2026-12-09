@@ -69,6 +69,7 @@ function createServiceState({ readClaudeAccountStatus }) {
       pagesProvider: null,
       planCompleted: null,
       sessionSave: null,
+      sessionStart: null,
       sessionUpdate: null,
       sourceEditorProvider: null
     }),

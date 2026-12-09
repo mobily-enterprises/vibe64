@@ -21,6 +21,7 @@ const NEUTRAL_TERMINAL_OPERATIONS = Object.freeze({
   retireSessionWorkSave: async () => {},
   setPlanCompleted() {},
   setSessionSave() {},
+  setSessionStart() {},
   setSessionUpdate() {},
   waitForWorkspaceSetup: () => null,
   workspaceSetupIsRunning: () => false

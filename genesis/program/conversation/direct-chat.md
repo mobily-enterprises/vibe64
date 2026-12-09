@@ -886,6 +886,14 @@ calls them without searching for them first.
 Advertising these tools only decorates the assistant context. A session without
 a durable assistant selection receives no Main tools, so close, interrupt and
 renewal cleanup never fail on the missing selection; delivery still requires one.
+Such a session (restored from an archive made before the selection became a
+trusted record, or copied without its private records) opens with no agent
+state: inspecting it shows no agent session and preparing it answers not
+started. Its first Main chat message, before admission reads the selection,
+records the one a new session would get, from the sessions owner's session
+start for the session's saved chat mode and the workspace's routing as the
+person sending, and then goes on; an unavailable routing refuses it with its
+own reason.
 Goal startup installs the same discovery protocol as ordinary Main requests, so
 an admitted pause does not require changing a running process's tool settings.
 Assistant prose never changes goal intent; blocked prerequisites remain distinct.

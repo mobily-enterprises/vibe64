@@ -2,7 +2,8 @@
 
 /**
  * What other owners fill after construction: the source editor, plan
- * completion, session Save and Update, database tools and Report a problem providers, and the assistant runtime's functions.
+ * completion, session Save and Update, a session's AI chosen at its first message, database tools and Report a
+ * problem providers, and the assistant runtime's functions.
  * @param {object} dependencies
  * @param {ServiceState} dependencies.state
  */
@@ -102,6 +103,18 @@ function createServiceHostSlots({ state }) {
   }
 
   /**
+   * Fills or, at its owner's shutdown, clears the sessions owner's choice of a new session's AI, which the first message
+   * of a session with none records (assistantRoutingAdmission.js).
+   * @param {Function | null} handler
+   */
+  function setSessionStart(handler) {
+    if (handler !== null && typeof handler !== "function") {
+      throw new TypeError("The session start handler must be a function or null.");
+    }
+    state.slots.sessionStart = handler;
+  }
+
+  /**
    * Fills or, at its owner's shutdown, clears the database tools provider.
    * @param {object | null} provider
    */
@@ -164,6 +177,8 @@ function createServiceHostSlots({ state }) {
     setPlanCompleted,
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
     setSessionSave,
+    // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
+    setSessionStart,
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
     setSessionUpdate,
     // readable-check: allow setter-seam - cycle: vibe64.source-editor requires vibe64.terminals

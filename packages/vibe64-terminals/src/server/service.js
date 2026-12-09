@@ -144,6 +144,8 @@ function hostSlotSurface(hostSlots) {
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
     setSessionSave: hostSlots.setSessionSave,
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
+    setSessionStart: hostSlots.setSessionStart,
+    // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
     setSessionUpdate: hostSlots.setSessionUpdate,
     // readable-check: allow setter-seam - cycle: vibe64.database-tools requires vibe64.terminals
     setDatabaseToolsProvider: hostSlots.setDatabaseToolsProvider,
@@ -428,6 +430,9 @@ function createService({
      */
     // readable-check: allow optional-call - cycle: vibe64.sessions requires vibe64.terminals
     onPlanCompleted: (sessionId, input) => state.slots.planCompleted?.(sessionId, input) || "",
+    // The sessions owner chooses the AI of a session that has none, at its first message, as it does a new session's.
+    // readable-check: allow optional-call - cycle: vibe64.sessions requires vibe64.terminals
+    resolveSessionStart: async (input, options) => await state.slots.sessionStart?.(input, options) || null,
     onTiming: event => logRoutingTiming(logger, event),
     async dispatch(sessionId, input, context) {
       requireCompletedConversationRewind(context.session);

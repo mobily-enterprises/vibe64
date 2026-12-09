@@ -30,6 +30,13 @@ function followNoCompletedPlan() {
 }
 
 /**
+ * A sibling chat's routing chooses no AI for its session: only Main chat's first message does (resolveSessionStart).
+ */
+async function chooseNoSessionStart() {
+  return null;
+}
+
+/**
  * The ordinary conversation owns delivery and history. This record only holds
  * the one request being prepared, its working plan snapshot and follow-up.
  * Cancel also needs the chat's context without the agent-write lock (open), the
@@ -51,6 +58,8 @@ function followNoCompletedPlan() {
  *   Updates holding the agent-write lock while the AI works, which Stop and steers never wait for.
  * @param {(timing: object) => void} [dependencies.onTiming]
  * @param {(sessionId: string, details: object) => unknown} [dependencies.onPlanCompleted]
+ * @param {(input: object, options: { session: object, vibe64User: object | null }) => Promise<{ assistantSelection: object } | null>} [dependencies.resolveSessionStart]
+ *   The sessions owner's choice of a new session's AI, which the first message of a session with none records.
  * @param {typeof listGenesisPasses} [dependencies.listPasses] The passes Genesis offers for a
  *   project, which an explicit pass must be one of.
  * @param {typeof recordGenesisPassDone} [dependencies.recordPass] Records a pass as completed through Genesis, as a
@@ -77,6 +86,7 @@ function createAssistantRouting({
   writesWhileAssistantWorks = NO_WRITES_WHILE_ASSISTANT_WORKS,
   onTiming = doNothing,
   onPlanCompleted = followNoCompletedPlan,
+  resolveSessionStart = chooseNoSessionStart,
   listPasses = listGenesisPasses,
   recordPass = recordGenesisPassDone,
   serverRun = NO_SERVER_RUN,
@@ -159,6 +169,7 @@ function createAssistantRouting({
     writesWhileAssistantWorks,
     listPasses,
     onTiming,
+    resolveSessionStart,
     logger,
     // The outcomes, made next, own the plan's final check; the person's Retry reaches it when it is sent.
     planChecker: {

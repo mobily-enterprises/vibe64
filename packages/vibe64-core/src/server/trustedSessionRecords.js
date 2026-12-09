@@ -14,7 +14,10 @@
 // metadataFilePath). A project's archive keeps them with its other private state, and deleting the project deletes
 // them. 20261203-trusted-records moves the values earlier editors kept in each open or closing session's
 // metadata folder here, by rename (privateStores.js, moveTrustedRecords); a session archived before it keeps
-// its old copy inside its archive, which nothing reads, and its next speaker records them again.
+// its old copy inside its archive, which nothing reads, and its next speaker records them again. So does a session
+// that came without them (restored from such an archive, or copied without its private records): it opens with no AI
+// started, and its first Main chat message chooses the AI a new session would, for its own chat mode and the
+// workspace's routing, and records it (Terminals' assistantRoutingAdmission.js, through Sessions' resolveSessionStart).
 //
 // Two kinds of store keep them in the session's own folder still: one whose runtime root has no private state (not
 // below a state root's projects folder: a test's, a fixture's; a managed host's projects all are), and the upgrades

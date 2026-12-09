@@ -103,6 +103,29 @@ async function stopRequestAndTurn({ assistantRouting, sessionAgent }, sessionId,
   return { ...await sessionAgent.interruptTurn(sessionId, input, options), routingCancelled: true };
 }
 
+/**
+ * A session with no AI chosen yet (restored from an archive made before its choice became a trusted record, or copied
+ * without its private records) has no agent to read or prepare: it shows as not started (agentSessionState answers
+ * null) until its first message chooses its AI (assistantRoutingAdmission.js).
+ * @param {{ metadata: object }} session
+ */
+function hasNoAssistantSelection(session) {
+  return !vibe64AssistantSelectionFromMetadata(session.metadata, { required: false });
+}
+
+/**
+ * What preparing a session's assistant answers at once when there is none to prepare: an archived session (a renewed
+ * predecessor, say) is refused, and one with no AI chosen yet is ready, not started. Null: there is one to prepare.
+ * @param {{ status: string, metadata: object }} session
+ * @param {string} sessionId
+ */
+function withoutAssistantToPrepare(session, sessionId) {
+  if (session.status === VIBE64_SESSION_STATUS.ARCHIVED) {
+    return { ok: false, code: "vibe64_session_archived", error: "This session is archived.", sessionId };
+  }
+  return hasNoAssistantSelection(session) ? { ok: true, sessionId, started: false } : null;
+}
+
 // The browser's signed-in person, whom JSKIT's stop of a temporary chat names (its commands act through their own
 // request's authority, never this).
 function stopActorContext(vibe64User) {
@@ -569,10 +592,8 @@ function createServiceAssistant({
 
     try {
       const context = await assistantContext.assistantSessionOptions(sessionId, options);
-      // An archived session, such as a renewed predecessor, has no assistant to prepare.
-      if (context.session.status === VIBE64_SESSION_STATUS.ARCHIVED) {
-        return { ok: false, code: "vibe64_session_archived", error: "This session is archived.", sessionId };
-      }
+      const unprepared = withoutAssistantToPrepare(context.session, sessionId);
+      if (unprepared) return unprepared;
       const selection = vibe64AssistantSelectionFromMetadata(context.session.metadata);
       if (selection.engineId === "codex" && (context.session.metadata.agent_identity_provider !== "codex" ||
           !context.session.metadata.agent_identity_conversation_id)) {
@@ -694,8 +715,8 @@ function createServiceAssistant({
     });
   }
 
-  function agentSessionState(sessionId, options = {}) {
-    return sessionAgent.sessionState(sessionId, options);
+  async function agentSessionState(sessionId, options = {}) {
+    return options.session && hasNoAssistantSelection(options.session) ? null : sessionAgent.sessionState(sessionId, options);
   }
 
   function cancelAssistantRoutingForSelection(sessionId, messageId, options = {}) {

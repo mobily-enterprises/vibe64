@@ -287,6 +287,9 @@ function createService({
   // main chat's AI asks, with its Automatically save changes on.
   // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
   terminals.setSessionSave(work.saveToCurrentDestination);
+  // A session with no AI chosen chooses it with its first message, as a new session does.
+  // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
+  terminals.setSessionStart(assistant.resolveSessionStart);
   return service;
 }
 
