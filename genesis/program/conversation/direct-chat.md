@@ -1012,8 +1012,10 @@ without closing or interrupting the native terminal.
 The separate Close terminal action retains its process-lifecycle meaning.
 A host may show a session's running checks in Main chat: it provides a component under `VIBE64_SESSION_CHECKS_KEY`
 (`src/lib/vibe64SessionChecks.js`; `NO_SESSION_CHECKS`, which renders nothing, is the default), and
-`Vibe64AutopilotChat.vue` renders it with the session's `projectSlug` and `sessionId` immediately before the
-next-step card, with no wrapper of its own, so the composer's layout is unchanged when the host shows nothing
+`Vibe64AutopilotChat.vue` renders it once with the session's `projectSlug`, `sessionId` and `iconTarget` immediately
+before the next-step card, with no wrapper of its own, so the composer's layout is unchanged when the host shows nothing.
+`iconTarget` is the selector of the place for the host's icon: `Vibe64NextStep.vue`'s `checksHostId` span before its
+actions (closed and stopped rows) while a next step shows, else a span at the start of the message box's icon row
 (`tests/client/vibe64SessionChecksSlot.vitest.js`). `Vibe64StreamTerminal.vue` is a read-only terminal over
 `useVibe64TerminalDisplay.js` (its `scrollbackRows`, 5000 here, and `terminalFollowing`) for output streamed to it with
 `append`: a lone LF becomes CRLF (also across chunks), colours are kept, it follows the newest line until the person

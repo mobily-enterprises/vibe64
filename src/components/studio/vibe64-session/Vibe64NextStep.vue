@@ -34,6 +34,8 @@
             </p>
           </template>
         </v-tooltip>
+        <!-- The host's session-checks icon, teleported here (vibe64SessionChecks.js); empty, it takes no room. -->
+        <span v-if="checksHostId" :id="checksHostId" class="vibe64-next-step__checks" data-testid="vibe64-next-step-checks" />
         <div v-if="stoppedActions.length" class="vibe64-next-step__stopped-actions">
           <v-tooltip v-for="entry in stoppedActions" :key="entry.place" :text="entry.reason" :disabled="!entry.reason" location="top">
             <!-- A disabled button takes no hover: the tooltip's activator is the button's own wrapper. -->
@@ -106,7 +108,9 @@
         variant="text"
         @click="open = !open"
       />
-      <div v-if="rowSecondary || step.primary || reportOnRow" class="vibe64-next-step__actions">
+      <div v-if="checksHostId || rowSecondary || step.primary || reportOnRow" class="vibe64-next-step__actions">
+        <!-- The host's session-checks icon, teleported here (vibe64SessionChecks.js); empty, it takes no room. -->
+        <span v-if="checksHostId" :id="checksHostId" class="vibe64-next-step__checks" data-testid="vibe64-next-step-checks" />
         <v-btn v-if="reportOnRow" size="small" variant="text" data-vibe64-report-problem @click="problemReport.open({ includeChat: true })">
           Report a problem
         </v-btn>
@@ -194,7 +198,9 @@ const props = defineProps({
   // The work's Stop is being pressed, here or beside the message box.
   stopping: Boolean,
   // The action being sent (the chat's routingActionSending): a stopped plan's Retry says Retrying… meanwhile.
-  pendingAction: { type: String, default: "" }
+  pendingAction: { type: String, default: "" },
+  // The id of the place, before the row's actions, where the host's session-checks icon goes; "" for none.
+  checksHostId: { type: String, default: "" }
 });
 // primary: the filled action's kind; secondary: stop, view-plan, or a stopped plan's retry.
 const emit = defineEmits(["primary", "secondary"]);
@@ -334,6 +340,11 @@ watch(() => [props.request?.messageId, props.request?.status], ([id, status], [p
   align-items: center;
   display: flex;
   gap: 4px;
+}
+
+.vibe64-next-step__checks {
+  align-items: center;
+  display: inline-flex;
 }
 
 .vibe64-next-step__more-text {

@@ -75,15 +75,18 @@
           :sessions-api-path="readRefOrGetterValue(props.sessionsApiPath)"
           @changed="props.refreshSessionData()"
         />
-        <!-- A host's view of this session's running checks; public Vibe64 provides none. -->
+        <!-- A host's view of this session's running checks; public Vibe64 provides none. Its icon goes beside the plan
+             line's actions while a next step shows, else at the start of the message box's icon row. -->
         <component
           :is="sessionChecks"
           v-if="sessionChecks && props.session?.sessionId && !props.sessionSelectionArchived"
           :project-slug="projectSlug"
           :session-id="sessionId"
+          :icon-target="'#' + (nextStep ? checksPlanHostId : checksComposerHostId)"
         />
         <Vibe64NextStep
           :step="nextStep"
+          :checks-host-id="sessionChecks ? checksPlanHostId : ''"
           :request="routingRequest"
           :active="props.active && conversationLogVisible"
           :action-error="routingActionError"
@@ -128,6 +131,8 @@
           </template>
           <template #footer="{ attachmentState }">
             <div class="studio-autopilot__composer-actions">
+              <!-- Where the host's session-checks icon goes when no next step shows. -->
+              <span v-if="sessionChecks && !nextStep" :id="checksComposerHostId" class="studio-autopilot__composer-checks" />
               <Vibe64ChatModeControls
                 v-if="!props.sessionSelectionArchived" :session="props.session" :sessions-api-path="props.sessionsApiPath"
                 :goal="readRefOrGetterValue(props.conversationRuntime?.goalState)?.goal" :purposes="assistantPurposes" :disabled="sourceOperationsSuspended" :active="agentActive" :can-configure="assistantCanConfigureRouting"
@@ -348,6 +353,9 @@ const chatHold = computed(() => {
 const routingMode = computed(() => assistantRoutingFromMetadata(props.session?.metadata)?.mode || "");
 const thinkingStatusId = `studio-autopilot-thinking-${useId()}`;
 const composerHeldReasonId = `studio-autopilot-held-${useId()}`;
+// Where the host's session-checks icon goes: beside the plan line's actions, or at the start of the message box's icons.
+const checksPlanHostId = `studio-autopilot-checks-plan-${useId()}`;
+const checksComposerHostId = `studio-autopilot-checks-composer-${useId()}`;
 const composerAttachmentState = ref({
   count: 0,
   hasUnresolved: false,
@@ -680,6 +688,11 @@ async function showMainChat() {
 .studio-autopilot__composer-actions {
   column-gap: clamp(0rem, calc(4% - 1.25rem), 0.5rem);
   width: 100%;
+}
+
+.studio-autopilot__composer-checks {
+  align-items: center;
+  display: inline-flex;
 }
 
 .studio-autopilot__approval-send {
