@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import test from "node:test";
 
 import { browserTestWorkers } from "@jskit-ai/jskit-catalog/browser-tests";
@@ -60,6 +61,12 @@ test("browser tests run on JSKIT's harness with the suite's own bound, reduced m
   assert.equal(playwrightConfig.fullyParallel, true);
   assert.equal(playwrightConfig.use.contextOptions.reducedMotion, "reduce");
   assert.deepEqual(playwrightConfig.reporter.at(-1), ["./tests/e2e/support/time-budget-reporter.mjs"]);
+  // JSKIT's browser test time reporter, which holds each test to its budget in test-time-bounds.json, and its global
+  // teardown, which says when a run left that reporter out, stay beside the config's own.
+  assert.ok(playwrightConfig.reporter.some(([name]) => path.basename(name) === "browser-test-times.mjs"),
+    JSON.stringify(playwrightConfig.reporter));
+  assert.ok(playwrightConfig.globalTeardown.some((file) => path.basename(file) === "browser-test-teardown.mjs"),
+    JSON.stringify(playwrightConfig.globalTeardown));
 });
 
 test("a running target, or a server the person started, is tested with one worker and no servers of the run's own", async () => {
