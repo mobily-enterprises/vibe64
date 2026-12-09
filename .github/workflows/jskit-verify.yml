@@ -31,6 +31,10 @@ jobs:
       - id: checkout
         name: Checkout
         uses: actions/checkout@v7
+        with:
+          # jskit check's time-bound reason rule compares test-time-bounds.json with HEAD's parent on main;
+          # a one-commit clone has none, and the rule is skipped.
+          fetch-depth: 2
       - id: setup-node
         name: Setup Node
         uses: actions/setup-node@v7
