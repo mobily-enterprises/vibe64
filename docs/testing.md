@@ -25,12 +25,24 @@ files against their budgets.
 
 ## Hangs
 
-A hang fails fast instead of holding a run. In `npm run test:full`, each test
+A hang fails fast instead of holding a run. A single-file run
+(`npm test -- <file>`) is JSKIT's `jskit test` under `test-time-bounds.json`:
+each test fails by name at 10 s, a file is stopped by name at twice its bound
+(30 s for a file without its own entry), and a file whose process is still
+alive `lingerMs` (3 s) after its last test and `after` hooks is stopped, naming
+what it left open; a file that needs longer has its own measured entry there.
+A single client file (`npm run test:client:file -- <file>`) fails a stuck test
+at 5 s and a stuck hook at 10 s (Vitest's `testTimeout` and `hookTimeout`), and
+stops at its budget when its import never settles.
+
+In `npm run test:full`, each test
 has the server suite's `testMs` as a hard deadline and fails by name past it;
 its file then ends with its other tests, even when the hung test left a server
 or timer open, and its whole report still reaches the runner: a file whose
 report ends before its summary fails the run instead of losing its last tests
-silently. A test counts under the file whose process ran it (Node's
+silently. A file that never ends otherwise, because its module never reaches
+its tests or its `after` hooks never finish, is stopped by name at twice its
+budget by JSKIT's file stop, the one `jskit test` uses. A test counts under the file whose process ran it (Node's
 `entryFile`, from 26.6), so tests a file imports from another test file, which
 its CI shard may not run, never look cut. The whole run stops at its wall-clock bound, and each CI job has a
 `timeout-minutes` above the bounds of the suites it runs. A test that waits for

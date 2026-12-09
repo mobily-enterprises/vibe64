@@ -1,10 +1,15 @@
-import { statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { runSourceDevelopment, sourceDevelopmentSelected } from "./development/run.mjs";
 
 const TEST_FILE_PATTERN = /\.test\.(?:c|m)?js$/u;
+// A test still running after this long fails by name (node:test's --test-timeout), unless its file has its own bound in
+// test-time-bounds.json, which is then its tests' limit too, or the command names its own --test-timeout.
+export const TEST_TIMEOUT_MS = 10_000;
+const BOUNDS_FILE = "test-time-bounds.json";
 const HOST_PATH_GUARD = new URL("./test-host-path-guard.mjs", import.meta.url).href;
 const SKIP_DISK_FLUSH = new URL("./test-skip-disk-flush.mjs", import.meta.url).href;
 
@@ -85,6 +90,24 @@ export function targetedTestArguments(cliArguments) {
   return [...runnerOptions, target];
 }
 
+// The --test-timeout a run of `target` gives each of its tests: its file's own bound in `cwd`'s test-time-bounds.json, or
+// TEST_TIMEOUT_MS.
+export function testTimeoutArgument(target, { cwd = process.cwd() } = {}) {
+  const boundsFile = path.join(cwd, BOUNDS_FILE);
+  const own = existsSync(boundsFile) ? JSON.parse(readFileSync(boundsFile, "utf8")).files ?? {} : {};
+  const name = path.relative(cwd, path.resolve(cwd, target)).split(path.sep).join("/");
+  return `--test-timeout=${own[name] ?? TEST_TIMEOUT_MS}`;
+}
+
+// The one file runs through JSKIT's `jskit test`, so a file that never ends fails fast, by name, instead of holding the
+// command: jskit test stops a file still running at twice its bound in test-time-bounds.json (fileMs, or the file's own
+// entry), and one whose process lives on lingerMs after its last test and after hooks, naming what it left open.
+function jskitCommand() {
+  const require = createRequire(import.meta.url);
+  const manifest = require.resolve("@jskit-ai/jskit-catalog/package.json");
+  return path.join(path.dirname(manifest), require(manifest).bin.jskit);
+}
+
 async function run() {
   const testArguments = targetedTestArguments(process.argv.slice(2));
   const target = testArguments.at(-1);
@@ -95,14 +118,18 @@ async function run() {
 
   const env = withTestAppEnvironment(withSkippedDiskFlush(withHostPathGuard(withoutHostSession())));
   if (sourceDevelopmentSelected()) {
+    // The same command, in the app composed from the selected sources.
     process.exitCode = await runSourceDevelopment({
       publicRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
-      command: process.execPath, args: ["--test", ...testArguments], env
+      command: process.execPath, args: ["tooling/run-targeted-tests.mjs", ...testArguments], env
     });
     return;
   }
 
-  const result = spawnSync(process.execPath, ["--test", ...testArguments], {
+  const timed = testArguments.some((argument) => argument.startsWith("--test-timeout"))
+    ? testArguments
+    : [testTimeoutArgument(target), ...testArguments];
+  const result = spawnSync(process.execPath, [jskitCommand(), "test", ...timed], {
     env,
     stdio: "inherit"
   });

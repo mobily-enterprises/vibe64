@@ -182,6 +182,11 @@ export default defineConfig({
     include: ["tests/client/**/*.vitest.js"],
     // As many test files at once as the machine's test budget allows.
     maxWorkers: testConcurrency(),
+    // Vitest's own defaults, written down so they stay low: a test still running at 5 s, or a hook at 10 s, fails by
+    // name, and a run whose workers do not close is ended 10 s after its tests. A test that needs longer says so itself.
+    testTimeout: 5_000,
+    hookTimeout: 10_000,
+    teardownTimeout: 10_000,
     // The time budget reporter fails a run that went over tooling/test-time-budgets.json.
     reporters: ["default", "./tooling/vitest-time-budget-reporter.mjs"],
     setupFiles: ["./tooling/test-host-path-guard.mjs"],

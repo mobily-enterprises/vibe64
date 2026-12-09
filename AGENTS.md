@@ -364,7 +364,10 @@ since every test file owns its state.
 - During development, run exactly one relevant test file with
   `npm test -- tests/server/<name>.test.js`. The root test command refuses to
   run without exactly one explicit test file. Write optional Node test runner
-  arguments in `--option=value` form.
+  arguments in `--option=value` form. It runs through `jskit test`, which
+  fails a test by name at 10 s and stops a file at 30 s, or at twice its own
+  measured bound in `test-time-bounds.json`, and one still alive 3 s after its
+  last test, naming what it left open.
 - Do not pass a glob, directory, or multiple test files to `npm test`, and do
   not bypass this guard with a direct broad `node --test` command.
 - Test suites run their files in parallel within the machine's test budget
@@ -380,8 +383,8 @@ since every test file owns its state.
 - Every test file and suite has a coarse time budget in
   `tooling/test-time-budgets.json`, which fails only a run that is clearly
   broken. When a run is over budget, find what got slow and fix it. Change a
-  budget only when the work itself grew, with the new measurement, in the same
-  change.
+  budget, or a bound in `test-time-bounds.json`, only when the work itself
+  grew, with the new measurement, in the same change.
 - `npm run verify` is `jskit verify`: it runs the parts package.json's
   `jskitVerify` declares, in order, and never runs them again on a tree and
   inputs they passed on (JSKIT's

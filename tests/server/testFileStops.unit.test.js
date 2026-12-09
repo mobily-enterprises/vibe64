@@ -126,12 +126,14 @@ describe("a test file that never ends fails fast, by name", { concurrency: true 
   test("the whole server suite stops one that never reaches its tests at twice its budget, and waits on no other", async (t) => {
     const directory = await writeFixtures(t);
     const files = Object.keys(FIXTURES).map((name) => path.join(directory, name));
-    // npm run test:full's own run of these files, with budgets that bring each bound within seconds.
+    // npm run test:full's own run of these files, with a test deadline of 2 s, and a budget of 1 s for the file that never
+    // starts (stopped at 2 s) and of 10 s for the others, so the stuck test meets its deadline before its file's stop.
     const script = [
       `import * as serverRunner from ${JSON.stringify(serverRunner)};`,
       `import { loadTimeBudgets } from ${JSON.stringify(serverBudgets)};`,
       "const [directory, ...files] = process.argv.slice(1);",
-      "const budgets = { ...loadTimeBudgets(\"server\"), testMs: 2000, defaultFileMs: 1000, wallMs: 30000 };",
+      "const neverStarts = files.find((file) => file.endsWith(\"never-starts.test.js\"));",
+      "const budgets = { ...loadTimeBudgets(\"server\"), testMs: 2000, defaultFileMs: 10000, fileMs: { [neverStarts]: 1000 }, wallMs: 30000 };",
       "const stopsFile = serverRunner.writeServerFileStops?.(files, budgets, directory);",
       "process.exitCode = await serverRunner.runServerTests(serverRunner.serverTestRun(process.env, budgets, { files, stopsFile }));"
     ].join("\n");

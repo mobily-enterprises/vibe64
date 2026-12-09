@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
-import { globSync, statSync } from "node:fs";
+import { globSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
@@ -14,6 +16,13 @@ const DEADLINE_GRACE_MS = 10_000;
 const REPORT_BLOCKING_STDOUT = new URL("./test-report-blocking-stdout.mjs", import.meta.url).href;
 const SERVER_TEST_FILES = "tests/server/*.test.js";
 const SERVER_TEST_FILE = /^tests\/server\/[^/]+\.test\.js$/u;
+// JSKIT's file stop, the preload `jskit test` gives its files (@jskit-ai/jskit-catalog's scripts/testing/file-stop.mjs):
+// in a test file's process it stops the file at the time the stops file gives it, naming it and, when its tests have
+// ended, what it still holds open. A single-file run is `jskit test` under test-time-bounds.json; the whole suite runs
+// its files beside each other, so it stops each at twice its budget instead (writeServerFileStops).
+const JSKIT_CATALOG = path.dirname(createRequire(import.meta.url).resolve("@jskit-ai/jskit-catalog/package.json"));
+const FILE_STOP = pathToFileURL(path.join(JSKIT_CATALOG, "scripts", "testing", "file-stop.mjs")).href;
+const { STOPS_VARIABLE } = await import(FILE_STOP);
 
 // npm run test:full: every server test file, as many at once as the machine's
 // test budget allows (JSKIT's testConcurrency()), with the time budgets of
@@ -25,7 +34,10 @@ const SERVER_TEST_FILE = /^tests\/server\/[^/]+\.test\.js$/u;
 // suite's testMs as a hard deadline, after which Node fails it by name; its
 // file then ends as soon as its other tests have (--test-force-exit), even
 // when the hung test left a server, child or timer open; and the whole run
-// stops at the suite's wall-clock bound, wallMs. That force exit would drop
+// stops at the suite's wall-clock bound, wallMs. A file that never ends
+// otherwise, because its module never reaches its tests or its after hooks
+// never finish, is stopped at twice its budget by JSKIT's file stop, named
+// (`stopsFile`, from writeServerFileStops). That force exit would drop
 // the end of a file's report still waiting for the runner to read it, so each
 // file's process writes its report with blocking writes
 // (tooling/test-report-blocking-stdout.mjs).
@@ -39,7 +51,7 @@ const SERVER_TEST_FILE = /^tests\/server\/[^/]+\.test\.js$/u;
 // `## Test files` entry). `npm run test:full -- --list [<file>...]` prints
 // the files such a run would take, one per line, then `Total: N file(s)`,
 // running nothing, as `jskit test --list` does.
-export function serverTestRun(env = process.env, budgets = loadTimeBudgets("server"), { shard = "", files = [] } = {}) {
+export function serverTestRun(env = process.env, budgets = loadTimeBudgets("server"), { shard = "", files = [], stopsFile = "" } = {}) {
   return {
     args: [
       "--test",
@@ -54,8 +66,27 @@ export function serverTestRun(env = process.env, budgets = loadTimeBudgets("serv
       ...(files.length ? files : [SERVER_TEST_FILES])
     ],
     deadlineMs: budgets.wallMs,
-    env: withPreload(withSkippedDiskFlush(withHostPathGuard(withTestAppEnvironment(withoutHostSession(env)))), REPORT_BLOCKING_STDOUT)
+    env: serverTestEnvironment(stopsFile ? { ...env, [STOPS_VARIABLE]: stopsFile } : env)
   };
+}
+
+function serverTestEnvironment(env) {
+  const guarded = withSkippedDiskFlush(withHostPathGuard(withTestAppEnvironment(withoutHostSession(env))));
+  return withPreload(withPreload(guarded, REPORT_BLOCKING_STDOUT), FILE_STOP);
+}
+
+// Writes in `directory` when JSKIT's file stop stops each of `files` (paths from the working directory): twice its
+// budget after it starts, or after its last test while its after hooks still run. Returns the stops file.
+export function writeServerFileStops(files, budgets, directory) {
+  const stops = Object.fromEntries(files.map((file) => {
+    const budgetMs = budgets.fileMs?.[plainFile(file)] ?? budgets.defaultFileMs;
+    const ms = 2 * budgetMs;
+    const reason = `past twice its ${budgetMs / 1000} s budget (tooling/test-time-budgets.json)`;
+    return [path.resolve(file), { file, ms, lingerMs: ms, reason }];
+  }));
+  const stopsFile = path.join(directory, "file-stops.json");
+  writeFileSync(stopsFile, JSON.stringify(stops));
+  return stopsFile;
 }
 
 // The command line takes nothing, one --shard=I/N with 1 <= I <= N, server
@@ -85,7 +116,17 @@ export function serverTestFiles(files = [], { cwd = process.cwd() } = {}) {
 // Runs the suite in its own process group, so that its deadline stops the
 // runner and every test file process it started. Resolves to the exit code:
 // the runner's, or 1 past the deadline.
-export function runServerTests({ args, deadlineMs, env }, { graceMs = DEADLINE_GRACE_MS } = {}) {
+export function runServerTests({ args, deadlineMs, env }, options = {}) {
+  const pastDeadline = `The server suite ran past its ${Math.round(deadlineMs / 60_000)} min wall-clock bound `
+    + "(wallMs in tooling/test-time-budgets.json) and was stopped: something is clearly broken, "
+    + "such as a test that never returns. Node's runner lists the files still running.";
+  return runWithDeadline({ args, deadlineMs, env, pastDeadline }, options);
+}
+
+// Runs `node <args>` in its own process group: past `deadlineMs` it prints
+// `pastDeadline`, stops the command, then, `graceMs` later, every process it
+// started. Resolves to the command's exit code, or 1 past the deadline.
+export function runWithDeadline({ args, deadlineMs, env, pastDeadline }, { graceMs = DEADLINE_GRACE_MS } = {}) {
   const runner = spawn(process.execPath, args, { detached: true, env, stdio: ["ignore", "inherit", "inherit"] });
   const signalGroup = (signal) => {
     try {
@@ -97,15 +138,11 @@ export function runServerTests({ args, deadlineMs, env }, { graceMs = DEADLINE_G
   // A person's Ctrl-C, or a stopping CI job, reaches the detached run too.
   const forwarded = ["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => [signal, () => signalGroup(signal)]);
   for (const [signal, forward] of forwarded) process.on(signal, forward);
-  let pastDeadline = false;
+  let stopped = false;
   let forceKill = null;
   const deadline = setTimeout(() => {
-    pastDeadline = true;
-    console.error(
-      `The server suite ran past its ${Math.round(deadlineMs / 60_000)} min wall-clock bound `
-      + "(wallMs in tooling/test-time-budgets.json) and was stopped: something is clearly broken, "
-      + "such as a test that never returns. Node's runner lists the files still running."
-    );
+    stopped = true;
+    console.error(pastDeadline);
     // The runner stops first, so it reports the files still running.
     runner.kill("SIGTERM");
     forceKill = setTimeout(() => signalGroup("SIGKILL"), graceMs);
@@ -123,8 +160,8 @@ export function runServerTests({ args, deadlineMs, env }, { graceMs = DEADLINE_G
     runner.on("exit", (code) => {
       settle();
       // Whatever a stopped run left behind goes with it.
-      if (pastDeadline) signalGroup("SIGKILL");
-      resolve(pastDeadline ? 1 : code ?? 1);
+      if (stopped) signalGroup("SIGKILL");
+      resolve(stopped ? 1 : code ?? 1);
     });
   });
 }
@@ -136,7 +173,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (options?.list) {
     process.stdout.write(`${[...taken, `Total: ${taken.length} ${taken.length === 1 ? "file" : "files"}`].join("\n")}\n`);
   } else if (options && untaken.length === 0) {
-    process.exitCode = await runServerTests(serverTestRun(process.env, loadTimeBudgets("server"), options));
+    const budgets = loadTimeBudgets("server");
+    const directory = mkdtempSync(path.join(os.tmpdir(), "v64-server-file-stops-"));
+    try {
+      const stopsFile = writeServerFileStops(taken.length > 0 ? taken : serverTestFiles(), budgets, directory);
+      process.exitCode = await runServerTests(serverTestRun(process.env, budgets, { ...options, stopsFile }));
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
   } else {
     console.error(untaken.length ? `npm run test:full runs server test files (tests/server/*.test.js): ${untaken.join(", ")} is none.`
       : "npm run test:full runs every server test file, one part of them (npm run test:full -- --shard=2/4), or the server "

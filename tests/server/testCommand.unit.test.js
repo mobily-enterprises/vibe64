@@ -6,7 +6,8 @@ import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 
 import { runServerTests, serverTestFiles, serverTestOptions, serverTestRun } from "../../tooling/run-server-tests.mjs";
@@ -74,12 +75,16 @@ test("the full server suite loads the host path guard and the skipped disk flush
   const guard = `--import=${new URL("../../tooling/test-host-path-guard.mjs", import.meta.url).href}`;
   const flush = `--import=${new URL("../../tooling/test-skip-disk-flush.mjs", import.meta.url).href}`;
   const blocking = `--import=${new URL("../../tooling/test-report-blocking-stdout.mjs", import.meta.url).href}`;
+  // JSKIT's file stop, the preload jskit test gives its files.
+  const stop = `--import=${pathToFileURL(path.join(path.dirname(createRequire(import.meta.url).resolve("@jskit-ai/jskit-catalog/package.json")),
+    "scripts", "testing", "file-stop.mjs")).href}`;
   const { args, env } = serverTestRun({ [BUDGET_VARIABLE]: "3", NODE_OPTIONS: "--no-warnings" });
-  assert.equal(env.NODE_OPTIONS, `--no-warnings ${guard} ${flush} ${blocking}`);
+  assert.equal(env.NODE_OPTIONS, `--no-warnings ${guard} ${flush} ${blocking} ${stop}`);
   assert.ok(args.includes("--test-concurrency=3"));
   assert.equal(args.at(-1), "tests/server/*.test.js");
   // Preloads already in NODE_OPTIONS are not added twice.
-  assert.equal(serverTestRun({ NODE_OPTIONS: `${guard} ${flush} ${blocking}` }).env.NODE_OPTIONS, `${guard} ${flush} ${blocking}`);
+  const all = `${guard} ${flush} ${blocking} ${stop}`;
+  assert.equal(serverTestRun({ NODE_OPTIONS: all }).env.NODE_OPTIONS, all);
 });
 
 test("a server test process's file flushes return without waiting for the disk, and still refuse a closed file", async (t) => {
