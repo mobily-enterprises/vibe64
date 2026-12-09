@@ -100,9 +100,9 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, l
 
   /**
    * After the lock: finished work's automatic save runs last, once the turn has ended; its start notice and short
-   * result note join the chat. While the session's plan is Checking or Stopped it saves nothing, whatever finished, and
-   * the chat says why instead (automaticSaveWait.js). A finished plan's passes its Verification earned are recorded
-   * after it.
+   * result note join the chat. While a plan in the session (Main chat's or an open temporary chat's) is Checking or
+   * Stopped it saves nothing, whatever finished, and the chat says why instead (automaticSaveWait.js). A finished
+   * plan's passes its Verification earned are recorded after it.
    * @param {string} sessionId
    * @param {{ context: object, state: object, save?: boolean, passes?: string[] } | null} finished
    */

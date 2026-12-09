@@ -143,10 +143,10 @@ on. With the switch off, in a temporary chat, an AI task, Fix it with AI or a
 lesson, the agent's save command refuses and says why, and saving stays your
 choice. While a temporary chat or AI task is working beside Main chat, the
 command also refuses, because Vibe64 can't tell which chat ran it; Main chat's
-agent saves once the other chat has finished. While the session's plan is
-Checking or Stopped it refuses as well, because the plan's final check hasn't
-passed: the agent tells you the work is saved once the plan goes on and its
-check passes, or when you choose **Save**.
+agent saves once the other chat has finished. While a plan in the session
+(Main chat's, or an open temporary chat's) is Checking or Stopped it refuses as
+well, because that plan's final check hasn't passed: the agent tells you the
+work waits for that check to pass, or for you to choose **Save**.
 
 ## What the chat shows
 
@@ -173,8 +173,12 @@ or **Automatic save waits: the plan's final check hasn't passed. Retry the plan
 to check and save its work.** (**Resume the plan** where a message paused it;
 **Answer the AI's question to carry the plan on.** where the AI asked you
 something). Once the plan goes on and its final check passes, the plan is
-**Done** and automatic save saves the session, everything since included. Your
-own **Save** button still saves at any time, the plan's unchecked work
+**Done** and automatic save saves the session, everything since included. An
+open temporary chat's plan holds automatic save the same way, since its work is
+in the same session: the notice names the chat, such as **Automatic save waits:
+the plan in the chat "Try the menu" stopped before its final check passed.
+Automatic save runs again once that plan is Done.** (or **is running its final
+check**). Your own **Save** button still saves at any time, unchecked work
 included: that is your choice.
 
 A stage the agent saves itself adds no automatic-save notice: the session shows **Saving work**

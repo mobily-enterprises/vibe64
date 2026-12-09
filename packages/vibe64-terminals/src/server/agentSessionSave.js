@@ -2,8 +2,8 @@
 // Save button and automatic save run, for the main chat's AI while that chat's Automatically save changes is on: a
 // session working through a long plan saves each finished, checked stage, so the project's other sessions can
 // update onto it. Every chat of a session shares the session's command control, so whose command it is comes from
-// the session's own records, never from the command line: which of its chats are at work while it runs. While the
-// session's plan is Checking or Stopped it refuses, as automatic save waits then (automaticSaveWait.js).
+// the session's own records, never from the command line: which of its chats are at work while it runs. While a plan
+// in the session is Checking or Stopped it refuses, as automatic save waits then (automaticSaveWait.js).
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { fileCount } from "./agentSessionUpdate.js";
 import { savesAutomatically } from "./assistantRoutingRequests.js";
@@ -25,14 +25,14 @@ const MAIN_CHAT_ONLY = "Only the main chat saves with it, while its Automaticall
 const LEAVE_TO_PERSON = "Don't run it again here. When the work is ready, tell the person it is ready to save: they choose Save.";
 const TELL_OTHER_SESSIONS = "Tell the other sessions you are working with (vibe64-helper session message-project) that this " +
   `work is saved, so they run ${UPDATE_COMMAND} before building on the old code.`;
-// Why the AI's Save waits for the session's plan, by its state: a plan's work is saved only once a check passed it.
+// Why the AI's Save waits for a plan in the session (automaticSaveWait names which), by its state: a plan's work is saved
+// only once a check passed it.
 const PLAN_UNCHECKED = "a plan's work is saved only once its check has passed.";
 const PLAN_WAITS = {
-  checking: [`the plan's final check is running, and ${PLAN_UNCHECKED}`,
-    "Don't run it again: Vibe64 saves the work automatically once the check passes."],
-  stopped: [`the plan stopped before its final check passed, and ${PLAN_UNCHECKED}`,
-    "Don't run it again while the plan is stopped. Tell the person this work is saved once the plan goes on and its " +
-      "final check passes, or when they choose Save."]
+  checking: (plan) => [`the final check of ${plan} is running, and ${PLAN_UNCHECKED}`, "Don't run it again until that check has passed."],
+  stopped: (plan) => [`${plan} stopped before its final check passed, and ${PLAN_UNCHECKED}`,
+    "Don't run it again while that plan is stopped. Tell the person this work waits for that plan's final check to pass, " +
+      "or for them to choose Save."]
 };
 const SAVE_UPDATE_REQUIRED = "vibe64_session_save_update_required";
 const SAVE_NO_CHANGES = "vibe64_session_save_no_changes";
@@ -74,11 +74,11 @@ const CHAT_KIND_REFUSALS = {
 
 /**
  * Why `vibe64-helper session save` may not run Save now, or null when it may: only in the main chat, during its own
- * turn, with its Automatically save changes on, never in a lesson, and never while the session's plan is Checking or
- * Stopped. A temporary chat, an AI task or Fix it with AI at work alone ran the command itself; at work beside the main
+ * turn, with its Automatically save changes on, never in a lesson, and never while a plan in the session is Checking
+ * or Stopped. A temporary chat, an AI task or Fix it with AI at work alone ran the command itself; at work beside the main
  * chat, nothing tells which chat ran it.
  * @param {{ session: { agentRuns?: object[], metadata?: Record<string, string> }, conversations: object[],
- *   planWait?: { state: "checking" | "stopped" } | null }} input the session as its records read now, its temporary
+ *   planWait?: { state: "checking" | "stopped", plan: string } | null }} input the session as its records read now, its temporary
  *   chat and AI task records, and whether automatic saves wait for its plan (automaticSaveWait)
  */
 function agentSessionSaveRefusal({ session, conversations, planWait = null }) {
@@ -128,7 +128,7 @@ function agentSessionSaveRefusal({ session, conversations, planWait = null }) {
       "Don't run it again in this chat. When the work is ready, tell the person it is ready to save."
     );
   }
-  if (planWait) return refusal("vibe64_agent_session_save_plan_unchecked", ...PLAN_WAITS[planWait.state]);
+  if (planWait) return refusal("vibe64_agent_session_save_plan_unchecked", ...PLAN_WAITS[planWait.state](planWait.plan));
   return null;
 }
 
