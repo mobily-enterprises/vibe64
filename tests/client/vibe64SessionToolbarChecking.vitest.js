@@ -102,13 +102,15 @@ describe("session tab that needs the person", () => {
     delivery: "accepted", stage: "implementation" }) },
   planStopped: { reason: "check-not-run", summary: "the final check couldn't run", message: refused } };
 
-  it("marks a session whose plan is Stopped, saying why it stopped", async () => {
+  it("marks a session whose plan is Stopped, with its short headline: why is the AI's to say in the chat", async () => {
     const tab = await renderTab(stopped);
     expect(tab.classes).toContain("studio-ai-sessions__tab--needs-you");
     expect(tab.classes).not.toContain("studio-ai-sessions__tab--thinking");
     expect(tab.mark).toBe("needs-you icon");
     expect(tab.status).toBe("Needs you");
-    expect(tab.ariaLabel.replaceAll("&#39;", "'")).toContain(`needs you: Plan stopped: the final check couldn't run. ${refused}`);
+    const label = tab.ariaLabel.replaceAll("&#39;", "'");
+    expect(label).toContain("needs you: Plan stopped: the final check couldn't run");
+    expect(label).not.toContain(refused);
   });
 
   it("marks a session whose request waits for the person's reply, as a question does", async () => {

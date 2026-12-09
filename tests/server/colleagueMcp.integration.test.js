@@ -729,7 +729,8 @@ test("a session whose plan's full test suite runs is in the background state, ke
 });
 
 // 9 Dec 2026: a session whose plan stopped at its final check, waiting for Retry or Fix it, was listed "finished" with no
-// needsUser, as its request had ended. A Stopped plan waits for the person, with the stop's line as what it waits for.
+// needsUser, as its request had ended. A Stopped plan waits for the person, with the stop's line as what it waits for,
+// and why where no AI says it: a final check's stop is explained in the AI's report turn's reply, in the chat.
 test("a session whose plan is Stopped is waiting for the person, with why it stopped, in list_sessions and read_chat", { timeout: 30000 }, async t => {
   projectAccess.stops = new Set(["ada"]);
   const refused = chat("stops-not-run", "stops");
@@ -753,8 +754,7 @@ test("a session whose plan is Stopped is waiting for the person, with why it sto
   t.after(() => client.close());
   const listed = (await call(client, "list_sessions", { projectSlug: "stops" })).value.sessions;
   assert.deepEqual(listed.map(item => [item.sessionId, item.state, item.needsUser, item.waitsFor]), [
-    ["stops-not-run", "waiting-for-person", true,
-      "Plan stopped: the final check couldn't run. The plan's final check couldn't run (jskit check): the test machine refused the check."],
+    ["stops-not-run", "waiting-for-person", true, "Plan stopped: the final check couldn't run"],
     ["stops-failed", "waiting-for-person", true, "Plan stopped: unit tests failed"],
     ["stops-stalled", "waiting-for-person", true, "Plan stopped: 2 turns without progress. Two turns reported no progress: the tests need a database."],
     ["stops-answering", "working", true, "Plan stopped: 2 turns without progress. Two turns reported no progress: the tests need a database."],

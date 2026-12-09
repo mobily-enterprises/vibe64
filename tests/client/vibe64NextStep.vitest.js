@@ -10,6 +10,7 @@ const problemReport = vi.hoisted(() => ({ available: false, open: vi.fn() }));
 vi.mock("../../src/composables/useProblemReport.js", () => ({ useProblemReport: () => problemReport }));
 import { assistantNextStep } from "@local/vibe64-terminals/shared/assistantNextStep";
 import { workPlanStatusLine } from "@local/vibe64-terminals/shared/assistantWorkPlan";
+import { PLAN_STOP_AFTER_FIX, planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import NextStep from "../../src/components/studio/vibe64-session/Vibe64NextStep.vue";
 
 // The next step above Main chat's message box, rendered from assistantNextStep as the chat gives it: what waits, its
@@ -467,35 +468,45 @@ it("shows a stopped plan as its headline and Fix it and Retry: no message, error
   expect(text(stalled)).toContain("Two turns reported no progress: the tests need a database.");
 });
 
-// 9 Dec 2026: a plan stopped at a quick check a test machine refused showed only "Plan stopped: the final check couldn't
-// run", with Retry and Fix it; the stop's message, which check and why, never reached the person.
-it("says under a stopped plan's headline which check couldn't run and why, three lines at most, whole for screen readers", async () => {
-  const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check: its /dev/shm is 64 MB, " +
-    "under the 1 GB a browser check needs.";
-  const step = assistantNextStep({ step: { step: "review", items: 3, planState: { state: "stopped", stopped: { reason: "check-not-run",
-    summary: "the final check couldn't run", message: refused, stoppedIn: "checking" } } }, planContinues: true });
-  for (const width of [360, 1280]) {
-    const label = `at ${width} px`;
-    const html = await renderStopped(step, {}, width);
-    expect(text(html), label).toContain("Plan stopped: the final check couldn't run");
-    const why = html.match(/<p\b([^>]*\bvibe64-next-step__stopped-why\b[^>]*)>([\s\S]*?)<\/p>/u);
-    expect(why, label).toBeTruthy();
-    // Whole in the page, cut only on screen (its class clamps it at three lines): its accessible name is all of it.
-    expect(text(why[2]).trim(), label).toBe(refused);
-    expect(why[1], label).toMatch(/data-testid="vibe64-plan-stopped-why"/u);
-    // Still one row, its actions on it, and the why outside it, under the headline.
-    expect(rows(html), label).toHaveLength(1);
-    expect(html.search(/vibe64-next-step__stopped-why/u), label).toBeGreaterThan(html.search(/vibe64-next-step__stopped-actions/u));
-    const buttons = [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/gu)].map(([, inner]) => text(inner).trim());
-    expect(buttons, label).toEqual(["Retry", "Fix it"]);
+// The owner, 9 Dec 2026: "AI fixes it, re-checks once, AND if it STILL fails, Stop, but always explained clearly why
+// something isn't quite right and what the user should do -- written in the ai message, not in a ... banner at the
+// bottom". A plan its final check stopped, failed after one automatic fix or not run, shows its short plain headline and
+// Fix it and Retry: no part's internal label and no explanation under it, even when its record has them.
+it("shows a plan its final check stopped as its short headline and Fix it and Retry: no part label, nothing under it", async () => {
+  const cases = [
+    [planStopRecord({ reason: "check-failed", stoppedIn: "checking", summary: PLAN_STOP_AFTER_FIX, part: "mercbot's tests (its connected copy, else at the pin)",
+      message: "The plan's final check failed in one part: mercbot's tests (its connected copy, else at the pin) (npm test) exited 1." }),
+    "Plan stopped: tests still failing after one fix"],
+    [planStopRecord({ reason: "check-failed", stoppedIn: "checking", part: "mercbot's tests (its connected copy, else at the pin)",
+      message: "The plan's final check failed in one part: mercbot's tests (its connected copy, else at the pin) (npm test) exited 1." }),
+    "Plan stopped: the final check failed"],
+    [planStopRecord({ reason: "check-not-run", stoppedIn: "checking", part: "jskit check",
+      message: "The plan's final check couldn't run (jskit check): the test machine refused the check: its /dev/shm is 64 MB." }),
+    "Plan stopped: the final check couldn't run"]
+  ];
+  for (const [stopped, headline] of cases) {
+    const step = assistantNextStep({ step: { step: "review", items: 3, planState: { state: "stopped", stopped } }, planContinues: true });
+    for (const width of [360, 1280]) {
+      const label = `${headline} at ${width} px`;
+      const html = await renderStopped(step, {}, width);
+      expect(text(html).trim(), label).toContain(headline);
+      expect(html, label).not.toContain("vibe64-next-step__stopped-why");
+      expect(html, label).not.toContain("connected copy");
+      expect(html, label).not.toContain("jskit check");
+      expect(html.match(/<p\b/gu), label).toHaveLength(1);
+      expect(rows(html), label).toHaveLength(1);
+      const buttons = [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/gu)].map(([, inner]) => text(inner).trim());
+      expect(buttons, label).toEqual(["Retry", "Fix it"]);
+    }
   }
 });
 
 // The owner, 8 Dec 2026: "I just want to be able to *talk* about shit." A stopped card sat in the composer with no
 // height limit and pushed the message box out of view. Every stopped card, whatever stopped it, is one compact row:
 // its icon, its headline and its actions, with no line saying why an action waits; under it, why the plan stopped (its
-// stop's message, 9 Dec 2026), except for a failed check, a question and a message.
-const WITH_WHY = ["check-not-run", "stalled", "stop", "ended", "interrupted"];
+// stop's message, 9 Dec 2026), except for a final check's stop (its report turn's reply says why), a question and a
+// message.
+const WITH_WHY = ["stalled", "stop", "ended", "interrupted"];
 const STOP_REASONS = {
   "check-failed": "unit tests failed", "check-not-run": "the final check couldn't run", stalled: "2 turns without progress",
   question: "the AI asked you something", stop: "you pressed Stop", ended: "the AI's turn ended", interrupted: "the AI's turn was interrupted",
@@ -519,7 +530,7 @@ it("shows every stopped plan as one compact row: its headline and actions, why i
         const row = inRow(html);
         expect(text(row), label).toContain(step.headline);
         for (const action of [step.primary, step.secondary].filter(Boolean)) expect(row, label).toMatch(new RegExp(`<button[^>]*>[\\s\\S]*?${action.label}`, "u"));
-        // A failed check's, a question's and a message's headline says it: no second paragraph. Every other stop's
+        // A final check's, a question's and a message's headline says it: no second paragraph. Every other stop's
         // message is one paragraph under the row.
         const why = WITH_WHY.includes(reason);
         expect(text(html), label).not.toContain("answer in chat");

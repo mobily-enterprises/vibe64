@@ -8,7 +8,8 @@ import { touchTarget } from "./support/touch-target";
 // The owner's simple plan machine (7 Dec 2026): "A failure in the tests should stop things, with the correct message,
 // and then the retry is up to the user." A plan whose full test suite failed shows its headline where the next step is,
 // and Fix it and Retry. Nothing else: the failure's message, first error lines and log stay in the plan's record, for
-// the AI (8 Dec 2026). A plan whose final check couldn't run says which check and why under its headline (9 Dec 2026).
+// the AI (8 Dec 2026). A plan whose final check couldn't run shows its headline alone: which check and why are the AI's
+// report turn's to say, in the chat (the owner, 9 Dec 2026: "written in the ai message, not in a ... banner").
 const owner = "plan-stopped-owner";
 const session = `/vibe64/sessions/${directChatSessionId}`;
 const idlePreview = { available: false, disabledReason: "Run an output target first.", href: "", kind: "url" };
@@ -125,7 +126,7 @@ for (const viewport of [{ width: 390, phone: true }, { width: 1280, phone: false
       }
     });
 
-    test("@plan-stopped says under its headline which check couldn't run and why, and keeps Fix it and Retry on its row", async ({ page }, info) => {
+    test("@plan-stopped shows a check that couldn't run as its headline alone, with Fix it and Retry on its row", async ({ page }, info) => {
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await mockDirectChatSession(page);
@@ -139,15 +140,9 @@ for (const viewport of [{ width: 390, phone: true }, { width: 1280, phone: false
         const card = page.getByTestId("vibe64-next-step");
         await expect(card).toHaveAttribute("data-state", "stopped");
         await expect(card.getByText("Plan stopped: the final check couldn't run", { exact: true })).toBeVisible();
-        const why = card.getByTestId("vibe64-plan-stopped-why");
-        await expect(why).toBeVisible();
-        await expect(why).toHaveText(REFUSED);
-        // Under the headline, three lines at most, and the message box still in view.
-        const headline = await card.getByText("Plan stopped: the final check couldn't run", { exact: true }).boundingBox();
-        const whyBox = await why.boundingBox();
-        expect(headline && whyBox && whyBox.y >= headline.y + headline.height - 1).toBe(true);
-        const lineHeight = await why.evaluate((element) => Number.parseFloat(getComputedStyle(element).lineHeight));
-        expect(whyBox && whyBox.height <= lineHeight * 3 + 4 + 1).toBe(true);
+        // Nothing under the headline: the stop's message (REFUSED) is the AI's to explain in its reply.
+        await expect(card.getByTestId("vibe64-plan-stopped-why")).toHaveCount(0);
+        await expect(card.getByText(REFUSED)).toHaveCount(0);
         await expect(page.getByLabel("Message AI assistant")).toBeInViewport();
         await expect(card.getByRole("button", { name: "Fix it", exact: true })).toBeVisible();
         await expect(card.getByRole("button", { name: "Retry", exact: true })).toBeVisible();

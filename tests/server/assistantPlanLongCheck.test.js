@@ -4,14 +4,15 @@ import { readPlanState, readWorkPlan, readWorkPlanPage } from "../../packages/vi
 import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
 import { fixture } from "../fixtures/assistantRouting.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
-import { end, finish, implement, tickItems, completePlan } from "../fixtures/assistantPlanFlow.js";
+import { end, finish, fixedOnce, implement, tickItems, completePlan } from "../fixtures/assistantPlanFlow.js";
 
 // The incident of 7 Dec 2026, end to end on the simple plan machine (assistantPlanMachine.test.js has each rule on its
 // own). A plan's whole Verification ran for about two hours on the host; every message the person sent meanwhile was
 // refused ("preparing its next step"), and their Continue started a second whole Verification that ran interleaved
-// with the first. Now: one final check at a time; its first failing part (lint here) stops the plan with one message,
-// the part's first error lines and Fix it / Retry; a message while it runs stops it and reaches the AI; Continue or
-// Retry while it runs starts nothing; an orderly restart runs it again from the start, once.
+// with the first. Now: one final check at a time; its first failing part (lint here) goes to the plan's one automatic
+// Fix it, told the part's first error lines and log (the owner, 9 Dec 2026); a message while it runs reaches the AI and
+// the check runs on; Continue or Retry while it runs starts nothing; an orderly restart runs it again from the start,
+// once.
 
 const PARTS = ["lint", "unit tests", "browser tests"];
 const LINT_LINES = ["src/form.js", "  12:7  error  'name' is assigned a value but never used  no-unused-vars"];
@@ -134,38 +135,36 @@ test("a slow final check that fails at lint: one check at a time, a message is a
   await next.started(0);
   assert.equal((await readPlanState(f.context)).state, "checking", "the restart kept the plan Checking");
 
-  // 2. Lint, the first part, fails: the plan is Stopped within it, with one message, lint's first error lines, its log
-  // and Fix it / Retry. No other part ran.
+  // 2. Lint, the first part, fails: the plan's one automatic Fix it builds, told lint's failure, its first error lines and
+  // its log, as the person's Fix it is. No other part ran.
   next.answer(0, failAtLint("c-31"));
   await reconciling;
-  const { state, stopped } = await readPlanState(f.context);
-  assert.equal(state, "stopped");
-  assert.deepEqual([stopped.reason, stopped.stoppedIn, stopped.part, stopped.firstLines, stopped.log],
-    ["check-failed", "checking", "lint", LINT_LINES, "vibe64-helper check follow c-31"]);
-  assert.match(stopped.message, /failed in one part: lint \(npm run lint\) exited 1/u);
-  assert.match(stopped.message, /Not run: unit tests, browser tests/u);
+  assert.equal((await readPlanState(f.context)).state, "building");
+  const fix = f.sends.at(-1).input;
+  assert.equal(fix.displayMessage, "Fix what stopped the plan.");
+  for (const fact of [/failed in one part: lint \(npm run lint\) exited 1/u, /Not run: unit tests, browser tests/u,
+    /no-unused-vars/u, /vibe64-helper check follow c-31/u]) {
+    assert.match(fix.message, fact);
+  }
   assert.deepEqual(next.seen.parts, ["lint"]);
   const { current } = await readWorkPlanPage(f.context, { summary: true });
   const card = assistantNextStep({ step: current.step, planContinues: true });
-  assert.deepEqual([card.state, card.primary?.label, card.secondary?.label], ["stopped", "Fix it", "Retry"]);
-  // The card shows its headline only: the first lines stay in the plan's record, for the AI (item 24).
-  assert.equal(card.stopped.firstLines, undefined);
+  assert.notEqual(card.state, "stopped", "no stopped plan for the person: the fix builds");
 
-  // Once: another reconcile runs nothing, and the check the restart cut short changes nothing when it ends.
+  // Once: another reconcile runs no check, and the check the restart cut short changes nothing when it ends.
   await restarted.reconcile("session-1", f.context);
   assert.equal(next.runs.length, 1, "the restart reran the check once");
   runner.answer(1, { command: "npm run lint", counts: null, exit: 0, runId: "c-1", parts: [] });
   await retrying.catch(() => null);
   assert.equal(second.request.signal.aborted, false);
-  assert.equal((await readPlanState(f.context)).stopped.reason, "check-failed");
-  assert.equal((await readWorkPlan(f.context)).status, "completed", "nothing finished the plan");
+  assert.equal((await readPlanState(f.context)).state, "building");
+  assert.equal((await readWorkPlan(f.context)).status, "active", "nothing finished the plan: the fix works on it");
 
   // Never two whole checks at once, in either editor, and only lint ever started.
   assert.deepEqual([runner.seen.maxRunning, next.seen.maxRunning, runner.runs.length, next.runs.length], [1, 1, 2, 1]);
   assert.deepEqual(runner.seen.parts, ["lint", "lint"]);
-  // The person's message, and the failed suite's one report turn (item 26), which fixes nothing.
-  assert.equal(f.sends.length, aiTurns + 2, "only the person's message and the report turn went to the AI");
-  assert.equal(f.sends.at(-1).input.displayMessage, "What failed in the full test suite?");
+  // The person's message, and the one automatic fix.
+  assert.equal(f.sends.length, aiTurns + 2, "only the person's message and the automatic fix went to the AI");
 });
 
 // A Checking record never outlives its check (item 2). A message during a host-run check replaces the check's request
@@ -395,6 +394,7 @@ test("a plan's final check that passes records the full test suite's pass; one t
   assert.ok(recorded && !Number.isNaN(Date.parse(recorded.lastPassedAt)), JSON.stringify(recorded));
 
   const failed = await checkedPlan(t, answeringRunner({ ...PASSED_WHOLE, exit: 1, parts: [{ ...PASSED_WHOLE.parts[0], exit: 1 }] }));
+  await fixedOnce(failed);
   assert.equal((await readPlanState(failed.context)).state, "stopped");
   assert.equal(await readFullTestSuitePass(failed.context.runtime.stateRoot), null);
 
@@ -441,18 +441,21 @@ test("each part of the final check names its check as it starts: the plan's reco
   await checking;
 });
 
-test("a final check the host stopped after 20 failing tests says so first, names the parts not run, and its card's headline says it", async (t) => {
+test("a final check the host stopped after 20 failing tests says so first, names the parts not run, and its card's short headline says it", async (t) => {
   const stoppedRun = { command: "npm run lint; npm test", counts: { passed: 4, failed: 20 }, exit: 1, runId: "c-1 c-2",
     parts: [{ label: "lint", command: "npm run lint", exit: 1, runId: "c-1", failedFiles: [], firstLines: LINT_LINES },
       { label: "unit tests", command: "npm test", exit: 1, runId: "c-2", failedFiles: [] }],
     notRun: ["browser tests"], stoppedAfterFailures: 20 };
   const f = await checkedPlan(t, answeringRunner(stoppedRun));
+  // Its one automatic fix, then the check again, which the host stops after 20 failures again.
+  await fixedOnce(f);
   const { state, stopped } = await readPlanState(f.context);
   assert.equal(state, "stopped");
   assert.ok(stopped.message.startsWith("Stopped after 20 failing tests: something systemic is likely. "), stopped.message);
   assert.match(stopped.message, /Not run: browser tests\./u);
-  assert.equal(stopped.summary, "stopped after 20 failures in lint and unit tests");
+  // A short plain headline, no part's label: which parts failed is the AI's to say, in its reply.
+  assert.equal(stopped.summary, "the final check stopped after 20 failures");
   const { current } = await readWorkPlanPage(f.context, { summary: true });
   const card = assistantNextStep({ step: current.step, planContinues: true });
-  assert.equal(card.headline, "Plan stopped: stopped after 20 failures in lint and unit tests");
+  assert.equal(card.headline, "Plan stopped: the final check stopped after 20 failures");
 });

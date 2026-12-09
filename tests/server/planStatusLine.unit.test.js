@@ -4,7 +4,7 @@ import {
   BACKGROUND_WORK_SHORT, workPlanBackgroundWork, workPlanFreshness, workPlanItems, workPlanStartNote, workPlanStateWord, workPlanStatusLine,
   workPlanStep, workPlanStopped
 } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
-import { planStopRecord, planStopWhy, workPlanState } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { PLAN_STOP_AFTER_FIX, planStopRecord, planStopWhy, workPlanState } from "../../packages/vibe64-terminals/src/shared/planState.js";
 
 const plan = (items, status = "active") => ({
   status,
@@ -90,7 +90,11 @@ test("the plan bar gives four texts: building, waiting on background commands, d
   assert.equal(workPlanBackgroundWork(null), "");
   assert.equal(workPlanStatusLine({ step: "completed" }), "Plan done");
   const stopped = (fields) => ({ ...implementing, planState: { state: "stopped", stopped: planStopRecord({ message: "", ...fields }) } });
-  assert.equal(workPlanStatusLine(stopped({ reason: "check-failed", part: "unit tests", stoppedIn: "checking" })), "Plan stopped: unit tests failed");
+  // A failed check's line names no part (the owner, 9 Dec 2026: a short plain headline, no internal labels).
+  assert.equal(workPlanStatusLine(stopped({ reason: "check-failed", part: "mercbot's tests (its connected copy, else at the pin)", stoppedIn: "checking" })),
+    "Plan stopped: the final check failed");
+  assert.equal(workPlanStatusLine(stopped({ reason: "check-failed", part: "unit tests", summary: PLAN_STOP_AFTER_FIX, stoppedIn: "checking" })),
+    "Plan stopped: tests still failing after one fix");
   assert.equal(workPlanStatusLine(stopped({ reason: "check-not-run" })), "Plan stopped: the final check couldn't run");
   assert.equal(workPlanStatusLine(stopped({ reason: "message" })), "Plan stopped: you sent a message");
   assert.equal(workPlanStatusLine(stopped({ reason: "stop" })), "Plan stopped: you pressed Stop");
@@ -106,13 +110,13 @@ test("the plan bar gives four texts: building, waiting on background commands, d
 });
 
 // 9 Dec 2026: a plan stopped at a quick check a test machine refused read only "the final check couldn't run". Why it
-// stopped is the stop's own message, for every stop but a failed check (its message is the AI's: commands, check ids,
-// file lists, error lines), a question and a message, whose cards say what waits.
-test("a stopped plan's why is its stop's message, except a failed check's, a question's and a message's", () => {
+// stopped is the stop's own message, for every stop but a final check's (the owner, 9 Dec 2026: its explanation is the
+// AI's, written in its report turn's reply, not under the headline), a question and a message, whose cards say what waits.
+test("a stopped plan's why is its stop's message, except a final check's, a question's and a message's", () => {
   const stopped = (fields) => ({ step: "completed", planState: { state: "stopped", stopped: planStopRecord(fields) } });
   const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check.";
   assert.deepEqual(workPlanStopped(stopped({ reason: "check-not-run", stoppedIn: "checking", message: refused })),
-    { line: "Plan stopped: the final check couldn't run", why: refused });
+    { line: "Plan stopped: the final check couldn't run", why: "" });
   for (const reason of ["stalled", "ended", "interrupted", "stop"]) {
     assert.equal(workPlanStopped(stopped({ reason, message: `Why: ${reason}.` })).why, `Why: ${reason}.`, reason);
   }
@@ -120,7 +124,7 @@ test("a stopped plan's why is its stop's message, except a failed check's, a que
   for (const reason of ["check-failed", "question", "message"]) {
     assert.equal(workPlanStopped(stopped({ reason, part: "unit tests", message: failed })).why, "", reason);
   }
-  assert.equal(workPlanStopped(stopped({ reason: "check-failed", part: "unit tests", message: failed })).line, "Plan stopped: unit tests failed");
+  assert.equal(workPlanStopped(stopped({ reason: "check-failed", part: "unit tests", message: failed })).line, "Plan stopped: the final check failed");
   assert.equal(planStopWhy(null), "");
   assert.equal(workPlanStopped({ step: "completed", planState: { state: "checking" } }), null);
   assert.equal(workPlanStopped(null), null);

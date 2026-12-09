@@ -96,7 +96,8 @@ test("the session list and detail carry a Stopped plan's record, and a Stopped p
   const inspected = await service.inspectSession("stopped");
   assert.deepEqual(inspected.planStopped, expected);
   assert.equal((await service.inspectSession("archived")).planStopped, undefined);
-  const waits = { needsPerson: true, waitsFor: `Plan stopped: the final check couldn't run. ${REFUSED}` };
+  // Its short headline: why it couldn't run is the AI's report turn's to say, in the chat (the owner, 9 Dec 2026).
+  const waits = { needsPerson: true, waitsFor: "Plan stopped: the final check couldn't run" };
   assert.deepEqual(sessionWaitsForPerson(byId.stopped), waits);
   assert.deepEqual(sessionWaitsForPerson(inspected), waits);
   assert.deepEqual(sessionWaitsForPerson(byId.building), { needsPerson: false, waitsFor: "" });

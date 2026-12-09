@@ -110,21 +110,23 @@ it("keeps the plan button yellow while a completed plan's final check runs or is
   expect(f.state().tooltip).toBe("View plan and history");
 });
 
-// 9 Dec 2026: the plan panel's Stopped chip said nothing of why the plan stopped. Under it, the stop's line and why, in
-// full: for a final check that couldn't run, which check and the reason its runner gave.
-it("shows a Stopped plan's line and why it stopped under its chip", async () => {
+// 9 Dec 2026: the plan panel's Stopped chip said nothing of why the plan stopped. Under it, the stop's line, and why
+// where no AI says it: a final check's stop, failed or not run, is explained in the AI's report turn's reply (the owner,
+// 9 Dec 2026), so its line is the card's short headline.
+it("shows a Stopped plan's line under its chip, and why where no AI says it", async () => {
   const at = "2026-12-09T09:12:03.000Z";
   const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check.";
   const stoppedStep = (stopped) => ({ step: "completed", planState: { state: "stopped", at, stopped } });
   const f = mount({ ...active, current: { status: "active", step: stoppedStep({ reason: "check-not-run",
     summary: "the final check couldn't run", message: refused, stoppedIn: "checking" }) } });
   expect(f.state().planStateWord).toBe("Stopped");
-  expect(f.state().planStopped).toEqual({ line: "Plan stopped: the final check couldn't run", why: refused });
-  // A failed check's line names the parts that failed; its message (commands, check ids, error lines) stays the AI's.
-  mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "check-failed", summary: "unit tests failed",
-    message: "unit tests (npm test) exited 1; its log: vibe64-helper check follow c-1", stoppedIn: "checking" }) } };
+  expect(f.state().planStopped).toEqual({ line: "Plan stopped: the final check couldn't run", why: "" });
+  // A failed check's line is its short headline; its message (commands, check ids, error lines) stays the AI's.
+  mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "check-failed",
+    summary: "tests still failing after one fix", message: "unit tests (npm test) exited 1; its log: vibe64-helper check follow c-1",
+    stoppedIn: "checking" }) } };
   await nextTick();
-  expect(f.state().planStopped).toEqual({ line: "Plan stopped: unit tests failed", why: "" });
+  expect(f.state().planStopped).toEqual({ line: "Plan stopped: tests still failing after one fix", why: "" });
   // Its banner is an error, as its chip is; a plan that waits on the person's answer is information, not an error.
   expect(f.state().planStoppedWaits).toBe(false);
   mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "question", summary: "the AI asked you something",
@@ -132,6 +134,12 @@ it("shows a Stopped plan's line and why it stopped under its chip", async () => 
   await nextTick();
   expect(f.state().planStopped.line).toBe("Plan waiting: the AI asked you something");
   expect(f.state().planStoppedWaits).toBe(true);
+  // A stop no AI explains keeps its why: 2 turns without progress.
+  mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "stalled",
+    summary: "2 turns without progress", message: "Two turns reported no progress: the tests need a database." }) } };
+  await nextTick();
+  expect(f.state().planStopped).toEqual({ line: "Plan stopped: 2 turns without progress",
+    why: "Two turns reported no progress: the tests need a database." });
   mocks.resource.data.value = { ...active, current: { status: "active", step: { step: "completed", planState: { state: "checking", at } } } };
   await nextTick();
   expect(f.state().planStopped).toBe(null);

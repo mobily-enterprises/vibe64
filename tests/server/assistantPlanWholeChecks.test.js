@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fixture, publishPlanFixture } from "../fixtures/assistantRouting.js";
-import { completePlan, finish, noticeTexts, planWith, request, writePlan } from "../fixtures/assistantPlanFlow.js";
+import { completePlan, finish, fixedOnce, noticeTexts, planWith, request, writePlan } from "../fixtures/assistantPlanFlow.js";
 import { __testables, manageWorkPlan, readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { readFullTestSuitePass } from "../../packages/vibe64-terminals/src/server/fullTestSuiteRecord.js";
 import { assistantNextStep } from "@local/vibe64-terminals/shared/assistantNextStep";
@@ -136,9 +136,13 @@ test("the AI's final check turn runs it in the session, every entry, reports eve
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Fix nothing and change no file/u);
   // Item 25: environmental only with the evidence CHECK_ENVIRONMENT_FIRST asks for, never as an excuse.
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /never call one pre-existing; call one environmental only as/u);
+  // The owner, 9 Dec 2026: a failure gets one automatic fix, then this check again; a second stops the plan, and this
+  // turn's own reply is the explanation the person reads.
+  assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /A failure gets one automatic fix \(the plan's Fix it\) and this check once more; failing again, it stops the plan for the person\./u);
   const instructions = assistantWholeChecksInstructions();
   assert.match(instructions, /expectedRevision, expectedProgressRevision/u);
   assert.match(instructions, /complete: every entry passed\. wait: an entry failed or couldn't run/u);
+  assert.match(instructions, /for each that failed or couldn't run, in plain words, what failed \(the entry and the test files it named\), why you think so, what was tried, and what the person should do if the plan stops/u);
 });
 
 // Item 14 (8 Dec 2026): with the chat's "Run full test suite after plan" off, a plan its Review and Deslop completes is
@@ -207,8 +211,9 @@ test("with the full test suite off, a finished plan is archived and saved with t
 
 // 8 Dec 2026 (the owner: the switch let a plan be saved without jskit check ever running, and a fixed sleep reached main):
 // with the full test suite off, a host whose runner has a quick check (such as jskit check, seconds) runs it before Save.
-// It passes: the plan is Done and saved, with no full-suite pass recorded. It fails: the plan stops with what failed, unsaved.
-test("with the full test suite off, the host's quick check runs before Save: a pass saves the plan, a failure stops it unsaved", async (t) => {
+// It passes: the plan is Done and saved, with no full-suite pass recorded. It fails: the plan's one automatic fix, then the
+// quick check again (the owner, 9 Dec 2026); failing again, the plan stops with what failed, unsaved.
+test("with the full test suite off, the host's quick check runs before Save: a pass saves the plan, a failure stops it unsaved after one fix", async (t) => {
   for (const exit of [0, 1]) {
     const runner = countingRunner();
     runner.quick = 0;
@@ -221,8 +226,9 @@ test("with the full test suite off, the host's quick check runs before Save: a p
     };
     const { f, saves } = await finishedPlan(t, SUITE_OFF, PLAN, { checkRunner: runner });
     for (let tries = 0; tries < 200 && runner.quick === 0; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    if (exit) await fixedOnce(f);
     await f.service.close();
-    assert.deepEqual([runner.quick, runner.whole], [1, 0], "the quick check, never the full suite");
+    assert.deepEqual([runner.quick, runner.whole], [exit ? 2 : 1, 0], "the quick check, never the full suite");
     assert.equal(await suitePass(f), null, "a quick check is no full-suite pass");
     if (exit === 0) {
       assert.equal(await readWorkPlan(f.context), null, "Done");
@@ -259,15 +265,16 @@ test("Retry of a stopped final check with the full test suite now off finishes t
     parts: [{ label: "unit tests", command: "npm test", exit: 1, runId: "c-1", failedFiles: [], firstLines: ["✖ fails"] }] };
   const runner = countingRunner(failed);
   const { f, saves } = await finishedPlan(t, { mode: "auto" }, PLAN, { checkRunner: runner });
+  await fixedOnce(f);
   assert.equal((await readPlanState(f.context)).state, "stopped");
-  assert.equal(runner.whole, 1);
+  assert.equal(runner.whole, 2);
   f.metadata.assistant_routing = JSON.stringify({ ...JSON.parse(f.metadata.assistant_routing), fullTestSuite: false });
   const answer = await f.service.send("session-1", { messageId: "retry-1", message: "Retry the plan.", submissionKind: "send", passAction: "continue" }, f.context);
   assert.equal(answer.verification, "skipped");
   for (let tries = 0; tries < 100 && await readWorkPlan(f.context); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(await readWorkPlan(f.context), null, "Done");
   assert.equal(await readPlanState(f.context), null);
-  assert.equal(runner.whole, 1, "the suite did not run again");
+  assert.equal(runner.whole, 2, "the suite did not run again");
   assert.ok(noticeTexts(f).includes(SKIPPED));
   assert.deepEqual(saves, ["complete"]);
   assert.equal(await suitePass(f), null);
@@ -280,6 +287,7 @@ test("Fix it promises the final check again only while the chat's full test suit
     parts: [{ label: "unit tests", command: "npm test", exit: 1, runId: "c-1", failedFiles: [], firstLines: ["✖ fails"] }] };
   for (const fullTestSuite of [true, false]) {
     const { f } = await finishedPlan(t, { mode: "auto" }, PLAN, { checkRunner: countingRunner(failed) });
+    await fixedOnce(f);
     f.metadata.assistant_routing = JSON.stringify({ ...JSON.parse(f.metadata.assistant_routing), fullTestSuite });
     await f.service.send("session-1", { messageId: "fix-1", message: "Fix what stopped the plan.", submissionKind: "send", passAction: "fix" }, f.context);
     const sent = f.sends.at(-1).input.message;

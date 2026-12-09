@@ -282,9 +282,9 @@ test("a plan a message paused is one line with Resume alone, disabled without a 
 });
 
 // The stopped card is its headline and its actions (8 Dec 2026): a failed check's message, first error lines and log
-// stay in the plan's record, for the AI, and never reach the card. Every other stop says why under its headline (9 Dec
-// 2026: a quick check a test machine refused read only "the final check couldn't run").
-test("a stopped plan offers Fix it and Retry under its headline and why it stopped; nothing goes on by itself", () => {
+// stay in the plan's record, for the AI, and never reach the card. A final check's stop, failed or not run, is explained
+// in the AI's report turn's reply, never under its headline (the owner, 9 Dec 2026); every other stop says why under it.
+test("a stopped plan offers Fix it and Retry under its headline, and why it stopped where no AI says it; nothing goes on by itself", () => {
   const message = "The plan's final check stopped at its first failing part: unit tests (npm test) exited 1.";
   const stopped = { ...built, planState: { state: "stopped", stopped: { reason: "check-failed", summary: "unit tests failed", message,
     stoppedIn: "checking", part: "unit tests", firstLines: ["✖ rejects a blank name"], checkId: "c-8", log: "vibe64-helper check follow c-8" } } };
@@ -294,11 +294,11 @@ test("a stopped plan offers Fix it and Retry under its headline and why it stopp
   assert.deepEqual(card.secondary, { kind: "retry", label: "Retry", enabled: true, waits: "", progress: "" });
   assert.deepEqual(card.stopped, { part: "unit tests" });
   assert.doesNotMatch(JSON.stringify(card), /vibe64-helper|rejects a blank name|npm test|c-8/u);
-  // A check that couldn't run says which check and why under its headline: the stop's own message.
+  // A check that couldn't run: its headline alone. Which check and why are the report turn's to say, in its reply.
   const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check: its /dev/shm is 64 MB.";
   const notRun = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "check-not-run", summary: "the final check couldn't run",
     message: refused, stoppedIn: "checking", checkId: "c-9", log: "vibe64-helper check follow c-9" } } }, planContinues: true });
-  assert.deepEqual([notRun.headline, notRun.supporting, notRun.stopped], ["Plan stopped: the final check couldn't run", refused, { part: "" }]);
+  assert.deepEqual([notRun.headline, notRun.supporting, notRun.stopped], ["Plan stopped: the final check couldn't run", "", { part: "" }]);
   assert.deepEqual([notRun.primary.label, notRun.secondary.label], ["Fix it", "Retry"]);
   const stalled = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "stalled", summary: "2 turns without progress",
     message: "Two turns reported no progress: the tests need a database." } } }, planContinues: true });

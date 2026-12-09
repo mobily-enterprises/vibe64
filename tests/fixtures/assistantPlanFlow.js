@@ -61,10 +61,21 @@ async function implementAndReview(f) {
   await finish(f, "complete");
 }
 
+/**
+ * A failed final check's one automatic Fix it, taken to the check again: the fix's turn reports the plan finished, its
+ * Review and Deslop completes it, and the final check runs once more.
+ */
+async function fixedOnce(f) {
+  await finish(f, "handoff");
+  await completePlan(f);
+  await finish(f, "complete");
+}
+
 export {
   completePlan,
   end,
   finish,
+  fixedOnce,
   implement,
   implementAndReview,
   noticeTexts,
