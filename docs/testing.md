@@ -27,10 +27,13 @@ files against their budgets.
 
 A hang fails fast instead of holding a run. A single-file run
 (`npm test -- <file>`) is JSKIT's `jskit test` under `test-time-bounds.json`:
-each test fails by name at 10 s, a file is stopped by name at twice its bound
+each test fails by name at `testMs` there (JSKIT's 10 s), or at its file's
+own bound when the file has one, a file is stopped by name at twice its bound
 (30 s for a file without its own entry), and a file whose process is still
 alive `lingerMs` (3 s) after its last test and `after` hooks is stopped, naming
-what it left open; a file that needs longer has its own measured entry there.
+what it left open; a file that needs longer has its own measured entry there,
+with its reason (`{ "ms": <ms>, "reason": "<why, measured>" }`), which plain
+`jskit check` asks of a bound added or raised.
 A single client file (`npm run test:client:file -- <file>`) fails a stuck test
 at 5 s and a stuck hook at 10 s (Vitest's `testTimeout` and `hookTimeout`), and
 stops at its budget when its import never settles.

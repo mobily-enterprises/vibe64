@@ -1,16 +1,13 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
+import { readTestTimeBounds } from "@jskit-ai/jskit-catalog/test-time-bounds";
 import { runSourceDevelopment, sourceDevelopmentSelected } from "./development/run.mjs";
 import { sessionTestsRefusal } from "./session-tests.mjs";
 
 const TEST_FILE_PATTERN = /\.test\.(?:c|m)?js$/u;
-// A test still running after this long fails by name (node:test's --test-timeout), unless its file has its own bound in
-// test-time-bounds.json, which is then its tests' limit too, or the command names its own --test-timeout.
-export const TEST_TIMEOUT_MS = 10_000;
-const BOUNDS_FILE = "test-time-bounds.json";
 const HOST_PATH_GUARD = new URL("./test-host-path-guard.mjs", import.meta.url).href;
 const SKIP_DISK_FLUSH = new URL("./test-skip-disk-flush.mjs", import.meta.url).href;
 
@@ -91,13 +88,14 @@ export function targetedTestArguments(cliArguments) {
   return [...runnerOptions, target];
 }
 
-// The --test-timeout a run of `target` gives each of its tests: its file's own bound in `cwd`'s test-time-bounds.json, or
-// TEST_TIMEOUT_MS.
+// The --test-timeout a run of `target` gives each of its tests, after which one still running fails by name: its file's
+// own bound in `cwd`'s test-time-bounds.json, as JSKIT reads it (a number of milliseconds or { ms, reason }), or none,
+// so jskit test gives them the file's testMs (JSKIT's 10 s unless it sets one). A command naming its own
+// --test-timeout keeps it.
 export function testTimeoutArgument(target, { cwd = process.cwd() } = {}) {
-  const boundsFile = path.join(cwd, BOUNDS_FILE);
-  const own = existsSync(boundsFile) ? JSON.parse(readFileSync(boundsFile, "utf8")).files ?? {} : {};
   const name = path.relative(cwd, path.resolve(cwd, target)).split(path.sep).join("/");
-  return `--test-timeout=${own[name] ?? TEST_TIMEOUT_MS}`;
+  const own = readTestTimeBounds(cwd).files[name];
+  return own === undefined ? null : `--test-timeout=${own}`;
 }
 
 // The one file runs through JSKIT's `jskit test`, so a file that never ends fails fast, by name, instead of holding the
@@ -131,9 +129,10 @@ async function run() {
     return;
   }
 
-  const timed = testArguments.some((argument) => argument.startsWith("--test-timeout"))
-    ? testArguments
-    : [testTimeoutArgument(target), ...testArguments];
+  const timeout = testArguments.some((argument) => argument.startsWith("--test-timeout"))
+    ? null
+    : testTimeoutArgument(target);
+  const timed = timeout ? [timeout, ...testArguments] : testArguments;
   const result = spawnSync(process.execPath, [jskitCommand(), "test", ...timed], {
     env,
     stdio: "inherit"
