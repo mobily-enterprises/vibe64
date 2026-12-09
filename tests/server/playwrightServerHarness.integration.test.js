@@ -54,10 +54,16 @@ async function startHarness(t) {
       await waitUntil(() => fetch(`http://127.0.0.1:${port}/api/health`).then(response => response.ok, () => false), "the server's health");
     },
     async stopped() {
-      const timeout = delay(DEFAULT_SHUTDOWN_TIMEOUT_MS + 5_000).then(() => {
-        throw new Error("The harness did not exit.");
+      // Its timer goes once the harness exits, so none is left holding this file's process open after its last test.
+      let timer;
+      const timeout = new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("The harness did not exit.")), DEFAULT_SHUTDOWN_TIMEOUT_MS + 5_000);
       });
-      await Promise.race([exited, timeout]);
+      try {
+        await Promise.race([exited, timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
     }
   };
 }

@@ -19,7 +19,9 @@ const SERVER_TEST_FILE = /^tests\/server\/[^/]+\.test\.js$/u;
 // JSKIT's file stop, the preload `jskit test` gives its files (@jskit-ai/jskit-catalog's scripts/testing/file-stop.mjs):
 // in a test file's process it stops the file at the time the stops file gives it, naming it and, when its tests have
 // ended, what it still holds open. A single-file run is `jskit test` under test-time-bounds.json; the whole suite runs
-// its files beside each other, so it stops each at twice its budget instead (writeServerFileStops).
+// its files beside each other, so it stops each at twice its budget instead (writeServerFileStops). As in jskit test, it
+// is the runner's own node option, which node --test gives each file's process, never NODE_OPTIONS: its import of
+// node:process opens stdin, which would make a pipe shared with every Node process a test starts non-blocking.
 const JSKIT_CATALOG = path.dirname(createRequire(import.meta.url).resolve("@jskit-ai/jskit-catalog/package.json"));
 const FILE_STOP = pathToFileURL(path.join(JSKIT_CATALOG, "scripts", "testing", "file-stop.mjs")).href;
 const { STOPS_VARIABLE } = await import(FILE_STOP);
@@ -54,6 +56,7 @@ const { STOPS_VARIABLE } = await import(FILE_STOP);
 export function serverTestRun(env = process.env, budgets = loadTimeBudgets("server"), { shard = "", files = [], stopsFile = "" } = {}) {
   return {
     args: [
+      `--import=${FILE_STOP}`,
       "--test",
       `--test-concurrency=${testConcurrency({ env })}`,
       `--test-timeout=${budgets.testMs}`,
@@ -66,13 +69,10 @@ export function serverTestRun(env = process.env, budgets = loadTimeBudgets("serv
       ...(files.length ? files : [SERVER_TEST_FILES])
     ],
     deadlineMs: budgets.wallMs,
-    env: serverTestEnvironment(stopsFile ? { ...env, [STOPS_VARIABLE]: stopsFile } : env)
+    env: withPreload(withSkippedDiskFlush(withHostPathGuard(withTestAppEnvironment(withoutHostSession(
+      stopsFile ? { ...env, [STOPS_VARIABLE]: stopsFile } : env
+    )))), REPORT_BLOCKING_STDOUT)
   };
-}
-
-function serverTestEnvironment(env) {
-  const guarded = withSkippedDiskFlush(withHostPathGuard(withTestAppEnvironment(withoutHostSession(env))));
-  return withPreload(withPreload(guarded, REPORT_BLOCKING_STDOUT), FILE_STOP);
 }
 
 // Writes in `directory` when JSKIT's file stop stops each of `files` (paths from the working directory): twice its

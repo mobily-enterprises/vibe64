@@ -81,9 +81,19 @@ async function waitUntil(check, timeoutMs = 5_000) {
   return true;
 }
 
-/** What a promise settles with, or `late` if it has not settled after `milliseconds`. */
-function within(promise, milliseconds, late = "nothing") {
-  return Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(late), milliseconds))]);
+/**
+ * What a promise settles with, or `late` if it has not settled after `milliseconds`. Its timer goes when the promise
+ * settles, so none is left holding this file's process open after its last test.
+ */
+async function within(promise, milliseconds, late = "nothing") {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((resolve) => {
+      timer = setTimeout(() => resolve(late), milliseconds);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function readPid(file) {
@@ -716,10 +726,7 @@ test("the spawner never keeps the editor's process alive, ignores SIGHUP, SIGINT
   quiet.stdout.on("data", (chunk) => {
     output += chunk;
   });
-  const quietExit = await Promise.race([
-    new Promise((resolve) => quiet.once("exit", (code) => resolve(code))),
-    new Promise((resolve) => setTimeout(() => resolve("still running"), 10_000))
-  ]);
+  const quietExit = await within(new Promise((resolve) => quiet.once("exit", (code) => resolve(code))), 10_000, "still running");
   quiet.kill("SIGKILL");
   assert.equal(quietExit, 0);
   const finishedSpawner = Number(output.trim());

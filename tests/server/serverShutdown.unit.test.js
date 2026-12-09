@@ -521,10 +521,15 @@ test("signal shutdown is not held by another route's open WebSocket", async () =
       shutdownTimeoutMs: 3000
     });
 
-    await Promise.race([
-      handler("SIGTERM"),
-      new Promise((resolve) => setTimeout(resolve, 3500))
-    ]);
+    // Its timer goes once the handler ends, so none holds this file's process open after its last test.
+    let late;
+    try {
+      await Promise.race([handler("SIGTERM"), new Promise((resolve) => {
+        late = setTimeout(resolve, 3500);
+      })]);
+    } finally {
+      clearTimeout(late);
+    }
 
     assert.deepEqual(logged.filter(({ fields }) => fields.event === "vibe64.server.shutdown_timeout"), []);
     assert.deepEqual(exits, [0]);

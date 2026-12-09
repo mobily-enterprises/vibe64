@@ -195,8 +195,14 @@ test("the whole server suite stops each file at twice its budget, through JSKIT'
     }
   });
   const { loadTimeBudgets } = await import(serverBudgets);
-  assert.equal(serverTestRun({}, loadTimeBudgets("server"), { stopsFile }).env.JSKIT_TEST_FILE_STOPS, stopsFile);
+  const run = serverTestRun({}, loadTimeBudgets("server"), { stopsFile });
+  assert.equal(run.env.JSKIT_TEST_FILE_STOPS, stopsFile);
   assert.equal("JSKIT_TEST_FILE_STOPS" in serverTestRun({}).env, false);
+  // The runner's own node option, which node --test gives each file's process, as jskit test gives it: never
+  // NODE_OPTIONS, which every Node process a test starts would load, its stdin opened by the stop's import.
+  assert.match(run.args[0], /^--import=file:.*\/scripts\/testing\/file-stop\.mjs$/u);
+  assert.equal(run.args[1], "--test");
+  assert.doesNotMatch(run.env.NODE_OPTIONS, /file-stop/u);
 });
 
 // Vitest fails a stuck test or hook by name and ends a run whose workers do not close, but waits forever on a file whose

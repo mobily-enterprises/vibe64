@@ -157,10 +157,31 @@ function hostSlotSurface(hostSlots) {
 }
 
 /**
+ * The balance and quota reads of the AI providers the service's turns use: an OpenCode selection's key from the
+ * assistant runtime, any other from the Codex provider connections.
+ * @param {object} parts
+ * @param {import("./types.js").ServiceState} parts.state
+ * @param {ReturnType<typeof createCodexProviderConnectionStore>} parts.codexProviderConnections
+ * @param {RuntimeLogger} parts.logger
+ * @param {typeof fetch} parts.fetchProviderUsage
+ */
+function serviceProviderUsage({ state, codexProviderConnections, logger, fetchProviderUsage }) {
+  return createProviderUsage({
+    resolveConnection: (selection) => selection.engineId === "opencode"
+      ? state.assistantRuntime.resolveConnection(selection)
+      : codexProviderConnections.read(selection.modelProviderId, selection.engineId),
+    logger,
+    fetchImpl: fetchProviderUsage
+  });
+}
+
+/**
  * @param {object} dependencies
  * @param {ActionCatalogue} dependencies.actions
  * @param {object} [dependencies.codexTerminalController] a host's Codex terminal settings
  * @param {RuntimeEnv} dependencies.env
+ * @param {typeof fetch} [dependencies.fetchProviderUsage] how an AI provider's balance or quota is read from the
+ *   provider (fetch); a test answers it locally, since tests never reach an outside service
  * @param {number} [dependencies.genesisTimeoutMs] how long Genesis may hold a message's preparation
  * @param {typeof inspectGenesisSkills} [dependencies.inspectAgentSkills]
  * @param {RuntimeLogger} dependencies.logger
@@ -188,6 +209,7 @@ function createService({
   // readable-check: allow dependency-default - data: a host's Codex terminal settings, none by default
   codexTerminalController = {},
   env,
+  fetchProviderUsage = fetch,
   genesisTimeoutMs = GENESIS_USER_PATH_TIMEOUT_MS,
   inspectAgentSkills = inspectGenesisSkills,
   logger,
@@ -218,12 +240,7 @@ function createService({
   const codexProviderConnections = createCodexProviderConnectionStore({ systemRoot: codexProviderOptions.systemRoot });
   // This process's run: each turn it sends names it, so the next run can tell the turns it left and how it ended.
   const serverRun = createServerRun({ systemRoot: codexProviderOptions.systemRoot, logger });
-  const providerUsage = createProviderUsage({
-    resolveConnection: (selection) => selection.engineId === "opencode"
-      ? state.assistantRuntime.resolveConnection(selection)
-      : codexProviderConnections.read(selection.modelProviderId, selection.engineId),
-    logger
-  });
+  const providerUsage = serviceProviderUsage({ state, codexProviderConnections, logger, fetchProviderUsage });
   /*
    * The parts that call back into each other: a turn's follow-up reaches routing, goals and temporary chats, which
    * publish through it; routing interrupts through goals; the Main conversation host and the assistant read each

@@ -1539,7 +1539,9 @@ test("on a single account the AI's commits name the person's own Git name and em
 // Node's process.stdin makes a pipe non-blocking, for every process sharing it (importing node:process opens it too).
 // Node puts the flag back when it exits, but Git replaces the wrapper instead (execve), so a wrapper that opened it
 // would leave stdin non-blocking and the shell's next command would find its input "temporarily unavailable". The flag
-// is read directly, so no timing decides. (A test run's own preload once opened it in every Node child.)
+// is read directly, so no timing decides. (A test run's own preload once opened it in every Node child.) The wrapper
+// runs in the environment a session's shell gives it, which names no NODE_OPTIONS: this process's own carries the
+// test run's preloads, and jskit test's network guard among them imports node:process.
 test("real Git leaves a stdin it shares with the shell's next command blocking", async () => {
   await withTemporaryRoot(async (root) => {
     const session = sessionSource(root, "shared-stdin");
@@ -1553,8 +1555,10 @@ test("real Git leaves a stdin it shares with the shell's next command blocking",
       stateRoot: root
     });
     const script = '"$0" rev-parse --is-inside-work-tree >/dev/null && sed -n "s/^flags:[[:space:]]*//p" /proc/self/fdinfo/0 && cat';
+    const shellEnv = agentShellEnv();
+    delete shellEnv.NODE_OPTIONS;
     const child = spawn("/bin/sh", ["-c", script, path.join(prepared.hostWrapperDir, "git")], {
-      cwd, env: { ...agentShellEnv(), ...prepared.env }, stdio: ["pipe", "pipe", "pipe"]
+      cwd, env: { ...shellEnv, ...prepared.env }, stdio: ["pipe", "pipe", "pipe"]
     });
     let stdout = "";
     let stderr = "";

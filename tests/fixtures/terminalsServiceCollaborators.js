@@ -4,6 +4,10 @@ import { NO_SAVED_ENV_VALUE_LINKS } from "../../packages/vibe64-terminals/src/se
 
 const publishNothing = async () => null;
 
+// An AI provider's balance or quota, read at a turn's start and end: tests never reach the provider (a DeepSeek
+// selection's read went to api.deepseek.com), so every read answers as a provider that has none to give.
+const PROVIDER_USAGE_UNAVAILABLE = async () => new Response(null, { status: 503 });
+
 // The action catalogue the feature always passes, for a test that runs no actions: it lists none and refuses any.
 const NO_ACTIONS = Object.freeze({
   listDefinitions: () => [],
@@ -38,14 +42,15 @@ function completedProjectDouble(project) {
 /**
  * The terminals service's dependencies with the collaborators its feature always passes filled in: an empty action
  * catalogue, every session change publisher (a test's own publishers replace the matching ones), the project runtime
- * publisher, fresh project services, the default staging Env and saved values, and the project service operations
- * a plain project double leaves out.
+ * publisher, fresh project services, the default staging Env and saved values, provider usage reads answered locally,
+ * and the project service operations a plain project double leaves out.
  * @param {object} dependencies
  */
 function terminalsServiceCollaborators({ publishSessionChanged = {}, projectServices = null, ...dependencies }) {
   completedProjectDouble(dependencies.project);
   return {
     env: process.env,
+    fetchProviderUsage: PROVIDER_USAGE_UNAVAILABLE,
     stagingEnvironmentProvider: NO_STAGING_ENVIRONMENT,
     publishProjectRuntimeChanged: publishNothing,
     conversationTurns: { admitted: publishNothing, starting: publishNothing, settled: publishNothing },
