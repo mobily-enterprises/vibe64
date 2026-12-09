@@ -2905,7 +2905,10 @@ with the key it was asked under; a named check given only as `check` and `files`
 gets its passed record, as before. Vibe64's own plan runs meet the same records
 around the host's runner (`checkRunnerRecords.js`): an item's run answers a pass
 and, on the session's tree after a failure, runs only the files that failed;
-the final check's parts that passed go to `runWhole` as `answered`; the quick
+the final check's parts that passed go to `runWhole` as `answered`, and each
+part is kept as the host finishes it (`onPartEnd`, so a Retry right after Stop
+goes on where it stopped), a failed one with its failures at the final check's
+limit of 20 (reaching it, the part's next check runs whole); the quick
 check's pass is kept in the records under the command it ran, and answers the
 next one; a run's failed files are read from its output where it gives it. `recordWholeRun(sessionId, { check, command, exit, runId })`
 keeps a whole run of one Verification entry the person's agent ran on the

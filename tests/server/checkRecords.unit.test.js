@@ -555,3 +555,93 @@ test("a final check stopped during part 3 keeps parts 1 and 2: Retry on the same
   assert.deepEqual(ran, ["one", "two", "three", "three", "four"], "Retry ran from part 3");
   assert.deepEqual(retried.parts.map(({ label, runId }) => [label, runId]), [["one", "chk_1"], ["two", "chk_2"], ["three", "chk_3"], ["four", "chk_4"]]);
 });
+
+// Review, 10 Dec 2026: the check policy dropped the failure cap a host reported, so a run that reached it narrowed.
+test("the check policy passes the host's failure cap on: a run that reached it is asked again whole", async (t) => {
+  const root = await scratch(t);
+  const session = path.join(root, "session");
+  await repository(session, { "b.test.js": "export {};\n" });
+  const store = { readSessionSourceDescriptor: async () => ({ sessionId: "session-1", metadata: { source_path: session } }), readSession: async () => ({}) };
+  const policy = createCheckPolicy({
+    project: {
+      createSessionStore: async () => store,
+      createRuntimeWithoutSource: async () => ({ stateRoot: path.join(root, "state") }),
+      projectInspectionEnvironment: async () => ({})
+    },
+    stack: async () => ({ verification: [] })
+  });
+  const command = ["node", "--test"];
+  const asked = { check: null, files: [], argv: command, cwd: session, treeRoot: session, narrowable: true, command, filter: [] };
+  // 20 failing tests, the limit the host ran it with: its runner may have stopped there, before its other tests ran.
+  const report = { argv: command, cwd: session, treeRoot: session, command: "node --test", exit: 1, runnerCommand: command,
+    output: B_FAILS.replace("ℹ fail 1", "ℹ fail 20") };
+  const { key } = await policy.namedCheckRecord("session-1", asked);
+  await policy.recordNamedCheck("session-1", { ...report, key, runId: "chk_uncapped" });
+  const narrowed = await policy.namedCheckRecord("session-1", asked);
+  assert.deepEqual(narrowed.narrow?.runArgv, ["node", "--test", "b.test.js"], "without a cap, it runs only what failed");
+  await policy.recordNamedCheck("session-1", { ...report, key: narrowed.key, runId: "chk_capped", failureCap: 20 });
+  const capped = await policy.namedCheckRecord("session-1", asked);
+  assert.deepEqual([capped.run, capped.narrow], [true, undefined], "20 failures at a cap of 20: whole");
+});
+
+// Review, 10 Dec 2026: a final check's parts were kept only once its runner answered, so a Retry right after Stop, while
+// the stopped part was still being torn down, ran the finished parts again.
+test("each final-check part the host finishes is kept at once: Retry answers it though the stopped check never answered its parts", async (t) => {
+  const root = await scratch(t);
+  const source = path.join(root, "sessions", "active", "session-1", "source");
+  await repository(source, { "app.js": "export {};\n" });
+  const session = { sessionId: "session-1", metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: source } };
+  const verification = ["one", "two", "three"].map((label) => ({ label, argv: ["npm", "run", label] }));
+  const ran = [];
+  let stopAt = "three";
+  let next = 0;
+  const host = {
+    async runNamedFiles() { return assert.fail("no item runs"); },
+    async runWhole({ answered = {}, onPartEnd }) {
+      const parts = [];
+      for (const { label, argv } of verification) {
+        if (answered[label]) {
+          parts.push({ label, ...answered[label] });
+          continue;
+        }
+        ran.push(label);
+        // Stopped: its teardown answers later, with no parts.
+        if (label === stopAt) return { refusal: { reason: "stopped", fix: "" } };
+        next += 1;
+        const part = { label, command: `vibe64-helper check -- ${argv.join(" ")}`, exit: 0, counts: null, runId: `chk_${next}` };
+        await onPartEnd?.(part);
+        parts.push(part);
+      }
+      return { command: "all", counts: null, exit: 0, runId: "", parts };
+    }
+  };
+  const runner = createRecordedCheckRunner(host, {
+    records: createCheckRecords({ stateRoot: async () => path.join(root, "state"), environment: async () => ({}), copiesOf: () => [] }),
+    stack: async () => ({ verification, testFiles: [] })
+  });
+  assert.equal((await runner.runWhole({ session })).refusal.reason, "stopped");
+  stopAt = "";
+  await runner.runWhole({ session });
+  assert.deepEqual(ran, ["one", "two", "three", "three"], "Retry ran from part 3");
+});
+
+// Review, 10 Dec 2026: a failed final check now helps the next ask of its part run only what failed.
+test("a final check's failed part is kept with its failures: the agent's check of that part asked again runs only what failed", async (t) => {
+  const root = await scratch(t);
+  const source = path.join(root, "sessions", "active", "session-1", "source");
+  await repository(source, { "tests/b.test.js": "export {};\n" });
+  const session = { sessionId: "session-1", metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: source } };
+  const records = createCheckRecords({ stateRoot: async () => path.join(root, "state"), environment: async () => ({}), copiesOf: () => [] });
+  const host = {
+    async runNamedFiles() { return assert.fail("no item runs"); },
+    async runWhole() {
+      const part = { label: "unit", command: "vibe64-helper check -- node --test", exit: 1, counts: null, runId: "chk_1",
+        output: B_FAILS.replace("test at b.test.js", "test at tests/b.test.js") };
+      return { command: part.command, counts: null, exit: 1, runId: "chk_1", parts: [part] };
+    }
+  };
+  const runner = createRecordedCheckRunner(host, { records, stack: async () => ({ verification: [{ label: "unit", argv: ["node", "--test"] }], testFiles: [] }) });
+  await runner.runWhole({ session });
+  const asked = { session, argv: ["node", "--test"], cwd: source, treeRoot: source, narrowable: true, command: ["node", "--test"] };
+  assert.deepEqual((await records.consult(asked)).narrow?.runArgv, ["node", "--test", "tests/b.test.js"]);
+});

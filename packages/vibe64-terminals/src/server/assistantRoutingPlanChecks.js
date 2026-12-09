@@ -172,7 +172,7 @@ function createAssistantRoutingPlanChecks({
    * Review and Deslop instead (null). A chat whose "Run full test suite after plan" is off never enters Checking: the
    * plan is Done now, without its suite (`skipped`, with what saveFinished does after the lock, null when the plan is
    * gone or its archive failed).
-   * @returns {Promise<{ messageId: string, session: object, running: { signal: AbortSignal, end: () => void } }
+   * @returns {Promise<{ messageId: string, runId: string, session: object, running: { signal: AbortSignal, end: () => void } }
    *   | { skipped: true, finished: object | null } | null>}
    */
   async function beginPlanCheck(context, state) {
@@ -199,7 +199,8 @@ function createAssistantRoutingPlanChecks({
       return { skipped: true, finished: await checkEnded(context, state, null) };
     }
     await records.recordPlanState(context, { state: "checking" });
-    state.planVerification = { status: "running", startedAt: new Date().toISOString() };
+    // Its run's own id: a run that ended after a newer one began (Stop, then Retry) is told apart by it.
+    state.planVerification = { status: "running", startedAt: new Date().toISOString(), runId: randomUUID() };
     state.status = "working";
     if (checkRunner) {
       // The host runs it, not an AI turn: nothing is left to deliver for this request, and this run runs it.
@@ -215,6 +216,7 @@ function createAssistantRoutingPlanChecks({
       // The request as it is now: the check's end uses it if a message replaced the request meanwhile (E81).
       return {
         messageId: state.messageId,
+        runId: state.planVerification.runId,
         request: { ...state },
         session: context.session,
         running: records.startCheck(context),
@@ -246,7 +248,7 @@ function createAssistantRoutingPlanChecks({
    * runner's signal) or a request replaced is left as it is. A check the chat's switch skipped runs nothing: its
    * finished plan is saved as automatic save says.
    * @param {string} sessionId
-   * @param {{ messageId: string, session: object, running: { signal: AbortSignal, end: () => void } }
+   * @param {{ messageId: string, runId: string, session: object, running: { signal: AbortSignal, end: () => void } }
    *   | { skipped: true, finished: object | null } | null} pending what beginPlanCheck answered
    */
   async function runPlanCheck(sessionId, pending) {
@@ -272,6 +274,10 @@ function createAssistantRoutingPlanChecks({
       // message's request goes on untouched.
       if ((await readPlanState(context))?.state !== "checking") return;
       const state = await read(context.runtime.store, sessionId);
+      // A newer final check runs now (Retry after a Stop whose run took a while to end): this run's late answer is not
+      // its, and neither stops nor changes it.
+      const running = state?.planVerification;
+      if (running?.status === "running" && running.runId && pending.runId && running.runId !== pending.runId) return;
       const own = state?.messageId === pending.messageId && state.planVerification?.status === "running" && !state.stopped;
       const request = own ? state : pending.request;
       try {

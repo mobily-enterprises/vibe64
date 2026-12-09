@@ -55,7 +55,9 @@ const runOf = (input) => ({
   where: input.where,
   narrowed: input.narrowed ?? null,
   runnerCommand: input.runnerCommand,
-  ...(input.entry ? { entry: input.entry } : {})
+  ...(input.entry ? { entry: input.entry } : {}),
+  // The failure limit the host ran it with, at which its runner may have stopped (checkRecords.js runs it whole then).
+  ...(Number.isSafeInteger(input.failureCap) && input.failureCap > 0 ? { failureCap: input.failureCap } : {})
 });
 
 /**

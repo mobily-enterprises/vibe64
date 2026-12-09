@@ -2,7 +2,8 @@
 // check policy: an item's run, the plan's final check and its quick check each answer a pass of exactly what they check
 // and run nothing, and each run is recorded. An item's run on the session's tree whose last run failed runs only the
 // files that failed, through the host's runner as ever (runNamedFiles takes files); a run before an item's change
-// (in check-copies/) and the plan's final check never run only what failed. Where a run's answer carries the end of its
+// (in check-copies/) and the plan's final check never run only what failed, though a final check's failed part keeps its
+// failures for the agent's next check of it. Where a run's answer carries the end of its
 // output, Vibe64 reads the files that failed from it with its own runner knowledge (testFileFailures.js), never a
 // guess. The host's runner is wrapped once, where Vibe64 receives it, so a plan's code asks it as before. A record that
 // can't be read or written never stops a check: the check runs, as it would with no records.
@@ -12,6 +13,9 @@ import { failedOnly, namedFilesPlan } from "@local/vibe64-genesis/server";
 import { keyOf, sameFile } from "./checkRecords.js";
 import { readStackChecks } from "./planItemChecks.js";
 
+// The final check's failure limit, as the host check runner contract has it: each part's runner gets it, and no part
+// starts once the parts so far reach it. A part's failures at it may be only those before its runner stopped.
+const FINAL_CHECK_FAILURE_LIMIT = 20;
 // What answers a run from its pass, as the host's runner answers a run.
 const passAnswer = (pass) => ({ command: pass.command, counts: pass.counts ?? null, exit: 0, runId: pass.runId, failedFiles: [] });
 const quiet = (promise) => Promise.resolve(promise).catch(() => null);
@@ -91,30 +95,40 @@ function createRecordedCheckRunner(runner, { records, stack = readStackChecks })
       keys[label] = before?.key;
       if (before?.answer) answered[label] = passAnswer(before.answer);
     }
-    const answer = await runner.runWhole({ ...request, answered });
-    // Every part that ran to its exit is recorded, also when the check stopped or couldn't go on after it (its answer a
-    // refusal with the parts finished so far), so Retry on the same inputs goes on where it stopped (E79).
-    const parts = [];
-    for (const part of answer?.parts || []) {
-      const entry = entries.find((candidate) => candidate.label === part.label);
-      // A part answered from its pass is that pass, recorded already; one the host didn't run whole is no run of it.
-      if (!entry || answered[part.label]) {
-        parts.push(part);
-        continue;
-      }
-      const testFiles = (declared.testFiles || []).find((candidate) => candidate.label === part.label);
-      const runnerCommand = testFiles?.argv || entry.argv;
-      parts.push(withFailedFiles(part, { runnerCommand, scripts: declared.scripts || {}, cwd: source, asked: entry.argv }));
-      if (!Number.isInteger(part.exit)) continue;
-      // Its record keeps no failures to narrow a later check by: a final check's parts run with the host's failure cap,
-      // which may have stopped them before their other tests ran.
-      await quiet(records.record({ session: request.session, argv: entry.argv, cwd: source, treeRoot: source, key: keys[part.label] }, {
+    // Each part that ran to its exit is recorded as the host finishes it (`onPartEnd`), so a Retry right after Stop
+    // answers the parts finished so far even while the stopped one is still being torn down (E79); a part the host
+    // answers only at the end (in `parts`, also beside a stop's refusal) is recorded then.
+    const recorded = new Map();
+    const entryOf = (part) => (answered[part?.label] ? null : entries.find((candidate) => candidate.label === part?.label));
+    const testFilesRunner = (label) => (declared?.testFiles || []).find((candidate) => candidate.label === label)?.argv;
+    const recordPart = (part) => {
+      const entry = entryOf(part);
+      // A part answered from its pass is that pass, recorded already; one the host didn't run to its exit is no run. Each
+      // part runs once in a final check: given again (in `parts`), it is the run recorded already.
+      if (!entry || !Number.isInteger(part.exit) || recorded.has(part.label)) return recorded.get(part?.label);
+      const check = { session: request.session, argv: entry.argv, cwd: source, treeRoot: source, key: keys[part.label] };
+      const kept = quiet(records.record(check, {
         command: part.command,
         counts: part.counts,
         exit: part.exit,
-        runId: part.runId
+        runId: part.runId,
+        output: part.output,
+        runnerCommand: testFilesRunner(part.label) || entry.argv,
+        failureCap: FINAL_CHECK_FAILURE_LIMIT
       }));
+      recorded.set(part.label, kept);
+      return kept;
+    };
+    const answer = await runner.runWhole({ ...request, answered, onPartEnd: recordPart });
+    const parts = [];
+    for (const part of answer?.parts || []) {
+      await recordPart(part);
+      const entry = entryOf(part);
+      parts.push(entry ? withFailedFiles(part, {
+        runnerCommand: testFilesRunner(part.label) || entry.argv, scripts: declared?.scripts || {}, cwd: source, asked: entry.argv
+      }) : part);
     }
+    await Promise.all(recorded.values());
     return answer?.parts ? { ...answer, parts } : answer;
   }
 

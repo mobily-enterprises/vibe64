@@ -21,8 +21,9 @@ const LINT_LINES = ["src/form.js", "  12:7  error  'name' is assigned a value bu
  * A host's check runner whose whole run is slow: it reports its first part (lint) and keeps running until the test
  * answers it (`answer(i, ...)`), or until its signal aborts, as a stopped check ends. It counts the whole runs running at
  * once, which must never pass one. `failAtLint` answers as a fail-fast host does: lint failed, the other parts never ran.
+ * `stopAnswersLate`: a stopped run answers only when the test answers it, as a run whose teardown takes a while does.
  */
-function slowRunner() {
+function slowRunner({ stopAnswersLate = false } = {}) {
   const runs = [];
   const waiting = [];
   let running = 0;
@@ -45,7 +46,9 @@ function slowRunner() {
       seen.maxRunning = Math.max(seen.maxRunning, running);
       const run = { request, answer: Promise.withResolvers() };
       const n = runs.push(run) - 1;
-      request.signal?.addEventListener("abort", () => run.answer.resolve({ refusal: { reason: `check c-${n} was stopped`, runId: `c-${n}` } }), { once: true });
+      if (!stopAnswersLate) {
+        request.signal?.addEventListener("abort", () => run.answer.resolve({ refusal: { reason: `check c-${n} was stopped`, runId: `c-${n}` } }), { once: true });
+      }
       // Fail fast: the host starts the first part and stops at it when it fails, so the parts after it never start.
       seen.parts.push(PARTS[0]);
       request.onPart?.({ label: PARTS[0], index: 1, count: PARTS.length });
@@ -315,6 +318,32 @@ test("Stop of a final check with no AI turn stops it and reports success without
   await checking;
   const { state, stopped: record } = await readPlanState(f.context);
   assert.deepEqual([state, record?.reason], ["stopped", "stop"]);
+});
+
+// Review, 10 Dec 2026: a stopped final check whose runner answered only after Retry began the next one ended the new
+// check with the old one's stop.
+test("a stopped final check that answers after Retry began the next one neither stops nor changes it", async (t) => {
+  const runner = slowRunner({ stopAnswersLate: true });
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
+  t.after(() => runner.release());
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const checking = finish(f, "complete");
+  const first = await runner.started(0);
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.stop("session-1", f.context);
+  assert.equal(first.request.signal.aborted, true, "Stop stops the running check");
+  assert.equal((await readPlanState(f.context)).state, "stopped");
+  // Retry while the stopped check is still being torn down: the next check starts.
+  await f.service.send("session-1", message("retry-1", "Retry the plan.", { passAction: "continue" }), f.context);
+  const second = await runner.started(1);
+  // The stopped check's answer arrives now.
+  runner.answer(0, { refusal: { reason: "check c-0 was stopped", runId: "c-0" } });
+  await checking;
+  assert.equal(second.request.signal.aborted, false, "the new check runs on");
+  const now = await readPlanState(f.context);
+  assert.deepEqual([now.state, now.stopped], ["checking", undefined], "the plan is the new check's");
 });
 
 // Routing's Stop beside a message's answer (E81): it says there is no turn left to interrupt only once the message's
