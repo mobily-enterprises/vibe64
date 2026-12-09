@@ -97,6 +97,11 @@ is the runner's ordinary command.
   environment it ran in. Its pass finishes the plan; a failure stops it, with
   the AI's report as the message.
 
+A host that records its checks' output (Vibe64 Online) also shows each part
+live while it runs: one compact row above the message box with what runs, where
+and its newest output line, which opens the output in a terminal. Its own guide
+describes it; standalone Vibe64 shows no row.
+
 ## When it fails
 
 The stopped card says only what failed, such as **Plan stopped: unit tests

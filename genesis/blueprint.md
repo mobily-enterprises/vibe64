@@ -1796,7 +1796,9 @@ pass. A test that passes before the change proves nothing and the item says so;
 a refactor item needs no red run; a runner Vibe64 doesn't know, or a host with no
 check runner, leaves the item Built with the reason and the fix; a check that
 passed on the same tree is never run again, its record returned. An agent's
-write that adds a Checked line is refused. The host's own check asks Vibe64,
+write that adds a Checked line is refused. A host that records its checks' output can show a
+session's running checks above Main chat's message box, with a read-only terminal that streams
+their output; without such a host nothing is shown there. The host's own check asks Vibe64,
 through the check policy Vibe64 provides it, keyed by session id, before running: it refuses the whole Verification while a plan is in
 Implementation (it runs once, at the plan's end), and returns the record of a
 named-files check that already passed on the same tree. A turn that runs the

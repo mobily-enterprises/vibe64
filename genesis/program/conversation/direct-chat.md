@@ -1002,6 +1002,15 @@ Non-collapsible mobile terminals expose Exit full screen / Full screen through
 Leaving the takeover releases background inertness and restores navigation
 without closing or interrupting the native terminal.
 The separate Close terminal action retains its process-lifecycle meaning.
+A host may show a session's running checks in Main chat: it provides a component under `VIBE64_SESSION_CHECKS_KEY`
+(`src/lib/vibe64SessionChecks.js`; `NO_SESSION_CHECKS`, which renders nothing, is the default), and
+`Vibe64AutopilotChat.vue` renders it with the session's `projectSlug` and `sessionId` immediately before the
+next-step card, with no wrapper of its own, so the composer's layout is unchanged when the host shows nothing
+(`tests/client/vibe64SessionChecksSlot.vitest.js`). `Vibe64StreamTerminal.vue` is a read-only terminal over
+`useVibe64TerminalDisplay.js` (its `scrollbackRows`, 5000 here, and `terminalFollowing`) for output streamed to it with
+`append`: a lone LF becomes CRLF (also across chunks), colours are kept, it follows the newest line until the person
+scrolls up (`follow-change`, `followLatest`), `text()` copies everything appended, and nothing typed in it goes
+anywhere (`tests/client/vibe64StreamTerminal.vitest.js`).
 The contracts and adapters are in
 `packages/vibe64-terminals/src/server/terminalActions.js`, `inputSchemas.js` and
 `registerRoutes.js`; HTTP/direct authority and byte-stream evidence is in
@@ -1718,6 +1727,8 @@ sheet, the owner's header chip, title count and Review snackbar.
 
 ## Sources
 
+- `src/lib/vibe64SessionChecks.js`
+- `src/components/studio/Vibe64StreamTerminal.vue`
 - `packages/vibe64-terminals/src/server/steerReplies.js`
 - `packages/vibe64-terminals/src/server/agentReplyCommand.js`
 - `src/lib/vibe64SteerReplies.js`

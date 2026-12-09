@@ -75,6 +75,13 @@
           :sessions-api-path="readRefOrGetterValue(props.sessionsApiPath)"
           @changed="props.refreshSessionData()"
         />
+        <!-- A host's view of this session's running checks; public Vibe64 provides none. -->
+        <component
+          :is="sessionChecks"
+          v-if="sessionChecks && props.session?.sessionId && !props.sessionSelectionArchived"
+          :project-slug="projectSlug"
+          :session-id="sessionId"
+        />
         <Vibe64NextStep
           :step="nextStep"
           :request="routingRequest"
@@ -265,7 +272,7 @@ import { assistantGoalIsActive, assistantRoutingFromMetadata } from "@local/vibe
 import { assistantNextStep, typedNextStepAction } from "@local/vibe64-terminals/shared/assistantNextStep";
 import { workPlanBackgroundWork, workPlanStatusLine } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 import { vibe64AssistantSelectionLabel } from "@local/vibe64-runtime/shared";
-import { computed, nextTick, onScopeDispose, ref, useId, watch } from "vue";
+import { computed, inject, nextTick, onScopeDispose, ref, useId, watch } from "vue";
 import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
 import Vibe64AgentPlanUsage from "@/components/studio/vibe64-session/Vibe64AgentPlanUsage.vue";
 import Vibe64NextStep from "./Vibe64NextStep.vue";
@@ -284,6 +291,7 @@ import Vibe64ComposerDelivery from "./Vibe64ComposerDelivery.vue";
 import Vibe64MainChatApprovals from "./Vibe64MainChatApprovals.vue";
 import Vibe64TemporaryAiWorkspace from "@/components/studio/vibe64-session/Vibe64TemporaryAiWorkspace.vue";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
+import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY } from "@/lib/vibe64SessionChecks.js";
 import { chatTurnsWithPlanState } from "@/lib/vibe64ChatDelivery.js";
 import { useVibe64MainChatPromptHints } from "@/composables/useVibe64MainChatPromptHints.js";
 import { useVibe64Passes } from "@/composables/useVibe64Passes.js";
@@ -316,6 +324,10 @@ const {
   sendLessonMessage, sessionId, showOpenedPage, sourceOperationsSuspended, submitComposerMessage: submitDraft,
   temporaryAiWorkspace, testApproval, thinkingAnimated, thinkingLabel, thinkingVisible, updateComposerAttachments
 } = view;
+/** @type {import("vue").Component} */
+const providedSessionChecks = inject(VIBE64_SESSION_CHECKS_KEY, NO_SESSION_CHECKS);
+// The host's running-checks component, or null where public Vibe64 runs alone.
+const sessionChecks = providedSessionChecks === NO_SESSION_CHECKS ? null : providedSessionChecks;
 const conversationView = ref(null);
 const composerSendButton = ref(null);
 const composerSettingsOpen = ref(false);

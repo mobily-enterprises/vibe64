@@ -21,14 +21,19 @@ function normalizedOutputVersion(value) {
  * selection and fitted size, and the bounded transcript it shows. Typed input
  * and size changes go to the `connection`; each transcript change is reported
  * through `reportOutput(outputEvent)`. `terminalHost` holds the element the
- * terminal mounts on.
+ * terminal mounts on. `scrollbackRows` is how many rows it keeps scrolled off
+ * (the studio's shared 300 unless a caller needs more), and
+ * `terminalFollowing` says whether it is following its newest line: false
+ * once the person scrolls up, true again at the bottom or after
+ * `scrollTerminalToBottom()`.
  * @param {{
  *   connection: import("@/types.js").Vibe64TerminalConnection,
  *   terminalHost: import("vue").Ref<HTMLElement | null>,
  *   terminalError: import("vue").Ref<string>,
  *   readOnly: () => boolean,
  *   fitOnResize: () => boolean,
- *   reportOutput: (outputEvent: { output: string, outputVersion: number, source: string, chunk?: string }) => void
+ *   reportOutput: (outputEvent: { output: string, outputVersion: number, source: string, chunk?: string }) => void,
+ *   scrollbackRows?: number
  * }} options
  */
 function useVibe64TerminalDisplay({
@@ -37,11 +42,13 @@ function useVibe64TerminalDisplay({
   terminalError,
   readOnly,
   fitOnResize,
-  reportOutput
+  reportOutput,
+  scrollbackRows = STUDIO_TERMINAL_SCROLLBACK_ROWS
 }) {
   const terminalFocused = ref(false);
   const terminalOutput = ref("");
   const terminalSelectedText = ref("");
+  const terminalFollowing = ref(true);
   const asyncModuleRecoveryRuntime = useShellAsyncModuleRecoveryRuntime();
 
   let terminalInstance = null;
@@ -57,7 +64,6 @@ function useVibe64TerminalDisplay({
   let terminalLatestOutput = "";
   let terminalOutputOffset = 0;
   let terminalOutputVersion = 0;
-  let terminalFollowOutput = true;
   let terminalSetupPromise = null;
   let terminalMountedHost = null;
 
@@ -85,7 +91,7 @@ function useVibe64TerminalDisplay({
   }
 
   function updateTerminalFollowOutput() {
-    terminalFollowOutput = terminalViewportAtBottom();
+    terminalFollowing.value = terminalViewportAtBottom();
   }
 
   function syncTerminalFocus() {
@@ -152,7 +158,7 @@ function useVibe64TerminalDisplay({
         disableStdin: false,
         fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
         fontSize: 13,
-        scrollback: STUDIO_TERMINAL_SCROLLBACK_ROWS,
+        scrollback: scrollbackRows,
         theme: {
           background: terminalColours.background,
           foreground: terminalColours.foreground
@@ -241,7 +247,7 @@ function useVibe64TerminalDisplay({
     terminalFitAddon = null;
     terminalSetupPromise = null;
     terminalOutputOffset = 0;
-    terminalFollowOutput = true;
+    terminalFollowing.value = true;
     terminalFocused.value = false;
     terminalSelectedText.value = "";
     connection.resetReportedTerminalSize();
@@ -252,7 +258,7 @@ function useVibe64TerminalDisplay({
     terminalOutputOffset = 0;
     terminalOutputVersion = 0;
     terminalOutput.value = "";
-    terminalFollowOutput = true;
+    terminalFollowing.value = true;
     connection.resetReportedTerminalSize();
     connection.resetInitialTerminalResize();
     terminalInstance?.reset();
@@ -260,11 +266,11 @@ function useVibe64TerminalDisplay({
 
   function scrollTerminalToBottom() {
     terminalInstance?.scrollToBottom();
-    terminalFollowOutput = true;
+    terminalFollowing.value = true;
   }
 
   function scrollTerminalToBottomIfFollowing() {
-    if (terminalFollowOutput) {
+    if (terminalFollowing.value) {
       scrollTerminalToBottom();
     }
   }
@@ -274,7 +280,7 @@ function useVibe64TerminalDisplay({
     replace = false
   } = {}) {
     const previousOutput = terminalLatestOutput;
-    const nextOutput = terminalTranscriptTail(output);
+    const nextOutput = terminalTranscriptTail(output, { maxRows: scrollbackRows });
     const nextOutputVersion = normalizedOutputVersion(outputVersion);
     if (
       nextOutputVersion &&
@@ -338,7 +344,7 @@ function useVibe64TerminalDisplay({
     // every active Codex repaint rescan and copy an ever-growing transcript
     // (hundreds of MB in seconds for long sessions). Keep history bounded at
     // its owner instead of masking the feedback with timers or throttles.
-    terminalLatestOutput = terminalTranscriptTail(terminalLatestOutput + outputChunk);
+    terminalLatestOutput = terminalTranscriptTail(terminalLatestOutput + outputChunk, { maxRows: scrollbackRows });
     terminalOutputVersion = Math.max(terminalOutputVersion, nextOutputVersion);
     terminalOutput.value = terminalLatestOutput;
     reportOutput({
@@ -375,9 +381,11 @@ function useVibe64TerminalDisplay({
     disposeTerminalDisplay,
     focusTerminal,
     resetTerminalDisplay,
+    scrollTerminalToBottom,
     setupTerminalUi,
     terminalCurrentSize,
     terminalFocused,
+    terminalFollowing,
     terminalOutput,
     terminalSelectedText,
     writeTerminalOutput
