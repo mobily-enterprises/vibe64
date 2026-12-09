@@ -8,6 +8,7 @@ import { runProjectSourceExclusive } from "./projectSourceMutationLock.js";
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 
 // Freshness is only a transport observation. Git owns the configuration and refs.
+// readable-check: allow no-process-state - per-process: when this process last checked each local folder's remote and the commits it saw there; Git keeps the configuration and refs
 const observations = new Map();
 
 function safeText(value = "") {

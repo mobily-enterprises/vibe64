@@ -2,7 +2,9 @@ import { normalizeNamespace } from "./terminalSessionViews.js";
 
 // Admission of new terminal work per namespace: frozen while a namespace is
 // closed, with a count of the operations still running in it.
+// readable-check: allow no-process-state - multi-instance gap: a session renewal's freeze of new terminal work in the session, tracked
 const namespaceAdmissions = new Map();
+// readable-check: allow no-process-state - multi-instance gap: the terminal operations still running in each namespace, which a renewal's freeze waits out, tracked
 const namespaceOperationCounts = new Map();
 
 function terminalNamespaceAdmission(namespace = "default") {

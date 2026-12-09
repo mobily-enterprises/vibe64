@@ -24,6 +24,7 @@ const SOURCE_EDITOR_EXPLANATION_CLEANUP_FILE = "source-editor-explanation-cleanu
 
 const SOURCE_EDITOR_EXPLANATION_CLEANUP_MAX_AGE_MS = 30 * 60 * 1000;
 
+// readable-check: allow no-process-state - per-process: orders this process's rewrites of each explanation cleanup ledger, one after another
 const sourceEditorExplanationCleanupQueues = new Map();
 
 function normalizeSourceEditorExplanationId(value = "") {

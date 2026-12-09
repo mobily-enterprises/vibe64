@@ -9,6 +9,7 @@
 // that runs several servers one after another, as tests do, starts each of them unstopped.
 
 const STOPPING_CODE = "vibe64_server_stopping";
+// readable-check: allow no-process-state - per-process: what runs as this process's own server stop begins
 const listeners = new Set();
 let controller = new AbortController();
 let begun = false;

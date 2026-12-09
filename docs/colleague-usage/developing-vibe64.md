@@ -148,6 +148,38 @@ owner checks for another active test, runs or queues the check, and returns the
 result and log location. Relevant checks are already covered by the standing
 development permission; do not create another human-approval exchange.
 
+## One server per state folder
+
+Vibe64 runs as one server per state folder (`--state-dir`): its AI engines,
+terminals and Preview commands are that server's processes on its machine.
+JSKIT's lint rule `jskit/no-process-state` makes every collection the server
+keeps in module memory say why. What is the server's own (its processes,
+timers and watchers, what it reads again from disk, reads in flight) says
+`per-process:`. What a later request must find, and finds only because one
+server serves the folder, says `multi-instance gap:` and is listed here, with
+what a second server on the same state folder would break:
+
+- **Preview state** (`sessionUiSyncState.js`): the Preview page and title the
+  session's editors last reported. The AI's Preview command on the other server
+  reads none.
+- **Open in Preview** (`sessionUiSyncState.js`): a request for the editors to
+  open a page waits in memory for their answers. An answer that reaches the
+  other server is ignored, and the request reports that no Preview moved.
+- **Renewal's terminal freeze** (`terminalNamespaceAdmission.js`): **Renew
+  session** freezes new terminal work in the session and waits for what is
+  running. The other server would start a Codex conversation or the Preview's
+  Run command in the session while it is renewed.
+- **Used Preview identity grants** (`launchPreviewIdentity.js`): a grant is
+  remembered as used until it expires. The other server would accept it again.
+- **Reconnects in the session timeline** (`sessionConnectionTimeline.js`): a
+  tab's lost connection is remembered for a day. A reconnect through the other
+  server is recorded as a new connection, without the time away.
+
+The server also orders its own writes in memory, marked `per-process:`.
+Session record writes also take the session's lock on disk; project archive and
+removal, plan item checks, the source explanation cleanup ledger and turn
+checkpoints take none, so a second server would interleave those.
+
 ## Recover and release
 
 New Hello Node examples include Node's default connected package type, `npm`.

@@ -3,9 +3,11 @@ import { randomUUID } from "node:crypto";
 import { isPlainObject } from "./core.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
+// readable-check: allow no-process-state - multi-instance gap: each session's Preview page and title as its editors last reported them, which the AI's Preview command reads, tracked
 const sessionUiSyncStates = new Map();
 // Requests for the session's editors to open a page in their Preview, by id,
 // while their answers are collected.
+// readable-check: allow no-process-state - multi-instance gap: open-in-Preview requests waiting for the session's editors to answer, tracked
 const sessionPreviewOpenRequests = new Map();
 const PREVIEW_OPEN_ANSWER_TIMEOUT_MS = 4000;
 const PREVIEW_OPEN_ANSWER_SETTLE_MS = 750;

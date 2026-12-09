@@ -45,10 +45,15 @@ const ATTACHMENT_SESSION_RETRY_MS = 1_000;
 const ATTACHMENT_HASH_PATTERN = /^[a-f0-9]{12}$/u;
 // Timers for attachment folders on disk, one per folder or session for the whole process (Q6): a folder is cleaned
 // once however many service instances schedule it.
+// readable-check: allow no-process-state - per-process: this process's expiry timer for each attachment folder
 const attachmentCleanupTimers = new Map();
+// readable-check: allow no-process-state - per-process: this process's retry timer for each attachment folder whose removal failed
 const attachmentForcedCleanupTimers = new Map();
+// readable-check: allow no-process-state - per-process: this process's removal timer for each retired attachment folder
 const attachmentRetiredDirectoryTimers = new Map();
+// readable-check: allow no-process-state - per-process: this process's cleanup timer for each session's attachments
 const attachmentSessionCleanupTimers = new Map();
+// readable-check: allow no-process-state - per-process: this process's scan timer for each session's attachments
 const attachmentSessionScanTimers = new Map();
 
 /**

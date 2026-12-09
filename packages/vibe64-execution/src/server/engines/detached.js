@@ -11,6 +11,7 @@ import {
 import { linuxProcessStat, processEnded } from "../runtime/processEnded.js";
 import { processGroupHasLiveMember, readProcessStart } from "../runtime/processStart.js";
 
+// readable-check: allow no-process-state - per-process: the detached process groups this process started
 const detachedExecutions = new Map();
 const DEFAULT_STOP_TERM_MS = 3000;
 const DEFAULT_STOP_KILL_MS = 1000;

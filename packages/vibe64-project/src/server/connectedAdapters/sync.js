@@ -9,6 +9,7 @@ import { serializeByKey } from "@local/vibe64-core/server/atomicFile";
 
 const SETTLE_MS = 40;
 const IGNORED = /(?:^|[\\/])(?:node_modules|\.git)(?:[\\/]|$)/u;
+// readable-check: allow no-process-state - per-process: this process's file watchers, one per running session
 const watchers = new Map();
 
 /** Swaps and syncs of one session's trees, one at a time. */

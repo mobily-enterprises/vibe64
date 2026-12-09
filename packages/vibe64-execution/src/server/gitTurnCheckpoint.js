@@ -34,6 +34,7 @@ const CHECKPOINT_OUTCOMES = new Set([
   "failed",
   "interrupted"
 ]);
+// readable-check: allow no-process-state - per-process: orders the checkpoints this process's agent turns make in one worktree, one after another
 const checkpointOperations = new Map();
 
 /**

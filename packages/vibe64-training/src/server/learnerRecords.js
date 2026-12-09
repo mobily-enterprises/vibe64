@@ -607,6 +607,7 @@ async function inspectPath(filename, directory) {
 // still leads to the folder whose every part was checked, and one lstat replaces an lstat and a realpath per part. A
 // different folder there (a part replaced, by a symlink or anything else) is checked whole again.
 const VERIFIED_CHAIN_LIMIT = 64;
+// readable-check: allow no-process-state - per-process: learning folder chains already checked, kept while the last folder keeps its identity
 const verifiedChains = new Map();
 
 async function inspectDirectoryChain(directory) {

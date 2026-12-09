@@ -19,6 +19,7 @@ import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 // without being run. "" when none is declared or it cannot be used, so Preview
 // never depends on it.
 const MAX_CHECKED_SOURCES = 32;
+// readable-check: allow no-process-state - per-process: whether each Preview locator text parses, by its hash
 const checkedSources = new Map();
 
 /**

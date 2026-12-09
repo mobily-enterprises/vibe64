@@ -16,6 +16,7 @@ import { readDirectoryEntries, readTextIfExists, sortedFileNames } from "./sessi
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
 
 const SESSION_MUTATION_LOCK_WAIT_MS = 60_000;
+// readable-check: allow no-process-state - per-process: this process's queue of writers per session; the session lock on disk keeps out the writers of other processes
 const sessionMutationChains = new Map();
 const sessionExclusiveContext = new AsyncLocalStorage();
 

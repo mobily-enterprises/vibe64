@@ -20,6 +20,7 @@ const workPlanQueue = createKeyedQueue();
 // archived or changed since, not every archived plan on every read.
 const HISTORY_SUMMARY_LIMIT = 4096;
 /** @type {Map<string, { identities: string, documents: string[], summary: Record<string, unknown> }>} */
+// readable-check: allow no-process-state - per-process: archived plans' summaries, kept while their files keep their identity
 const historySummaries = new Map();
 
 // A refusal names at most this many unproven items, each cut to this many characters.
@@ -101,6 +102,7 @@ async function readItemChecks(context) {
   }
 }
 // Each records file's writes, one after another: items' checks run together and each rewrites the whole file.
+// readable-check: allow no-process-state - per-process: orders this process's rewrites of each plan's item checks file, one after another
 const itemCheckWrites = new Map();
 /** Records an item's check, replacing the item's earlier one. */
 function writeItemCheck(context, record) {

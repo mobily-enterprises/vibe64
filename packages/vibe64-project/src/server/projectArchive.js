@@ -55,6 +55,7 @@ import {
 
 /** @typedef {import("@local/vibe64-core/server/types").StudioProjectContext} StudioProjectContext */
 
+// readable-check: allow no-process-state - per-process: orders this process's archive and removal of one project, one after another
 const projectDeletionLocks = new Map();
 const SESSION_SOURCE_DISPOSABLE_PATHS = Object.freeze([
   ".jskit/cache",

@@ -87,8 +87,10 @@ const TURN_FIELDS = new Set(["messages", "metadata"]);
 const CACHE_LIMIT = 8;
 
 // Parsed chats, reused while the file's device, inode, size and modification time are unchanged.
+// readable-check: allow no-process-state - per-process: parsed chats, kept while each file keeps its identity
 const transcriptCache = new Map();
 // The read and parse under way for each file identity, which every reader that finds it unparsed meanwhile shares.
+// readable-check: allow no-process-state - per-process: the chat reads in flight, which readers of the same file share
 const transcriptReads = new Map();
 
 function damagedTranscript() {

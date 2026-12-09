@@ -12,6 +12,7 @@ import { closeInheritedDescriptors } from "../runtime/inheritedDescriptors.js";
 closeInheritedDescriptors();
 
 const TERM_GRACE_MS = 3_000;
+// readable-check: allow no-process-state - per-process: the process groups this reaper holds for the server that started it
 const groups = new Set();
 let pending = "";
 let draining = false;

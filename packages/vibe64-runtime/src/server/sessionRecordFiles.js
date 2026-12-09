@@ -45,6 +45,7 @@ const agentRunFileCache = createParsedFileCache(256);
 // filesystems, and ext4 gives a new file the inode a replaced one has just freed, so two replacements within one step
 // can leave the very identity a read saw. A folder unchanged since a read that found it settled has had nothing added,
 // replaced or removed, so one stat of the folder stands in for every value.
+// readable-check: allow no-process-state - per-process: each session's metadata values, kept while their files keep their identity
 const metadataFolderCache = new Map();
 const METADATA_FOLDER_CACHE_LIMIT = 512;
 const METADATA_SETTLED_NS = 2_000_000_000n;
@@ -73,6 +74,7 @@ async function readMetadataValueFile(filePath, previous, settledBefore) {
 // Whether a session has an active agent run, by its runs folder, for the
 // session list's every refresh. A run write here forgets its folder's answer
 // and a change from elsewhere changes the folder, so only then are runs reread.
+// readable-check: allow no-process-state - per-process: whether each session has an active agent run, kept while its runs folder is unchanged
 const agentRunActivityCache = new Map();
 
 /**

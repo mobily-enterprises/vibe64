@@ -22,6 +22,7 @@ import {
 /** The close step of a terminal that has none. */
 function noCloseStep() {}
 
+// readable-check: allow no-process-state - per-process: the terminals (PTYs) this process started
 const ptyExecutions = new Map();
 
 function ptyHelperPayloadPath(root = "") {

@@ -5,6 +5,7 @@ import {
 } from "./terminalSessionViews.js";
 
 // The process's running terminal sessions, by namespace. A namespace exists only while it holds a started terminal.
+// readable-check: allow no-process-state - per-process: this process's running terminal sessions, by namespace
 const stores = new Map();
 
 /**

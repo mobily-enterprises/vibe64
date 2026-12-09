@@ -241,6 +241,7 @@ function globalGitConfigRevisionSync(env = {}) {
 }
 
 // Shared by the asynchronous and synchronous reads, so either answers the other.
+// readable-check: allow no-process-state - per-process: Git config identity reads, kept while the config files keep their revision, for at most 30 seconds
 const gitConfigIdentityReads = new Map();
 
 function gitConfigReadKey(repositoryDirectory, homeDirectory, env) {

@@ -504,6 +504,7 @@ async function projectMetadataWithGitRemote(projectPath = "", options = {}) {
 // files when it changes it. A folder without its own .git, a config that includes other files, or an answer from a Git
 // that did not finish by itself (a timeout, a signal, a refused start) is asked again next time.
 const GIT_ANSWER_LIMIT = 64;
+// readable-check: allow no-process-state - per-process: Git's answers about a local project's folder, kept while the Git files they came from keep their identity
 const gitAnswers = new Map();
 
 async function gitAnswer(kind, root, ask) {

@@ -50,6 +50,7 @@ function vibe64ManagedExecutionProvider() {
 // its id, and with its session (forgetVibe64SessionExecutions, at the session's close); one that ends by itself waits
 // for that close. An execution an earlier editor started is unknown here, and admits no session.
 const SHARED = Symbol("every session");
+// readable-check: allow no-process-state - per-process: the session of each execution this process started, which admits that execution's own units to their session's control
 const sessionByExecution = new Map();
 
 function noteVibe64SessionExecution(execution = {}) {

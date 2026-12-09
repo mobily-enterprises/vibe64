@@ -29,6 +29,7 @@ const ENDED_RUN_EVENTS = Object.freeze({
 
 // The turns seen running, so each is recorded once however often it reports progress.
 const RUNNING_TURNS_KEPT = 1024;
+// readable-check: allow no-process-state - per-process: the turns this process's engines reported running, so that the timeline records each once
 const runningTurns = new Set();
 
 /**

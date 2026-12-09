@@ -14,7 +14,9 @@ import { repositoryState } from "./planSourceChanges.js";
 
 // The latest answer for each project folder and guidance input; past this many the oldest goes.
 const KEPT_ANSWERS = 64;
+// readable-check: allow no-process-state - per-process: rendered Genesis guidance, kept while the session source it was read from is the same
 const kept = new Map();
+// readable-check: allow no-process-state - per-process: the guidance renders in flight, which reads for the same folder and input wait for
 const rendering = new Map();
 
 /**

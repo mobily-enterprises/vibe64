@@ -36,6 +36,7 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 // records that are new or replaced, not the whole archive every time.
 const ARCHIVE_LIST_CACHE_DIRECTORIES = 64;
 /** @type {Map<string, Map<string, { identity: string, source: string }>>} */
+// readable-check: allow no-process-state - per-process: archived session records already read, kept while each file keeps its identity
 const archiveListCache = new Map();
 
 function rememberArchiveList(directory, records) {

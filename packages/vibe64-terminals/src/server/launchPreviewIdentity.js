@@ -5,6 +5,7 @@ import { PREVIEW_IDENTITY_LOGOUT_OPERATION, verifyPreviewIdentityGrant } from "@
 import { previewSetCookies, previewTokenCookie } from "./launchPreviewHeaders.js";
 
 const PREVIEW_IDENTITY_REQUEST_BODY_LIMIT_BYTES = 64 * 1024;
+// readable-check: allow no-process-state - multi-instance gap: the Preview identity grants already used, which refuse a grant used twice, tracked
 const consumedPreviewIdentityGrantNonces = new Map();
 
 async function readStreamBuffer(stream, options = {}) {

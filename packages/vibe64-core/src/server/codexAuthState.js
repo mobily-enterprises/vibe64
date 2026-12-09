@@ -130,6 +130,7 @@ function codexLoginIdFromMarker(text = "") {
     : "";
 }
 
+// readable-check: allow no-process-state - per-process: each Codex sign-in marker's login generation, read from the marker file and confirmed by one stat of it on every read
 const codexLoginGenerations = new Map();
 
 /**

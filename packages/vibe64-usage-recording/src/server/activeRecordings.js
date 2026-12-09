@@ -20,6 +20,7 @@
  */
 
 /** @type {Map<string, ActiveUsageRecording>} */
+// readable-check: allow no-process-state - per-process: the usage recordings this process runs, which its own launches and Preview proxy use
 const active = new Map();
 
 const entryKey = (projectScope = "", sessionId = "") => `${String(projectScope)}\n${String(sessionId)}`;

@@ -111,6 +111,7 @@ let stuckAfterMs = STUCK_AFTER_MS;
  * Every command still running outside Windows, with when it was asked for: the server's stop ends them (endCommands).
  * @type {Set<{ child: CommandChild, ending: boolean, startedAt: number }>}
  */
+// readable-check: allow no-process-state - per-process: this process's own running commands, which its stop ends
 const liveCommands = new Set();
 /** @type {ReturnType<typeof startSpawner> | ReturnType<typeof startInProcess> | null} */
 let current = null;

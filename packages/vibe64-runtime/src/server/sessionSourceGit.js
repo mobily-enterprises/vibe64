@@ -9,6 +9,7 @@ const GIT_TIMEOUT_MS = 30_000;
 const GIT_REPACK_TIMEOUT_MS = 60_000;
 // Last conflict answer per session source, keyed by its index file revision.
 const MAX_REMEMBERED_MERGE_STATES = 256;
+// readable-check: allow no-process-state - per-process: Git's last conflict answer per session source, by its index file's revision
 const mergeStatesByIndex = new Map();
 
 async function runGit(sourceRoot = "", args = [], options = {}) {

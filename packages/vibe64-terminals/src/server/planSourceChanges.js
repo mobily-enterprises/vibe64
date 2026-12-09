@@ -220,6 +220,7 @@ async function sessionSourceState(store, sessionId, descriptor) {
 // What one commit's move to another touched never changes, so each repository asks Git once per pair of commits: the
 // plan view reads its count again on every plan change, and HEAD stays where the AI's last commit left it.
 const HEAD_CHANGES_KEPT = 256;
+// readable-check: allow no-process-state - per-process: Git's answer for each pair of commits, which never changes
 const headChangesRead = new Map();
 
 /** The paths HEAD's move from one commit to another changed, or null when Git can't tell (a commit is gone). */
@@ -293,6 +294,7 @@ async function sourceChangesSince(before, session) {
 // The plan view's count is read again at most this often per plan: each change event reads the summary.
 const PLAN_CHANGES_TTL_MS = 5_000;
 const PLAN_CHANGES_KEPT = 256;
+// readable-check: allow no-process-state - per-process: each plan's changed-file count, kept for five seconds
 const planChangesRead = new Map();
 
 /**

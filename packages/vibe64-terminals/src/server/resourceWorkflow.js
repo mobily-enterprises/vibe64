@@ -16,6 +16,7 @@ import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
+// readable-check: allow no-process-state - per-process: file digests, kept while each file keeps its identity
 const fileDigests = new Map();
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_INPUT_BYTES = 16 * 1024 * 1024;

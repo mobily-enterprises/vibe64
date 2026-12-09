@@ -26,6 +26,7 @@ const SESSION_LOCK_OWNER_GRACE_MS = 2_000;
 const SESSION_LOCK_OWNER_SCHEMA_VERSION = 1;
 const SESSION_LOCK_POLL_MS = 20;
 const SESSION_LOCK_PROCESS_IDENTITY_PID_ONLY_PLATFORM = "pid-only";
+// readable-check: allow no-process-state - per-process: this process's waiters for each session lock, in order; the lock folder decides ownership across processes
 const sessionLockWaiters = new Map();
 
 function delay(milliseconds = 0) {
@@ -53,8 +54,10 @@ const LOCK_OWNER_STATE_PATTERN = /^[A-Z]$/u;
 // Where the owner check spawns ps, a contended waiter reuses a live answer
 // briefly instead of probing on every poll.
 const SESSION_LOCK_OWNER_PROBE_REUSE_MS = 250;
+// readable-check: allow no-process-state - per-process: a lock owner's liveness answer, reused for a quarter of a second
 const recentLiveSessionLockOwners = new Map();
 // The server's own start identity never changes, so it is read once per platform.
+// readable-check: allow no-process-state - per-process: this process's own start identity, read once per platform
 const ownSessionLockProcessIdentities = new Map();
 
 function currentSessionLockProcessIdentity(processPlatform = process.platform) {

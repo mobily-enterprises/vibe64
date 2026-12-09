@@ -60,8 +60,9 @@ function requirePerson(actor) {
   return actor;
 }
 
-/** A package's installed version, found from this file up through node_modules, or null. */
+// readable-check: allow no-process-state - per-process: installed package versions, read from disk once
 const versions = new Map();
+/** A package's installed version, found from this file up through node_modules, or null. */
 function installedVersion(name) {
   if (versions.has(name)) return versions.get(name);
   let version = null;

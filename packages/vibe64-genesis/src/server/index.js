@@ -60,6 +60,7 @@ import { VIBE64_CHECKED_STACK_SECTIONS, vibe64StackSectionProblemText, vibe64Sta
 /** @typedef {import("./types.js").GenesisMasterPass} GenesisMasterPass */
 
 const require = createRequire(import.meta.url);
+// readable-check: allow no-process-state - per-process: one hook-binding registry per runtime folder, loaded from its file once, for the AI engine processes this process runs
 const hostContextRegistries = new Map();
 
 async function vibe64HostContextRegistry(runtimeRoot) {

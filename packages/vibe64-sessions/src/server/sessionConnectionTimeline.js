@@ -7,6 +7,7 @@ import { recordSessionTimelineEvent, timelineActor } from "@local/vibe64-core/se
 // next watch of that session reads as a reconnect, with how long it was away.
 const RECONNECT_WINDOW_MS = 24 * 60 * 60 * 1000;
 const REMEMBERED_TABS = 1024;
+// readable-check: allow no-process-state - multi-instance gap: when each browser tab lost its connection to a session, so that its next watch reads as a reconnect, tracked
 const lostTabs = new Map();
 
 function rememberLostTab(key, at) {

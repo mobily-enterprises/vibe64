@@ -32,6 +32,7 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
  * @property {boolean} [readyReported]
  */
 
+// readable-check: allow no-process-state - per-process: listeners to changes of this process's session command sockets
 const controlListeners = new Set();
 
 function subscribeUnixCommandControlChanges(listener) {

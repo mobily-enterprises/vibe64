@@ -11,6 +11,7 @@ import {
 
 // Retain failed drains so the execution owner can retry the same stop. The server's stop ends every capture as it
 // ends every other command (commandSpawner's endCommands).
+// readable-check: allow no-process-state - per-process: the stop of each capture command this process started, its own child processes
 const capturedExecutions = new Map();
 
 /** Ends one process group, as a stop does; a command that never started has none, which counts as ended. */
