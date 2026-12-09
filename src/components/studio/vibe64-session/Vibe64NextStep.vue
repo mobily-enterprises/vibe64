@@ -34,9 +34,10 @@
             </p>
           </template>
         </v-tooltip>
-        <!-- The host's session-checks icon, teleported here (vibe64SessionChecks.js); empty, it takes no room. -->
-        <span v-if="checksHostId" :id="checksHostId" class="vibe64-next-step__checks" data-testid="vibe64-next-step-checks" />
-        <div v-if="stoppedActions.length" class="vibe64-next-step__stopped-actions">
+        <div v-if="checksHostId || stoppedActions.length" class="vibe64-next-step__stopped-actions">
+          <!-- The host's session-checks icon, teleported here (vibe64SessionChecks.js); empty, it takes no room. Among the
+               actions, so where they wrap under the headline it goes with Retry. -->
+          <span v-if="checksHostId" :id="checksHostId" class="vibe64-next-step__checks" data-testid="vibe64-next-step-checks" />
           <v-tooltip v-for="entry in stoppedActions" :key="entry.place" :text="entry.reason" :disabled="!entry.reason" location="top">
             <!-- A disabled button takes no hover: the tooltip's activator is the button's own wrapper. -->
             <template #activator="{ props: tooltip }">

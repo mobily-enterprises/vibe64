@@ -1014,13 +1014,15 @@ A host may show a session's running checks in Main chat: it provides a component
 (`src/lib/vibe64SessionChecks.js`; `NO_SESSION_CHECKS`, which renders nothing, is the default), and
 `Vibe64AutopilotChat.vue` renders it once with the session's `projectSlug`, `sessionId` and `iconTarget` immediately
 before the next-step card, with no wrapper of its own, so the composer's layout is unchanged when the host shows nothing.
-`iconTarget` is the selector of the place for the host's icon: `Vibe64NextStep.vue`'s `checksHostId` span before its
-actions (closed and stopped rows) while a next step shows, else a span at the start of the message box's icon row
-(`tests/client/vibe64SessionChecksSlot.vitest.js`). `Vibe64StreamTerminal.vue` is a read-only terminal over
-`useVibe64TerminalDisplay.js` (its `scrollbackRows`, 5000 here, and `terminalFollowing`) for output streamed to it with
-`append`: a lone LF becomes CRLF (also across chunks), colours are kept, it follows the newest line until the person
-scrolls up (`follow-change`, `followLatest`), `text()` copies everything appended, and nothing typed in it goes
-anywhere (`tests/client/vibe64StreamTerminal.vitest.js`).
+`iconTarget` is the selector of the place for the host's icon: `Vibe64NextStep.vue`'s `checksHostId` span, the first of
+its actions (closed and stopped rows; on a stopped row inside its actions, so it wraps with Retry, alone there when the
+row has none) while a next step shows (`tests/client/vibe64NextStep.vitest.js`), else a span in the message box's icon
+row, straight after the chat mode button (`Vibe64ChatModeControls.vue`, whose menu activator is the only thing it draws
+in the row) and before Add to message (`tests/client/vibe64SessionChecksSlot.vitest.js`). `Vibe64StreamTerminal.vue` is
+a read-only terminal over `useVibe64TerminalDisplay.js` (its `scrollbackRows`, 5000 here, and `terminalFollowing`) for
+output streamed to it with `append`: a lone LF becomes CRLF (also across chunks), colours are kept, it follows the
+newest line until the person scrolls up (`follow-change`, `followLatest`), `text()` copies everything appended, and
+nothing typed in it goes anywhere (`tests/client/vibe64StreamTerminal.vitest.js`).
 The contracts and adapters are in
 `packages/vibe64-terminals/src/server/terminalActions.js`, `inputSchemas.js` and
 `registerRoutes.js`; HTTP/direct authority and byte-stream evidence is in
