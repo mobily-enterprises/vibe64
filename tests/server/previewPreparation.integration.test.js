@@ -325,18 +325,34 @@ test("a stopped Preview stays stopped when setup runs again", { timeout: 15_000 
   assert.deepEqual(await startedPreviewIds(f), [started.id]);
 });
 
-test("a failed setup run leaves the running Preview as it is", { timeout: 15_000 }, async (t) => {
+// Update reinstalls dependencies under a running dev server, which builds from the half-installed tree and serves that
+// build until it restarts: the run that fails part way still restarts it, and the refused restart stops it, saying why.
+test("a setup run that fails after Update stops the Preview it ran under, which says why until Start runs it again", { timeout: 30_000 }, async (t) => {
   const f = await fixture(t);
   await f.prepare();
   const started = await f.terminals.startOutputTargetTerminal(f.sessionId, { outputTargetId: "app" });
   await assertServes(started);
   await writeFile(path.join(f.sourceRoot, "fail-setup"), "fail");
-  await setupReruns.Retry(f);
+  await setupReruns.Update(f);
   assert.equal((await f.runtime.getSessionWithoutSource(f.sessionId)).workspaceSetup.status, "failed");
+  assert.equal(await f.setupRuns(), 2);
+  const stopped = await eventually(async () => {
+    assert.deepEqual(runningPreviewIds(f.sessionId), [], "The Preview still serves what it built before setup ran again.");
+    const status = await f.terminals.outputTargetStatus(f.sessionId);
+    assert.equal(status.preview?.state, "stopped", JSON.stringify(status.preview));
+    return status.preview;
+  }, 300);
+  assert.match(stopped.message, /^Workspace preparation changed what this Preview runs, and Preview could not restart on it/u);
+  assert.match(stopped.message, /Fix that, then use Start preview\.$/u);
+  assert.deepEqual(await startedPreviewIds(f), [started.id], "A Preview started on the failed setup.");
+  await rm(path.join(f.sourceRoot, "fail-setup"));
+  const restarted = await f.terminals.startOutputTargetTerminal(f.sessionId, { outputTargetId: "app" });
+  await assertServes(restarted);
+  assert.equal(await installedFor(restarted), "install 3");
   await settlePreview(f);
-  assert.deepEqual(runningPreviewIds(f.sessionId), [started.id]);
-  assert.deepEqual(await startedPreviewIds(f), [started.id]);
-  assert.equal(await installedFor(started), "install 1");
+  const status = await f.terminals.outputTargetStatus(f.sessionId);
+  assert.notEqual(status.preview?.stoppedIntent, true, JSON.stringify(status.preview));
+  assert.doesNotMatch(String(status.preview?.message || ""), /Workspace preparation changed/u);
 });
 
 test("a recorded Preview's launch hands the gateway its recorder's completion, which the Preview's environment carries", {
