@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  BACKGROUND_WORK_SHORT, workPlanBackgroundWork, workPlanFreshness, workPlanStateWord, workPlanStatusLine, workPlanStep, workPlanStopped
+  BACKGROUND_WORK_SHORT, workPlanBackgroundWork, workPlanFreshness, workPlanItems, workPlanStartNote, workPlanStateWord, workPlanStatusLine,
+  workPlanStep, workPlanStopped
 } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { planStopRecord, planStopWhy, workPlanState } from "../../packages/vibe64-terminals/src/shared/planState.js";
 
@@ -12,24 +13,64 @@ const plan = (items, status = "active") => ({
 const work = ["- [x] One thread per contact", "- [ ] Replies join their thread", "- [ ] Old messages move over"];
 const fields = (stopped) => ({ reason: stopped?.reason, stoppedIn: stopped?.stoppedIn });
 
-test("a plan's step is read from the plan: its items not built, its Review and Deslop once every item is built, or completed", () => {
+test("a plan's step is read from the plan: its items not built or not proven, its Review and Deslop once every item is proven, or completed", () => {
   // A plan written without Depends on lines keeps its order: each item depends on every earlier one.
   assert.deepEqual(workPlanStep(plan(work)), { step: "implementation", items: 3, built: 1, tested: 0, working: [],
-    ready: [{ item: 2, title: "Replies join their thread" }], blocked: [], waiting: [{ item: 3, title: "Old messages move over" }] });
-  // A half-ticked item is built: implementation moves to the next one.
+    ready: [{ item: 2, title: "Replies join their thread" }], blocked: [], waiting: [{ item: 3, title: "Old messages move over" }], unproven: [] });
+  // A half-ticked item is built: implementation moves to the next one, and the built item waits for its proof.
   assert.deepEqual(workPlanStep(plan(["- [x] One thread per contact", "- [~] Replies join their thread", "- [ ] Old messages move over"])),
-    { step: "implementation", items: 3, built: 2, tested: 0, working: [], ready: [{ item: 3, title: "Old messages move over" }], blocked: [], waiting: [] });
-  // Every item built, proven or not: its Review and Deslop.
-  assert.deepEqual(workPlanStep(plan(["- [~] One thread per contact", "- [x] Replies join their thread"])), { step: "review", items: 2 });
+    { step: "implementation", items: 3, built: 2, tested: 0, working: [], ready: [{ item: 3, title: "Old messages move over" }], blocked: [], waiting: [],
+      unproven: [{ item: 2, title: "Replies join their thread" }] });
+  // Every item proven: its Review and Deslop.
+  assert.deepEqual(workPlanStep(plan(["- [x] One thread per contact", "- [x] Replies join their thread"])), { step: "review", items: 2 });
   assert.deepEqual(workPlanStep(plan(["- [x] One thread per contact"])), { step: "review", items: 1 });
   // A Passes heading is ordinary text now: its items are the plan's items like any other.
   assert.deepEqual(workPlanStep(plan(["- [x] One thread per contact", "## Passes", "- [ ] Security pass"])),
-    { step: "implementation", items: 2, built: 1, tested: 0, working: [], ready: [{ item: 2, title: "Security pass" }], blocked: [], waiting: [] });
+    { step: "implementation", items: 2, built: 1, tested: 0, working: [], ready: [{ item: 2, title: "Security pass" }], blocked: [], waiting: [], unproven: [] });
   assert.deepEqual(workPlanStep(plan(["- [x] One thread per contact"], "completed")), { step: "completed" });
   // A fenced example is not an item, and a plan without items has no step.
   assert.deepEqual(workPlanStep(plan(["```md", "- [ ] literal example", "```", "- [x] One thread per contact"])), { step: "review", items: 1 });
   assert.equal(workPlanStep(plan(["No checklist yet."])), null);
   assert.equal(workPlanStep(null), null);
+});
+
+// The owner, 9 Dec 2026: only proven, or not provable / otherwise proved, things go to Review and Deslop. A session's plan
+// went to its Review and Deslop with four items built and no recorded passing check.
+test("only proven items go to Review and Deslop: every item built with one not proven stays in Implementation, and its turn hears which to prove and why", () => {
+  const step = workPlanStep(plan(["- [~] One thread per contact", "- [x] Replies join their thread"]));
+  assert.deepEqual(step, { step: "implementation", items: 2, built: 2, tested: 0, working: [], ready: [], blocked: [], waiting: [],
+    unproven: [{ item: 1, title: "One thread per contact" }] });
+  // The bar says why it still builds: every item built, not every item proven.
+  assert.equal(workPlanStatusLine({ ...step, planState: { state: "building" } }), "Plan: building · 2 of 2 built, 1 proven");
+  assert.equal(workPlanStatusLine(step), "Plan ready: 2 of 2 built, 1 proven");
+  // A plan an earlier editor sent to its Review and Deslop with items only built comes back here: its implementing
+  // turn hears which items to prove, how, and why the review waits.
+  const note = workPlanStartNote(step);
+  assert.match(note, /^Every item is built, but the plan's Review and Deslop starts only once every item is proven \(- \[x\]\)\. Prove these now: item 1, “One thread per contact”\./u);
+  assert.match(note, /run vibe64-helper plan check --item N and full-tick it \(- \[x\]\) once its check passes; where no automated check can cover it, write under it "  Checked: by hand — <why no automated check can cover it, and how it was proven>" and full-tick it\./u);
+  // Review starts once every item is proven, by a recorded check or by hand alike.
+  assert.deepEqual(workPlanStep(plan(["- [x] One thread per contact", "  Checked: by hand — a real phone only: tapped through it on one",
+    "- [x] Replies join their thread"])), { step: "review", items: 2 });
+  assert.equal(workPlanStartNote({ step: "review", items: 2 }), "");
+});
+
+test("a Checked line by hand says how an item no automated check covers was proven; a recorded pass stays the green Proven", () => {
+  const text = "# Plan
+
+- [x] Phone layout
+  Depends on: none
+  Checked: by hand — a real phone only: tapped through every screen on one
+" +
+    "- [x] Saves the draft
+  Depends on: none
+  Tests: `tests/server/draft.test.js`
+- [x] Old style
+  Depends on: none
+  Checked: npm test, 3 pass
+";
+  const { items } = workPlanItems(text, { passed: [2] });
+  assert.deepEqual(items.map((entry) => [entry.status, entry.byHand]),
+    [["byHand", "a real phone only: tapped through every screen on one"], ["proven", ""], ["proven", ""]]);
 });
 
 // The owner's simple model (7 Dec 2026): the plan bar says one of four things once the plan runs, read from the
@@ -122,7 +163,8 @@ test("an earlier editor's request loads as the new states", () => {
 });
 
 test("a title its author ended with a full stop keeps one stop where words follow it", () => {
-  const item = { step: "implementation", items: 3, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Replies join their thread. " }], blocked: [], waiting: [] };
+  const item = { step: "implementation", items: 3, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Replies join their thread. " }], blocked: [], waiting: [],
+    unproven: [] };
   assert.equal(workPlanStatusLine(item), "Plan ready: approve it to start Replies join their thread");
   assert.equal(workPlanStatusLine(item, { freshness: { behind: true, changed: "2 files changed since" } }),
     "Plan ready: approve it to start Replies join their thread · 2 files changed since the plan's last update");
@@ -147,7 +189,7 @@ test("a plan behind its work never looks current: it says when it was last updat
   assert.equal(workPlanFreshness(null, now), null);
   // The status line, which the person reads first, adds the facts while files changed since; a current plan's line is unchanged.
   const implementing = { step: "implementation", items: 10, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Store threads" }], blocked: [],
-    waiting: [], planState: { state: "building" } };
+    waiting: [], unproven: [], planState: { state: "building" } };
   assert.equal(workPlanStatusLine(implementing, { freshness: workPlanFreshness(current({ changedSince: { files: 12, more: false } }), now) }),
     "Plan: building · 0 of 10 built · 12 files changed since the plan's last update");
   assert.equal(workPlanStatusLine(implementing, { freshness: workPlanFreshness(current({ changedSince: { files: 0, more: false } }), now) }),

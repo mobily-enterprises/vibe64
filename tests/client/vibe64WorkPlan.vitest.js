@@ -494,12 +494,12 @@ it("shows each item's status in words beside an icon, never a bare checkbox, und
   expect(html).not.toContain("<input");
   const statuses = [...html.matchAll(/data-testid="vibe64-plan-item-status"[^>]*>([^<]*)</gu)].map((match) => match[1].replace(/\s+/gu, " ").trim());
   // An agent's Checked line is its word: only a test run Vibe64 records shows Built, tests pass.
-  expect(statuses).toEqual(["Working on", "Built", "Built", "Proven by review",
+  expect(statuses).toEqual(["Working on", "Built", "Built", "Proven",
     "Needs you · the owner binds a bucket", "Waiting", "Not started"]);
   expect(html).toContain('aria-label="Item statuses"');
   expect(html).not.toContain("Built, tests pass");
   for (const entry of ["Working on</span>: being worked on now", "Built</span>: the code is written",
-    "Proven by review</span>: the plan's Review and Deslop proved it", "Needs you</span>: waits for your answer or action"]) {
+    "Proven</span>: its tests passed in a run Vibe64 recorded", "Needs you</span>: waits for your answer or action"]) {
     expect(html).toContain(entry);
   }
 });
@@ -574,6 +574,28 @@ it("an item shows Built, tests pass only from a check Vibe64 recorded, and a ref
     ["tested", "node --test tests/form.test.js"],
     ["built", "make test: no test runner Vibe64 can ask which files it would run. Fix: declare a ## Test files entry"]
   ]);
+});
+
+// The owner, 9 Dec 2026: only proven, or not provable / otherwise proved, things go to Review and Deslop; the person tells
+// which at a glance.
+it("a full tick shows how it was proven: green with the command for a recorded check, the Checked line's words and never green by hand", async () => {
+  const text = "Status: active\n# Shop launch\n- [x] Refuse a blank name\n  Tests: `tests/form.test.js`\n" +
+    "- [x] Phone layout\n  Tests: refactor\n  Checked: by hand — a real phone only: tapped through every screen on one\n";
+  const itemChecks = [{ item: 1, passed: true, reason: "", fix: "", command: "node --test tests/form.test.js", exit: 0, red: { exit: 1 } }];
+  const f = mount({ ...active, text, built: 2, checked: 2, total: 2, itemChecks });
+  expect(f.state().sections.filter((row) => row.status).map((row) => [row.status, row.detail])).toEqual([
+    ["proven", "node --test tests/form.test.js"],
+    ["byHand", "a real phone only: tapped through every screen on one"]
+  ]);
+  const page = createSSRApp(WorkPlanSections, { sections: f.state().sections, legend: true });
+  page.use(createVuetify({ ssr: true }));
+  const html = (await renderToString(page)).replace(/<!--[\s\S]*?-->/gu, "").replaceAll("&#39;", "'");
+  const statuses = [...html.matchAll(/data-testid="vibe64-plan-item-status"[^>]*>([^<]*)</gu)].map((match) => match[1].replace(/\s+/gu, " ").trim());
+  expect(statuses).toEqual(["Proven · node --test tests/form.test.js", "Proven by hand · a real phone only: tapped through every screen on one"]);
+  expect(html).toContain("Proven by hand</span>: no automated check covers it: its Checked line says how it was proven");
+  const item = (status) => html.split(`data-status="${status}"`)[1].split("data-status=")[0];
+  expect(item("proven")).toContain("text-success");
+  expect(item("byHand")).not.toContain("text-success");
 });
 
 it("a tested item whose check ran before the change on the session's dependencies says so on its one line", async () => {

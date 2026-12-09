@@ -21,7 +21,7 @@ test("two independent ready items both start: the plan's step names both, and th
   const step = workPlanStep(independent);
   assert.deepEqual(step, {
     step: "implementation", items: 2, built: 0, tested: 0, working: [],
-    ready: [entry(1, "Console message"), entry(2, "Credit grants")], blocked: [], waiting: []
+    ready: [entry(1, "Console message"), entry(2, "Credit grants")], blocked: [], waiting: [], unproven: []
   });
   assert.equal(workPlanWork(step), "0 of 2 built, 0 tested · Console message and Credit grants");
   // The plan bar says only how far it is (shared/planState.js); the items it is on are its progress's.
@@ -73,7 +73,7 @@ test("an item blocked on the person never holds back the others, only the items 
     step: "implementation", items: 5, built: 1, tested: 0, working: [],
     ready: [entry(2, "Console message"), entry(4, "Credit grants")],
     blocked: [{ item: 3, title: "Storage bucket", reason: "the owner binds a storage bucket" }],
-    waiting: [entry(5, "Upload avatars")]
+    waiting: [entry(5, "Upload avatars")], unproven: []
   });
   assert.equal(workPlanWork(step), "1 of 5 built, 0 tested · Console message and Credit grants · blocked: Storage bucket");
   const note = workPlanStartNote(step);
@@ -115,7 +115,7 @@ test("each item reads as one of plain statuses, and an agent's Checked line neve
     "- [ ] Receipts", "  Depends on: none"
   ]).text);
   assert.deepEqual(items.map((entry) => WORK_PLAN_ITEM_STATUS[entry.status]),
-    ["Working on", "Built", "Built", "Proven by review", "Needs you", "Waiting", "Not started"]);
+    ["Working on", "Built", "Built", "Proven", "Needs you", "Waiting", "Not started"]);
   assert.equal(items[2].checkedBy, "npm test -- tests/server/avatars.test.js, 6 pass");
   // The status line counts what is built, and how much of it passed a test run Vibe64 recorded: none from Checked lines.
   const step = workPlanStep(plan([

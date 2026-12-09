@@ -4,7 +4,7 @@ import { fixture, planCommands, publishPlanFixture, reportOutcome } from "../fix
 import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { PLAN_ITEMS_TOGETHER, assistantPlanReviewMessage } from "@local/vibe64-runtime/shared/assistantFinishing";
 
-// A plan runs to the end, in order: it stays in Implementation until every item is built,
+// A plan runs to the end, in order: it stays in Implementation until every item is proven,
 // a plan change saved while it is being implemented lets the implementation go on, and only a question or Stop
 // pauses it.
 
@@ -89,21 +89,47 @@ test("Retry after Stop resumes the implementation from the plan as it now is", a
   assert.match(f.sends.at(-1).input.message, /The person resumed the plan where it stopped; nothing failed\. Continue implementing the plan/u);
 });
 
-test("the plan stays in Implementation until every item is built: Junior's handoff to Senior's review is refused before", async (t) => {
+test("the plan stays in Implementation until every item is proven: Junior's handoff with an item not built, or only built, is refused, naming each, and starts no review", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await implement(f);
-  await writePlan(f, (text) => text.replace("- [ ] Replies join", "- [~] Replies join").replace("- [ ] Old messages", "- [~] Old messages"), "junior");
+  await writePlan(f, (text) => text.replace("- [ ] Replies join", "- [x] Replies join").replace("- [ ] Old messages", "- [~] Old messages"), "junior");
   await assert.rejects(reportOutcome(f, "handoff", { involved: true }), (error) => {
     assert.equal(error.code, "vibe64_assistant_workflow_plan_items_open");
-    assert.match(error.message, /2 of 3 are; still - \[ \]: item 1, “Store threads in Redis”\./u);
+    assert.match(error.message, /^The plan stays in Implementation until every item is proven \(- \[x\]\): 2 of 3 are built, 1 proven\. Still - \[ \]: item 1, “Store threads in Redis”\. Built, not yet proven: item 3, “Old messages move over”\./u);
     assert.ok(error.message.includes(PLAN_ITEMS_TOGETHER));
     assert.match(error.message, /Split the plan finely/u);
     return true;
   });
-  await writePlan(f, (text) => text.replace("- [ ] Store threads", "- [~] Store threads"), "junior");
+  // The owner, 9 Dec 2026: only proven things go to Review and Deslop. Every item built, one not proven: the report is
+  // refused, the turn hears which item and how to prove it, and the plan goes on building.
+  await writePlan(f, (text) => text.replace("- [ ] Store threads", "- [x] Store threads"), "junior");
+  await assert.rejects(reportOutcome(f, "handoff", { involved: true }), (error) => {
+    assert.equal(error.code, "vibe64_assistant_workflow_plan_items_unproven");
+    assert.match(error.message, /^The plan stays in Implementation until every item is proven \(- \[x\]\): 3 of 3 are built, 2 proven\. Built, not yet proven: item 3, “Old messages move over”\. /u);
+    assert.match(error.message, /run vibe64-helper plan check --item N and full-tick it \(- \[x\]\) once its check passes; where no automated check can cover it, write under it "  Checked: by hand — /u);
+    return true;
+  });
+  assert.deepEqual([f.state().stage, f.state().status, f.state().planReview, f.sends.length], ["implementation", "working", undefined, 1]);
+  // Proven, the same report starts the plan's Review and Deslop.
+  await writePlan(f, (text) => text.replace("- [~] Old messages", "- [x] Old messages"), "junior");
   await finish(f, "handoff");
   assert.deepEqual([f.state().stage, f.sends.length], ["review", 2]);
   assert.equal(f.sends[1].input.displayMessage, "Senior reviews and deslops the plan's changes.");
+});
+
+test("a plan an earlier editor sent to its Review and Deslop with items only built goes back to its implementation on Retry, which hears which items to prove and why", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+  await implement(f);
+  await writePlan(f, (text) => text.replaceAll("- [ ]", "- [x]").replace("- [x] Old messages", "- [~] Old messages"), "junior");
+  // The review that rule would have started stopped and waits for Retry.
+  const running = f.state();
+  await f.service.stop("session-1", f.context);
+  await f.service.afterTurn("session-1", end(running, "interrupted"), f.context);
+  await f.service.send("session-1", { messageId: "retry-1", message: "Retry the plan.", passAction: "continue", submissionKind: "send" }, f.context);
+  assert.deepEqual([f.state().stage, f.state().planReview], ["implementation", undefined]);
+  const message = f.sends.at(-1).input.message;
+  assert.match(message, /\[Vibe64: Every item is built, but the plan's Review and Deslop starts only once every item is proven \(- \[x\]\)\. Prove these now: item 3, “Old messages move over”\. /u);
+  assert.match(message, /Continue implementing the plan \(3 of 3 built, 0 tested\)/u);
 });
 
 test("Junior works independent items at the same time; no step of the plan runs the whole-project checks, and its Review and Deslop is a review", async (t) => {

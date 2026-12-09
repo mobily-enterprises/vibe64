@@ -83,6 +83,36 @@ test("a claimed pass with no Vibe64 run is refused: an agent's Checked line move
   assert.equal((await readWorkPlanPage(f.context)).current.step.tested, 0);
 });
 
+// The owner, 9 Dec 2026: only proven, or not provable / otherwise proved, things go to Review and Deslop. A full tick is
+// a turn's claim the item is proven: Vibe64 takes it only with the proof.
+test("a full tick needs proof: refused without a recorded pass or a Checked line by hand, naming the item and both fixes, and taken with either", async (t) => {
+  const { f, plan, check } = await world(t, "`tests/form.test.js`", { onBase: ["tests/form.test.js"] });
+  const write = async (edit) => {
+    const current = await readWorkPlan(f.context);
+    return plan({ operation: "write", text: edit(current.text), expectedRevision: current.revision, expectedProgressRevision: current.progressRevision || "" });
+  };
+  const tickFirst = (text) => text.replace("- [~] Refuse a blank name", "- [x] Refuse a blank name");
+  await assert.rejects(write(tickFirst), (error) => {
+    assert.equal(error.code, "vibe64_work_plan_tick_unproven");
+    assert.equal(error.message, "Not proven, so not ticked - [x]: item 1, “Refuse a blank name”. Vibe64 recorded no passing check for it, " +
+      "and no Checked line says how it was proven by hand. For each, run vibe64-helper plan check --item N and full-tick it (- [x]) once its " +
+      "check passes; where no automated check can cover it, write under it \"  Checked: by hand — <why no automated check can cover it, and how " +
+      "it was proven>\" and full-tick it. Nothing changed.");
+    return true;
+  });
+  assert.match((await readWorkPlan(f.context)).text, /- \[~\] Refuse a blank name/u, "nothing changed");
+  // An item no automated check covers: its Checked line by hand is its proof, and the plan view shows it.
+  await assert.rejects(write((text) => text.replace("- [ ] Show the refusal", "- [x] Show the refusal")), { code: "vibe64_work_plan_tick_unproven" });
+  await write((text) => text.replace("- [ ] Show the refusal\n  Depends on: 1", "- [x] Show the refusal\n  Depends on: 1\n" +
+    "  Checked: by hand — its wording shows only in the browser: read it in Preview"));
+  // Its recorded pass is the first item's proof.
+  assert.equal((await check(1)).check.passed, true);
+  await write(tickFirst);
+  const page = await readWorkPlanPage(f.context);
+  assert.match(page.text, /- \[x\] Refuse a blank name[\s\S]*- \[x\] Show the refusal\n  Depends on: 1\n  Checked: by hand — /u);
+  assert.deepEqual(page.current.step, { step: "review", items: 2 });
+});
+
 test("plan check runs the item's test files red on the commit before the plan's changes, then green, and only that record makes it Built, tests pass", async (t) => {
   const { f, check, runner } = await world(t, "`tests/form.test.js`", { onBase: ["tests/form.test.js"] });
   const result = await check(1);
@@ -246,11 +276,12 @@ test("a red run that ran nothing says why on the item, naming the run before the
   assert.deepEqual((await itemStatus(f)).map((entry) => [entry.item, entry.passed, entry.reason]), [[1, false, result.check.reason]]);
 });
 
-test("a refactor item has no red run of its own: Tests: refactor is exempt, and the plan's end proves it", async (t) => {
+test("a refactor item has no red run of its own: Tests: refactor is exempt, and it is full-ticked with a Checked line by hand", async (t) => {
   const { check, runner } = await world(t, "refactor");
   const result = await check(1);
   assert.deepEqual([result.refactor, runner.runs.length], [true, 0]);
   assert.match(result.message, /changes no behaviour/u);
+  assert.match(result.message, /No item check covers it, so full-tick it with a line under it saying how you proved it: "  Checked: by hand — /u);
 });
 
 test("a pytest item runs through the Stack's own runner, its listing first, never a hard-coded command", async (t) => {
