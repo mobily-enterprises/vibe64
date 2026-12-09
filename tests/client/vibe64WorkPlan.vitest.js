@@ -122,6 +122,13 @@ it("shows a Stopped plan's line and why it stopped under its chip", async () => 
     message: "unit tests (npm test) exited 1; its log: vibe64-helper check follow c-1", stoppedIn: "checking" }) } };
   await nextTick();
   expect(f.state().planStopped).toEqual({ line: "Plan stopped: unit tests failed", why: "" });
+  // Its banner is an error, as its chip is; a plan that waits on the person's answer is information, not an error.
+  expect(f.state().planStoppedWaits).toBe(false);
+  mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "question", summary: "the AI asked you something",
+    message: "", stoppedIn: "building" }) } };
+  await nextTick();
+  expect(f.state().planStopped.line).toBe("Plan waiting: the AI asked you something");
+  expect(f.state().planStoppedWaits).toBe(true);
   mocks.resource.data.value = { ...active, current: { status: "active", step: { step: "completed", planState: { state: "checking", at } } } };
   await nextTick();
   expect(f.state().planStopped).toBe(null);

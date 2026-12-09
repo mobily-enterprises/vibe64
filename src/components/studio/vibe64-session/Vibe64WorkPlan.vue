@@ -117,6 +117,9 @@ const planStateWord = computed(() => (archiveId.value ? "" : workPlanStateWord(s
 // A Stopped plan's line and why it stopped, under its chip: the person reads there which check didn't run and why, in
 // full, where the card above the message box cuts it (9 Dec 2026).
 const planStopped = computed(() => (archiveId.value ? null : workPlanStopped(step.value)));
+// Its banner's tone, as the card above the message box draws it: a question or a message the plan waits on (the person's
+// reply carries it on) is information; any other stop is an error, as its Stopped chip and the card's stop icon are.
+const planStoppedWaits = computed(() => ["question", "message"].includes(step.value?.planState?.stopped?.reason));
 // When the AI last brought the active plan up to date and how many files changed since: the facts that keep a plan
 // behind its work from looking current. The minutes move on with the clock; the count with each change event.
 const now = ref(Date.now());
@@ -356,7 +359,7 @@ watch(() => props.active, (active) => {
             <v-chip
               v-if="planStateWord"
               :color="planStateWord === 'Done' ? 'success' : planStateWord === 'Stopped' ? 'error' : 'warning'" variant="tonal" size="small"
-              :prepend-icon="planStateWord === 'Done' ? '$checkCircle' : undefined"
+              :prepend-icon="planStateWord === 'Done' ? '$checkCircle' : planStateWord === 'Stopped' ? '$stopCircle' : undefined"
             >
               <span class="text-high-emphasis">{{ planStateWord }}</span>
             </v-chip>
@@ -376,10 +379,15 @@ watch(() => props.active, (active) => {
               </v-chip>
             </span>
           </div>
-          <div v-if="planStopped" class="work-plan-stopped mb-5" data-testid="vibe64-plan-stopped-reason">
-            <p class="text-title-small">{{ planStopped.line }}</p>
-            <p v-if="planStopped.why" class="text-body-medium">{{ planStopped.why }}</p>
-          </div>
+          <!-- Why the plan stopped is a state: a full-width tonal banner with its icon (Material 3), its line as the title and
+               why under it, whole. -->
+          <v-alert
+            v-if="planStopped" :type="planStoppedWaits ? 'info' : 'error'" :icon="planStoppedWaits ? '$pending' : '$stopCircle'"
+            variant="tonal" class="work-plan-stopped mb-5" data-testid="vibe64-plan-stopped-reason"
+          >
+            <p class="text-title-small mb-1">{{ planStopped.line }}</p>
+            <p v-if="planStopped.why" class="text-body-medium mb-0">{{ planStopped.why }}</p>
+          </v-alert>
           <Vibe64DeepRunParts
             v-if="!archiveId && plan.deepRun" :deep-run="plan.deepRun" :can-accept="plan.status === 'active'"
             :pending="!canChangePlan" @accept="acceptPart"

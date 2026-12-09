@@ -36,15 +36,15 @@ commands…**, with what it waits on when Vibe64 knows (**the full test suite,
 part 2 of 9**), the same words it uses when an AI turn waits on commands it
 started. An idle project isn't closed while a session's full test suite runs.
 
-A session that waits for you, with nothing of it running, has its dot in the
-warning colour (amber): its plan stopped until you choose **Retry** or **Fix
+A session that waits for you, with nothing of it running, shows an amber
+exclamation mark in place of its dot: its plan stopped until you choose **Retry** or **Fix
 it** (its final check failed or couldn't run, 2 turns went by without
 progress, you pressed **Stop**), or its AI waits for your reply. The tab's
 tooltip then reads **Needs you** as its status and, for a stopped plan,
 **Waits for** with the plan's stop line and why it stopped, such as **Plan
 stopped: the final check couldn't run. The plan's final check couldn't run
 (jskit check): the test machine refused the check: …**; screen readers hear
-the same in the tab's name. The dot changes as soon as the plan stops, also
+the same in the tab's name. The mark changes as soon as the plan stops, also
 for a session you are not viewing. A session whose AI asked a question may
 show it only once the project's session list is read again, such as when its
 turn ends.

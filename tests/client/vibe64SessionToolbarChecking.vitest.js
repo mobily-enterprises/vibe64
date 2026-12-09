@@ -58,7 +58,9 @@ async function renderTab(session) {
   return {
     ariaLabel: tab.match(/aria-label="([^"]*)"/u)?.[1] || "",
     classes: (tab.match(/class="([^"]*)"/u)?.[1] || "").split(/\s+/u),
-    status: html.match(/<dt[^>]*>Status<\/dt><dd[^>]*>([^<]*)<\/dd>/u)?.[1] || ""
+    status: html.match(/<dt[^>]*>Status<\/dt><dd[^>]*>([^<]*)<\/dd>/u)?.[1] || "",
+    // What marks its state where the dot is: the needs-you icon, or the dot.
+    mark: html.includes("studio-ai-sessions__needs-you") ? "needs-you icon" : html.includes("studio-ai-sessions__status-dot") ? "dot" : ""
   };
 }
 
@@ -92,7 +94,8 @@ describe("session tab while the plan's suite runs in the background", () => {
 
 // 9 Dec 2026: a session whose plan stopped at its final check, waiting for the person's Retry or Fix it, looked like
 // any idle session. A session that needs the person (its plan Stopped, or its request waiting for their reply) has the
-// needs-you tab: its dot in the warning colour, "Needs you" as its status and what it waits for in its accessible name.
+// needs-you tab: an icon in the warning colour where its dot is (its shape says it, not only its colour), "Needs you" as
+// its status and what it waits for in its accessible name.
 describe("session tab that needs the person", () => {
   const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check.";
   const stopped = { ...base, metadata: { assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "complete",
@@ -103,6 +106,7 @@ describe("session tab that needs the person", () => {
     const tab = await renderTab(stopped);
     expect(tab.classes).toContain("studio-ai-sessions__tab--needs-you");
     expect(tab.classes).not.toContain("studio-ai-sessions__tab--thinking");
+    expect(tab.mark).toBe("needs-you icon");
     expect(tab.status).toBe("Needs you");
     expect(tab.ariaLabel.replaceAll("&#39;", "'")).toContain(`needs you: Plan stopped: the final check couldn't run. ${refused}`);
   });
@@ -119,8 +123,10 @@ describe("session tab that needs the person", () => {
     const working = await renderTab({ ...stopped, agentThinking: true });
     expect(working.classes).not.toContain("studio-ai-sessions__tab--needs-you");
     expect(working.status).toBe("Working");
+    expect(working.mark).toBe("dot");
     const idle = await renderTab({ ...base });
     expect(idle.classes).not.toContain("studio-ai-sessions__tab--needs-you");
+    expect(idle.mark).toBe("dot");
     expect(idle.ariaLabel).not.toMatch(/needs you/u);
   });
 });

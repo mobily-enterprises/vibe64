@@ -15,7 +15,12 @@
          ids, file lists and error lines are the AI's to read, never the card's. -->
     <template v-if="step.stopped">
       <div class="vibe64-next-step__row vibe64-next-step__row--stopped" data-testid="vibe64-plan-stopped">
-        <v-icon class="vibe64-next-step__icon vibe64-next-step__icon--stopped" :icon="step.icon" size="20" aria-hidden="true" />
+        <!-- The stop circle is in the error colour; a plan that waits on the person's answer or message ($pending) is not
+             an error, and keeps the card's own icon colour. -->
+        <v-icon
+          class="vibe64-next-step__icon" :class="{ 'vibe64-next-step__icon--stopped': step.icon === '$stopCircle' }"
+          :icon="step.icon" size="20" aria-hidden="true"
+        />
         <v-tooltip :model-value="headlineOpen" :text="step.headline" location="top" max-width="480" @update:model-value="requestHeadline">
           <template #activator="{ props: tooltip }">
             <p
@@ -58,7 +63,7 @@
         <template #activator="{ props: tooltip }">
           <p
             v-bind="whyProps(tooltip)"
-            class="text-body-small vibe64-next-step__stopped-why"
+            class="text-body-small text-on-surface-variant vibe64-next-step__stopped-why"
             data-testid="vibe64-plan-stopped-why"
             :tabindex="whyCut ? 0 : undefined"
             v-on="whyEvents"
@@ -391,7 +396,6 @@ watch(() => [props.request?.messageId, props.request?.status], ([id, status], [p
    of it stays in the page. */
 .vibe64-next-step__stopped-why {
   -webkit-box-orient: vertical;
-  color: rgb(var(--v-theme-on-surface-variant));
   display: -webkit-box;
   -webkit-line-clamp: 3;
   line-clamp: 3;

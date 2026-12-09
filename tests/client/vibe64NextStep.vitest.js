@@ -528,6 +528,8 @@ it("shows every stopped plan as one compact row: its headline and actions, why i
         if (why) expect(html, label).toMatch(/<p\b[^>]*\bvibe64-next-step__stopped-why\b[^>]*>\s*Stopped: /u);
         // Why a held action waits is never a visible line.
         expect([...html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gu)].map(([, inner]) => text(inner)).join(" "), label).not.toContain("available");
+        // The stop circle is in the error colour; a plan that waits on the person's answer or message is no error.
+        expect(html.includes("vibe64-next-step__icon--stopped"), label).toBe(!["question", "message"].includes(reason));
       }
     }
   }

@@ -131,8 +131,11 @@ and which you can ask about in chat. Whatever stopped the plan, the card is
 one row: the headline (two lines at most; its tooltip shows all of it) and the
 buttons, with the reason under it (three lines at most; its tooltip and the
 plan view show all of it). A button that waits for the AI's answer says why in
-its tooltip. The plan view (**View active plan**) shows the same headline and
-reason, whole, under its **Stopped** chip.
+its tooltip. The card's stop icon is red; a plan that waits for your answer
+or for your message to be read shows a clock instead, in the card's usual
+colour, since nothing failed. The plan view (**View active plan**) shows the
+same headline and reason, whole, in a red banner with the stop icon under its
+**Stopped** chip (a plan waiting for your answer: a blue one with the clock).
 
 What stops a plan, each with its own words after **Plan stopped:**: a part of
 the final check failed; the check couldn't run; you

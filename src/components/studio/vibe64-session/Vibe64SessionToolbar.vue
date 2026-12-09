@@ -27,7 +27,18 @@
         @focusin="active && $event.target.matches(':focus-visible') && sessionTooltip.resumeHover()"
       >
         <span class="studio-ai-sessions__tab-main">
+          <!-- A session that needs the person shows an icon where the dot is, in the warning colour: its shape says it as
+               well as its colour (Material 3: status is never colour alone). -->
+          <v-icon
+            v-if="needsYou(sessionItem)"
+            class="studio-ai-sessions__needs-you"
+            icon="$errorFilled"
+            color="warning"
+            :size="compact ? 12 : 14"
+            aria-hidden="true"
+          />
           <span
+            v-else
             class="studio-ai-sessions__status-dot"
             :class="`studio-ai-sessions__status-dot--${sessionItem.status}`"
           />
@@ -657,10 +668,11 @@ const visibleSessions = computed(() => {
   background: rgb(var(--v-theme-error));
 }
 
-/* A session that waits for the person (a question, or a plan stopped until Retry or Fix it): its dot in the warning
-   colour, its status and accessible name saying so. */
-.studio-ai-sessions__tab--needs-you .studio-ai-sessions__status-dot {
-  background: rgb(var(--v-theme-warning));
+/* A session that waits for the person (a question, or a plan stopped until Retry or Fix it): an icon in the warning
+   colour in its dot's place, its status and accessible name saying so. */
+.studio-ai-sessions__needs-you {
+  flex: 0 0 auto;
+  margin-right: 0.3rem;
 }
 
 @keyframes studio-ai-sessions-thinking-pulse {
