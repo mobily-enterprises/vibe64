@@ -133,11 +133,13 @@ the evidence), what was tried (the one automatic fix) and what you should do:
 a fix outside the code. A check that couldn't run gets the same kind of turn,
 shown as **Why couldn't the final check run?**, saying which check, why and what
 to do. The turn fixes nothing and changes nothing about the plan, which stays
-stopped. It runs even when you talked to the AI while the check ran, once that
-answer has ended. Neither the automatic fix nor this turn starts while an
-answer to your own message is still running, when the chat takes no automatic
-turns, or while a goal runs: then the card reads **Plan stopped: the final
-check failed** (or **couldn't run**) and the choice is yours. Ask the AI
+stopped. When you talked to the AI while the check ran, neither the automatic
+fix nor this turn starts beside its answer: the card reads **Plan stopped: the
+final check failed** (or **couldn't run**) until that answer ends (or, if it
+asked you something, until your reply's answer ends), and then the fix or the
+turn starts, once. Neither starts when the chat takes no automatic turns or
+while a goal runs: then the choice is yours. Pressing **Stop** on that answer
+drops them too. Ask the AI
 anything: a stopped plan never stops you talking.
 
 Then choose:

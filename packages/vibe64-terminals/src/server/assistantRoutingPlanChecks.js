@@ -15,7 +15,9 @@
 // owner found too complicated.
 import { randomUUID } from "node:crypto";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
-import { assistantGoalIsActive, assistantRoutingOutcomeNotice } from "@local/vibe64-runtime/shared/assistantRouting";
+import {
+  assistantGoalIsActive, assistantRoutingOutcomeNotice, assistantRoutingStatusIsPending
+} from "@local/vibe64-runtime/shared/assistantRouting";
 import { ASSISTANT_PLAN_CHECK_MESSAGE, CHECK_ENVIRONMENT_FIRST } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { PLAN_STOP_AFTER_FIX } from "../shared/planState.js";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
@@ -362,15 +364,58 @@ function createAssistantRoutingPlanChecks({
   }
 
   /**
-   * Whether Vibe64 may start a turn of its own as a final check ends (its automatic fix or its report turn): a chat that
-   * takes automatic turns, no goal running, and no turn of the person's running beside it: a message the check ran
-   * beside (E81) whose answer hasn't ended yet. Vibe64 starts nothing beside the person's own turn.
+   * When Vibe64 may start a turn of its own once a final check stopped the plan (its automatic fix or its report turn):
+   * "now"; "after-answer" while a request of the person's is unresolved (a message the check ran beside, E81, whose
+   * answer runs, is being sent, or asked them something): Vibe64 starts nothing beside it, and the end of its turn
+   * starts it (owedAtTurnEnd); or "never", in a chat that takes no automatic turns or with a goal running.
+   * @param {object} context under the session's lock
+   * @param {object | null} state the check's request, or null at a turn's end
+   * @returns {Promise<"now" | "after-answer" | "never">}
    */
-  async function takesOwnTurn(context, state) {
+  async function ownTurnWhen(context, state) {
     const sessionId = context.session.sessionId;
-    if (!routingState?.allowAuto || assistantGoalIsActive((await records.currentGoal(sessionId, context)).goal)) return false;
+    if (!routingState?.allowAuto || assistantGoalIsActive((await records.currentGoal(sessionId, context)).goal)) return "never";
     const current = await read(context.runtime.store, sessionId);
-    return !(current && current.messageId !== state.messageId && current.status === "working");
+    const persons = current && current.messageId !== state?.messageId &&
+      (current.status === "working" || current.awaitingAnswer === true || assistantRoutingStatusIsPending(current));
+    return persons ? "after-answer" : "now";
+  }
+
+  /**
+   * What explains a stop now (explainStop): the automatic fix's notice, its sender for afterCheck, or the report turn,
+   * on the chat's request as it is (`current`).
+   * @param {"fix" | "report"} explains
+   * @param {{ fixed: boolean, user: object | null, noticeOf: object }} how
+   */
+  async function explainStop(context, current, explains, { fixed, user, noticeOf }) {
+    if (explains === "fix") {
+      await records.writeNotice(context, noticeOf, { messageId: `assistant-plan-check-fixing:${noticeKey(noticeOf)}`, text: AUTOMATIC_FIX_NOTICE });
+      return { automaticFix: { user } };
+    }
+    if (current) await reportFailure(context, current, fixed);
+    return null;
+  }
+
+  /**
+   * A turn ended: a final check that stopped the plan while a turn of the person's ran (ownTurnWhen "after-answer")
+   * owes its automatic fix or its report turn (the Stopped record's `owed`), and Vibe64 starts it now, through the same
+   * path, once no turn runs. The person's Stop of that turn, or a chat that takes no automatic turns now, drops it.
+   * Cheap at every turn's end: one read of the plan's state.
+   * @param {object} context under the session's lock
+   * @returns {Promise<object | null>} what afterCheck does after the lock
+   */
+  async function owedAtTurnEnd(context) {
+    const planState = await readPlanState(context).catch(() => null);
+    const owed = planState?.state === "stopped" ? planState.stopped?.owed : "";
+    if (!owed) return null;
+    const when = await ownTurnWhen(context, null);
+    if (when === "after-answer") return null;
+    const current = await read(context.runtime.store, context.session.sessionId);
+    const { owed: _owed, ...stopped } = planState.stopped;
+    await records.recordPlanState(context, { state: "stopped", stopped });
+    if (when === "never" || !current || current.stopped) return null;
+    const fixed = stopped.summary === PLAN_STOP_AFTER_FIX;
+    return explainStop(context, current, owed, { fixed, user: current.submittedBy || null, noticeOf: current });
   }
 
   /**
@@ -380,26 +425,26 @@ function createAssistantRoutingPlanChecks({
    * met yet gets that fix (afterCheck sends it), unless Vibe64 may take no turn now or the chat's one model only reads a
    * plan (Custom, as Fix it refuses); one after it stops the plan with its short headline (PLAN_STOP_AFTER_FIX). A host's
    * run that stops the plan gets the report turn, whose reply explains it, a message's request the check ran beside
-   * (E81) included once that message's answer has ended; the AI's own check turn is its own report.
+   * (E81) included; the AI's own check turn is its own report. While the person's own turn runs, the stop owes them,
+   * and that turn's end starts them (owedAtTurnEnd).
    * @returns {Promise<object | null>} what afterCheck does after the lock: the automatic fix, or saveFinished's input
    */
   async function checkEnded(context, state, stop, run = null, { saves = true, suitePassed = Boolean(run) } = {}) {
     if (stop) {
       const fixed = state.automaticFix === true;
-      const ownTurn = await takesOwnTurn(context, state);
-      const fixes = stop.reason === "check-failed" && !fixed && ownTurn && !["custom", "fix"].includes(state.mode);
+      const when = await ownTurnWhen(context, state);
+      // A failure the automatic fix hasn't met gets it (not in a Custom chat, as Fix it refuses there); a host's run
+      // that stops the plan gets the report turn; the AI's own check turn is its own report.
+      const explains = stop.reason === "check-failed" && !fixed && !["custom", "fix"].includes(state.mode) ? "fix" : run ? "report" : "";
       const afterFix = stop.reason === "check-failed" && fixed ? { summary: PLAN_STOP_AFTER_FIX } : {};
-      const record = { ...afterFix, ...stop, stoppedIn: "checking" };
+      const owed = when === "after-answer" && explains ? { owed: explains } : {};
+      const record = { ...afterFix, ...stop, ...owed, stoppedIn: "checking" };
       if (saves) await stopWithRequest(context, state, record);
       else await records.stopPlan(context, record);
-      if (fixes) {
-        await records.writeNotice(context, state, { messageId: `assistant-plan-check-fixing:${noticeKey(state)}`, text: AUTOMATIC_FIX_NOTICE });
-        return { automaticFix: { user: state.submittedBy || null } };
-      }
+      if (when !== "now" || !explains) return null;
       // The report follows the chat's request as it is now: the check's own, or the answered message's that replaced it.
       const current = saves ? state : await read(context.runtime.store, context.session.sessionId);
-      if (run && ownTurn && current) await reportFailure(context, current, fixed);
-      return null;
+      return explainStop(context, current, explains, { fixed, user: state.submittedBy || null, noticeOf: state });
     }
     const plan = await readWorkPlan(context);
     if (!plan || !saves && plan.status === "active") {
@@ -430,7 +475,7 @@ function createAssistantRoutingPlanChecks({
 
   /**
    * The plan stopped at a host's final check (it failed after its automatic fix, or it couldn't run): one Senior turn,
-   * Vibe64's own as the plan's Review and Deslop is (and gated as its automatic fix is, takesOwnTurn), explains it in its
+   * Vibe64's own as the plan's Review and Deslop is (and gated as its automatic fix is, ownTurnWhen), explains it in its
    * reply (reportWords), the environment first. It fixes nothing and changes nothing the plan's record says: Fix it and
    * Retry stay the person's. It is no step of the plan, so its end completes the request. A refused delivery is logged
    * and leaves the plan Stopped as it is.
@@ -481,6 +526,7 @@ function createAssistantRoutingPlanChecks({
     beginPlanCheck,
     runPlanCheck,
     afterCheck,
+    owedAtTurnEnd,
     checkTurnEnded,
     refusedStep,
     stopWithRequest

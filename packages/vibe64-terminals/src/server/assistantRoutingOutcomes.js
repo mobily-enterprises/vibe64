@@ -378,7 +378,8 @@ function createAssistantRoutingOutcomes({
     // Whether the request held messages that joined the plan and no turn received yet: only then does anything answer
     // them after the lock (answerJoined), so an ordinary turn's end takes the routing lock once.
     let joined = false;
-    await exclusiveAtTurnEnd(sessionId, routingOptions, async context => {
+    // The turn's own request settles first; then a final check's stop that this turn ran beside starts what it owes.
+    const endTurn = async context => {
       const key = records.keyFor(sessionId, context);
       if (admission.isClosing() || routingState.running.has(key)) return;
       const state = await read(context.runtime.store, sessionId);
@@ -576,13 +577,22 @@ function createAssistantRoutingOutcomes({
         if (planBound(state)) await planChecks.refusedStep(context, state, error);
         else await settleRefusedStep(context, state, error);
       }
+    };
+    let owed = null;
+    await exclusiveAtTurnEnd(sessionId, routingOptions, async context => {
+      await endTurn(context);
+      if (!admission.isClosing() && !routingState.running.has(records.keyFor(sessionId, context))) {
+        owed = await planChecks.owedAtTurnEnd(context);
+      }
     });
     // After the lock: messages that joined the plan and that no turn of it will receive now are answered first
     // (admission's answerJoined), then the plan's final check runs on the host's check runner, and last, once the turn
-    // has ended, finished work's automatic save, or the automatic fix of a final check the AI's turn ran and failed.
+    // has ended, finished work's automatic save, or the automatic fix of a final check the AI's turn ran and failed, or
+    // of one a turn of the person's ran beside (owed).
     if (joined) await admission.answerJoined(sessionId, routingOptions);
     await planChecks.runPlanCheck(sessionId, checking);
     await planChecks.afterCheck(sessionId, completed);
+    if (owed) await planChecks.afterCheck(sessionId, owed);
   }
 
   async function reconcile(sessionId, options) {

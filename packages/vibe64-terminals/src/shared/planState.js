@@ -42,11 +42,12 @@ const checkLog = (checkId) => checkId ? `vibe64-helper check follow ${checkId}` 
 /**
  * A Stopped record: its reason, the words after "Plan stopped: " (the stop's own short plain words, or the reason's:
  * never a part's internal label, which the AI names in its reply, the owner, 9 Dec 2026), the one message the AI reads,
- * the state Retry re-enters, and for a final check the part, its first error lines and where its full log is.
+ * the state Retry re-enters, and for a final check the part, its first error lines, where its full log is and what it
+ * still owes the person (`owed`: its automatic fix or report turn, once their own turn ends).
  * @param {{ reason: string, message: string, stoppedIn?: "building" | "checking", summary?: string, part?: string,
  *   firstLines?: string[], checkId?: string }} stop
  */
-function planStopRecord({ reason, message, stoppedIn = "building", summary = "", part = "", firstLines = [], checkId = "" }) {
+function planStopRecord({ reason, message, stoppedIn = "building", summary = "", part = "", firstLines = [], checkId = "", owed = "" }) {
   const lines = Array.isArray(firstLines) ? firstLines.filter((line) => typeof line === "string").slice(0, 20) : [];
   return {
     reason,
@@ -55,7 +56,9 @@ function planStopRecord({ reason, message, stoppedIn = "building", summary = "",
     stoppedIn,
     ...(part ? { part } : {}),
     ...(lines.length ? { firstLines: lines } : {}),
-    ...(checkId ? { checkId, log: checkLog(checkId) } : {})
+    ...(checkId ? { checkId, log: checkLog(checkId) } : {}),
+    // A final check's stop that a turn of the person's ran beside: the automatic fix or report turn its end starts.
+    ...(["fix", "report"].includes(owed) ? { owed } : {})
   };
 }
 

@@ -404,6 +404,53 @@ test("a full test suite the host stopped after 20 failures: the report turn says
   assert.match(f.sends.at(-1).input.message, /The failure: Stopped after 20 failing tests: something systemic is likely\./u);
 });
 
+// The owner, 9 Dec 2026: the explanation always comes, and the state machine stays simple. A final check that stops the
+// plan while the person's own answer runs owes its automatic fix (or, for a check that couldn't run, its report turn):
+// Vibe64 starts nothing beside that answer, and starts it through the same path once the answer ends, once only.
+test("a final check that stops the plan while the person's answer runs starts its automatic fix, or its report turn, once that answer ends", async (t) => {
+  async function checkBesideAnswer(answer) {
+    const runner = hostRunner(answer);
+    const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner });
+    await implement(f);
+    await tickItems(f);
+    await completePlan(f);
+    const gate = runner.hold();
+    const ending = finish(f, "complete");
+    await gate.started;
+    f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+    await f.service.send("session-1", message("m-2", "Why is the check so slow?"), f.context);
+    const sends = f.sends.length;
+    gate.answer(answer);
+    await ending;
+    assert.equal(f.sends.length, sends, "nothing beside the person's answer");
+    return { f, sends };
+  }
+  // A failure: the automatic fix waits for the answer's end, then goes as the person's Fix it, once.
+  const failing = await checkBesideAnswer(FAILED);
+  assert.deepEqual(fields((await readPlanState(failing.f.context)).stopped, ["reason", "summary", "owed"]),
+    { reason: "check-failed", summary: "the final check failed", owed: "fix" });
+  await finish(failing.f, "handoff", { involved: false });
+  await waitFor(() => failing.f.sends.length > failing.sends);
+  assert.equal(failing.f.sends.length, failing.sends + 1, "the automatic fix, and nothing else");
+  assert.equal(failing.f.sends.at(-1).input.displayMessage, FIX_IT);
+  assert.equal(failing.f.state().automaticFix, true);
+  assert.equal((await readPlanState(failing.f.context)).state, "building");
+  assert.ok(noticeTexts(failing.f).includes(AUTOMATIC_FIX), noticeTexts(failing.f).join("\n"));
+  const fixing = failing.f.sends.length;
+  await failing.f.service.reconcile("session-1", failing.f.context);
+  assert.equal(failing.f.sends.length, fixing, "once");
+
+  // A check that couldn't run: its report turn waits for the answer's end, then explains it in its reply, once.
+  const refused = await checkBesideAnswer({ refusal: { reason: "the test machine refused the check", part: "unit tests", runId: "c-9" } });
+  assert.equal((await readPlanState(refused.f.context)).stopped.owed, "report");
+  await finish(refused.f, "handoff", { involved: false });
+  assert.equal(refused.f.sends.length, refused.sends + 1, "the report turn, and nothing else");
+  assert.equal(refused.f.sends.at(-1).input.displayMessage, "Why couldn't the final check run?");
+  assert.equal((await readPlanState(refused.f.context)).stopped.owed, undefined, "nothing owed any more");
+  await refused.f.service.afterTurn("session-1", end(refused.f.state()), refused.f.context);
+  assert.equal(refused.f.sends.length, refused.sends + 1, "the report's own end starts nothing more");
+});
+
 // A check that couldn't run gets its report turn (above); a failed one, its automatic fix. Vibe64 starts no turn of its
 // own beside the person's: a message's turn that still runs as the check ends, a goal, or after their Stop.
 test("no automatic fix and no report turn beside a message's turn that still runs, after a person's Stop, or with a goal running; the AI-run check's own turn is its report", async (t) => {

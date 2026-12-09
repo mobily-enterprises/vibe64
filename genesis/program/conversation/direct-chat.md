@@ -3345,9 +3345,12 @@ failed (the parts and test files), why, what was tried and what the person
 should do (Retry, a decision, a fix outside the code); it fixes nothing, changes
 nothing the plan's record says, and leaves Fix it and Retry to the person. The
 automatic fix and the report turn start only when Vibe64 may take a turn
-(`takesOwnTurn`: a chat that takes automatic turns, no goal running, no answer
-to the person's own message still running) and the fix not in a Custom chat;
-the AI's own check turn is its own report. With the chat's "Run full test suite after plan" switch off,
+(`ownTurnWhen`: a chat that takes automatic turns, no goal running) and the fix
+not in a Custom chat; while a request of the person's is unresolved (its answer
+runs, is being sent, or asked them something) the Stopped record owes them
+(`owed: "fix" | "report"`), and the end of that request's turn starts it through
+the same path, once (`owedAtTurnEnd`; the person's Stop of that turn drops it).
+The AI's own check turn is its own report. With the chat's "Run full test suite after plan" switch off,
 a host whose runner has a quick check (`runQuickCheck`, such as `jskit check`)
 runs it in Checking instead of the whole Verification, before Save: its failure
 gets the same automatic fix and stop as a failed final check, its pass is no full-suite pass, and
