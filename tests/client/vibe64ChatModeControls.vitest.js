@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createRenderer, nextTick, ssrContextKey } from "vue";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -85,10 +86,17 @@ it("turning automatic save off asks first, naming what is lost; Cancel keeps it 
 });
 
 // Run full test suite after plan (8 Dec 2026): on unless the chat turns it off; turning it off asks first in automatic
-// save's dialog, with its own text.
+// save's dialog, with its own text. Off, Vibe64 runs the project's quick check in the workspace before saving (the
+// owner, 9 Dec 2026): the switch's line and its dialog say so, never that only each item's own tests run.
+const QUICK_CHECK = "Off, Vibe64 runs only the project's quick check, in the workspace before saving (jskit check for a JSKIT project, " +
+  "a few seconds), where the host has one.";
 it("Run full test suite after plan is on by default and turning it off asks first in the same dialog; Cancel keeps it on", async () => {
   const state = mount(undefined, false, routing({ mode: "senior" }));
   expect(FULL_TEST_SUITE_SETTING).toBe("Run full test suite after plan");
+  expect(state.fullTestSuiteText.help).toBe("On, Vibe64 runs the project's full test suite once a plan's Review and Deslop completes it, " +
+    `before the plan is Done. ${QUICK_CHECK}`);
+  expect(readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64ChatModeControls.vue", import.meta.url), "utf8"))
+    .toMatch(/<p class="text-body-small">\{\{ fullTestSuiteText\.help \}\}<\/p>/u);
   expect(state.fullTestSuite).toBe(true);
   expect(state.shownFullTestSuite).toBe(true);
   state.changeSetting("fullTestSuite", false);
@@ -99,8 +107,10 @@ it("Run full test suite after plan is on by default and turning it off asks firs
     offTitle: "Turn off the full test suite after plans?", offAction: "Turn off the full test suite",
     what: "Once a plan's Review and Deslop completes it, Vibe64 runs the project's full test suite once before the plan is Done.",
     lost: "Without it, a plan is Done and saved without the full suite proving it.",
-    after: "Each item's own tests still run while it is built."
+    after: QUICK_CHECK,
+    help: state.fullTestSuiteText.help
   });
+  expect(JSON.stringify(state.fullTestSuiteText)).not.toMatch(/own tests/u);
   expect(mocks.save).not.toHaveBeenCalled();
   state.offConfirm = "";
   expect(state.fullTestSuite).toBe(true);
