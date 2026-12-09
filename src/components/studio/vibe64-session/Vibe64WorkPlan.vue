@@ -98,15 +98,19 @@ const planFileWarning = computed(() => plan.value?.planFileProblems?.length ? St
 const selectedArchive = computed(() => history.value.find(item => item.id === archiveId.value));
 const selectedPlanReady = computed(() => Boolean(plan.value) && (plan.value.archiveId || "") === archiveId.value);
 const canChangePlan = computed(() => !props.busy && !pendingOperation.value && selectedPlanReady.value);
-const currentActive = computed(() => overview.value?.current?.status === "active");
+// The current plan's step, read from the plan on each change, for the chat's status line.
+const step = computed(() => overview.value?.current?.step || null);
+// The plan button is yellow while the current plan still needs work or the person: being built, or built with its final
+// check running or stopped (9 Dec 2026: a plan its Review and Deslop completed, whose check couldn't run, showed a plain
+// button, as if nothing were left).
+const currentActive = computed(() => overview.value?.current?.status === "active"
+  || ["checking", "stopped"].includes(step.value?.planState?.state));
 const label = computed(() => currentActive.value ? "View active plan" : "View plan and history");
 function showPlan(requestedView = "default") {
   archiveId.value = "";
   view.value = requestedView === "default" ? (overview.value?.current ? "current" : "history") : requestedView;
   open.value = true;
 }
-// The current plan's step, read from the plan on each change, for the chat's status line.
-const step = computed(() => overview.value?.current?.step || null);
 // The current plan's state in the plan machine's word (Building, Checking, Done or Stopped), never "Completed" while its
 // final check runs; an archived plan keeps Completed or Unfinished.
 const planStateWord = computed(() => (archiveId.value ? "" : workPlanStateWord(step.value)));

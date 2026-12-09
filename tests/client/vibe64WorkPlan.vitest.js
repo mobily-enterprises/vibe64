@@ -89,6 +89,24 @@ it("exposes the current plan's step from its summary read, for the chat's status
   expect(workPlanStatusLine(f.exposed().step)).toBe("");
 });
 
+// 9 Dec 2026: a plan its Review and Deslop completed, whose final check couldn't run, showed a plain plan button, as if
+// nothing were left. The button stays yellow while that plan's check runs or is stopped, and goes plain once it is Done.
+it("keeps the plan button yellow while a completed plan's final check runs or is stopped", async () => {
+  const at = "2026-12-09T09:12:03.000Z";
+  const completed = (planState) => ({ ...active, status: "completed", current: { status: "completed", step: { step: "completed", planState } } });
+  const f = mount(completed({ state: "stopped", at, stopped: { reason: "check-not-run", summary: "the final check couldn't run",
+    message: "", stoppedIn: "checking" } }));
+  expect(f.state().currentActive).toBe(true);
+  expect(f.state().label).toBe("View active plan");
+  mocks.resource.data.value = completed({ state: "checking", at });
+  await nextTick();
+  expect(f.state().currentActive).toBe(true);
+  mocks.resource.data.value = completed({ state: "done", at });
+  await nextTick();
+  expect(f.state().currentActive).toBe(false);
+  expect(f.state().label).toBe("View plan and history");
+});
+
 // 9 Dec 2026: the plan panel's Stopped chip said nothing of why the plan stopped. Under it, the stop's line and why, in
 // full: for a final check that couldn't run, which check and the reason its runner gave.
 it("shows a Stopped plan's line and why it stopped under its chip", async () => {
