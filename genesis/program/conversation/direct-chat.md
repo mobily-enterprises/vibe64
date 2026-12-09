@@ -2530,13 +2530,15 @@ closes again whenever the step changes. A stopped plan (`step.stopped`, the plan
 Stopped state), whatever stopped it, is one compact row (`vibe64-next-step--one-row`;
 the owner, 7 Dec 2026: "A failure in the tests should stop things, with the
 correct message, and then the retry is up to the user.", and 8 Dec 2026: "I just
-want to be able to *talk* about shit"): its icon, its headline ("Plan stopped:
-unit tests failed", two lines at most, cut with an ellipsis, the whole of it in
-its tooltip and accessible name), and Retry (text) beside Fix it (filled), which
-wrap under the headline only where the row can't hold them, with no More,
-Details, Stop or Report a problem. No stop's message is a second line, and a
-failed check's message, first error lines, check ids and log command stay in the
-plan's record for the AI (`assistantNextStep` copies only `part` onto
+want to be able to *talk* about shit"): its icon, its headline in short plain
+words, never a part's internal label ("Plan stopped: tests still failing after
+one fix", two lines at most, cut with an ellipsis, the whole of it in its tooltip
+and accessible name), and Retry (text) beside Fix it (filled), which wrap under
+the headline only where the row can't hold them, with no More, Details, Stop or
+Report a problem. Under it, the stop's message only where no AI explains it
+(`planStopWhy`): a final check's stop, failed or not run, is said once and
+explained in the AI's report turn's reply, and its message, first error lines,
+check ids and log command stay in the plan's record for the AI (`assistantNextStep` copies only `part` onto
 `step.stopped`), so the card never pushes the message box out of view. A held
 action says why as its tooltip and accessible description, never as a line.
 A message that is only a stopped plan's button's words (Resume, Fix it, Retry,
@@ -3305,7 +3307,7 @@ made one Fix it round per failure), until the parts that ran have failed 20 test
 between them: the host then runs no further part (`notRun`) and answers
 `stoppedAfterFailures`, and `checkStop` leads the message with "Stopped after 20
 failing tests: something systemic is likely." and makes the headline "Plan
-stopped: stopped after 20 failures in <parts>" (every part of a whole run also
+stopped: the final check stopped after 20 failures" (every part of a whole run also
 gets `V64_TEST_MAX_FAILURES=20`, so a runner that reads it stops mid-part);
 the plan panel names the plan's state in a word (`workPlanStateWord`: Building,
 "Waiting on background commands · part N of M", Done or Stopped; never
@@ -3324,19 +3326,31 @@ so its answer and the person's next message never wait for it. A pass is Done:
 notice, the archive) stops the plan with `check-not-run` and that error. A failure, or a check that
 couldn't run, stops the plan with one message (`checkStop`): the failing part,
 its first error lines (`firstLines`) and `vibe64-helper check follow <runId>` for
-the full log. Nothing reruns a part, blames an item or hands the failure to the
-AI to fix by itself: a host's run that failed (`check-failed`, never a check that
-couldn't run, the AI's own check turn, or a request a message replaced) gets one
-Senior report turn (`reportFailure`, gated as the Review and Deslop is: a chat
-that takes automatic turns, no goal running), shown as "What failed in the full
-test suite?". It checks the environment first (`CHECK_ENVIRONMENT_FIRST`), tells
-the person in a sentence or two which parts failed and whether the evidence
-points to the environment or the code, and asks whether they want the details;
-it fixes nothing, changes nothing the plan's record says, and leaves Fix it and
-Retry to the person. With the chat's "Run full test suite after plan" switch off,
+the full log. Nothing reruns a part or blames an item. A failure (`check-failed`)
+gets one automatic fix (the owner, 9 Dec 2026: "AI fixes it, re-checks once,
+AND if it STILL fails, Stop, but always explained clearly why ... written in the
+ai message, not in a ... banner"): the plan stops as for the person's Fix it, the
+chat notes it, and after the lock (`afterCheck`) Vibe64 sends Fix it through the
+person's own admission (`passAction: "fix"`, the `automaticFix` option), the
+same request, words and turn; that request keeps `automaticFix: true` through
+its Review and Deslop to the check, so the check's next failure stops the plan
+for the person, headline "Plan stopped: tests still failing after one fix"
+(`PLAN_STOP_AFTER_FIX`); the person's own Fix it or Retry is a request without
+it. A host's run that stopped the plan (failed after its fix, or couldn't run)
+gets one Senior report turn (`reportFailure`) on the chat's request as it is (the
+check's own, or the answered message's that replaced it, E81), shown as "What
+failed in the final check?" or "Why couldn't the final check run?". It checks the
+environment first (`CHECK_ENVIRONMENT_FIRST`) and writes in its reply what
+failed (the parts and test files), why, what was tried and what the person
+should do (Retry, a decision, a fix outside the code); it fixes nothing, changes
+nothing the plan's record says, and leaves Fix it and Retry to the person. The
+automatic fix and the report turn start only when Vibe64 may take a turn
+(`takesOwnTurn`: a chat that takes automatic turns, no goal running, no answer
+to the person's own message still running) and the fix not in a Custom chat;
+the AI's own check turn is its own report. With the chat's "Run full test suite after plan" switch off,
 a host whose runner has a quick check (`runQuickCheck`, such as `jskit check`)
 runs it in Checking instead of the whole Verification, before Save: its failure
-stops the plan as a failed final check does, its pass is no full-suite pass, and
+gets the same automatic fix and stop as a failed final check, its pass is no full-suite pass, and
 a project without one is Done with the skip notice. Without that capability,
 `beginPlanCheck` never enters Checking: the plan is Done at once (archived, saved
 as automatic save says, one notice that the suite was off, no full-suite pass

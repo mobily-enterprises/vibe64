@@ -10,7 +10,8 @@ history](plans.md).
 Once you approve it (**Implement plan**, or by asking in chat), a plan is
 **Building**, then **Checking**, then **Done**; or **Stopped**, with one reason,
 until you choose **Fix it** or **Retry**. Nothing else moves it, and nothing
-moves a stopped plan on by itself. A plan has no list of passes, and no pass
+moves a stopped plan on by itself; only a failed final check gets one fix by
+itself (Vibe64 sends **Fix it** for you) before it stops. A plan has no list of passes, and no pass
 runs after it: run passes from [Passes](passes.md) when you want them.
 
 - **Building**: the plan's items, then its Review and Deslop.
@@ -55,7 +56,8 @@ runs after it: run passes from [Passes](passes.md) when you want them.
   Genesis, but only when it can prove the plan's review covered exactly what
   Genesis's own **Since last** runs would have; see [Mark Review and Deslop done
   after a plan](passes.md#mark-review-and-deslop-done-after-a-plan).
-- **Stopped**: a part of the final check failed, the check couldn't run, you
+- **Stopped**: a part of the final check failed again after its one automatic
+  fix, the check couldn't run, you
   pressed **Stop**, the AI asked you something, the AI ended its turn without
   finishing, two turns made no progress, or the AI's turn was interrupted (a
   lost connection, a usage limit, a sign-in, the editor stopping unexpectedly).
@@ -66,10 +68,11 @@ runs after it: run passes from [Passes](passes.md) when you want them.
   When the AI asked you something, your answer carries the plan on. Otherwise
   **Retry** goes back to where it stopped: the final check runs
   again, or Building's next turn. Where something failed, **Fix it** goes back
-  to Building with the AI told what failed. When the full test suite failed on
-  the host, the AI also gets one short turn of its own, **What failed in the
-  full test suite?**, described in [The plan's final
-  check](full-test-suite.md#when-it-fails).
+  to Building with the AI told what failed. The first failure of a final check
+  gets that **Fix it** by itself, once; when the check fails again or couldn't
+  run on the host, the AI explains it in a turn of its own (**What failed in
+  the final check?** or **Why couldn't the final check run?**), described in
+  [The plan's final check](full-test-suite.md#when-it-fails).
 
 ### The next step above the message box
 
@@ -101,7 +104,7 @@ one line, and **More** shows the whole of it.
 | **Plan: building · 6 of 6 built, 4 proven** | **Stop**, while the AI's turn runs | Every item is built; the AI proves the rest (their checks, or a proof by hand) before the review |
 | **Plan: building · Review and Deslop** | **Stop**, while the AI's turn runs | Every item is proven: the plan's Review and Deslop runs |
 | **Plan: waiting on background commands · the full test suite, part 2 of 4 (unit tests)** (or **Plan: waiting on background commands · the full test suite**, when the host doesn't say which part runs) ▶ and **Stop**, with or without an AI turn | Vibe64 runs the project's whole Verification, one part after another, every part, and reports every part that fails; **Stop** stops it and reports no failure. See [The plan's final check](full-test-suite.md) |
-| **Plan stopped: unit tests failed** (or **Plan stopped: the final check couldn't run**, with the check and the reason under it) | **Fix it**, **Retry** | Something stopped the plan; see [When the plan stops](#when-the-plan-stops) |
+| **Plan stopped: tests still failing after one fix** (or **Plan stopped: the final check couldn't run**), the AI's explanation in the chat | **Fix it**, **Retry** | Something stopped the plan; see [When the plan stops](#when-the-plan-stops) |
 | **Plan waiting: the AI asked you something** | none | The AI asked you something and the plan waits: your answer in chat carries it on, with no **Retry** |
 | **Plan is paused. A message was received. Press 'Resume'.** | **Resume** | Your message arrived while the final check ran in an AI turn rather than on the host's check runner, between that check's turns: it went to the AI at once, and the plan paused. **Resume** carries the plan on from where it paused, as **Retry** does for other stops; while the AI's answer runs it is greyed out, with no line under it. A plan being built never pauses for a message |
 | **Needs you: 1 of 6 built, 0 tested · Replies join their thread** and **It asked 2 questions. Answer below; your reply goes back to it.** | **Stop**, while the work waits for your reply | The AI asked you something; your reply goes back to it |
@@ -110,35 +113,37 @@ one line, and **More** shows the whole of it.
 
 #### When the plan stops
 
-A stopped plan's card is its headline, why it stopped and its actions, all in
-view, on a phone too:
+A stopped plan's card is its headline, why it stopped where no AI says it, and
+its actions, all in view, on a phone too:
 
-- what stopped it, such as **Plan stopped: unit tests failed** (with several
-  failing parts, each is named) or **Plan stopped: the final check couldn't
-  run**;
-- under it, why, in Vibe64's words: for a check that couldn't run, which
-  check and the reason the check runner gave, such as **The plan's final check
-  couldn't run (jskit check): the test machine refused the check: …**; for
-  2 turns without progress, what the AI reported; for your **Stop**, a turn
-  that ended or was interrupted, or a restart, what happened and what
-  **Retry** does;
+- what stopped it, in a few plain words, such as **Plan stopped: tests still
+  failing after one fix** or **Plan stopped: the final check couldn't run**:
+  never a part's internal name;
+- under it, why, in Vibe64's words, only where no AI explains it: for 2 turns
+  without progress, what the AI reported; for your **Stop**, a turn that ended
+  or was interrupted, or a restart, what happened and what **Retry** does. A
+  final check's stop, failed or not run, has no line under its headline: it is
+  said once, and the AI's own message in the chat says what failed, why, what
+  was tried and what to do (see [When it fails](full-test-suite.md#when-it-fails));
 - **Retry** and **Fix it**, the one filled button. Nothing else is offered.
 
-A failed check's card has no line under its headline: its commands, check ids,
-file lists and error lines are not on the card. The plan keeps them for the
-AI, which **Fix it** tells, which tells you in a sentence or two what failed,
-and which you can ask about in chat. Whatever stopped the plan, the card is
-one row: the headline (two lines at most; its tooltip shows all of it) and the
-buttons, with the reason under it (three lines at most; its tooltip and the
-plan view show all of it). A button that waits for the AI's answer says why in
-its tooltip. The card's stop icon is red; a plan that waits for your answer
-or for your message to be read shows a clock instead, in the card's usual
-colour, since nothing failed. The plan view (**View active plan**) shows the
-same headline and reason, whole, in a red banner with the stop icon under its
-**Stopped** chip (a plan waiting for your answer: a blue one with the clock).
+A final check's commands, check ids, file lists and error lines are never on
+the card. The plan keeps them for the AI, which **Fix it** tells, which
+explains them in the chat, and which you can ask about. Whatever stopped the
+plan, the card is one row: the headline (two lines at most; its tooltip shows
+all of it) and the buttons, with the reason under it where there is one (three
+lines at most; its tooltip and the plan view show all of it). A button that
+waits for the AI's answer says why in its tooltip. A real failure (a final
+check that failed or couldn't run, or 2 turns without progress) turns the whole
+card the error container colour, with a red stop icon. A stop that only waits
+for you (your **Stop**, a turn that ended or was interrupted, your message, the
+AI's question) keeps the card's usual colour and shows a clock, since nothing
+failed. The plan view (**View active plan**) shows the same headline and
+reason, whole, in a banner under its **Stopped** chip: red with the stop icon
+for a real failure, blue with the clock for a stop that waits for you.
 
-What stops a plan, each with its own words after **Plan stopped:**: a part of
-the final check failed; the check couldn't run; you
+What stops a plan, each with its own words after **Plan stopped:**: the final
+check failed again after its one automatic fix; the check couldn't run; you
 pressed **Stop**; the AI ended its turn without
 finishing; 2 turns went by without progress; or the AI's turn was interrupted
 (a lost connection, a usage limit, a sign-out). When the AI asked you

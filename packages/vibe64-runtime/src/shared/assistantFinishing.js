@@ -8,7 +8,8 @@ import { PLAN_NO_FULL_TEST_SUITE } from "./assistantWholeChecks.js";
  * (since the session's after-plan base), verifies every item and completes the plan. Then
  * Vibe64 runs the plan's final check once (the whole-project checks, every part, stopping early only once 20 tests
  * have failed), on the host's check runner or in one AI turn; when it passes Vibe64 archives the plan and saves the
- * work when Automatically save changes is on, and when it fails the plan stops until the person's Fix it or Retry. No
+ * work when Automatically save changes is on, and when it fails it sends Fix it once by itself and runs the check again;
+ * failing again, the plan stops until the person's Fix it or Retry. No
  * other pass, check or review ever starts at a turn's end: the passes run when the person starts them.
  */
 

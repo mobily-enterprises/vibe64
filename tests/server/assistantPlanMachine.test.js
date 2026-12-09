@@ -387,7 +387,7 @@ test("a check that couldn't run gets no automatic fix: the plan stops, and a rep
   assert.equal(report.selection.modelId, f.assignments.senior.modelId, "on Senior");
   assert.equal(report.input.displayMessage, "Why couldn't the final check run?");
   const said = report.input.message;
-  assert.ok(said.startsWith("The plan's final check couldn't run, so the plan has stopped: nothing in the code failed, and nothing was fixed. " +
+  assert.ok(said.includes("The plan's final check couldn't run, so the plan has stopped: nothing in the code failed, and nothing was fixed. " +
     "This turn only explains: change no files, run no fix and no check."), said);
   assert.match(said, /tell the person, in plain words, in your reply: which check couldn't run and why, and what they should do/u);
   assert.match(said, new RegExp(literal(reason), "u"));
@@ -912,6 +912,7 @@ test("Retry at Checking answers at once; a message while that check runs reaches
   const runner = hostRunner(FAILED, FAILED, PASSED);
   const f = await checked(t, runner);
   await fixedOnce(f);
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
   const gate = runner.hold();
   const retried = f.service.send("session-1", message("retry-1", "Retry the plan.", { passAction: "continue" }), f.context);
   await gate.started;

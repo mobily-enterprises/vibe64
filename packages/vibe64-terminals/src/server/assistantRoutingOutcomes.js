@@ -220,7 +220,9 @@ function createAssistantRoutingOutcomes({
     serverRun,
     reviewFirst,
     logger,
-    routingState
+    routingState,
+    // A failed final check's automatic fix goes through the person's own send, as their Fix it does.
+    send: (...args) => admission.send(...args)
   });
 
   /**
@@ -576,11 +578,11 @@ function createAssistantRoutingOutcomes({
       }
     });
     // After the lock: messages that joined the plan and that no turn of it will receive now are answered first
-    // (admission's answerJoined), then the plan's final check runs on the host's check runner, and finished work's
-    // automatic save runs last, once the turn has ended.
+    // (admission's answerJoined), then the plan's final check runs on the host's check runner, and last, once the turn
+    // has ended, finished work's automatic save, or the automatic fix of a final check the AI's turn ran and failed.
     if (joined) await admission.answerJoined(sessionId, routingOptions);
     await planChecks.runPlanCheck(sessionId, checking);
-    await planFinish.saveFinished(sessionId, completed);
+    await planChecks.afterCheck(sessionId, completed);
   }
 
   async function reconcile(sessionId, options) {

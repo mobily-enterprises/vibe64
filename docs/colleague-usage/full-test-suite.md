@@ -5,18 +5,21 @@ every item is proven, the implementing turn reports the plan finished and the
 plan's **Review and Deslop** has completed it, Vibe64 runs the plan's final
 check, its **Verification**, so the check proves the reviewed code. Nothing asks
 you about it. It runs every part, even after one fails, and reports every
-failure: then the plan stops once, naming each failing part, and nothing runs
-again until you choose **Fix it** or **Retry** above the message box. A part
-that already passed on the same code isn't run again. Once 20 tests have failed,
-the check stops early (see [Stopped after 20 failures](#stopped-after-20-failures)).
+failure. A failed check gets one fix by itself: Vibe64 sends **Fix it** for you,
+as if you had pressed it, and the check runs again. If it fails again, or the
+check couldn't run, the plan stops, the AI explains why in the chat, and nothing
+runs again until you choose **Fix it** or **Retry** above the message box (see
+[When it fails](#when-it-fails)). A part that already passed on the same code
+isn't run again. Once 20 tests have failed, the check stops early (see [Stopped
+after 20 failures](#stopped-after-20-failures)).
 
 A suite that takes hours can be turned off for a chat: with **Run full test
 suite after plan** off in [Chat settings](chat-settings.md#run-full-test-suite-after-plan),
 a plan its Review and Deslop completes skips the suite. Where the host has a
 quick check (`jskit check` for a JSKIT project, a few seconds), it runs in the
 workspace first: passed, the plan is **Done**, archived and (with
-**Automatically save changes** on) saved; failed, the plan stops with what
-failed, unsaved, as a failed suite does. Without one, the plan is **Done** at
+**Automatically save changes** on) saved; failed, it gets the same one fix and
+check again, then stops unsaved, as a failed suite does. Without one, the plan is **Done** at
 once and the chat notes **The full test suite is off for this chat: the plan
 is Done without it.** Each item's own tests still run while it is built.
 **Retry** of a final check stopped earlier, with the switch now off, finishes
@@ -79,23 +82,22 @@ is the runner's ordinary command.
   - When every part passes, the chat notes **The plan's final check passed:
     …**, and the plan is done: archived and, with **Automatically save
     changes** on, saved.
-  - When parts fail, every part still runs, and then the plan stops: the card
-    reads only **Plan stopped: database tests, browser tests and public-address
-    browser tests failed**, with **Fix it** and **Retry** (see [When it
-    fails](#when-it-fails)).
-  - When the check can't run (refused, a machine lost, a time limit), the plan
-    stops the same way: **Plan stopped: the final check couldn't run**, and
-    under it which check and why, such as **The plan's final check couldn't
-    run (jskit check): the test machine refused the check: …**. The plan view
-    shows the same under its **Stopped** chip.
+  - When parts fail, every part still runs, and then the AI fixes it once by
+    itself and the check runs again (see [When it fails](#when-it-fails)).
+  - When the check can't run (refused, a machine lost, a time limit), nothing
+    in the code failed, so nothing is fixed: the plan stops at once with
+    **Plan stopped: the final check couldn't run**, and the AI's next message
+    in the chat says which check couldn't run, why and what to do. The plan
+    view shows the same headline in its banner.
 - **Where the host runs no checks**, one AI turn on Senior (**Run the plan's
   final check.**, labelled **The plan's final check**) runs each entry of the
   project's Verification once, in order, every entry even after one fails,
   fixes nothing, and reports: each check, its command, whether it passed and
   its counts, and the failing one's first error lines. It never calls a failure
   pre-existing, and calls one environmental only with evidence from the
-  environment it ran in. Its pass finishes the plan; a failure stops it, with
-  the AI's report as the message.
+  environment it ran in. Its pass finishes the plan; a failure gets the same
+  one fix and check again, and a second failure stops the plan, the AI's report
+  (what failed, why, what was tried and what to do) its explanation in the chat.
 
 A host that records its checks' output also shows each part
 live while it runs: one compact row above the message box with what runs, where
@@ -104,32 +106,50 @@ describes it; standalone Vibe64 shows no row.
 
 ## When it fails
 
-The stopped card says only what failed, such as **Plan stopped: unit tests
-failed**, and its buttons: no commands, check ids, file lists or error lines.
-The plan keeps those (which parts failed and how, their first error lines, the
-parts not run and each part's log, `vibe64-helper check follow <id>`) for the
-AI.
+The first failure doesn't stop the plan. The chat notes **The plan's final
+check failed: Vibe64 has the AI fix it once, as Fix it does, then runs the check
+again.**, and Vibe64 sends **Fix it** for you, exactly as your own press would:
+your chat shows **Fix what stopped the plan.**, the AI is told what failed (the
+message, its first error lines and the log), checks the environment first, fixes
+what failed and reports the plan finished; its Review and Deslop and then the
+final check run again. If it passes, the plan is Done. If the AI can't fix it,
+it ends its turn saying in plain words what failed, why, what it tried and what
+you should do, and the plan stops.
 
-Where the host ran the check, the AI then gets one short turn of its own,
-shown as **What failed in the full test suite?**. It looks at the environment
-first (the services and database, the test machine and its log, the browser,
-ports and test data), then tells you in a sentence or two which parts failed
-and whether the evidence points to the environment or the code, and asks
-whether you want the details. It fixes nothing and changes nothing about the
-plan, which stays stopped. The turn doesn't run when the chat takes no
-automatic turns or a goal is running, or when your own message replaced the
-check's request (you're already talking to the AI). Ask it anything: a stopped
-plan never stops you talking.
+If the check fails again, the plan stops: the card above the message box reads
+**Plan stopped: tests still failing after one fix**, with **Fix it** and
+**Retry**, and nothing else: no part names, commands, check ids, file lists or
+error lines. The plan keeps those (which parts failed and how, their first
+error lines, the parts not run and each part's log, `vibe64-helper check
+follow <id>`) for the AI.
+
+Where the host ran the check, the AI then explains it in one turn of its own,
+shown as **What failed in the final check?**. It looks at the environment first
+(the services and database, the test machine and its log, the browser, ports
+and test data), then writes, in plain words: what failed (each failing part and
+the test files it named), why it thinks so (the environment or the code, and
+the evidence), what was tried (the one automatic fix) and what you should do:
+**Retry** once an environmental cause is fixed, a decision only you can make, or
+a fix outside the code. A check that couldn't run gets the same kind of turn,
+shown as **Why couldn't the final check run?**, saying which check, why and what
+to do. The turn fixes nothing and changes nothing about the plan, which stays
+stopped. It runs even when you talked to the AI while the check ran, once that
+answer has ended. Neither the automatic fix nor this turn starts while an
+answer to your own message is still running, when the chat takes no automatic
+turns, or while a goal runs: then the card reads **Plan stopped: the final
+check failed** (or **couldn't run**) and the choice is yours. Ask the AI
+anything: a stopped plan never stops you talking.
 
 Then choose:
 
 - **Fix it**: the AI is told what failed (the message, its first error lines
   and the log), checks the environment first, fixes what failed, and reports
   the plan finished; its Review and Deslop and then the final check run again
-  (only the Review and Deslop, with **Run full test suite after plan** off).
+  (only the Review and Deslop, with **Run full test suite after plan** off). If
+  that check fails, it gets its one automatic fix again before the plan stops.
 - **Retry**: the final check runs again as it is (after a fix of your own, or a
   machine that came back, say); parts that already passed on the same code
-  aren't run again.
+  aren't run again. A failure gets its one automatic fix again too.
 
 Until then nothing saves the plan's work by itself: **Automatically save
 changes** saves nothing even when a request of yours finishes meanwhile, and
@@ -146,8 +166,9 @@ broken service or test machine, so the check doesn't grind on. Vibe64 gives
 every part of a whole run `V64_TEST_MAX_FAILURES=20` in its environment, so a
 test runner the project set up to read it stops itself mid-part; and in any
 case, once the parts that ran have failed 20 tests between them, no further
-part starts. The card then reads **Plan stopped: stopped after 20 failures in
-browser tests**, the AI is told the parts not run, and **Retry** runs them.
+part starts. The card then reads **Plan stopped: the final check stopped after
+20 failures**, the AI is told the parts not run (and says which failed), and
+**Retry** runs them.
 
 A message you send while the check runs is never refused: it goes to the AI at
 once, as a request of its own, and the check runs on to its end. A message

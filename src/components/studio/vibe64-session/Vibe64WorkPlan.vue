@@ -118,8 +118,8 @@ function showPlan(requestedView = "default") {
 // The current plan's state in the plan machine's word (Building, Checking, Done or Stopped), never "Completed" while its
 // final check runs; an archived plan keeps Completed or Unfinished.
 const planStateWord = computed(() => (archiveId.value ? "" : workPlanStateWord(step.value)));
-// A Stopped plan's line and why it stopped, under its chip: the person reads there which check didn't run and why, in
-// full, where the card above the message box cuts it (9 Dec 2026).
+// A Stopped plan's line and why it stopped, under its chip, in full where the card above the message box cuts it (9 Dec
+// 2026); a final check's stop shows its line alone, as the card does: the AI's reply in the chat says why.
 const planStopped = computed(() => (archiveId.value ? null : workPlanStopped(step.value)));
 // Its banner's tone, as the card above the message box draws it: a question or a message the plan waits on (the person's
 // reply carries it on) is information; any other stop is an error, as its Stopped chip and the card's stop icon are.

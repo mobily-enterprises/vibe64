@@ -188,11 +188,13 @@ that does has its report refused, naming the command.
 
 No item is the full test suite: Vibe64 runs it once, as the plan's final check,
 after the plan's Review and Deslop (see [The plan's final check](full-test-suite.md)).
-It runs every part, even after one fails, until 20 tests have failed. Then the
-plan stops once: the card names the parts that failed, and the plan keeps their
-first error lines and where each full log is for the AI, which gets one short
-turn to tell you what failed and whether it looks like the environment or the
-code. Nothing runs again by itself:
+It runs every part, even after one fails, until 20 tests have failed. A failure
+gets one fix by itself: Vibe64 sends **Fix it** for you, and the Review and
+Deslop and the final check run again. If the check fails again, or couldn't
+run, the plan stops: the card reads **Plan stopped: tests still failing after
+one fix** (or **the final check couldn't run**), and the AI explains in the
+chat what failed, why, what was tried and what to do; the plan keeps the first
+error lines and where each full log is for it. Nothing runs again by itself:
 choose **Fix it** (the AI is told what failed, fixes it, and the Review and
 Deslop and the final check run again) or **Retry** (the final check runs again).
 A chat can turn the full test suite off with **Run full test suite after plan**
@@ -292,10 +294,11 @@ then **Done**; or **Stopped**,
 with its reason, until you choose **Fix it** or **Retry**. The card above the
 message box says which: **Plan: building · 2 of 6 built**, **Plan: waiting
 on background commands · the full test suite, part 2 of 4 (unit tests)**,
-**Plan done** or **Plan stopped: unit tests failed**, and a stopped plan's
-card shows its headline, why it stopped (a check that couldn't run names the
-check and the reason) and **Fix it** and **Retry**; a failed check's commands
-and error lines are the AI's to read. While the final check runs, the session is waiting on
+**Plan done** or **Plan stopped: tests still failing after one fix**, and a
+stopped plan's card shows its short headline, why it stopped where no AI
+explains it, and **Fix it** and **Retry**; a final check's stop is explained by
+the AI in the chat, and its commands and error lines are the AI's to read.
+While the final check runs, the session is waiting on
 background commands: its tab shows a busy sign with the tooltip **Waiting on
 background commands**, and the session list, Colleague and agents driving
 Vibe64 say so too. See [Follow a plan's steps](plan-steps.md#the-next-step-above-the-message-box).

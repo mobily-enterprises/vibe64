@@ -55,10 +55,10 @@
           </v-tooltip>
         </div>
       </div>
-      <!-- Why it stopped, the stop's own message (planStopWhy): for a final check that couldn't run, which check and the
-           reason its runner gave. Three lines at most, cut with an ellipsis, so the message box stays in view; its
-           tooltip, screen readers and the plan view have the whole of it. A failed check's card has none: its headline
-           names the parts that failed. -->
+      <!-- Why it stopped, the stop's own message (planStopWhy), where no AI explains it: 2 turns without progress, a turn
+           that ended or was interrupted, the person's Stop. Three lines at most, cut with an ellipsis, so the message box
+           stays in view; its tooltip, screen readers and the plan view have the whole of it. A final check's card has
+           none: its headline says it once, and the AI's reply in the chat says why (the owner, 9 Dec 2026). -->
       <v-tooltip v-if="step.supporting" :model-value="whyOpen" :text="step.supporting" location="top" max-width="480" @update:model-value="requestWhy">
         <template #activator="{ props: tooltip }">
           <p
@@ -179,9 +179,9 @@ import { useTruncatedTooltip } from "@/composables/useTruncatedTooltip.js";
 // one cut line. A stopped plan (the owner's simple plan machine, 7 Dec 2026: "A failure in the tests should stop
 // things, with the correct message, and then the retry is up to the user") is one compact row with nothing behind
 // More: its headline, two lines at most, and Retry beside the filled Fix it, with why it stopped under it, three lines
-// at most (9 Dec 2026: "the final check couldn't run" alone never said which check or why), so it never pushes the
-// message box out of view (8 Dec 2026: "I just want to be able to *talk* about shit"). What a failed check printed
-// stays in the plan's record, for the AI.
+// at most, where no AI explains it, so it never pushes the message box out of view (8 Dec 2026: "I just want to be able
+// to *talk* about shit"). A final check's stop is said once, by its headline, and explained in the AI's reply (the
+// owner, 9 Dec 2026); what the check printed stays in the plan's record, for the AI.
 const props = defineProps({
   // assistantNextStep's step, null when nothing waits or runs.
   step: { type: Object, default: null },

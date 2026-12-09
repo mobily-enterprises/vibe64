@@ -535,14 +535,18 @@ the plan on. The buttons are Fix it (Building again, the AI told what failed and
 look at the environment the checks ran in before the code; its finished report
 goes through the Review and Deslop and the final check again) and Retry, or Resume after a message (the step the plan was
 in: Checking, or a plan its Review and Deslop completed, runs the whole check
-again; never reopening a completed plan). Nothing reruns a part or hands a failure to the AI to fix by itself (the
-owner, 7 Dec 2026: "A failure in the tests should stop things, with the correct
-message, and then the retry is up to the user"; docs/design/simple-plan-machine.md).
-When the host's run of the full test suite failed, the AI gets one short turn,
-"What failed in the full test suite?": it checks the environment first, tells
-the person in a sentence or two which parts failed and whether the evidence
-points to the environment or the code, asks whether they want the details, and
-fixes nothing; the plan stays stopped. A message from another session (such as
+again; never reopening a completed plan). Nothing reruns a part (the owner, 7 Dec
+2026: "A failure in the tests should stop things, with the correct message, and
+then the retry is up to the user"; docs/design/simple-plan-machine.md), but a
+failed final check gets one automatic Fix it, sent as the person's own, then the
+check again (the owner, 9 Dec 2026: "AI fixes it, re-checks once, AND if it STILL
+fails, Stop, but always explained clearly why something isn't quite right and
+what the user should do -- written in the ai message, not in a ... banner"). When
+it fails again, or couldn't run, the card reads a short plain headline ("Plan
+stopped: tests still failing after one fix") and the AI gets one turn ("What
+failed in the final check?" or "Why couldn't the final check run?"): it checks
+the environment first and writes in its reply what failed, why, what was tried
+and what the person should do, and fixes nothing; the plan stays stopped. A message from another session (such as
 "please update") is answered as a request of its own: it never starts,
 continues, pauses or stops the chat's plan.
 The person's messages never stop or pause a plan that is being built; only

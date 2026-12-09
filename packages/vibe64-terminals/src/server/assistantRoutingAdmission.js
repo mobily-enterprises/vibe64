@@ -159,7 +159,8 @@ async function planActionStep(context, action, mode, request, reviewsPlan) {
 /**
  * What Fix it asks: the plan's implementation, told what stopped it (its message, first error lines and log), to look at
  * the environment first (CHECK_ENVIRONMENT_FIRST), fix it and report the plan finished, at its revision in Auto as
- * Implement plan sends it. Its final check runs again only while the chat's "Run full test suite after plan" is on.
+ * Implement plan sends it; or, where it can't, to say why in its reply. Its final check runs again only while the chat's
+ * "Run full test suite after plan" is on. The person's Fix it and a failed check's automatic one ask the same.
  * @param {{ message: string, firstLines?: string[], log?: string }} stopped the plan's Stopped record
  * @param {string} mode the chat's mode
  * @param {{ revision: string }} plan the current plan
@@ -170,9 +171,31 @@ function fixRequest(stopped, mode, plan, fullTestSuite) {
   const log = stopped.log ? `\n\nThe full log: ${stopped.log}` : "";
   return {
     message: `The plan stopped: ${stopped.message}${lines}${log}\n\n${CHECK_ENVIRONMENT_FIRST}\n\nFix what failed, keep the plan's marks as they are, then report the plan ` +
-      `finished: its Review and Deslop${fullTestSuite ? ", then its final check, run" : " runs"} again. Preserve completed work and do not reduce scope.`,
+      `finished: its Review and Deslop${fullTestSuite ? ", then its final check, run" : " runs"} again. Preserve completed work and do not reduce scope. ` +
+      "If you can't fix it, report wait, your reply telling the person in plain words what failed (the part and the test files it " +
+      "named), why you think so, what you tried, and what they should do: Retry, a decision only they can make, or a fix outside the code.",
     displayMessage: "Fix what stopped the plan.",
     ...(mode === "auto" ? { planRevision: plan.revision } : {})
+  };
+}
+
+/**
+ * What a request keeps of the message it was admitted with: its words, attachments, presentation and plan revision,
+ * and where it came from (another session, a lesson, an orchestrator), never any other field the input carries.
+ * @param {object} input the message as sent
+ */
+function requestInput(input) {
+  return {
+    ...Object.fromEntries(Object.entries(input).filter(([name]) => [
+      "message", "displayMessage", "attachmentIds", "displayAttachments", "genesisTask",
+      "originId", "presentation", "promptLabel", "outputSchema", "planRevision"
+    ].includes(name))),
+    ...(input.turnMetadata?.projectMessage || input.turnMetadata?.source || input.turnMetadata?.sender ? {
+      turnMetadata: Object.fromEntries(
+        ["projectMessage", "source", "sender", "orchestrator"].filter(name => input.turnMetadata[name])
+          .map(name => [name, input.turnMetadata[name]])
+      )
+    } : {})
   };
 }
 
@@ -691,18 +714,7 @@ function createAssistantRoutingAdmission({
         const directWork = finishes && mode !== "auto";
         state = {
           messageId: input.messageId,
-          input: {
-            ...Object.fromEntries(Object.entries(input).filter(([name]) => [
-              "message", "displayMessage", "attachmentIds", "displayAttachments", "genesisTask",
-              "originId", "presentation", "promptLabel", "outputSchema", "planRevision"
-            ].includes(name))),
-            ...(input.turnMetadata?.projectMessage || input.turnMetadata?.source || input.turnMetadata?.sender ? {
-              turnMetadata: Object.fromEntries(
-                ["projectMessage", "source", "sender", "orchestrator"].filter(name => input.turnMetadata[name])
-                  .map(name => [name, input.turnMetadata[name]])
-              )
-            } : {})
-          },
+          input: requestInput(input),
           mode,
           resolvedMode,
           ...(explicitTask ? { task: explicitTask } : {}),
@@ -729,6 +741,9 @@ function createAssistantRoutingAdmission({
           stalledTurns: 0,
           steering,
           planInvolved: hasPlanRevision || Boolean(planStep),
+          // A failed final check's one automatic fix, sent as the person's Fix it (assistantRoutingPlanChecks.js): its
+          // request says so through its Review and Deslop to the check, so the check's next failure stops the plan.
+          ...(planStep?.fix && options.automaticFix === true ? { automaticFix: true } : {}),
           submittedBy: context.vibe64User ? Object.fromEntries(["username", "id", "role", "email", "preferredName"]
             .filter((name) => context.vibe64User[name] !== undefined)
             .map((name) => [name, context.vibe64User[name]])) : null

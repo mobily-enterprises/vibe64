@@ -37,9 +37,10 @@ same page, and you approve it.
   its chat's state (working; background, waiting on background commands such as
   the plan's full test suite; waiting for you, with its question or with its
   plan stopped until you choose **Retry** or **Fix it**; finished or failed),
-  whether it waits for you (`needsUser`) and, for a stopped plan, why it
-  stopped (`waitsFor`, such as **Plan stopped: the final check couldn't run.
-  The plan's final check couldn't run (jskit check): …**), whether its work is
+  whether it waits for you (`needsUser`) and, for a stopped plan, its stop
+  line (`waitsFor`, such as **Plan stopped: tests still failing after one
+  fix**; a final check's stop is explained by the session's AI in its chat,
+  which read_chat returns, and other stops add why), whether its work is
   saved, and whether it is behind main.
 - **read_chat**: a chat's recent messages, whether the AI is working, whether
   the session is waiting on background commands, the questions it waits on

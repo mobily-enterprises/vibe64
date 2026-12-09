@@ -3,7 +3,9 @@
 // user."). An approved plan is Building (its items, then its Review and Deslop), then Checking (the project's whole
 // Verification, once), then Done (archived); or Stopped, with one reason, until the person's Fix it or Retry. One
 // record beside the plan keeps it (the server's assistantWorkPlan.js, plans/state.json); no record is a plan not
-// running: Plan ready, or Done once it is archived. Nothing moves a Stopped plan on by itself.
+// running: Plan ready, or Done once it is archived. Nothing moves a Stopped plan on by itself but one thing: a failed
+// final check gets one automatic Fix it, sent as the person's own (the owner, 9 Dec 2026: "AI fixes it, re-checks once,
+// AND if it STILL fails, Stop"; the server's assistantRoutingPlanChecks.js).
 
 /** The states a plan's record holds. */
 const PLAN_STATES = Object.freeze(["building", "checking", "stopped"]);
@@ -20,13 +22,16 @@ const PLAN_STOP_SUMMARIES = Object.freeze({
   interrupted: "the AI's turn was interrupted"
 });
 
+/** The words after "Plan stopped: " when the final check failed again after its one automatic fix. */
+const PLAN_STOP_AFTER_FIX = "tests still failing after one fix";
+
 /** Where a host's check log is followed: the run's id, as its `vibe64-helper check` names it. */
 const checkLog = (checkId) => checkId ? `vibe64-helper check follow ${checkId}` : "";
 
 /**
- * A Stopped record: its reason, the words after "Plan stopped: " (a failed part's name, when known, or the reason's
- * own), the one message the person reads, the state Retry re-enters, and for a final check the part, its first error
- * lines and where its full log is.
+ * A Stopped record: its reason, the words after "Plan stopped: " (the stop's own short plain words, or the reason's:
+ * never a part's internal label, which the AI names in its reply, the owner, 9 Dec 2026), the one message the AI reads,
+ * the state Retry re-enters, and for a final check the part, its first error lines and where its full log is.
  * @param {{ reason: string, message: string, stoppedIn?: "building" | "checking", summary?: string, part?: string,
  *   firstLines?: string[], checkId?: string }} stop
  */
@@ -34,7 +39,7 @@ function planStopRecord({ reason, message, stoppedIn = "building", summary = "",
   const lines = Array.isArray(firstLines) ? firstLines.filter((line) => typeof line === "string").slice(0, 20) : [];
   return {
     reason,
-    summary: summary || (reason === "check-failed" && part ? `${part} failed` : PLAN_STOP_SUMMARIES[reason] || PLAN_STOP_SUMMARIES.ended),
+    summary: summary || PLAN_STOP_SUMMARIES[reason] || PLAN_STOP_SUMMARIES.ended,
     message: String(message || "").trim(),
     stoppedIn,
     ...(part ? { part } : {}),
@@ -85,16 +90,16 @@ function workPlanState(step, request = null) {
 const planStopLine = (stopped) =>
   `${stopped?.reason === "question" ? "Plan waiting" : "Plan stopped"}: ${stopped?.summary || PLAN_STOP_SUMMARIES.ended}`;
 
-// The stops whose message the person doesn't read under the plan's line: a failed check's is the AI's (its commands,
-// check ids, file lists and error lines: the owner, 8 Dec 2026), as its line names the parts that failed and its
-// report turn says why in words; a question's and a message's cards say what waits instead.
-const STOPS_WITHOUT_WHY = Object.freeze(["check-failed", "question", "message"]);
+// The stops whose message the person doesn't read under the plan's line: a final check's, failed or not run, is the
+// AI's to explain in its report turn's reply (the owner, 8 and 9 Dec 2026: "written in the ai message, not in a ...
+// banner"), its message being the AI's facts (commands, check ids, file lists, error lines); a question's and a
+// message's cards say what waits instead.
+const STOPS_WITHOUT_WHY = Object.freeze(["check-failed", "check-not-run", "question", "message"]);
 
 /**
  * Why a plan stopped, as the person reads it under its line ("Plan stopped: <why>"): the stop's own message, which
- * says what stopped it and what Retry does; for a final check that couldn't run, which check and the reason its runner
- * gave (9 Dec 2026: a quick check a test machine refused read only "the final check couldn't run"). "" for a failed
- * check, a question or a message (STOPS_WITHOUT_WHY).
+ * says what stopped it and what Retry does, where no AI explains it. "" for a final check's stop, a question or a
+ * message (STOPS_WITHOUT_WHY).
  * @param {{ reason?: string, message?: string } | null | undefined} stopped the plan's Stopped record
  */
 function planStopWhy(stopped) {
@@ -102,4 +107,4 @@ function planStopWhy(stopped) {
   return String(stopped.message || "").trim();
 }
 
-export { PLAN_STATES, PLAN_STOP_SUMMARIES, checkLog, planStopLine, planStopRecord, planStopWhy, workPlanState };
+export { PLAN_STATES, PLAN_STOP_AFTER_FIX, PLAN_STOP_SUMMARIES, checkLog, planStopLine, planStopRecord, planStopWhy, workPlanState };

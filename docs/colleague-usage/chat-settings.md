@@ -82,8 +82,9 @@ desktop and mobile.
   AI while a plan is built](plans.md#talking-to-the-ai-while-a-plan-is-built)). Junior and
   Custom never complete a plan themselves. Once the final check passes (or
   straight away, with the full test suite off), Vibe64 archives the plan and
-  **Save** runs last; when it fails, the plan stops until
-  you choose **Fix it** or **Retry**. See [A plan's steps](plan-steps.md#a-plans-steps).
+  **Save** runs last; when it fails, the AI fixes it once by itself and the
+  check runs again, and a second failure stops the plan, the AI explaining why
+  in the chat, until you choose **Fix it** or **Retry**. See [A plan's steps](plan-steps.md#a-plans-steps).
 - **Once the plan is finished**: nothing more runs and nothing asks you; the
   full test suite already ran once, as the plan's final check, unless the chat
   turned it off. See [The plan's final check](full-test-suite.md).
@@ -239,10 +240,11 @@ suite. Where the host has a quick check (`jskit check` for a JSKIT project, a
 few seconds), Vibe64 runs it in the workspace first, and the chat notes **The
 plan is built and reviewed: the full test suite is off for this chat, so
 Vibe64 runs the project's quick check before saving.** Passed, the plan is
-**Done**: archived and, with **Automatically save changes** on, saved. Failed
-or unable to run, the plan stops unsaved, as a failed final check does, with
-**Fix it** and **Retry** and the reason under its headline (see [The plan's
-final check](full-test-suite.md)). Where the host has none, the plan is
+**Done**: archived and, with **Automatically save changes** on, saved. Failed,
+it gets one automatic fix and runs again; failed again or unable to run, the
+plan stops unsaved, as a failed final check does, with **Fix it** and **Retry**
+and the AI's explanation in the chat (see [The plan's final
+check](full-test-suite.md)). Where the host has none, the plan is
 **Done** at once and the chat notes **The full test suite is off for this
 chat: the plan is Done without it.** Each item's own tests still run while it
 is built, either way. The AI's plan instructions say the plan is Done once its

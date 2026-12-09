@@ -80,13 +80,22 @@ unapproved-plan carry-overs between requests (`planPaused`,
 `planAwaitsApproval`), the reply that went straight back to a waiting review,
 and every refusal of a message because of the plan's state.
 
-One turn came back on 8 Dec 2026, and it hands nothing back to fix: when a
-host's run of the full test suite fails, Vibe64 gives the AI one short report
-turn ("What failed in the full test suite?"). It checks the environment first,
-tells the person in a sentence or two which parts failed and whether the
-evidence points to the environment or the code, and asks whether they want the
-details. It fixes nothing and changes nothing the plan's record says: the plan
-stays Stopped, and Fix it or Retry is still the person's.
+One turn came back on 8 Dec 2026: when a host's final check stops the plan,
+Vibe64 gives the AI one report turn ("What failed in the final check?", or "Why
+couldn't the final check run?"). It checks the environment first and writes in
+its reply what failed, why, what was tried and what the person should do (9 Dec
+2026: the owner wants every stop "explained clearly ... written in the ai
+message, not in a ... banner", so it runs also after a message replaced the
+check's request, and the card keeps a short plain headline). It fixes nothing
+and changes nothing the plan's record says: the plan stays Stopped, and Fix it
+or Retry is still the person's.
+
+And one automatic fix came back on 9 Dec 2026, narrowly (the owner: "AI fixes
+it, re-checks once, AND if it STILL fails, Stop"): a failed final check gets
+Fix it once, sent through the person's own admission exactly as their press
+sends it, then the check again. It adds no state, transition or request kind:
+the plan stops as for the person's Fix it, the fix's request carries one field
+(`automaticFix`), and the next failure stops the plan for the person.
 
 The Program (`genesis/program/conversation/direct-chat.md`) describes the
 machine; `packages/vibe64-terminals/src/shared/planState.js` and

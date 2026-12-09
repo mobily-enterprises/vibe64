@@ -4,15 +4,20 @@
 // runner runs it after the turn's lock (runWhole); a host without one gives it to one AI turn, which runs it and
 // reports pass or fail: the same state. A pass is Done (the plan is archived and the work saved, as
 // assistantRoutingPlanFinish.js does); a failure, or a check that couldn't run, stops the plan with one message: the
-// failing parts, their first error lines and where their full logs are. Nothing reruns a part or hands the failure to the AI
-// to fix by itself: the person's Fix it or Retry does (assistantRoutingAdmission.js). A host's run that failed gets one
-// report turn (reportFailure, 8 Dec 2026) that tells the person what failed and fixes nothing; the retry stays the
-// person's. A chat whose "Run full test suite after plan" is off skips Checking: the plan is Done without its suite.
-// Replaced 7 Dec 2026: per-item reruns and attribution after a failed run, and the automatic hand-back, which the owner
-// found too complicated.
+// failing parts, their first error lines and where their full logs are. A failure gets one automatic fix (the owner,
+// 9 Dec 2026: "AI fixes it, re-checks once, AND if it STILL fails, Stop, but always explained clearly why something
+// isn't quite right and what the user should do -- written in the ai message, not in a ... banner"): after the lock
+// Vibe64 sends Fix it, as the person's press sends it (assistantRoutingAdmission.js), and the request that starts says
+// so (`automaticFix`), through its Review and Deslop to the check again; the second failure stops the plan for the
+// person. A host's run that stopped the plan gets one report turn (reportFailure) whose reply explains it; the retry
+// stays the person's. A chat whose "Run full test suite after plan" is off skips Checking: the plan is Done without its
+// suite. Replaced 7 Dec 2026: per-item reruns and attribution after a failed run, and the automatic hand-back, which the
+// owner found too complicated.
+import { randomUUID } from "node:crypto";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { assistantGoalIsActive, assistantRoutingOutcomeNotice } from "@local/vibe64-runtime/shared/assistantRouting";
 import { ASSISTANT_PLAN_CHECK_MESSAGE, CHECK_ENVIRONMENT_FIRST } from "@local/vibe64-runtime/shared/assistantWholeChecks";
+import { PLAN_STOP_AFTER_FIX } from "../shared/planState.js";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { recordFullTestSuitePass } from "./fullTestSuiteRecord.js";
 import { treeIdentity } from "./planItemChecks.js";
@@ -30,6 +35,11 @@ const runFacts = (run) => ({
   ...(Array.isArray(run.parts) ? { parts: run.parts.map(partFacts) } : {})
 });
 
+// What the person's Fix it sends (the chat's useVibe64Passes.js), which the automatic fix sends the same way.
+const FIX_IT_MESSAGE = "Fix what stopped the plan.";
+// The chat's line as the automatic fix starts.
+const AUTOMATIC_FIX_NOTICE = "The plan's final check failed: Vibe64 has the AI fix it once, as Fix it does, then runs the check again.";
+
 /** Labels as words read them: "a", "a and b", "a, b and c". */
 const joined = (labels) => (labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`);
 
@@ -38,7 +48,7 @@ const joined = (labels) => (labels.length < 2 ? labels.join("") : `${labels.slic
  * no parts), each with its command and exit, the files its output named and the run to follow for its full log, their
  * first error lines (each part's under its label when several failed), and any parts a host never ran; or, for a
  * refusal, why it couldn't run. Null when it passed. A host that stopped the run once its parts' failures reached its
- * limit (`stoppedAfterFailures`, the owner's 20, 8 Dec 2026) says so first, and the card's headline says it too.
+ * limit (`stoppedAfterFailures`, the owner's 20, 8 Dec 2026) says so first, and the card's short headline says it too.
  * @param {{ refusal?: { reason: string, part?: string, runId?: string }, command?: string, exit?: number, runId?: string,
  *   parts?: object[], notRun?: string[], stoppedAfterFailures?: number }} answer
  * @returns {{ reason: string, message: string, summary?: string, part?: string, firstLines?: string[], checkId?: string } | null}
@@ -53,10 +63,10 @@ function checkStop(answer) {
   const notRun = Array.isArray(answer?.notRun) && answer.notRun.length ? ` Not run: ${answer.notRun.join(", ")}.` : "";
   const limit = Number.isSafeInteger(answer?.stoppedAfterFailures) && answer.stoppedAfterFailures > 0 ? answer.stoppedAfterFailures : 0;
   const lead = limit ? `Stopped after ${limit} failing tests: something systemic is likely. ` : "";
-  const summary = (part) => (limit ? { summary: `stopped after ${limit} failures${part ? ` in ${part}` : ""}` } : {});
+  const summary = limit ? { summary: `the final check stopped after ${limit} failures` } : {};
   if (failing.length === 0) {
     const message = `${lead}The plan's final check failed: ${answer?.command || "its Verification"} exited ${answer?.exit ?? "without an exit status"}.${notRun}`;
-    return { reason: "check-failed", message, ...summary(""), firstLines: [], checkId: String(answer?.runId || "").split(" ").at(-1) || "" };
+    return { reason: "check-failed", message, ...summary, firstLines: [], checkId: String(answer?.runId || "").split(" ").at(-1) || "" };
   }
   const each = failing.map((part) => `${part.label} (${part.command}) exited ${part.exit}`
     + (part.failedFiles?.length ? `, its output naming ${part.failedFiles.join(", ")}` : "")
@@ -66,10 +76,47 @@ function checkStop(answer) {
   return {
     reason: "check-failed",
     message: `${lead}The plan's final check failed in ${failing.length === 1 ? "one part" : `${failing.length} parts`}: ${each.join(". ")}.${notRun}`,
-    ...summary(part),
+    ...summary,
     part,
     firstLines: failing.length === 1 ? lines(failing[0]) : failing.flatMap((part) => [`${part.label}:`, ...lines(part)]),
     checkId: failing[0].runId || ""
+  };
+}
+
+/**
+ * What the report turn asks once a final check stopped the plan: it only explains, in its own reply, in plain words (the
+ * owner, 9 Dec 2026: "always explained clearly why something isn't quite right and what the user should do -- written
+ * in the ai message"). For a failure, what failed (the parts and the test files they named), why (the environment or
+ * the code, CHECK_ENVIRONMENT_FIRST), what was tried (the automatic fix, `fixed`) and what the person should do; for a
+ * check that couldn't run, which check, why and what to do. Never the commands, check ids or log lines, unless asked.
+ * @param {{ reason: string, message: string, firstLines?: string[], log?: string }} stopped the plan's Stopped record
+ * @param {boolean} fixed the request's automatic fix ran before this failure
+ * @returns {{ displayMessage: string, message: string }}
+ */
+function reportWords(stopped, fixed) {
+  const lines = stopped.firstLines?.length ? `\n\nIts first error lines:\n${stopped.firstLines.join("\n")}` : "";
+  const log = stopped.log ? `\n\nThe full log: ${stopped.log}` : "";
+  const quiet = "Do not quote commands, check ids or log lines unless they ask.";
+  if (stopped.reason === "check-not-run") {
+    return {
+      displayMessage: "Why couldn't the final check run?",
+      message: "The plan's final check couldn't run, so the plan has stopped: nothing in the code failed, and nothing was fixed. " +
+        "This turn only explains: change no files, run no fix and no check. Find out why it couldn't run: the test machine " +
+        "and its log, the services and the environment it needs. Then tell the person, in plain words, in your reply: which " +
+        "check couldn't run and why, and what they should do: Retry once that is sorted, or what only they can do. " +
+        `${quiet}\n\nWhy it couldn't run: ${stopped.message}${log}`
+    };
+  }
+  const tried = fixed ? "Vibe64 already had the AI fix it once (Fix it) and ran the check again, which failed again"
+    : "nothing yet: Fix it has the AI fix it";
+  return {
+    displayMessage: "What failed in the final check?",
+    message: `The plan's final check failed${fixed ? " again after one automatic fix" : ""}, so the plan has stopped. This turn ` +
+      `only explains: change no files, run no fix. ${CHECK_ENVIRONMENT_FIRST} Then tell the person, in plain words, in your ` +
+      "reply: what failed (each failing part, and the test files it named), why you think it failed (the environment or " +
+      `the code, and the evidence), what was tried (${tried}), and what they should do next: Retry, once an environmental ` +
+      `cause is fixed; a decision only they can make; or a fix outside the code. ${quiet}` +
+      `\n\nThe failure: ${stopped.message}${lines}${log}`
   };
 }
 
@@ -90,10 +137,12 @@ function checkStop(answer) {
  * @param {(context: object, state: object, plan: object) => Promise<void>} dependencies.reviewFirst the plan's Review
  *   and Deslop, for a plan an earlier editor sent to its check before that review completed it
  * @param {{ allowAuto: boolean }} dependencies.routingState whether this chat takes Vibe64's own turns (the failed
- *   suite's report turn), as the plan's Review and Deslop does
+ *   check's automatic fix and its report turn), as the plan's Review and Deslop does
+ * @param {(sessionId: string, input: object, options: object) => Promise<object>} dependencies.send the person's own
+ *   send (admission's), which the automatic fix goes through as their Fix it does
  */
 function createAssistantRoutingPlanChecks({
-  records, delivery, planFinish, exclusiveAtTurnEnd, checkRunner, settleRefusedStep, serverRun, reviewFirst, logger, routingState
+  records, delivery, planFinish, exclusiveAtTurnEnd, checkRunner, settleRefusedStep, serverRun, reviewFirst, logger, routingState, send
 }) {
   /**
    * Stops the plan (records.stopPlan) and ends the request that worked it: nothing is left to continue or wait for,
@@ -250,7 +299,32 @@ function createAssistantRoutingPlanChecks({
         else await records.stopPlan(context, { reason: "check-not-run", stoppedIn: "checking", message });
       }
     });
-    await planFinish.saveFinished(sessionId, finished);
+    await afterCheck(sessionId, finished);
+  }
+
+  /**
+   * What follows a final check's end after the lock: the plan's one automatic fix (checkEnded), sent as the person's
+   * Fix it is, through the same admission, words and turn; or the finished plan's save (planFinish.saveFinished). A Fix
+   * it refused (the person pressed Retry meanwhile, say) is logged, and the plan stays as that left it.
+   * @param {string} sessionId
+   * @param {{ automaticFix: { user: object | null } } | object | null} ended what checkEnded answered
+   */
+  async function afterCheck(sessionId, ended) {
+    if (!ended?.automaticFix) return planFinish.saveFinished(sessionId, ended);
+    const { user } = ended.automaticFix;
+    try {
+      const input = { messageId: randomUUID(), message: FIX_IT_MESSAGE, passAction: "fix", submissionKind: "send" };
+      await send(sessionId, input, { automaticFix: true, ...(user ? { vibe64User: user } : {}) });
+    } catch (error) {
+      logOperationalEvent(logger, "warn", {
+        component: "vibe64.plan_check",
+        event: "vibe64.plan_check.automatic_fix_refused",
+        sessionId,
+        code: error?.code,
+        error: error?.message
+      }, "The failed final check's automatic Fix it could not start.");
+    }
+    return null;
   }
 
   /**
@@ -288,18 +362,43 @@ function createAssistantRoutingPlanChecks({
   }
 
   /**
+   * Whether Vibe64 may start a turn of its own as a final check ends (its automatic fix or its report turn): a chat that
+   * takes automatic turns, no goal running, and no turn of the person's running beside it: a message the check ran
+   * beside (E81) whose answer hasn't ended yet. Vibe64 starts nothing beside the person's own turn.
+   */
+  async function takesOwnTurn(context, state) {
+    const sessionId = context.session.sessionId;
+    if (!routingState?.allowAuto || assistantGoalIsActive((await records.currentGoal(sessionId, context)).goal)) return false;
+    const current = await read(context.runtime.store, sessionId);
+    return !(current && current.messageId !== state.messageId && current.status === "working");
+  }
+
+  /**
    * The final check ended: passed, the plan is Done (finishPlan; its passes are recorded only for a host's own run,
    * `run`) and the full test suite's pass is recorded (a host's run, or the AI's turn's report, `suitePassed`; a plan
-   * finished without its suite records none); otherwise it stops with why.
-   * @returns {Promise<object | null>} what saveFinished does after the lock
+   * finished without its suite records none); otherwise it stops with why. A failure the request's automatic fix hasn't
+   * met yet gets that fix (afterCheck sends it), unless Vibe64 may take no turn now or the chat's one model only reads a
+   * plan (Custom, as Fix it refuses); one after it stops the plan with its short headline (PLAN_STOP_AFTER_FIX). A host's
+   * run that stops the plan gets the report turn, whose reply explains it, a message's request the check ran beside
+   * (E81) included once that message's answer has ended; the AI's own check turn is its own report.
+   * @returns {Promise<object | null>} what afterCheck does after the lock: the automatic fix, or saveFinished's input
    */
   async function checkEnded(context, state, stop, run = null, { saves = true, suitePassed = Boolean(run) } = {}) {
     if (stop) {
-      if (saves) await stopWithRequest(context, state, { ...stop, stoppedIn: "checking" });
-      else await records.stopPlan(context, { ...stop, stoppedIn: "checking" });
-      // Only a host's run that failed gets the report turn: the AI's own check turn has reported already, a check that
-      // couldn't run has nothing to report, and a request a message replaced (E81) is the person talking to the AI.
-      if (saves && run && stop.reason === "check-failed") await reportFailure(context, state);
+      const fixed = state.automaticFix === true;
+      const ownTurn = await takesOwnTurn(context, state);
+      const fixes = stop.reason === "check-failed" && !fixed && ownTurn && !["custom", "fix"].includes(state.mode);
+      const afterFix = stop.reason === "check-failed" && fixed ? { summary: PLAN_STOP_AFTER_FIX } : {};
+      const record = { ...afterFix, ...stop, stoppedIn: "checking" };
+      if (saves) await stopWithRequest(context, state, record);
+      else await records.stopPlan(context, record);
+      if (fixes) {
+        await records.writeNotice(context, state, { messageId: `assistant-plan-check-fixing:${noticeKey(state)}`, text: AUTOMATIC_FIX_NOTICE });
+        return { automaticFix: { user: state.submittedBy || null } };
+      }
+      // The report follows the chat's request as it is now: the check's own, or the answered message's that replaced it.
+      const current = saves ? state : await read(context.runtime.store, context.session.sessionId);
+      if (run && ownTurn && current) await reportFailure(context, current, fixed);
       return null;
     }
     const plan = await readWorkPlan(context);
@@ -330,30 +429,23 @@ function createAssistantRoutingPlanChecks({
   }
 
   /**
-   * The full test suite failed on the host's runner and the plan is Stopped: one short Senior turn, Vibe64's own as the
-   * plan's Review and Deslop is (and gated as it is: a chat that takes automatic turns, no goal running), tells the
-   * person which parts failed and whether the evidence points to the environment or the code (CHECK_ENVIRONMENT_FIRST),
-   * and asks whether they want the details. It fixes nothing and changes nothing the plan's record says: Fix it and
+   * The plan stopped at a host's final check (it failed after its automatic fix, or it couldn't run): one Senior turn,
+   * Vibe64's own as the plan's Review and Deslop is (and gated as its automatic fix is, takesOwnTurn), explains it in its
+   * reply (reportWords), the environment first. It fixes nothing and changes nothing the plan's record says: Fix it and
    * Retry stay the person's. It is no step of the plan, so its end completes the request. A refused delivery is logged
    * and leaves the plan Stopped as it is.
+   * @param {object} state the chat's request, which the report turn follows
+   * @param {boolean} fixed the plan's automatic fix ran before this failure
    */
-  async function reportFailure(context, state) {
+  async function reportFailure(context, state, fixed) {
     const stopped = (await readPlanState(context))?.stopped;
-    if (!stopped || !routingState?.allowAuto ||
-      assistantGoalIsActive((await records.currentGoal(context.session.sessionId, context)).goal)) return;
+    if (!stopped) return;
+    // What the request still kept of its own step (an answered message's outcome, say) ends with it.
+    endWithPlan(state);
     Object.assign(state, { planInvolved: false, planReview: false, workflow: false, review: false, reason: "conversation", resolvedMode: "senior" });
     delete state.wholeChecks;
     await records.prepareFollowup(context, state, null);
-    const lines = stopped.firstLines?.length ? `\n\nIts first error lines:\n${stopped.firstLines.join("\n")}` : "";
-    const log = stopped.log ? `\n\nThe full log: ${stopped.log}` : "";
-    state.followup = {
-      ...state.followup,
-      displayMessage: "What failed in the full test suite?",
-      message: "The plan's full test suite failed. This turn only reports: change no files, run no fix. " +
-        `${CHECK_ENVIRONMENT_FIRST} Then tell the person, in one or two sentences, which parts failed and whether the evidence ` +
-        "points to the environment or the code, and ask whether they want the details. Do not quote commands, check ids, " +
-        `file lists or error lines unless they ask.\n\nThe failure: ${stopped.message}${lines}${log}`
-    };
+    state.followup = { ...state.followup, ...reportWords(stopped, fixed) };
     state.status = "working";
     await records.save(context, state);
     try {
@@ -365,7 +457,7 @@ function createAssistantRoutingPlanChecks({
         sessionId: context.session.sessionId,
         code: error?.code,
         error: error?.message
-      }, "The failed full test suite's report turn could not start.");
+      }, "The stopped final check's report turn could not start.");
       // One whose message may have left waits for Check delivery; one that never left ends: the plan stays Stopped.
       if (state.attemptedMessageId) return settleRefusedStep(context, state, error);
       endWithPlan(state);
@@ -388,6 +480,7 @@ function createAssistantRoutingPlanChecks({
   return Object.freeze({
     beginPlanCheck,
     runPlanCheck,
+    afterCheck,
     checkTurnEnded,
     refusedStep,
     stopWithRequest
