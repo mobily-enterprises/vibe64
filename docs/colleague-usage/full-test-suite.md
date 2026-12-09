@@ -9,9 +9,19 @@ failure. A failed check gets one fix by itself: Vibe64 sends **Fix it** for you,
 as if you had pressed it, and the check runs again. If it fails again, or the
 check couldn't run, the plan stops, the AI explains why in the chat, and nothing
 runs again until you choose **Fix it** or **Retry** above the message box (see
-[When it fails](#when-it-fails)). A part that already passed on the same code
-isn't run again. Once 20 tests have failed, the check stops early (see [Stopped
-after 20 failures](#stopped-after-20-failures)).
+[When it fails](#when-it-fails)). A part that already passed on exactly the
+same code, installed dependencies and Development Env isn't run again; the
+final check never runs only part of a part. Once 20 tests have failed, the
+check stops early (see [Stopped after 20 failures](#stopped-after-20-failures)).
+
+Before the final check, while the AI works, a check that failed and is asked
+again runs only what failed, as its test runner reported it (the failing tests,
+or their files), saying so; once that passes, the next ask runs the whole check
+once. A report that doesn't name every failure, such as a crash, runs it whole.
+A check that takes over half as long again, and over 30 seconds more, than its
+last pass in the same place says so, naming both times, so a test that grew
+slow is noticed. Passes belong to a Development Env, so another chat's session
+with different Env values runs its checks itself.
 
 A suite that takes hours can be turned off for a chat: with **Run full test
 suite after plan** off in [Chat settings](chat-settings.md#run-full-test-suite-after-plan),

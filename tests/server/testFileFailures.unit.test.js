@@ -185,3 +185,63 @@ test("a runner the table doesn't know, or a report of another runner, gives noth
   const failing = read(["npx", "playwright", "test"], PLAYWRIGHT);
   assert.equal(narrowed(["npx", "jest"], failing), null);
 });
+
+// Review, 10 Dec 2026: a failed whole `npm run verify` (jskit verify: lint, Genesis's check, the test suites, stopping at
+// the first that fails and giving its arguments to the last) was rerun as `npm run verify -- <file>`, which sent the file
+// to one part and ran the others whole.
+test("a whole check of a command of several parts never runs only what failed; its Test files entry's runner does", () => {
+  const scripts = { verify: "jskit verify", "test:server": "jskit test" };
+  const failing = { runner: "jskit test", files: ["tests/server/a.test.js"] };
+  assert.equal(narrowed(["npm", "run", "verify"], failing, { scripts, whole: true }), null);
+  assert.deepEqual(narrowed(["npm", "run", "test:server"], failing, { scripts, whole: true }), ["npm", "run", "test:server", "--", "tests/server/a.test.js"]);
+  // Named files of it are its own command with fewer of them, as the check asked it.
+  assert.deepEqual(narrowed(["npm", "run", "verify"], failing, { scripts }), ["npm", "run", "verify", "--", "tests/server/a.test.js"]);
+});
+
+// Review, 10 Dec 2026: a failure placed in a file that is no test file named a file to run that runs nothing of it.
+test("a failure its runner places outside a test class's own file, or a test class's setup, gives nothing to narrow to", () => {
+  const pest = [
+    "   FAILED  Tests\\Feature\\UserTest > it saves", "  Failed asserting that null is not null.", "",
+    "  at app/Models/User.php:31", "", "  Tests:    1 failed, 4 passed (5 assertions)"
+  ].join("\n");
+  assert.equal(read(["vendor/bin/pest"], pest), null, "Pest's `at` in the code under test");
+  const inherited = [
+    "There was 1 failure:", "", "1) Tests\\Unit\\MathTest::testAdd", "Failed asserting that 4 matches expected 5.", "",
+    "/app/tests/Unit/BaseTest.php:22", "", "FAILURES!", "Tests: 4, Assertions: 4, Failures: 1."
+  ].join("\n");
+  assert.equal(read(["vendor/bin/phpunit"], inherited, { cwd: "/app" }), null, "a frame in an abstract base class's file");
+  const setUp = [
+    "There was 1 error:", "", "1) Tests\\Unit\\MailerTest", "RuntimeException: SMTP unreachable", "", "/app/tests/Unit/MailerTest.php:9", "",
+    "ERRORS!", "Tests: 3, Assertions: 0, Errors: 1."
+  ].join("\n");
+  assert.equal(read(["vendor/bin/phpunit"], setUp, { cwd: "/app" }), null, "a class's setUpBeforeClass");
+  // A risky test is no failure: its section counts nothing.
+  const risky = [
+    "There was 1 risky test:", "", "1) Tests\\Unit\\CartTest::testEmpty", "This test did not perform any assertions", "",
+    "/app/tests/Unit/CartTest.php:8", "", "--", "", "There was 1 failure:", "", "1) Tests\\Unit\\MathTest::testAdd",
+    "Failed asserting that 4 matches expected 5.", "", "/app/tests/Unit/MathTest.php:22", "", "FAILURES!",
+    "Tests: 4, Assertions: 3, Failures: 1, Risky: 1."
+  ].join("\n");
+  assert.deepEqual(read(["vendor/bin/phpunit"], risky, { cwd: "/app" }),
+    { runner: "phpunit", tests: ["Tests\\Unit\\MathTest::testAdd"], files: ["tests/Unit/MathTest.php"] });
+});
+
+// Review, 10 Dec 2026: a run asked to stop at its first failures never ran its other tests, so what it names failing is
+// no account of the check.
+test("a run its command asks to stop at its first failures, or whose summary counts fewer run than it has, runs whole", () => {
+  const jest = "FAIL src/cart.test.js\nTest Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 3 passed, 4 total\n";
+  assert.ok(read(["npx", "jest"], jest), "the same report, run to its end");
+  assert.equal(read(["npx", "jest", "--bail"], jest), null);
+  assert.equal(read(["npm", "test"], jest, { scripts: { test: "jest -b" } }), null, "in its script too");
+  assert.equal(read(["npx", "jest"], jest.replace("1 passed, 2 total", "1 of 5 total")), null);
+  const rspec = "rspec ./spec/cart_spec.rb:12 # Cart removes an item\n4 examples, 1 failure\n";
+  assert.equal(read(["bundle", "exec", "rspec", "--fail-fast"], rspec), null);
+  const vitest = " FAIL  tests/cart.test.ts > Cart > removes\n Test Files  1 failed | 2 passed (3)\n      Tests  1 failed | 8 passed (9)\n";
+  assert.equal(read(["npx", "vitest", "run", "--bail=1"], vitest), null);
+  const go = "--- FAIL: TestDivide (0.00s)\nFAIL\texample.com/shop/calc\t0.004s\n";
+  assert.equal(read(["go", "test", "-failfast", "./..."], go), null);
+  const phpunit = "There was 1 failure:\n\n1) Tests\\Unit\\MathTest::testAdd\n\n/app/tests/Unit/MathTest.php:22\n\nTests: 4, Assertions: 4, Failures: 1.\n";
+  assert.equal(read(["vendor/bin/phpunit", "--stop-on-failure"], phpunit, { cwd: "/app" }), null);
+  assert.equal(read(["vendor/bin/pest", "--bail"], phpunit, { cwd: "/app" }), null);
+  assert.equal(read(["npx", "playwright", "test", "-x"], PLAYWRIGHT), null);
+});

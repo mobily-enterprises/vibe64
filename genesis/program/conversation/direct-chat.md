@@ -2895,14 +2895,19 @@ digest; the tree worked out by Vibe64 itself), so a check given as the host aske
 it answers a pass of exactly what it checks and runs nothing, runs only what its
 last run failed (as its runner's own report named it: `failedOnly` and
 `failedOnlyRun` in `@local/vibe64-genesis/server`, every runner of the table; a
-report that doesn't name every failure runs whole; such a run keeps no pass) and
-is recorded with a warning when it took over half as long again and over 30 s
-more than its command's last pass in the same place; a named check given only as
-`check` and `files` gets its passed record, as before. Vibe64's own plan runs meet
-the same records around the host's runner (`checkRunnerRecords.js`): an item's
-run answers a pass and, on the session's tree after a failure, runs only the files
-that failed; the final check's parts that passed go to `runWhole` as `answered`;
-the quick check answers a pass. `recordWholeRun(sessionId, { check, command, exit, runId })`
+report that doesn't name every failure, a run asked to stop at its first
+failures, or a failure in a file the check didn't name runs whole, and a whole
+check narrows only through the runner its host gives, its Test files entry,
+never as `jskit verify`; such a run keeps no pass) and is recorded with a
+warning when it took over half as long again and over 30 s more than its
+command's last pass in the same place; a pass is kept only for a run reported
+with the key it was asked under; a named check given only as `check` and `files`
+gets its passed record, as before. Vibe64's own plan runs meet the same records
+around the host's runner (`checkRunnerRecords.js`): an item's run answers a pass
+and, on the session's tree after a failure, runs only the files that failed;
+the final check's parts that passed go to `runWhole` as `answered`; the quick
+check's pass is kept in the records under the command it ran, and answers the
+next one; a run's failed files are read from its output where it gives it. `recordWholeRun(sessionId, { check, command, exit, runId })`
 keeps a whole run of one Verification entry the person's agent ran on the
 session's own source as that entry's run of no files on the tree, and once every
 entry the Stack declares has passed on that tree records the project's full test

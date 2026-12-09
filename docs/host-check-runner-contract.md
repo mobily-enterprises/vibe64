@@ -70,7 +70,8 @@ It answers one of:
   - `failedFiles` (string[]): the test files the runner's own output names as
     failed, as it printed them (a path from its own folder is fine); `[]` when
     it named none. Never a guess: a run that failed before naming a file (a
-    setup step, a crash, a time limit) answers `[]`.
+    setup step, a crash, a time limit) answers `[]`. When the answer carries
+    `output`, Vibe64 reads the failed files from it itself and this is not read.
   - `output` (string, optional): a failed run's last 256 KiB of output. Vibe64
     reads what failed from it with the runner's own knowledge (below), so an
     item's run on the session's tree whose last run failed runs only the files
@@ -124,7 +125,11 @@ and it answers as `runWhole` does (one part, by the check's label), or
 `{ none: true }` for a project that has no quick check: the plan is then Done
 without one. Its failure stops the
 plan as a failed final check does, for example `jskit check` in a source with
-JSKIT installed. A runner without it: with the switch off, nothing runs.
+JSKIT installed. Its part may carry `argv` (string[]), the command it ran:
+Vibe64 keeps its pass under it, so the next quick check on exactly the same
+inputs is answered without running (without `argv`, Vibe64 reads it from
+`command` after its `--`). A runner without it: with the switch off, nothing
+runs.
 
 ### `runWhole(request)`
 
@@ -295,20 +300,32 @@ Vibe64 keeps a record of every check a host ran, for the whole project (a
 workspace's sessions are not walled off from one another), under one key of
 exactly what the check checks: its command as asked, its files included; its
 folder in its checkout (the session's source, or a checkout inside it); that
-checkout's and each connected copy's content (HEAD's tree, and every file Git
+checkout's and each connected copy's content (HEAD's tree, every file Git
 reports changed or untracked by its content and mode, a link as its target, a
-repository inside it as its own content) and installed dependencies
-(`node_modules/.package-lock.json`); and a digest of the session's Development
-Env values, never kept. The tree's part of the key is the plan's "same tree".
-A folder outside its checkout, or a checkout Git can't read, has no key: its
-check runs and keeps no pass. Three rules read the records, for every check a
-host runs and every run of Vibe64's own plan (an item's runs, the final check
-and the quick check, which Vibe64 answers and records itself around the host's
-runner):
+repository inside it as its own content, and the `.env` files at its root,
+which Git usually ignores and the app reads) and installed dependencies
+(`node_modules/.package-lock.json`; other ecosystems' lockfiles, such as
+`composer.lock`, `poetry.lock`, `Gemfile.lock`, `go.sum` or `Cargo.lock`, are
+tracked files, so their content is in the key already); the Node.js that runs
+Vibe64, and the host's tool set when the host names it (`toolset`); and a
+digest of the session's Development Env values, never kept. A pass is the
+Env's: a session with other Env values never gets another's, so passes are
+rarely shared between sessions. The tree's part of the key is the plan's "same
+tree". A folder outside its checkout, a checkout Git can't read, or connected
+copies whose records can't be read have no key: the check runs and keeps no
+pass. The records live in the project's state (`checks/check-runs.json`),
+written under the project's lock by atomic replacement; one that can't be read
+is moved aside with a warning, never replaced unseen. Records of the checks
+before these (`named-checks.json`, and a host's own) are not read, so each
+check runs once more after the upgrade. Three rules read the records, for every
+check a host runs and every run of Vibe64's own plan (an item's runs, the final
+check and the quick check, which Vibe64 answers and records itself around the
+host's runner):
 
 - **A check that passed is never run again on exactly what it checked.** A
-  check with the same key answers that pass and runs nothing. A run whose
-  inputs changed while it ran (an edit during the run) keeps no pass.
+  check with the same key answers that pass and runs nothing. A run reported
+  without the `key` it was asked under, or whose inputs changed while it ran
+  (an edit during the run), keeps no pass.
 - **A failed check runs only what failed.** Asked again from the same folder of
   the same checkout with the same command, whatever it holds now, a check whose
   last run failed runs only what its runner's own end-of-run report named
@@ -319,15 +336,30 @@ runner):
   vitest's test names through `-t` with their files; go test's names through
   `-run=^(…)$` with their packages; cargo test's names with `--exact`), else the
   failing files (node --test, jskit test, jest, Pest). A location runner runs a
-  whole file whose content changed since the failed run. A report that doesn't
-  name every failure (no summary: a crash, a global setup or web server that
-  failed; a run cut short; an error outside any test), a runner ended by a
-  signal, a runner the table doesn't know, or a command with operands of its own
-  runs whole. A check of named files runs only those of them that failed, and as
-  asked when every one failed. Such a run keeps no pass and counts toward no
-  full test suite, so the check asked again after it passes runs whole once; the
-  plan's final check and a run before an item's change never run only what
-  failed. An item's run narrows by files through `runNamedFiles`.
+  whole file whose content changed since the failed run, or that can't be read
+  now or then (a file the runner names from its own test folder is looked for
+  in the checkout). A report that doesn't name every failure (no summary: a
+  crash, a global setup or web server that failed; a run cut short, by a
+  command that asks its runner to stop at its first failures, such as jest's
+  `--bail`, rspec's `--fail-fast`, vitest's `--bail`, go test's `-failfast`,
+  PHPUnit's `--stop-on-*`, Pest's `--bail`, pytest's `-x` or Playwright's `-x`,
+  or by a summary that counts fewer tests run than it has; an error outside any
+  test), a failure placed in a file that is no test file (Pest's `at` line in
+  the code under test, a PHPUnit trace that never reaches the test class's own
+  file, a class's setup error), a runner ended by a signal, a runner the table
+  doesn't know, or a command with operands of its own runs whole. A whole check
+  runs only what failed through the runner its host gives as `command` (for a
+  Verification check, its `## Test files` entry), never as a command of several
+  parts (`jskit verify` gives its files to one part): without one it runs
+  whole. A check of named files runs only those of them that failed; it runs
+  whole when a failure is in a file it didn't name (a helper, the code under
+  test), and, for a runner that names files only, as asked when every named
+  file failed. Such a run keeps no pass and counts toward no full test suite,
+  so the check asked again after it passes runs whole once; the plan's final
+  check and a run before an item's change never run only what failed. An
+  item's run narrows by files through `runNamedFiles`. A record keeps at most
+  100 failing tests (past that, their files) and 50 failing files (past that,
+  nothing: the check runs whole).
 - **A check that grows slow says so.** A run that took over half as long again
   as its command's last pass from the same folder in the same place (the
   host's `where`), and over 30 s more, is recorded with a warning naming both
@@ -368,13 +400,19 @@ itself); given only `check` and `files`, before a check of named files.
 - `argv` (string[]): the check's command as asked, its files included.
 - `cwd` (string): the absolute folder it runs from; `treeRoot` (string): the
   checkout that folder is in (the session's source, or a checkout inside it).
-- `narrowable` (boolean): whether it may run only what failed: a Verification
-  check (whole, of named files, or narrowed by its runner's test-name filter),
-  never a run before an item's change. With it, `command` (string[]): its
-  runner's command before any files (its `## Test files` entry for named files,
-  else its own command); `filter` (string[]): its test-name filter words
-  (Playwright's `-g`, node's `--test-name-pattern=`), which a narrowed run
-  keeps; `files` (string[]): its named files, as asked.
+- `narrowable` (boolean): whether it may run only what failed: a check the
+  Stack declares (a Verification check, whole, of named files or narrowed by
+  its runner's test-name filter, or a browser suite), never a run before an
+  item's change. With it, `command` (string[]): the runner that runs what
+  failed, before any files: for a Verification check its `## Test files` entry
+  (for named files without one, its own command); for a whole Verification
+  check without one, nothing, or its own command only when that is one runner
+  (a command of several parts, `jskit verify`, never narrows whole); for a
+  browser suite its own command. `filter` (string[]): its test-name filter
+  words (Playwright's `-g`, node's `--test-name-pattern=`), which a narrowed
+  run keeps; `files` (string[]): its named files, as asked.
+- `toolset` (string, optional): the host's tool set where the check runs, when
+  the host knows it before the run; part of the key.
 - `check` (string[] or null): the Verification command as declared, for a
   named check or whole entry of the session's own source; null otherwise.
   `files` (string[]): the named files, from the session source's root.
@@ -385,7 +423,9 @@ itself); given only `check` and `files`, before a check of named files.
     prints it, says it is that earlier run's result, and runs nothing (exit 0).
   - `{ narrow, key }`: its last run failed. `narrow` holds `runArgv` (the
     command that runs only what failed: run it instead of the check's own,
-    after the check's listing of its named files, if any), `after` (the failed
+    after the check's listing of its named files, if any; for a whole check
+    narrowed by files, list them with the check's Test files entry first and
+    run it whole if the listing doesn't take them all), `after` (the failed
     run's id), `files` (what failed, by file), `tests` (by test, when the
     runner names them) and `line` (what to print: "rerunning only …").
   - `{ run: true, key }`: run the check as asked.

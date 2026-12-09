@@ -328,7 +328,10 @@ function runnerOf({ argv, scripts = {} }) {
   const own = runner.name === "cargo test" && words.includes("--") ? words.slice(0, words.indexOf("--")) : words;
   const operands = own.filter((word) => !option(word) && !(runner.name === "node --test" && word === "--test")
     && !(runner.name === "vitest" && VITEST_RUN.has(word)));
-  return { name: runner.name, tokens: resolved.tokens, at, operands };
+  // `jskit verify` runs several parts (lint, Genesis's check, the test suites), stops at the first that fails and gives
+  // its arguments to the last: its files are one part's, never the whole command's.
+  const multiPart = runner.name === "jskit test" && resolved.tokens[at + 1] === "verify";
+  return { name: runner.name, tokens: resolved.tokens, at, operands, multiPart };
 }
 
 export { RUNNER_NAMES, namedFilesPlan, runnerOf, runsWholeSuite };

@@ -11,9 +11,11 @@ import { namedFilesPlan, runnerOf } from "./testFileRunners.js";
  * takes back (Playwright's file:line:col, pytest's node ids, rspec's file:line, PHPUnit's Class::method with --filter,
  * vitest's test names with -t, go test's and cargo test's test names), else the failing files (node --test, jskit test,
  * jest, Pest). A report that doesn't account for every failure (no summary: a crash, a global setup or web server that
- * failed; a run cut short or stopped after a number of failures; an error outside any test; a summary that counts more
- * failures than it names), a runner ended by a signal, a runner the table doesn't know, or a command with operands of
- * its own (which would run whatever it is given besides them) reads as nothing: the check runs whole again.
+ * failed; a run cut short or stopped after a number of failures, or a command that asks its runner to stop at its first
+ * failures; an error outside any test; a summary that counts more failures than it names, or fewer tests run than it
+ * has), a failure it places in a file that is no test file, a runner ended by a signal, a runner the table doesn't know,
+ * or a command with operands of its own (which would run whatever it is given besides them) reads as nothing: the check
+ * runs whole again. So does a whole check of a command of several parts (`jskit verify`): its files are one part's.
  */
 
 // Terminal colours, which runners put around their summaries.
@@ -118,13 +120,17 @@ function pytestFailures(lines) {
   return { tests: unique(ids), files: unique(ids.map((id) => id.split("::")[0])).sort() };
 }
 
-// PHPUnit's report: `There was 1 failure:` / `There were 2 errors:`, each `1) Tests\Unit\ExampleTest::testA` (with ` with
-// data set …`) and its trace, whose `<file>.php:<line>` lines name the test's file; `Tests: 3, Assertions: 4, Errors: 1,
-// Failures: 1.` Pest's own report: `FAILED  Tests\Unit\ExampleTest > it works`, then `at tests/Unit/ExampleTest.php:9`;
-// `Tests:    1 failed, 2 passed (3 assertions)`. Pest's names are descriptions, so Pest narrows by file.
-const PHPUNIT_ENTRY = /^\d+\) ([\w\\]+::\w+)(?: with data set .*)?\s*$/u;
-// A trace line in a test class's file (`…Test.php:14`): the first frame may be the code under test.
-const PHPUNIT_TRACE = /^(\S+Test\.php):\d+\s*$/u;
+// PHPUnit's report: `There was 1 failure:` / `There were 2 errors:` (other sections, risky or skipped tests, count no
+// failure), each `1) Tests\Unit\ExampleTest::testA` (with ` with data set …`) and its trace, one of whose
+// `<file>.php:<line>` lines is the test class's own file (`ExampleTest.php`: a frame in an abstract base class's file, or
+// the code under test, is no place to run it from); `Tests: 3, Assertions: 4, Errors: 1, Failures: 1.` An error of a
+// class rather than a test (`1) Tests\Unit\ExampleTest`, its setUpBeforeClass) names no test to run again. Pest's own
+// report: `FAILED  Tests\Unit\ExampleTest > it works`, then `at tests/Unit/ExampleTest.php:9`; `Tests:    1 failed, 2 passed
+// (3 assertions)`. Pest's names are descriptions, so Pest narrows by file, and an `at` line in a file that is no test
+// file (`…Test.php`: the code under test) names no file to run.
+const PHPUNIT_SECTION = /^There (?:was|were) \d+ ([a-z][a-z ]*?):\s*$/u;
+const PHPUNIT_ENTRY = /^\d+\) ([\w\\]+)(?:::(\w+))?(?: with data set .*)?\s*$/u;
+const PHPUNIT_TRACE = /^(\S+\.php):\d+\s*$/u;
 const PHPUNIT_COUNTS = /^Tests: \d+, Assertions: \d+(?:, [\w ]+: \d+)*\.?\s*$/u;
 const PEST_ENTRY = /^\s*FAILED\s+\S.* > \S/u;
 const PEST_AT = /^\s*at (\S+\.php):\d+\s*$/u;
@@ -133,19 +139,26 @@ const PEST_COUNTS = /^\s*Tests:\s+(\d+) failed\b/u;
 function phpunitFailures(lines, { cwd }) {
   const entries = [];
   let counted = null;
+  let failing = false;
+  let classLevel = false;
   for (const line of lines) {
-    const name = PHPUNIT_ENTRY.exec(line)?.[1];
-    if (name) entries.push({ name, file: "" });
+    const section = PHPUNIT_SECTION.exec(line)?.[1];
+    if (section) failing = /^(?:errors?|failures?)$/u.test(section);
+    const entry = failing ? PHPUNIT_ENTRY.exec(line) : null;
+    if (entry && !entry[2]) classLevel = true;
+    if (entry?.[2]) entries.push({ name: `${entry[1]}::${entry[2]}`, own: `${entry[1].split("\\").at(-1)}.php`, file: "" });
     const trace = PHPUNIT_TRACE.exec(line)?.[1];
-    if (trace && entries.length && !entries.at(-1).file) entries.at(-1).file = ownFile(trace, cwd);
+    const last = entries.at(-1);
+    if (trace && last && !last.file && path.posix.basename(trace.replaceAll("\\", "/")) === last.own) last.file = ownFile(trace, cwd);
     if (PHPUNIT_COUNTS.test(line)) {
       counted = 0;
       for (const [, number] of line.matchAll(/(?:Failures|Errors): (\d+)/gu)) counted += Number(number);
     }
   }
+  if (classLevel) return null;
   if (!counted || entries.length !== counted) return pestFailures(lines, { cwd });
-  const files = entries.every(({ file }) => inside(file)) ? unique(entries.map(({ file }) => file)).sort() : [];
-  return { tests: unique(entries.map(({ name }) => name)), files };
+  if (!entries.every(({ file }) => inside(file))) return null;
+  return { tests: unique(entries.map(({ name }) => name)), files: unique(entries.map(({ file }) => file)).sort() };
 }
 
 function pestFailures(lines, { cwd }) {
@@ -167,7 +180,8 @@ function pestFailures(lines, { cwd }) {
     const count = PEST_COUNTS.exec(line)?.[1];
     if (count) counted = Number(count);
   }
-  if (!counted || failing !== counted || files.length !== failing || !files.every(inside) || files.some((file) => file.startsWith("vendor/"))) return null;
+  const testFile = (file) => inside(file) && !file.startsWith("vendor/") && file.endsWith("Test.php");
+  if (!counted || failing !== counted || files.length !== failing || !files.every(testFile)) return null;
   return { files: unique(files).sort() };
 }
 
@@ -191,14 +205,17 @@ function rspecFailures(lines) {
   return { tests: unique(locations), files: unique(locations.map(fileOf)).sort() };
 }
 
-// jest's report: `FAIL src/sum.test.js` for each failing file, and `Test Suites: 1 failed, 1 passed, 2 total`.
+// jest's report: `FAIL src/sum.test.js` for each failing file, and `Test Suites: 1 failed, 1 passed, 2 total`; a run cut
+// short counts fewer than it has (`Test Suites: 1 failed, 1 of 5 total`).
 const JEST_FAIL = /^\s*FAIL\s+(\S+)(?:\s+\([^)]*\))?\s*$/u;
 const JEST_SUITES = /^Test Suites:\s+(\d+) failed\b/u;
+const JEST_CUT = /^(?:Test Suites|Tests):.*\b\d+ of \d+ total\b/u;
 
 function jestFailures(lines, { cwd }) {
   const files = [];
   let counted = null;
   for (const line of lines) {
+    if (JEST_CUT.test(line)) return null;
     const file = JEST_FAIL.exec(line)?.[1];
     if (file) files.push(ownFile(file, cwd));
     const count = JEST_SUITES.exec(line)?.[1];
@@ -297,6 +314,18 @@ function cargoFailures(lines, { asked }) {
   return counted > 0 && names.length === counted ? { tests: unique(names), files: [] } : null;
 }
 
+// The options that ask each runner to stop at its first failures, the run's other tests never run: such a run is cut
+// short by design, so what it names failing is no account of the check.
+const STOPS_EARLY = Object.freeze({
+  "playwright test": /^(?:-x|--max-failures(?:=.*)?)$/u,
+  pytest: /^(?:-x|--exitfirst|--maxfail(?:=.*)?|--sw|--stepwise)$/u,
+  phpunit: /^(?:--stop-on-\S+|--bail)$/u,
+  rspec: /^--fail-fast(?:=.*)?$/u,
+  jest: /^(?:-b|--bail(?:=.*)?)$/u,
+  vitest: /^--bail(?:=.*)?$/u,
+  "go test": /^--?failfast$/u
+});
+
 // Each runner's reading of its own report.
 const READERS = Object.freeze({
   "jskit test": nodeFailures,
@@ -359,23 +388,27 @@ function failedOnly({ argv, scripts = {}, output, cwd = "", exit, asked = [] }) 
   if (!Number.isInteger(exit) || exit === 0 || exit >= 128) return null;
   const runner = runnerOf({ argv, scripts });
   const read = runner && READERS[runner.name];
-  const failing = read ? read(linesOf(output), { cwd, asked: (Array.isArray(asked) ? asked : []).map(String) }) : null;
+  const words = (Array.isArray(asked) ? asked : []).map(String);
+  const stopsEarly = STOPS_EARLY[runner?.name];
+  if (!read || (stopsEarly && [...runner.tokens, ...words].some((word) => stopsEarly.test(word)))) return null;
+  const failing = read(linesOf(output), { cwd, asked: words });
   return failing ? { runner: runner.name, ...failing } : null;
 }
 
 /**
  * The command that runs only what failed: the runner's command, the check's test-name filter (`filter`), then what
- * failed in the form that runner takes it; null when it can't (a command with operands of its own, or one Vibe64
- * can't read as one runner).
+ * failed in the form that runner takes it; null when it can't (a command with operands of its own, one Vibe64 can't
+ * read as one runner, or, for a whole check, a command of several parts).
  * @param {{ argv: string[], scripts?: Record<string, string>, failing: { runner: string, tests?: string[], files: string[] },
- *   changed?: string[], filter?: string[] }} input changed: the failing files whose content changed since the failed run
+ *   changed?: string[], filter?: string[], whole?: boolean }} input changed: the failing files whose content changed since
+ *   the failed run; whole: the check named no files of its own
  * @returns {{ runArgv: string[] } | null}
  */
-function failedOnlyRun({ argv, scripts = {}, failing, changed = [], filter = [] }) {
+function failedOnlyRun({ argv, scripts = {}, failing, changed = [], filter = [], whole = false }) {
   const command = (Array.isArray(argv) ? argv : []).map(String);
   const runner = runnerOf({ argv: command, scripts });
   const narrow = runner && NARROWERS[runner.name];
-  if (!narrow || runner.name !== failing?.runner) return null;
+  if (!narrow || runner.name !== failing?.runner || (whole && runner.multiPart)) return null;
   // A direct go test of every package gives its packages up for the failing ones.
   const own = runner.name === "go test" && command.length === runner.tokens.length
     ? command.filter((word, index) => index <= runner.at + 1 || !GO_EVERY_PACKAGE.test(word)) : command;

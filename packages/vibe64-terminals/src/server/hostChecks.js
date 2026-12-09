@@ -37,7 +37,13 @@ function projectCheckRecords(project) {
 
 // A host's check as it asked it: its command with its files, its folder and the checkout it runs from.
 const asked = (input) => Array.isArray(input?.argv);
-const checkOf = (session, input) => ({ session, argv: input.argv.map(String), cwd: input.cwd, treeRoot: input.treeRoot || input.cwd });
+const checkOf = (session, input) => ({
+  session,
+  argv: input.argv.map(String),
+  cwd: input.cwd,
+  treeRoot: input.treeRoot || input.cwd,
+  ...(input.toolset ? { toolset: String(input.toolset) } : {})
+});
 // What a run's record keeps from a host's report of it.
 const runOf = (input) => ({
   command: input.command,

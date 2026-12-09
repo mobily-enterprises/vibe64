@@ -62,12 +62,15 @@ async function readStackChecks(sourceRoot) {
   return { verification, testFiles, scripts };
 }
 
-/** The session's connected copies; none when their records can't be read (Save and Update report those). */
+/**
+ * The session's connected copies; null when their records can't be read (Save and Update report those), so nothing that
+ * reads them is keyed as though the session had none.
+ */
 function connectedCopiesOf(session) {
   try {
     return sessionConnectedCopies(session);
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -455,15 +458,18 @@ async function namedChecksPassed(context, tree, checks) {
 }
 
 /**
- * Records a named-files check the host ran, on the session's tree as it is now.
+ * Records a named-files check the host ran, on the session's tree as it is now: a host that gives only the named check
+ * reports it without the key it was asked under, so its record is of the tree as it is when reported, as it always was.
  * @param {object} context
  * @param {{ sessionId: string, metadata?: Record<string, string> }} session
  * @param {{ argv: string[], files: string[], command: string, counts?: object, exit: number, runId: string }} check
  */
 async function recordNamedCheck(context, session, check) {
   const source = sessionSourcePath(session);
+  const records = recordsOf(context);
+  const named = { session, argv: namedArgv(check), cwd: source, treeRoot: source };
   const run = { command: check.command, counts: check.counts ?? null, exit: check.exit, runId: check.runId };
-  return recordsOf(context).record({ session, argv: namedArgv(check), cwd: source, treeRoot: source }, run);
+  return records.record({ ...named, key: (await records.inputsOf(named)).key }, run);
 }
 
 export {
