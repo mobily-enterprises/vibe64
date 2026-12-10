@@ -91,6 +91,10 @@ jobs:
       - id: install-dependencies
         name: Install dependencies
         run: npm ci
+      # Some runner images give apt no Ubuntu archive, where the browser's system packages come from.
+      - id: ubuntu-apt-sources
+        name: Ubuntu package sources
+        run: sh tooling/ci/ubuntu-apt-sources.sh
       - id: install-browser
         name: Install test browser
         run: npx --no-install playwright install --with-deps chromium
@@ -123,6 +127,10 @@ jobs:
       - id: install-dependencies
         name: Install dependencies
         run: npm ci
+      # Some runner images give apt no Ubuntu archive, where the browser's system packages come from.
+      - id: ubuntu-apt-sources
+        name: Ubuntu package sources
+        run: sh tooling/ci/ubuntu-apt-sources.sh
       - id: install-browser
         name: Install test browser
         run: npx --no-install playwright install --with-deps chromium

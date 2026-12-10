@@ -197,6 +197,20 @@ test("CI runs the whole browser suite in shards on every push, and no nightly ru
   await assert.rejects(access(path.join(APP_ROOT, ".github", "workflows", "nightly-browser.yml")), /ENOENT/);
 });
 
+// The browser's system packages come from the Ubuntu archive, which some runner images leave out of apt's sources
+// ("E: Unable to locate package fonts-unifont"): every job that installs them gives apt the archive first.
+test("every CI job that installs the browser's system packages gives apt the Ubuntu archive first", async () => {
+  const workflowSource = await readFile(path.join(APP_ROOT, ".github", "workflows", "jskit-verify.yml"), "utf8");
+  const jobs = workflowSource.slice(workflowSource.search(/^jobs:$/mu)).split(/^ {2}(?=[a-z-]+:$)/mu).slice(1);
+  const installing = jobs.filter((job) => /playwright install --with-deps/u.test(job));
+  assert.ok(installing.length >= 2, "the server and browser test jobs install the browser");
+  for (const job of installing) {
+    const sources = job.indexOf("run: sh tooling/ci/ubuntu-apt-sources.sh");
+    assert.ok(sources >= 0 && sources < job.indexOf("playwright install --with-deps"), `${job.split(":")[0]} runs ubuntu-apt-sources.sh first`);
+  }
+  assert.match(await readFile(path.join(APP_ROOT, "tooling", "ci", "ubuntu-apt-sources.sh"), "utf8"), /o=Ubuntu,/u);
+});
+
 test("application foundation does not include the retired app.manifest contract", async () => {
   await assert.rejects(access(path.join(APP_ROOT, "framework/app.manifest.mjs")), /ENOENT/);
 });
