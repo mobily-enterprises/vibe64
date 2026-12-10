@@ -38,6 +38,7 @@ import {
   VIBE64_SESSION_TOOLTIP_KEY
 } from "../../src/lib/vibe64SessionTooltip.js";
 import { sessionRepositoryWorkState } from "../../src/lib/vibe64SessionRepositoryWorkState.js";
+import { focusCreatedVibe64SessionTab } from "../../src/lib/vibe64SessionFocus.js";
 
 const buttonPath = path.resolve(
   "src/components/studio/vibe64-session/Vibe64CreateSessionButton.vue"
@@ -270,11 +271,11 @@ describe("session creation controls", () => {
     try {
       tabs[0].props.onClick();
       await VueRuntime.nextTick();
-      tabs[0].props.onFocusin({ target: { matches: () => false } });
+      tabs[0].props.onFocusin({ target: { hasAttribute: () => false, matches: () => false } });
       requestOpen(0);
       await VueRuntime.nextTick();
       expect(visible(0)).toBe(false);
-      tabs[0].props.onFocusin({ target: { matches: (selector) => selector === ":focus-visible" } });
+      tabs[0].props.onFocusin({ target: { hasAttribute: () => false, matches: (selector) => selector === ":focus-visible" } });
       requestOpen(0);
       await VueRuntime.nextTick();
       expect(visible(0)).toBe(true);
@@ -290,6 +291,43 @@ describe("session creation controls", () => {
       await VueRuntime.nextTick();
       expect(visible(0)).toBe(false);
     } finally {
+      app.unmount();
+    }
+  });
+
+  it("keeps a new session's details closed when its tab gets the focus placed after creation", async () => {
+    const { app, tabs, requestOpen, visible } = mountSessionToolbars();
+    // The created session's tab, focused from the keyboard: the browser gives the placed focus its keyboard ring, and
+    // focus() fires focusin before it returns.
+    const attributes = new Map([["data-vibe64-session-id", "session-1"]]);
+    const tab = {
+      getAttribute: (name) => attributes.get(name) ?? null,
+      hasAttribute: (name) => attributes.has(name),
+      setAttribute: (name, value) => attributes.set(name, value),
+      removeAttribute: (name) => attributes.delete(name),
+      getClientRects: () => [{}],
+      matches: (selector) => selector === ":focus-visible",
+      focus() {
+        globalThis.document.activeElement = tab;
+        tabs[0].props.onFocusin({ target: tab });
+      }
+    };
+    vi.stubGlobal("document", {
+      activeElement: null,
+      querySelectorAll: (selector) => selector === "[data-vibe64-session-id]" ? [tab] : []
+    });
+    try {
+      expect(await focusCreatedVibe64SessionTab("session-1")).toBe(true);
+      requestOpen(0); // The tooltip's focus delay ends a second later.
+      await VueRuntime.nextTick();
+      expect(visible(0)).toBe(false);
+
+      tabs[0].props.onFocusin({ target: tab }); // The person moves the focus back to the tab themselves.
+      requestOpen(0);
+      await VueRuntime.nextTick();
+      expect(visible(0)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
       app.unmount();
     }
   });

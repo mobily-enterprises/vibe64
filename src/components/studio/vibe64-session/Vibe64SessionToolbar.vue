@@ -25,7 +25,7 @@
         :data-vibe64-session-id="sessionItem.sessionId"
         variant="flat"
         @click="selectSession(sessionItem.sessionId, $event)"
-        @focusin="active && $event.target.matches(':focus-visible') && sessionTooltip.resumeHover()"
+        @focusin="tabFocused(sessionItem.sessionId, $event)"
       >
         <span class="studio-ai-sessions__tab-main">
           <!-- A session that needs the person shows an icon where the dot is, in the warning colour: its shape says it as
@@ -176,6 +176,7 @@ import { vibe64SessionInfoFacts } from "@/lib/vibe64SessionInfo.js";
 import { vibe64SessionSaveTarget } from "@/lib/vibe64SessionSaveTarget.js";
 import { vibe64SessionDisplayTitle, vibe64SessionStatusLabel } from "@/lib/vibe64SessionViewModel.js";
 import { VIBE64_SESSION_TOOLTIP_KEY } from "@/lib/vibe64SessionTooltip.js";
+import { placedVibe64SessionFocus } from "@/lib/vibe64SessionFocus.js";
 import {
   repositoryWorkState,
   repositoryWorkStateDescription,
@@ -278,6 +279,18 @@ function toggleSessionInfo(sessionId) {
   const visible = infoSessionId.value !== sessionId;
   if (!visible) sessionTooltip.suppressedSessionId.value = sessionId;
   setSessionInfo(sessionId, visible);
+}
+
+// The person's own keyboard focus on a tab opens its details after the tooltip's delay. The focus Vibe64 places on a
+// new session's tab keeps them closed, like details closed with their button: they would open a second after the
+// session is created, over the chat's controls, and stay while the tab keeps its focus, though nobody asked for them
+// (10 Dec 2026: created from the keyboard, the new tab's details covered Reload chat).
+function tabFocused(sessionId, event) {
+  if (placedVibe64SessionFocus(event.target)) {
+    sessionTooltip.suppressedSessionId.value = sessionId;
+  } else if (props.active && event.target.matches(":focus-visible")) {
+    sessionTooltip.resumeHover();
+  }
 }
 
 watch(() => props.toolbar.sessionsApiPath, () => {

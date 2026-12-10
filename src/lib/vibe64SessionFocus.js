@@ -1,5 +1,18 @@
 const CREATED_SESSION_FOCUS_TIMEOUT_MS = 2_000;
 
+/** Marks the tab while Vibe64 focuses it: focus() fires focusin before it returns, so the mark is there only then. */
+const PLACED_FOCUS_ATTRIBUTE = "data-vibe64-placed-focus";
+
+/**
+ * Whether a tab's focus is the one Vibe64 places on a new session's tab (focusCreatedVibe64SessionTab), not one the
+ * person moved there: it shows where they are, and the browser draws its keyboard ring (:focus-visible) when the
+ * session was created from the keyboard, but it opens nothing over the page.
+ * @param {Element} element
+ */
+function placedVibe64SessionFocus(element) {
+  return element.hasAttribute(PLACED_FOCUS_ATTRIBUTE);
+}
+
 async function focusCreatedVibe64SessionTab(sessionId = "") {
   const normalizedSessionId = String(sessionId || "").trim();
   if (!normalizedSessionId || typeof document === "undefined") {
@@ -15,7 +28,12 @@ async function focusCreatedVibe64SessionTab(sessionId = "") {
         element.getClientRects().length > 0
       ));
     if (!dialogVisible && target) {
-      target.focus({ preventScroll: true });
+      target.setAttribute(PLACED_FOCUS_ATTRIBUTE, "");
+      try {
+        target.focus({ preventScroll: true });
+      } finally {
+        target.removeAttribute(PLACED_FOCUS_ATTRIBUTE);
+      }
       return document.activeElement === target;
     }
     await new Promise((resolve) => {
@@ -27,5 +45,6 @@ async function focusCreatedVibe64SessionTab(sessionId = "") {
 }
 
 export {
-  focusCreatedVibe64SessionTab
+  focusCreatedVibe64SessionTab,
+  placedVibe64SessionFocus
 };
