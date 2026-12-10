@@ -12,6 +12,8 @@ import { knownCounter, managedWorkflowCounters } from "./managedWorkflows.js";
 
 const MANAGED_EXECUTION_STOP_TIMEOUT_MS = 15_000;
 const MANAGED_EXECUTION_RELEASE_KEEP_MAX = 4096;
+// The most executions one stop names: a workspace's running work, many times over.
+const MANAGED_EXECUTION_STOP_MANY_MAX = 256;
 
 /** The runner's own control group's folder, or "" when it has none. */
 function managedRunnerCgroupPath() {
@@ -350,58 +352,94 @@ function managedExecutionStopTimeoutMs(value) {
 }
 
 function stopManagedExecution(unitName = "", executionId = "", owner = {}, {
+  readState = () => managedExecutionState(unitName, executionId, owner),
+  removeRuntime = () => removeExecutionRuntime(owner, executionId),
+  ...options
+} = {}) {
+  return stopManagedExecutions([{ executionId, unitName }], owner, {
+    ...options,
+    readState: () => readState(),
+    removeRuntime: () => removeRuntime()
+  })[0];
+}
+
+/**
+ * Stops one workspace's executions in one call, each as a stop of one would: every unit's stop job is queued at once,
+ * so each unit's ExecStop runs before systemd signals its cgroup, they share the caller's one bound, and those still
+ * running at it are force-killed together. A server that stops gives all its running executions one such call, so its
+ * stop takes one unit's time however many run, instead of one helper process each (pass, 10 Dec 2026: 130-250 ms
+ * apiece before its stop job was even queued, and every editor restart overran its 850 ms).
+ * @param {{ executionId: string, unitName: string }[]} executions
+ * @param {object} owner
+ */
+function stopManagedExecutions(executions = [], owner = {}, {
   termTimeoutMs = MANAGED_EXECUTION_STOP_TIMEOUT_MS,
   run = runRootCommandAllowFailure,
-  readState = () => managedExecutionState(unitName, executionId, owner),
-  removeRuntime = () => {
-    const receipts = openAllExecutionReceipts(owner);
-    try {
-      receipts.remove(executionId);
-    } finally {
-      receipts.close();
-    }
-  },
+  readState = ({ executionId, unitName }) => managedExecutionState(unitName, executionId, owner),
+  removeRuntime = ({ executionId }) => removeExecutionRuntime(owner, executionId),
   now = Date.now,
   wait = (milliseconds) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
 } = {}) {
-  const initial = readState();
-  if (!initial.scopeEmpty) {
-    // Let the unit's ExecStop finish owned cleanup before systemd signals its
+  const units = executions.map((execution) => ({ execution, initial: readState(execution) }));
+  const unitNames = (list) => list.map(({ execution }) => execution.unitName);
+  const running = units.filter(({ initial }) => !initial.scopeEmpty);
+  if (running.length) {
+    // Let each unit's ExecStop finish owned cleanup before systemd signals its
     // cgroup. Killing first can interrupt delegated container shutdown hooks.
-    // The stop is queued, so the caller's bound, not TimeoutStopSec, decides
+    // The stops are queued, so the caller's bound, not TimeoutStopSec, decides
     // when unresponsive processes are force-killed.
-    run("systemctl", ["stop", "--no-block", unitName]);
+    run("systemctl", ["stop", "--no-block", ...unitNames(running)]);
   }
   const deadline = now() + termTimeoutMs;
-  let state = initial.scopeEmpty ? initial : readState();
-  while (!state.scopeEmpty && now() < deadline) {
+  for (const unit of units) unit.state = unit.initial.scopeEmpty ? unit.initial : readState(unit.execution);
+  let left = units.filter(({ state }) => !state.scopeEmpty);
+  while (left.length && now() < deadline) {
     wait(25);
-    state = readState();
+    for (const unit of left) unit.state = readState(unit.execution);
+    left = left.filter(({ state }) => !state.scopeEmpty);
   }
-  if (!state.scopeEmpty) {
-    run("systemctl", [
-      "kill",
-      "--kill-who=all",
-      "--signal=SIGKILL",
-      unitName
-    ]);
+  if (left.length) {
+    run("systemctl", ["kill", "--kill-who=all", "--signal=SIGKILL", ...unitNames(left)]);
   }
-  if (!initial.scopeEmpty) {
-    // Settle the queued stop job before reading the unit's final state.
-    run("systemctl", ["stop", unitName]);
-    state = readState();
+  if (running.length) {
+    // Settle the queued stop jobs before reading the units' final state.
+    run("systemctl", ["stop", ...unitNames(running)]);
+    for (const unit of running) unit.state = readState(unit.execution);
   }
-  if (state.scopeEmpty) {
-    removeRuntime();
-    run("systemctl", ["reset-failed", unitName]);
+  const ended = units.filter(({ state }) => state.scopeEmpty);
+  for (const { execution } of ended) removeRuntime(execution);
+  if (ended.length) {
+    run("systemctl", ["reset-failed", ...unitNames(ended)]);
   }
-  return {
-    executionId,
+  return units.map(({ execution, initial, state }) => ({
+    executionId: execution.executionId,
     ok: state.scopeEmpty === true,
     scopeEmpty: state.scopeEmpty,
     stopped: initial.scopeEmpty === false,
     ...state
-  };
+  }));
+}
+
+/**
+ * The executions a stop of several names: a bounded list of this workspace's own, each once.
+ * @param {unknown} executionIds
+ * @param {object} owner
+ */
+function managedExecutionStopTargets(executionIds, owner = {}) {
+  if (!Array.isArray(executionIds) || executionIds.length < 1 || executionIds.length > MANAGED_EXECUTION_STOP_MANY_MAX) {
+    throw new Error("Vibe64 exec helper requires a bounded list of the managed executions to stop.");
+  }
+  const ids = [...new Set(executionIds.map((id) => managedExecutionId(id)))];
+  return ids.map((executionId) => ({ executionId, unitName: managedExecutionUnitName(executionId, owner) }));
+}
+
+function removeExecutionRuntime(owner, executionId) {
+  const receipts = openAllExecutionReceipts(owner);
+  try {
+    receipts.remove(executionId);
+  } finally {
+    receipts.close();
+  }
 }
 
 // A receipt directory is the runner's handoff to the controller and outlives
@@ -453,6 +491,7 @@ function releaseEndedManagedExecutions(owner = {}, keepExecutionIds = [], {
 export {
   managedExecutionOomBoundary,
   managedExecutionState,
+  managedExecutionStopTargets,
   managedExecutionStopTimeoutMs,
   managedExecutionTaskLimitCounters,
   managedExecutionTaskLimitJournal,
@@ -460,5 +499,6 @@ export {
   managedRunnerCgroupPath,
   releaseEndedManagedExecutions,
   stopManagedExecution,
+  stopManagedExecutions,
   writeManagedExecutionState
 };

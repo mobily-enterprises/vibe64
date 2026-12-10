@@ -195,6 +195,17 @@ execution whose scope is already empty signals nothing: it only removes the
 runtime receipt directory and resets systemd's failed-unit record, which also
 releases work that ended on its own.
 
+The helper's `stop-many` action stops several of the workspace's executions in
+one call (at most 256, each named once), each exactly as Stop does: their stop
+jobs are queued together, they share the caller's one grace period, those still
+running at its end are force-killed together, and each execution's own proof is
+its result. A server that stops gives all its running executions one such call,
+so its stop takes one execution's time however many run; one helper process per
+execution cost 130-250 ms apiece before its stop job was queued, and every
+editor restart on pass on 10 Dec 2026 overran its 850 ms
+(`packages/vibe64-execution/src/host/executionState.js`,
+`stopManagedExecutions`).
+
 The helper's `release-ended` action acknowledges, in one call, the receipts of
 every finished execution its caller no longer owns. The caller names the
 executions it still owns (at most 4,096); the helper lists the workspace's

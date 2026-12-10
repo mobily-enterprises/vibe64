@@ -22,8 +22,10 @@ import {
   managedExecutionStopTimeoutMs,
   managedExecutionTaskLimitCounters,
   managedExecutionTaskLimitJournal,
+  managedExecutionStopTargets,
   releaseEndedManagedExecutions,
-  stopManagedExecution
+  stopManagedExecution,
+  stopManagedExecutions
 } from "../../packages/vibe64-execution/src/host/executionState.js";
 import { consumeManagedExecutionRequestPayload, INPUT_LIMIT_BYTES } from "../../packages/vibe64-execution/src/host/helperPayload.js";
 import {
@@ -239,7 +241,7 @@ test("execution helper preserves operation and command allowlists", async () => 
 test("execution Stop lets systemd run service cleanup before signalling the cgroup", async () => {
   const source = await helperSource();
   const stop = source.slice(source.indexOf('function stopManagedExecution('), source.indexOf('function releaseEndedManagedExecutions('));
-  const firstStop = stop.indexOf('["stop", "--no-block", unitName]');
+  const firstStop = stop.indexOf('["stop", "--no-block", ...unitNames(running)]');
   assert.ok(firstStop > 0);
   assert.doesNotMatch(stop.slice(0, firstStop), /SIGTERM|SIGKILL|kill-who/u);
   assert.match(stop.slice(firstStop), /SIGKILL/u, "unresponsive descendants still have bounded forced cleanup");
@@ -345,6 +347,73 @@ test("a service's private directory lives in its receipt and is named to the uni
 
   receipts.remove(service);
   assert.equal(existsSync(privateDirectory), false, "removing the receipt removes its private directory");
+});
+
+// A server that stops gives all its running executions one helper call: every unit's stop is queued at once and
+// they share one bound, so the stop's time is one unit's, however many run (pass, 10 Dec 2026: one helper process
+// each, 130-250 ms apiece before its SIGTERM, and every editor restart overran its 850 ms).
+test("execution Stop of several units queues their stops at once and force-kills the unresponsive ones together at one bound", () => {
+  let clock = 0;
+  const commands = [];
+  const released = [];
+  const signalled = new Set();
+  const killed = new Set();
+  // a ends 40 ms after its SIGTERM, b and d ignore it, c had already ended.
+  const endsAfter = { "a.service": 40, "b.service": Infinity, "c.service": -1, "d.service": Infinity };
+  let stoppedAt = null;
+  const executions = ["a", "b", "c", "d"].map((name) => ({ executionId: name, unitName: `${name}.service` }));
+  const results = stopManagedExecutions(executions, {}, {
+    termTimeoutMs: 300,
+    run: (command, args) => {
+      commands.push({ at: clock, line: args.join(" ") });
+      const units = args.filter((arg) => arg.endsWith(".service"));
+      if (args[0] === "stop" && args[1] === "--no-block") {
+        stoppedAt = clock;
+        for (const unit of units) signalled.add(unit);
+      }
+      if (args[0] === "kill") for (const unit of units) killed.add(unit);
+      return { status: 0, stdout: "" };
+    },
+    readState: ({ unitName }) => ({
+      unitName,
+      scopeEmpty: endsAfter[unitName] < 0 || killed.has(unitName) ||
+        (signalled.has(unitName) && clock - stoppedAt >= endsAfter[unitName])
+    }),
+    removeRuntime: ({ executionId }) => released.push(executionId),
+    now: () => clock,
+    wait: (milliseconds) => { clock += milliseconds; }
+  });
+  assert.deepEqual(commands.map(({ line }) => line), [
+    "stop --no-block a.service b.service d.service",
+    "kill --kill-who=all --signal=SIGKILL b.service d.service",
+    "stop a.service b.service d.service",
+    "reset-failed a.service b.service c.service d.service"
+  ], "one call each for every unit: the stops are queued together and the unresponsive ones killed together");
+  const killAt = commands.find(({ line }) => line.startsWith("kill"))?.at;
+  assert.ok(killAt >= 300 && killAt < 350, `both unresponsive units were killed at the one bound (${killAt} ms)`);
+  assert.deepEqual(results.map(({ executionId, ok, scopeEmpty, stopped }) => ({ executionId, ok, scopeEmpty, stopped })), [
+    { executionId: "a", ok: true, scopeEmpty: true, stopped: true },
+    { executionId: "b", ok: true, scopeEmpty: true, stopped: true },
+    { executionId: "c", ok: true, scopeEmpty: true, stopped: false },
+    { executionId: "d", ok: true, scopeEmpty: true, stopped: true }
+  ]);
+  assert.deepEqual(released.sort(), ["a", "b", "c", "d"], "each emptied scope's runtime receipt is released");
+});
+
+test("a stop of several executions names a bounded list of the workspace's own, each once", async () => {
+  const owner = { username: daemonUser("test") };
+  const [first, second] = ["e", "f"].map(executionIdOf);
+  assert.deepEqual(managedExecutionStopTargets([first, second.toUpperCase(), first], owner), [
+    { executionId: first, unitName: `vibe64-exec-test-${first.replaceAll("-", "")}.service` },
+    { executionId: second, unitName: `vibe64-exec-test-${second.replaceAll("-", "")}.service` }
+  ]);
+  for (const invalid of [undefined, "all", [], [first, "../etc"], Array.from({ length: 257 }, (_, index) =>
+    `${index.toString(16).padStart(8, "0")}-0000-4000-8000-${"0".repeat(12)}`)]) {
+    assert.throws(() => managedExecutionStopTargets(invalid, owner), /managed execution/u, JSON.stringify(invalid)?.slice(0, 40));
+  }
+  assert.match(await helperSource(),
+    /action === "stop-many"[^}]{0,200}stopManagedExecutions\(\s*managedExecutionStopTargets\(payload\.executionIds, owner\), owner,\s*\{\s*termTimeoutMs: managedExecutionStopTimeoutMs\(payload\.termTimeoutMs\)/u,
+    "the managed execution operation stops the payload's executions in one call, with the caller's bound");
 });
 
 test("execution Stop of an ended unit only releases its receipt and failed record", () => {

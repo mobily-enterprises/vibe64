@@ -47,11 +47,13 @@ import {
   writeManagedExecutionResult
 } from "./executionReceipts.js";
 import {
+  managedExecutionStopTargets,
   managedExecutionStopTimeoutMs,
   managedRunnerCgroupMeasurements,
   managedRunnerCgroupPath,
   releaseEndedManagedExecutions,
   stopManagedExecution,
+  stopManagedExecutions,
   writeManagedExecutionState
 } from "./executionState.js";
 import { ensureGroup, resolveOwnerUser, VIBE64_GROUP } from "./hostAccounts.js";
@@ -99,6 +101,14 @@ function handleManagedExecutionOperation(payload = {}) {
   }
   if (action === "release-ended") {
     process.stdout.write(`${JSON.stringify(releaseEndedManagedExecutions(owner, payload.keepExecutionIds))}\n`);
+    return;
+  }
+  // Each execution's proof is its own result, so the call itself succeeds.
+  if (action === "stop-many") {
+    process.stdout.write(`${JSON.stringify({ ok: true, results: stopManagedExecutions(
+      managedExecutionStopTargets(payload.executionIds, owner), owner,
+      { termTimeoutMs: managedExecutionStopTimeoutMs(payload.termTimeoutMs) }
+    ) })}\n`);
     return;
   }
   const executionId = managedExecutionId(payload.executionId);
