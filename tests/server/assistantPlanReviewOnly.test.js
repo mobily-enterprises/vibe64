@@ -5,7 +5,7 @@ import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistan
 import {
   completePlan, end, finish, implement, implementAndReview, noticeTexts, planHistory, planWith, request, requestOf, tickItems, writePlan
 } from "../fixtures/assistantPlanFlow.js";
-import { readPlanState, readWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { manageWorkPlan, readPlanState, readWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { afterPlanBase, rememberAfterPlanBase } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
@@ -297,6 +297,26 @@ test("the plan gaining items during its Review and Deslop refuses completion; th
   await writePlan(f, (text) => text.replace("- [ ] Blank surname", "- [x] Blank surname"), "junior");
   await finish(f, "handoff");
   assert.equal(reviewSends(f).length, 2, "a fresh review after the next finish report");
+});
+
+// PR-C02JR2DT (daniela, 10 Dec 2026): a review rewrote the plan's items and completed it; complete was refused as a plan
+// change ("report continue"), and continue and handoff as "no longer active", so the turn could report nothing and the
+// plan stopped. The refusals name the way out: the review reopens the current plan, then reports continue.
+test("a Review and Deslop that changed the plan and completed it is told to reopen it, and once reopened its continue is accepted", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+  await implement(f);
+  await tickItems(f);
+  await writePlan(f, (text) => text.replace("- [x] Required-name validation", "- [x] Required-name validation\n- [x] Blank surname"), "senior");
+  await completePlan(f);
+  await assert.rejects(reportOutcome(f, "complete", { involved: true }),
+    { code: "vibe64_assistant_workflow_plan_changed_in_review", message: /reopen it with the plan helper/u });
+  await assert.rejects(reportOutcome(f, "continue", { involved: true }),
+    { code: "vibe64_assistant_workflow_plan_inactive", message: /reopen it with the plan helper/u });
+  const plan = await readWorkPlan(f.context);
+  await manageWorkPlan(f.context, { operation: "reopen", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "review");
+  assert.equal((await readWorkPlan(f.context)).status, "active");
+  await reportOutcome(f, "continue", { involved: true });
+  assert.equal(f.state().outcome.decision, "continue");
 });
 
 test("a Review and Deslop that can't start at the turn's end (another turn runs) stops the plan, never waits for a later turn's end", async (t) => {

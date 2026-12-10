@@ -52,6 +52,11 @@ function openItems(step) {
   return named.length < 2 ? named.join("") : `${named.slice(0, -1).join(", ")}, and ${named.at(-1)}`;
 }
 
+// A completed current plan takes no continue or handoff: Senior's review reopens it first (the plan helper's reopen,
+// which keeps it the current plan, active).
+const reopenFirst = (plan) => plan?.status === "completed"
+  ? "the plan is completed, so reopen it with the plan helper (it stays the current plan), then " : "";
+
 /**
  * The refusal of a report that a plan is finished while it is still in Implementation: an item not built yet, or one
  * built and not yet proven (the owner, 9 Dec 2026: only proven things go to Review and Deslop). The turn hears which
@@ -314,10 +319,12 @@ function createAssistantRoutingOutcomes({
       await refuseWholeSuiteRun(context, state, { involvesPlan, planReview, plan }, { turnShellRuns, records });
       // The plan's Review and Deslop is Done once the plan is completed: every item proven, then completed with the plan
       // helper, the plan agreed as the turn found it. A change of its wording or items in the same turn is a plan change
-      // the turn reports first (continue, or handoff for rework), so the next turn reviews the plan as it then stands.
+      // the turn reports first (continue, or handoff for rework), so the next turn reviews the plan as it then stands. A
+      // review that completed the plan it changed reopens it first, since a completed plan takes neither (PR-C02JR2DT).
       if (planReview && involvesPlan && decision === "complete" && state.workPlan && workPlanScope(plan.text) !== workPlanScope(state.workPlan.text)) {
-        const message = "The plan changed during this Review and Deslop (its wording or items): report continue to review it as it now " +
-          "stands, or handoff for rework, then verify every item and explicitly complete it in a later turn.";
+        const message = "The plan changed during this Review and Deslop (its wording or items): " + reopenFirst(plan) +
+          "report continue to review it as it now stands, or handoff for rework, then verify every item and explicitly " +
+          "complete it in a later turn.";
         throw failure(message, "vibe64_assistant_workflow_plan_changed_in_review");
       }
       if (planReview && involvesPlan && decision === "complete" && plan.status !== "completed") {
@@ -327,7 +334,9 @@ function createAssistantRoutingOutcomes({
         throw failure(message, "vibe64_assistant_workflow_plan_incomplete");
       }
       if (involvesPlan && !checks && decision !== "complete" && plan.status !== "active") {
-        throw failure("The involved plan is no longer active.", "vibe64_assistant_workflow_plan_inactive");
+        const reopen = planReview && plan.status === "completed"
+          ? " It is completed: reopen it with the plan helper (it stays the current plan), then report again." : "";
+        throw failure(`The involved plan is no longer active.${reopen}`, "vibe64_assistant_workflow_plan_inactive");
       }
       state.planInvolved = involvesPlan;
       // A turn that worked a plan not running did so at the person's word (they asked in chat): the plan is Building.
