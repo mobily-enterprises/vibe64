@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
@@ -9,7 +10,7 @@ import {
   readItemChecks, readWorkPlan, readWorkPlanPage, writeItemCheck, writePlanState
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import {
-  NO_CHECK_RUNNER, assertCheckRunner, namedCheckRecord, recordNamedCheck, wholeCheckRefusal
+  NO_CHECK_RUNNER, assertCheckRunner, namedCheckRecord, playwrightTestDir, recordNamedCheck, wholeCheckRefusal
 } from "../../packages/vibe64-terminals/src/server/planItemChecks.js";
 
 // An item is "Built, tests pass" only from a run Vibe64 recorded: `vibe64-helper plan check --item N` runs the test
@@ -409,6 +410,32 @@ test("a browser suite's files are refused by the Stack's suite, never run with a
   assert.match(refused.fix, /tests\/form\.test\.js with `vibe64-helper check`/u);
   assert.match(refused.fix, /Checked: by hand/u);
   assert.equal(runner.runs.length, 0, "nothing ran with the Verification's runner");
+});
+
+// daniela, 10 Dec 2026: its test:e2e became `playwright test`, its folder only in the config's testDir, and the item's
+// spec went to the Node runner, which failed it 0/1.
+test("a suite whose command names no folder owns the specs under its config's testDir, read from the config", async (t) => {
+  const scripts = { verify: "jskit test", "test:e2e": "playwright test" };
+  const stack = {
+    verification: [{ label: "application", argv: ["npm", "run", "verify"] }], testFiles: [], scripts,
+    browserSuites: [{ id: "e2e", workdir: ".", argv: ["npm", "run", "test:e2e"], target: "test-app", scripts, testDir: "tests/e2e" }]
+  };
+  const { check, runner } = await world(t, "`tests/e2e/form.spec.ts`, `tests/form.test.js`", { stack });
+  const { check: refused } = await check(1);
+  assert.equal(refused.browserSuite, "e2e");
+  assert.match(refused.fix, /`vibe64-helper playwright --target test-app test tests\/e2e\/form\.spec\.ts`/u);
+  assert.equal(runner.runs.length, 0, "the spec never went to the Node runner");
+
+  const root = await mkdtemp(path.join(os.tmpdir(), "playwright-test-dir-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "e2e-config"), { recursive: true });
+  await writeFile(path.join(root, "playwright.config.mjs"), 'export default defineConfig(browserTestConfig({ testDir: "./tests/e2e" }));\n');
+  await writeFile(path.join(root, "e2e-config", "smoke.config.ts"), "export default { testDir: '../tests/smoke' };\n");
+  assert.equal(await playwrightTestDir(root, ["playwright", "test"]), "tests/e2e");
+  assert.equal(await playwrightTestDir(root, ["playwright", "test", "--config", "e2e-config/smoke.config.ts"]), "tests/smoke");
+  assert.equal(await playwrightTestDir(root, ["playwright", "test", "--config=e2e-config/smoke.config.ts"]), "tests/smoke");
+  await writeFile(path.join(root, "playwright.config.mjs"), "export default defineConfig({ testDir: TEST_DIR });\n");
+  assert.equal(await playwrightTestDir(root, ["playwright", "test"]), null, "a testDir that isn't plain text places nothing");
 });
 
 test("a runner Vibe64 doesn't know leaves the item Built with the reason and the fix, and runs nothing", async (t) => {

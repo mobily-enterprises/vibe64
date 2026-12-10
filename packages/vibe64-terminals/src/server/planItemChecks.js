@@ -65,15 +65,45 @@ async function readStackChecks(sourceRoot) {
     scriptsIn(sourceRoot),
     inspectVibe64BrowserSuites({ projectRoot: sourceRoot }).then((inspection) => inspection.suites)
   ]);
-  const browserSuites = await Promise.all(suites.map(async (suite) => ({
-    ...suite, scripts: await scriptsIn(path.join(sourceRoot, suite.workdir || "."))
-  })));
+  const browserSuites = await Promise.all(suites.map(async (suite) => {
+    const workdir = path.join(sourceRoot, suite.workdir || ".");
+    const suiteScripts = await scriptsIn(workdir);
+    const runner = runnerOf({ argv: suite.argv, scripts: suiteScripts });
+    const testDir = runner?.name === "playwright test" ? await playwrightTestDir(workdir, runner.tokens) : null;
+    return { ...suite, scripts: suiteScripts, testDir };
+  }));
   return { verification, testFiles, scripts, browserSuites };
+}
+
+const PLAYWRIGHT_CONFIGS = Object.freeze([
+  "playwright.config.ts", "playwright.config.mts", "playwright.config.cts",
+  "playwright.config.js", "playwright.config.mjs", "playwright.config.cjs"
+]);
+
+/**
+ * Where a Playwright suite's specs are, from its Workdir, when its command names no folder: its config's `testDir` as
+ * the config writes it (`testDir: "./tests/e2e"`), the config the command names (`--config`, `-c`) or Playwright's own
+ * file. Null when that config writes none as plain text. A test script names no test folder (Genesis, 10 Dec 2026), so
+ * a suite's `playwright test` has none to read: until then each spec of daniela's went to the Node runner, which failed it.
+ * @param {string} workdir
+ * @param {string[]} tokens the runner's words (runnerOf)
+ */
+async function playwrightTestDir(workdir, tokens = []) {
+  const at = tokens.findIndex((word) => word === "--config" || word === "-c");
+  const given = at >= 0 ? tokens[at + 1] : tokens.find((word) => word.startsWith("--config="))?.slice("--config=".length);
+  for (const name of given ? [given] : PLAYWRIGHT_CONFIGS) {
+    const text = await readFile(path.join(workdir, name), "utf8").catch(() => null);
+    if (text === null) continue;
+    const found = /\btestDir\s*:\s*(["'`])([^"'`$]+)\1/u.exec(text);
+    return found ? path.posix.join(path.posix.dirname(name), found[2]) : null;
+  }
+  return null;
 }
 
 /**
  * The item's files a Browser suite of the Stack runs, and why an item check can't run them, saying how to prove them
- * instead: a file under a path the suite's command gives its runner, from its Workdir (10 Dec 2026: mobilynet's
+ * instead: a file under a path the suite's command gives its runner, or under its config's testDir when the command
+ * names none (playwrightTestDir), from its Workdir (10 Dec 2026: mobilynet's
  * `playwright test tests/e2e` specs went to the Verification's Node runner, which failed them all). An item check runs
  * the Verification's runners on the host's check runner, which has no browser or test target. Null when none is.
  * @param {{ browserSuites?: object[] }} stack
@@ -82,7 +112,8 @@ async function readStackChecks(sourceRoot) {
 function browserSuiteRefusal(stack, files) {
   for (const suite of stack.browserSuites || []) {
     const runner = runnerOf({ argv: suite.argv, scripts: suite.scripts });
-    const roots = (runner?.operands || []).map((operand) => path.posix.join(suite.workdir || ".", operand));
+    const named = runner?.operands?.length ? runner.operands : runner?.name === "playwright test" && suite.testDir ? [suite.testDir] : [];
+    const roots = named.map((operand) => path.posix.join(suite.workdir || ".", operand));
     const owned = files.filter((file) => roots.some((root) => file === root || file.startsWith(`${root}/`)));
     if (!owned.length) continue;
     const command = suite.target && runner.name === "playwright test"
@@ -516,5 +547,5 @@ async function recordNamedCheck(context, session, check) {
 
 export {
   NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, connectedCopiesOf, namedCheckRecord, namedChecksPassed,
-  plannedRuns, readStackChecks, recordNamedCheck, redFailed, runNamed, treeIdentity, wholeCheckRefusal
+  playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, redFailed, runNamed, treeIdentity, wholeCheckRefusal
 };
