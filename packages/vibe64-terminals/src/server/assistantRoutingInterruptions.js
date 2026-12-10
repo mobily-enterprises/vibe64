@@ -16,8 +16,8 @@ import {
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
 /** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
 
-// A resume after the restart that could not go: why, and the button that tries again (a chat request's Continue, a
-// stopped plan's Retry).
+// A resume after the restart that could not go: why, and how to go on (the person's next message, or a stopped plan's
+// Retry).
 const notResumed = (error, action = "") => `Vibe64 could not resume this turn after the restart: ${trimEnd(error)}. ` +
   (action ? `Choose ${action} to try again.` : "Send a message to go on.");
 
@@ -117,7 +117,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
    * note (what it stopped, and to continue from the notes) or Vibe64's, is sent now as the person it ran for. A request
    * whose message never reached the AI (`unsent`) sends that message as it was left. A resume that can't be sent stops
    * the turn with why, for the person's Retry; one refused because a turn is already starting in the conversation (the
-   * person's message) stops nothing: the request waits as a refused step does (outcomes' settleRefusedStep), and that
+   * person's message) stops nothing: the request ends as a refused step does (outcomes' settleRefusedStep), and that
    * message's turn becomes its turn (joinSteering), so a plan goes on with it.
    */
   async function resumeTurn(sessionId, context, state, interruption, { unsent = false } = {}) {
@@ -235,8 +235,9 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
   }
 
   /**
-   * Stops a turn restart recovery could not settle: what was left being sent waits as it was left, an accepted turn
-   * gets its resume prepared for Continue, and a request that works the plan stops the plan instead (stopPlanOf).
+   * Stops a turn restart recovery could not settle: its request ends with why (what was left being sent keeps its
+   * delivery, so an uncertain one is checked, never sent twice), and a request that carries the plan stops the plan
+   * instead (stopPlanOf).
    */
   async function stopRequest(sessionId, context, state, error) {
     const ended = await serverRun.endOf(state.serverRunId || "");

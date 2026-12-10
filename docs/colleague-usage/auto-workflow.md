@@ -28,8 +28,10 @@ always takes precedence. Junior also handles other questions and work, including
 implementation without a plan. The router uses your new request, the last three
 visible messages and a short current-plan summary to understand follow-ups.
 
-Auto uses three workflow states: **Working**, **Waiting** and **Complete**.
-The current stage is separate: **Planning**, **Implementation** or **Review**.
+A request is **Working** or has ended (**Complete**); it never waits. Only a
+plan waits, in its own state: building, checking its work, or stopped with
+**Retry** (and **Fix it** where something failed). The current stage is
+separate: **Planning**, **Implementation** or **Review**.
 Router chooses a role and one of conversation, planning, implementation or review
 only for a new Auto request. It does not decide what happens after each turn.
 A conversation request only gets an answer: its agent reports no outcome, Vibe64
@@ -85,9 +87,11 @@ outcomes:
   Without a plan, the work ends with that turn: no review, Deslop or UI pass
   runs, and [Automatically save changes](chat-settings.md) saves it (see
   [Follow a plan's steps](plan-steps.md#a-plans-steps)).
-- **Wait** retains the stage for a real blocker, your required decision or an
-  explicit pause. A status question or clarification is incorporated into the
-  ongoing work; it does not abandon review.
+- **Wait** ends the request for a real blocker, your required decision or an
+  explicit pause: its reply says what it needs (**Over to you.**), and your next
+  message goes on; a plan's turn that waits stops the plan, for **Retry**. A
+  status question or clarification is incorporated into the ongoing work; it
+  does not abandon review.
 - **Complete** is available only to Senior. The plan's Review and Deslop is
   done once every item is proven and it has completed the plan; Vibe64 then
   archives the plan and saves the work. No pass runs after it.
@@ -100,15 +104,16 @@ the full test suite: once every item is proven, Vibe64 runs it once itself,
 before the plan's Review and Deslop (see [The plan's
 Verification](full-test-suite.md)).
 When the plan changes during Implementation, because Junior hands an item to
-Senior to correct or you ask for a change while the implementation waits for
-you, the chat says **Senior is changing the plan. Implementation continues once
+Senior to correct or you ask for a change while the plan is built, the chat
+says **Senior is changing the plan. Implementation continues once
 the change is saved.** and shows **Senior changes the plan.**; Senior changes
 the plan in a turn of its own, and once the change is saved Vibe64 continues the
 implementation in a new turn without you asking (**Plan changed. Implementation
 continues.**). If your request replaces the plan with a new one instead, the
 new plan waits for your go-ahead. Your messages never stop or pause the plan:
 they join the running turn, or the plan's next one. A question for you makes
-the plan wait, and your answer carries it on. Only **Stop** stops it, and
+the plan wait, Senior's while it changes the plan included, and your answer
+carries it on. Only **Stop** stops it, and
 **Retry**, above the message box, resumes it from the plan as it now is,
 including items ticked or changed meanwhile. A turn that builds another
 item starts a fresh allowance of automatic steps. The next step above the
@@ -133,8 +138,8 @@ the agent's last ten messages since your latest message. Auto never
 moves to the plan's Review and Deslop, continues or completes past an open question. The next
 step above the message box says what needs you, such as **Needs you: 1 of 6 built,
 0 tested · Replies join their thread** and **It asked you something. Reply below; your
-reply goes back to it.**, and offers no **Continue**; reopening the session or
-recovery after a restart sends nothing. Your reply is a new request that Router routes as usual, so answering
+reply goes back to it.**, with no button: the request has ended, and reopening
+the session or recovery after a restart sends nothing. Your reply is a new request that Router routes as usual, so answering
 "Yes, fix them" starts implementation, which, for a plan, ends in its Review
 and Deslop. A reply to the plan's Review and Deslop that asked you questions or
 waited for you goes straight back to it instead, on Senior, without Router: the
@@ -143,9 +148,10 @@ review goes on with your answer. At Planning with an active saved plan,
 
 The agent's concrete explanation appears as an ordinary **Status** message in
 chat. It is evidence of the reported work, not independent verification.
-Auto waits after two consecutive turns without reported progress or eight
-automatic steps. Inspect the reason and choose **Continue** above the message box to carry on the
-waiting stage with a fresh allowance. This does not grant permission to change the product scope.
+Auto stops after two consecutive turns without reported progress or eight
+automatic steps, saying why: a plan stops (**Retry** carries it on with a fresh
+allowance), and other work ends (your next message goes on). This does not
+grant permission to change the product scope.
 
 The steps Vibe64 sends by itself (the next **Continue implementation**, a
 plan's Review and Deslop, or a turn resumed after a server restart) run as you, the person
@@ -185,31 +191,35 @@ routes afresh as usual (naming **Senior** or **Junior** in it still chooses the
 role). It never joins the stopped turn; sent while that turn is still ending, it
 waits a few seconds for it to end, and if it is still ending after that, the
 message is left unsent for you to send again.
-A late successful result cannot undo Stop. Choose **Continue** above the message box when ready;
-this starts a fresh turn at that stage. A failed or interrupted turn, or
-one ending without a confirmed outcome, leaves **Waiting** with a concrete reason.
+A late successful result cannot undo Stop. A stopped plan's **Retry** above the
+message box starts a fresh turn at its stage; other work goes on with your next
+message. A failed or interrupted turn, or one ending without a confirmed outcome,
+ends with a concrete reason that names how it ended (**the AI's turn
+interrupted**, **the AI ended its turn without reporting**, **the AI's report
+named another turn**, **the plan changed after the AI's report**).
 
 Nothing that stops a step starts it again by itself. A step its AI account
 refuses before anything is sent (the account is signed out in **AI Accounts**,
 say), a step another turn or message came before, or a turn an interruption
-ended (a lost connection, a usage limit, a crash) waits for your **Continue**
-above the message box, with the reason; setting an account or the limit
-resetting starts nothing. A planned restart's notice pauses no step: the next
+ended (a lost connection, a usage limit, a crash) ends with the reason (a plan
+stops, for **Retry**); your next message goes on, and setting an account or the
+limit resetting starts nothing. A planned restart's notice pauses no step: the next
 step starts in its window as usual, and the AI is told about the restart. After
 an orderly restart the turn that was running carries on by itself, once (see
 [Coding agent recovery](coding-agent-recovery.md#when-a-turn-is-interrupted)).
-Only a message that may already have reached the assistant waits differently:
-**Retry** checks its original receipt without sending a second copy.
-An unsent step shows **Stop** beside **Continue**. Either preserves
-history and file changes, and lets you send a new request; nothing starts by
-itself after it. A delivery check remains
-necessary for an uncertain attempt; stopping does not prove it was never delivered.
+Only a message that may already have reached the assistant is different:
+**Check delivery** checks its original receipt without sending a second copy,
+and until then that message holds the chat. Stopping keeps history and file
+changes and lets you send a new request; nothing starts by itself after it. A
+delivery check remains necessary for an uncertain attempt; stopping does not
+prove it was never delivered.
 
 Recovery errors and controls stay above the composer; workflow explanations stay
 in the scrollable chat. Desktop and mobile use the same controls. Colleague can
 explain the retained stage and blocker and offer to stop work or send your requested
 continuation through its existing actions. An explanation or offer alone does not
-authorise another turn. Colleague's watches treat Waiting as needing attention.
+authorise another turn. Colleague's watches treat a request that ended asking
+you something, an unconfirmed delivery and a stopped plan as needing attention.
 
 A plan's Review and Deslop always runs on Senior, even when both roles use the
 same model; you can't choose another role for it. Junior's implementation turns
@@ -217,7 +227,7 @@ before it end by saying what changed and what was checked, without asking you
 to try or publish the work; see [How each turn ends](chat-settings.md#how-each-turn-ends).
 Once it completes the plan, the plan is archived, **Automatically save changes**
 runs **Save**, and nothing asks you anything more. **Stop**
-during it pauses the plan there; **Continue** above the message box starts it
+during it stops the plan there; **Retry** above the message box starts it
 again. Work without a plan ends after its implementation, with no Senior turn,
 and goes straight to **Save**. Senior, Junior and Custom chats in Main chat
 work the same way: their implementing turn's report that the plan is finished
@@ -234,13 +244,12 @@ In chat history, select **Workflow details** to expand a saved outcome and its
 reason; select it again to collapse it. Restored outcomes are also collapsed.
 A separate delivery or cleanup error retains its own **Details** and recovery
 actions until resolved. Clicking a workflow action immediately shows **Starting…**,
-**Continuing…**, or **Checking…** on that button while it is submitted. Other
+**Retrying…**, or **Checking…** on that button while it is submitted. Other
 workflow submissions are disabled until it settles. While the assistant answers
-a message, **Implement plan** and **Continue** stay greyed out with the reason
-under them, **Continue is available when this answer ends.** (or **… once your
-message is sent** while your message is sent); **Check delivery** stays
-available. **Continue** acts on the saved workflow without resending its
-original chat message. **Check delivery** inspects the saved
+a message, **Implement plan** and **Retry** stay greyed out, their reason in
+their tooltip (**available when this answer ends**, or **… once your message is
+sent** while your message is sent); **Check delivery** stays available.
+**Check delivery** inspects the saved
 attempt without starting another copy. If a control cannot start or the saved
 plan has changed, Vibe64 says why in a message at the bottom of the screen and
 beside the controls. The reason beside the controls stays until you press a
@@ -268,9 +277,9 @@ the rest, and on a phone the secondary actions the row has no room for (**View
 plan**); **Stop** and **No** stay on the row (see [The next
 step above the message box](plan-steps.md#the-next-step-above-the-message-box)).
 
-Without an active saved plan, paused Planning, Implementation or Review offers
-**Continue**, which carries on that stage and no other. An
-uncertain delivery offers **Check delivery** instead; it does not offer implementation.
+Without an active saved plan, a request that ended offers nothing to press: it
+says why it ended, and your next message goes on. An uncertain delivery offers
+**Check delivery**; it does not offer implementation.
 If the selected plan changed or is no longer active, implementation is refused:
 open **View plan**, inspect the current document, and send your intended request
 in chat. No plan is silently reopened. These controls behave the same on desktop
@@ -292,10 +301,10 @@ lifecycle, and only the plan's Review and Deslop marks it Completed, after verif
 If an automatic handoff failed before its message was sent, you can type a new
 request and use the ordinary **Send** button (or speak a new request). Sending
 replaces that failed, unsent handoff; it does not complete that work. So does a
-request you send while a step waits for you: your request
-replaces the step, and nothing starts the step afterwards.
-The previous coding history, plan and file changes remain. **Continue** above the message box still
-continues the retained stage, and **Stop** cancels it without sending new work.
-A handoff with unconfirmed delivery still requires **Retry** first.
+request you send after a step ended: your request replaces the step, and
+nothing starts the step afterwards. The previous coding history, plan and file
+changes remain; a stopped plan's **Retry** above the message box still carries
+the plan on. A handoff with unconfirmed delivery still requires **Check
+delivery** first.
 Colleague can explain these choices and offer to help you continue; sending new
 work requires your direct request or accepted offer.

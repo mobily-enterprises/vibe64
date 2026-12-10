@@ -139,11 +139,14 @@ one whose next step is being sent or was sent stay as they are.
 A steer the request's turn received makes the outcome that turn reported before
 it stale, whatever the step (`joinSteering` removes it), as the turn's answer to
 the steer may change the work. A workflow turn that ends without reporting
-again, completed and not stopped, waits for the person's Continue (**The turn
-ended without a confirmed workflow outcome. Resume the retained stage to finish
-it.**), which goes on from the retained stage with the plan as it now is; a
-direct chat's implementation turn that ends without reporting is an ordinary
-reply that nothing follows (`afterTurn` in `assistantRoutingOutcomes.js`).
+again, completed and not stopped, ends its request, naming which way it ended
+(`endedWithoutReport`: "the AI's turn <state>", "the AI ended its turn without
+reporting", "the AI's report named another turn", "the plan changed after the
+AI's report"); a turn that carries the plan stops the plan with that reason, for
+Retry, and any other request ends with it as its error, "Send a message to go
+on."; a direct chat's implementation turn that ends without reporting is an
+ordinary reply that nothing follows (`afterTurn` in
+`assistantRoutingOutcomes.js`).
 
 Claude reads a steer only when its running tool call returns, and the steer's
 label says the person sent it. JSKIT's native Claude turn owes
@@ -834,7 +837,7 @@ as every Continue implementation turn's was until 24 Nov. A person the
 host no longer resolves, or who may no longer open the session, gets no
 authority: the turn still runs, each tool call is refused, and
 `vibe64.agent_message.tool_authority_refused` records why. The person's own
-Continue of a waiting workflow is their browser Send and keeps its authority.
+Retry, Fix it or Check delivery is their browser Send and keeps its authority.
 Vibe64's own send runs without any request (`runWithoutActionRequest`), as
 everything that follows a turn's end does
 ([serviceTurnPublication.js](../../../packages/vibe64-terminals/src/server/serviceTurnPublication.js)):
@@ -2567,12 +2570,15 @@ through `planRetry`), disabled while the answer runs with no line under it (the
 owner, 8 Dec 2026; `tests/client/vibe64OneContinue.vitest.js`).
 Its buttons emit the step's own kinds (`press`); the chat sends Fix it through
 `planFix` and Retry through `planRetry` (`useVibe64Passes.js`), and a pressed
-secondary Retry keeps its focus (`pendingAction`, `v-pending`). It has at most one filled action (Implement plan, Continue, Check
-delivery, Fix it, or a stopped plan's lone Retry), which follows the shared
-disabled-says-why pattern: held by other chat work, it stays greyed out with
-its reason under it ("Continue is available when this answer ends.", tied by
-`aria-describedby`), while Check delivery, which only reads the saved attempt,
-stays available. A refused action (a Continue, Implement plan, Check delivery,
+secondary Retry keeps its focus (`pendingAction`, `v-pending`). It has at most one filled action (Implement plan, Check
+delivery, Fix it, a stopped plan's lone Retry, a goal's or lost progress's
+Continue), which follows the shared disabled-says-why pattern: held by other
+chat work, it stays greyed out with its reason as its tooltip and accessible
+description ("available when this answer ends"), while Check delivery, which
+only reads the saved attempt, stays available. A request never offers a
+Continue of its own (10 Dec 2026): one that ended shows its error (a `notice`
+card, no action), and the person's next message goes on. A refused action (a
+Retry, Implement plan, Check delivery,
 or the finished plan's Yes or No) goes through the shell's action feedback to
 the snackbar and stays beside its control until the person acts again or the
 saved request's id, stage, status or delivery changes; a read that brings back
@@ -3047,11 +3053,12 @@ after a server restart becomes visibly retryable. A new request cannot overtake
 an unresolved pending request. Active-turn steering bypasses classification.
 
 The original routing coordinator retains schema-seven workflow state independently
-of delivery: working/waiting/complete plus planning/implementation/review/pass. Router
+of delivery: working/complete (schema 8: a request never waits, 20261211-requests-never-wait) plus
+planning/implementation/review/pass. Router
 classifies only a new Auto request into conversation, planning, implementation or
 review with a Senior/Junior role. A conversation request is no workflow: its
 turn gets no workflow instructions, routing records it complete when the turn
-completes (waiting otherwise), and an outcome it reports is refused. A Senior,
+completes (ended with why otherwise), and an outcome it reports is refused. A Senior,
 Junior or Custom request from main chat is an implementation-stage workflow
 from admission, without Router, and a request that runs a plan's pass is a
 pass-stage workflow; generated Junior work, an explicit task in a lesson,
@@ -3101,9 +3108,10 @@ changes the plan.** with `ASSISTANT_PLAN_CHANGE_MESSAGE`, and sets
 `resumeImplementation`: that planning turn may report handoff once the change is
 saved (with the plan's revisions), and routing then continues the same request's
 implementation in a new turn, Junior's in Auto, with **Plan changed.
-Implementation continues.**; a wait pauses it. A new planning request admitted
-while Auto's implementation of an involved plan waits unstopped gets
-`resumeImplementation` the same way; after Stop it does not, and Continue resumes.
+Implementation continues.**. A request with `resumeImplementation` carries the
+plan (`planBound`): its question stops the plan for the answer, and a wait,
+refusal, stall, interruption, Stop or unreported end stops the plan with why,
+for Retry, so a plan never reads Building with nothing to build it.
 A stopped or failed turn never uses the handoff. Junior's own `write` that
 changes Plan content (`vibe64_work_plan_content_senior_only`) is often a slip
 while ticking marks, so it hands nothing on: Junior hears the refusal with how to
@@ -3179,9 +3187,8 @@ never the turn's change, and Progress alone never satisfies it. Implementation t
 its Review and Deslop completes it, rather than that a final check follows. An outcome whose plan has more items built
 than the request's previous plan resets the request's step allowance, so a plan
 that keeps building items is not stopped after eight automatic steps; turns that
-build nothing still are. Continue for a waiting implementation follows the plan
-as it now is (an active plan that changed since is accepted); other stages still
-refuse a changed retained plan.
+build nothing still are. Retry of a stopped implementation follows the plan as
+it now is.
 
 Stop ends the turn. A message admitted while the saved request is stopped and
 its own native turn still runs (`isStoppedTurn`) is never steered into it:
@@ -3286,21 +3293,20 @@ RUN scope, which its checklist follows; an older Genesis ignores them
 (`sessionPassListings.unit.test.js` refuses a listing or prompt made anywhere
 else).
 
-A request whose step belongs to a plan (`planBound`: `planInvolved` at the
-plan's Review and Deslop or an implementation from it) can't outlive that
-plan, however it ends: `endWithPlan` completes it and clears its follow-up,
-outcome, error, answer wait and timed resume, so the next step, read from the
-request alone, offers no Continue for a step of a plan that is gone. `finishPlan`
+A request that carries a plan (`planBound`: `planInvolved` at the plan's Review
+and Deslop or an implementation from it, or Senior's change to a building plan,
+`resumeImplementation`) can't outlive that plan, however it ends: `endWithPlan`
+completes it and clears its follow-up, outcome, error, answer wait and
+`resumeImplementation`, so nothing of a plan that is gone is offered. `finishPlan`
 ends it so, as does a plan completed during a goal and archived at once. The
 person's **Archive** (`changeSessionWorkPlan`, under the session's agent-write
 lock, which routing's own writes take) calls routing's `planEnded`, which ends
-the saved request when it waits at one of the plan's steps, stopped or not; one
-whose turn runs is refused the archive, and any other request stays as it is. A
+the saved request when it carries the plan and its turn has ended; one whose
+turn runs is refused the archive, and any other request stays as it is. A
 turn that archived its own plan (as the person asked it) ends its request at its
 end (`endedWithPlan`), whatever it reported; a plan that can't be read is not
-taken for ended. Continue of a request whose plan is gone (one an older release
-left waiting) ends it the same way and sends nothing (`{ ok: true, delivered:
-false, status: "complete" }`). A new plan Senior's own turn makes current in
+taken for ended. Check delivery of a request whose plan is gone ends it the same
+way and sends nothing (`{ ok: true, delivered: false, status: "complete" }`). A new plan Senior's own turn makes current in
 its place (`new` with `archiveCurrent`) leaves a current plan, from which the
 request goes on as its step's rules say: plans carry no identity across
 revisions that would tell a replacement from a rewrite.
@@ -3314,11 +3320,9 @@ keeps it (`state.json`, `readPlanState`/`writePlanState` in
 `assistantWorkPlan.js`; `records.recordPlanState` and `records.stopPlan` publish
 `work-plan-changed`), and the plan summary's step carries it (`step.planState`),
 so the plan bar and the next step read it with the plan. No record is a plan not
-running; archiving or replacing the plan drops it. An earlier editor's data is
-read once as the new states (`workPlanState`, `earlierPlanState`): a failed
-`verification.json` is Stopped in Checking, a request working on the plan is
-Building (Checking while its Verification ran), one waiting at a plan step
-(Stop, `planPaused`, a question, a wait) is Stopped. Implement plan, Retry and
+running; archiving or replacing the plan drops it, and nothing else is read for
+it (no reading of an earlier editor's request: there is no past, 10 Dec 2026).
+Implement plan, Retry and
 Fix it start Building; a chat turn whose report first works a plan not running
 does too.
 
@@ -3446,13 +3450,13 @@ plan (items 31-34, 8 Dec 2026, the owner: "A plan continues when a person
 speaks"). Steered into the plan's running turn, it joins that turn
 (`joinSteering`, which makes the turn's report stale) and the plan goes on: the
 turn's next report moves it as any report does. Sent between the plan's turns
-(`worksPlan`: the request worked it, Senior's `resumeImplementation` plan change
+(`planBound`: the request carries it, Senior's `resumeImplementation` plan change
 too) while the plan is Building, it joins the plan's request as accepted
 steering (`joinPlan`): the chat shows the bubble at once (`writeMessage`), no
 request of its own is dispatched, and the plan's next turn carries it in its
-"Accepted steering" line (`steeringLine`, `prepareFollowup`, `refreshFollowup`);
-where that turn waits for Continue (`continuable`), the message is that Continue
-(`continueRequest`). An entry stays `unanswered` until a turn's delivery receives
+"Accepted steering" line (`steeringLine`, `prepareFollowup`); where that turn's
+delivery is unconfirmed (`continuable`), the message checks it
+(`continueRequest`), sending the step once as it was prepared. An entry stays `unanswered` until a turn's delivery receives
 it; one no turn will receive (its request ended, its host check runs, or the plan
 stopped, `takeUnanswered`) is sent after the turn as one request of the person's
 own, "Answer my message above." (`answerJoined`), so a message is never lost.
@@ -3554,7 +3558,7 @@ except a goal at its usage limit, which Vibe64 continues once the limit resets.
 Precedence, top wins: a decision (questions the chat shows, or a request
 awaiting the person's answer: "Needs you: …" ("The assistant needs you" without
 a stage), "It asked 2 questions. Answer below; your reply goes back to it.",
-with Stop while the work waits for that reply or to go on); a plan not yet
+with no Stop: nothing runs); a plan not yet
 started ("Plan ready: 3 items", or "Plan ready: 2 of 6 built", "Implement plan
 starts …", with Implement plan and View plan); a stopped plan (`workPlanState`:
 one a message paused reads "Plan is paused. A message was received. Press
@@ -3562,14 +3566,12 @@ one a message paused reads "Plan is paused. A message was received. Press
 stopped: …" with its message, first error lines and log, and Fix it with Retry
 beside it where something failed (`check-failed`, `check-not-run`, `stalled`),
 else Retry alone; the actions show only where Main chat can go on with a plan,
-`planContinues`); the chat's routing request when it shows: a delivery left
-unconfirmed ("Did the AI get …?", Check delivery), a request the person stopped
-("Paused: …", "Stopped by Ann at 13:32. Continue carries it on, or send a
-message to do something else.": `turnStopSentence` names who stopped it, never
-"you"), any other waiting request ("Stopped at 13:32: …" with the
-interruption's reason, "Plan: …" naming the items that wait on the person, or
-"Waits for you: …", each "Continue carries it on.", with Stop while it is
-unsent), or a request shown only for its error; a goal waiting for Continue
+`planContinues`); the chat's routing request when it shows, which never waits
+(10 Dec 2026): a delivery left unconfirmed ("Did the AI get …?", Check
+delivery), or a request that ended with an error ("Stopped before it
+finished." and why, no action: the person's next message goes on); a request
+the person stopped shows no card (its chat's stop entry and the snackbar,
+`turnStopSentence`, name who stopped it, never "you"); a goal waiting for Continue
 (`assistantGoalWaits`: paused, blocked or `usageLimited`, the server's
 `RESUMABLE_GOAL_STATUSES`: "Goal paused", "Goal blocked", "Goal out of credit"
 or "Goal waits for the usage limit", with "Continue starts its next turn." or,
@@ -3580,52 +3582,45 @@ assistant", "Continue sends “Continue.” as your message."); a plan not runni
 with items built or at its Review and Deslop (an earlier editor's half-built
 plan), its line with Retry; otherwise the plan's line, or "Plan done". The work is named as
 the plan names it (`workPlanWork`: the item, Review and Deslop, or changing the
-plan). Continue's kind says what it carries on: `continue`, the waiting
-request's own (`reviewAction: "retry"`); `goal` (`changeGoal("resume")`);
+plan). Each action's kind says what it carries on: `check`, Check delivery
+(`reviewAction: "retry"`, which only an uncertain delivery accepts); `implement`;
+`goal` (`changeGoal("resume")`);
 a stopped plan's `fix` (`planFix` in `useVibe64Passes.js`: "Fix what stopped the
 plan.", `passAction: "fix"`) and `retry` (`planRetry`: "Resume the plan where it
 stopped.", `passAction: "continue"`), each the person's own message; and `lost`
 (`continueConversation`, which sends "Continue." as the person's message, or
-keeps a draft or attachments for review instead). The
-secondary action stops the waiting work: Stop (`skip-review`); a stopped
-plan's secondary is its Retry. The composer's Stop stops that answer
-(`interruptAgentTurn` in `serviceAssistant.js`). What runs, and work waiting for the person's reply, has
-Stop too (the owner, 29 Nov 2026: "we STILL need one here"), which ends it
-instead of answering it: the chat's `stopNextStep` is the composer's own Stop
-(`requestAgentInterrupt`) while an answer runs, otherwise the waiting work's
-Stop; both reach that one server Stop. Pressed, Stop shows "Stopping…" and stays
+keeps a draft or attachments for review instead). What runs has Stop as its
+secondary action (the owner, 29 Nov 2026: "we STILL need one here"); a stopped
+plan's secondary is its Retry. The chat's `stopNextStep` is the composer's own
+Stop (`requestAgentInterrupt`) while an answer runs, otherwise the background
+work's Stop (`skip-review`, `interruptAgentTurn` in `serviceAssistant.js`);
+both reach that one server Stop. Pressed, Stop shows "Stopping…" and stays
 focusable (`v-pending`); refused, "It did not stop. Try Stop again." shows beside
 it. A pressed
-action shows "Continuing…", "Starting…" or "Checking…"; a held one says when it
-becomes available ("Continue is available when this answer ends.", "… once
-your message is sent", "… once your spoken message is sent").
+action shows "Continuing…", "Starting…", "Retrying…" or "Checking…"; a held one
+says when it becomes available, as its tooltip ("available when this answer
+ends", "… once your message is sent", "… once your spoken message is sent").
 
 The plan's line (`workPlanStatusLine`), which the next step and the problem
 report read, comes from the plan itself: the plan summary's `step`
 (`workPlanStep`: implementing, with how many items are built and tested and its
 items not built by status, working, ready, blocked or waiting; its Review and
-Deslop once every item is built; or completed), unless the
-chat's routing request waits for the person's answer or shows questions (needs
-you, with their number), or otherwise waits. Only a stopped request (the
-person's Stop) reads as paused; any other waits ("Waiting: …"). Either line
-first says what waits: the plan's progress and the items it is on ("Paused: 2 of
-6 built, 0 tested · Replies join their thread"), Review and Deslop or changing the plan, then "Send a message to go
-on" ("Choose Continue to go on" for a plan the person paused): it never names
-an action, which the next step shows. Otherwise it shows progress, never a
-position: "Plan: 2 of 6 built, 0 tested · working on: A and B · blocked: C",
+Deslop once every item is built; or completed) and the plan's own record
+(`step.planState`), never the chat's request. It shows progress, never a
+position, and never names an action, which the next step shows: "Plan: 2 of 6 built, 0 tested · working on: A and B · blocked: C",
 naming the items State lines mark working (else the ready ones, which the
 implementing turn starts together) and those blocked on the person; titles are
 plain words (`plainTitle` strips emphasis, code and links), and "tested" counts
 only items a test run Vibe64 recorded passed. "Plan ready" names the ready items
 Implement plan starts. It
-never says whose turn runs meanwhile: a message the person sends replaces a
-waiting request, or joins the running turn as a steer, so a turn running beside
+never says whose turn runs meanwhile: a message the person sends replaces an
+ended request, or joins the running turn as a steer, so a turn running beside
 one is not a request of theirs. A title its author ended with a full stop keeps
 one where the line goes on after it (`workPlanTitleInText`), as does the
 completed plan's archive notice. "Plan:
 Review and Deslop" reads as such only while a request is working; with nothing
 running it the line reads "Plan: built, ready for Review and Deslop", and the
-next step offers the plan's Continue where it can start it. The plan
+next step offers the plan's Retry where it can start it. The plan
 viewer exposes that step from its summary read, which reloads on every plan
 change. While files changed since the plan's last update the line ends with
 that count ("· 12 files changed since the plan's last update"), never with the
@@ -3677,7 +3672,7 @@ is refused (above). The plan guidance (`workPlanInstructions`) tells every role
 to keep the marks, State lines and Progress current itself, the last item too before its turn ends, and an implementation turn that
 stops short of reporting the plan finished leaves it where it is: the next step
 then reads "Plan: built, ready for Review and Deslop" once every item is built,
-and the plan's Continue starts it. A Junior chat's turn reports the plan
+and the plan's Retry starts it. A Junior chat's turn reports the plan
 finished like any other in Main chat's own requests (`reviewsPlan`), so its
 built plan goes on to the plan's Review and Deslop on Senior too.
 
@@ -3727,11 +3722,12 @@ explicitly completed through its existing lifecycle operation.
 
 After the exact native turn succeeds, continue retains role/stage; handoff moves
 a plan reported finished to its Review and Deslop, that review's saved substantial in-scope rework back to
-the implementation, and otherwise ends the work. Save is a separate choice. Real blockers wait; accepted steering invalidates an older outcome
-and retains the running role; once the steered turn reports again and succeeds, it
-advances, completes and saves as an unsteered turn would. Stop prevents late work. Failed/interrupted turns,
-missing outcomes, changed plans and missing final-explanation proof remain waiting.
-Two no-progress turns or eight automatic steps wait for inspection. The person's Continue of the waiting stage resets that allowance. Planning never admits implementation itself.
+the implementation, and otherwise ends the work. Save is a separate choice. A wait ends the request ("Over to you."; a
+plan's stops, for Retry); accepted steering invalidates an older outcome and retains the running role; once the steered
+turn reports again and succeeds, it advances, completes and saves as an unsteered turn would. Stop prevents late work.
+Failed/interrupted turns, missing outcomes, changed plans and missing final-explanation proof end the request with why
+(a plan's stop it, for Retry). Two no-progress turns or eight automatic steps end it the same way; a plan's Retry
+resets that allowance. Planning never admits implementation itself.
 
 The same durable follow-up owner captures fresh message identity, full original
 request, accepted steering, involved plan and recent visible messages. Ordinary
@@ -3740,11 +3736,8 @@ helper cleanup remain authoritative. Delivery has routing/pending/sending/uncert
 accepted/failed states; workflow stage is never encoded into delivery. Saved receipts
 win over interrupted transport errors. Retry only inspects the same receipt.
 A restart never re-sends a message that may have gone out (uncertain delivery keeps Check delivery); a next step
-whose scheduling it cut off is decided once at recovery, and any other step it left unsent waits for the person's
-Continue (Refused automatic steps, below). The
-next step's Continue carries on the retained stage, which its headline names (the
-button is Continue for every stage), and uses the existing retry/Stop actions;
-uncertain delivery keeps Check delivery. Explanations remain
+whose scheduling it cut off is decided once at recovery, and any other step it left unsent ends, saying why (a plan's
+stops, for Retry; Refused automatic steps, below); uncertain delivery keeps Check delivery. Explanations remain
 persisted Status messages. Existing and projected outcome messages render collapsed under Workflow details,
 without rewriting saved history; the newest one also says where a running or stopped plan is now, in the plan
 bar's words (`chatTurnsWithPlanState` in `src/lib/vibe64ChatDelivery.js`, "Plan: waiting on background
@@ -3752,11 +3745,11 @@ commands · the full test suite, part 2 of 4 (unit tests)"). When the current er
 explanation, the composer shows only actions. Separate delivery or cleanup
 errors keep their own collapsed details and recovery controls. The submit owner
 retains the pending action name so its button immediately reports Starting,
-Continuing or Checking until delivery settles; duplicate submissions and Stop
+Retrying or Checking until delivery settles; duplicate submissions and Stop
 are disabled during that submission.
 
-A waiting Auto Planning notice with an active saved plan also offers View plan
-and Implement plan. View plan opens the existing viewer. Implement plan sends a
+An Auto plan not yet approved (Plan ready, nothing built) offers View plan and
+Implement plan once what answered since has ended. View plan opens the existing viewer. Implement plan sends a
 new ordinary human message through the retained conversation owner, without
 consuming the composer draft, and supplies the existing planRevision contract.
 That explicit input chooses implementation deterministically (Junior unless the
@@ -3773,7 +3766,8 @@ An obsolete callback cannot archive a different plan. No checklist-based complet
 or history replay is introduced. The numbered `20261010-assistant-workflow` stopped-
 service upgrade uses the existing verified backup/publisher and session-store transform
 for Main and temporary metadata. It retains actor, receipt, native identities and
-stages, freezes unfinished scheduling at waiting and refuses unsupported records.
+stages, froze unfinished scheduling at waiting (schema 5; `20261211-requests-never-wait` ends any request still
+waiting) and refuses unsupported records.
 No request-time conversion or automatic continuation authority is granted.
 
 Codex prepares private per-thread provider configuration, detaches and resumes
@@ -5959,24 +5953,21 @@ the follow-up recorded). That protection stays: a step is never delivered over s
 caller (the turn end's next step, the plan's Review and Deslop, Senior's plan handoff, the act handoff) hands its
 refusal to `settleRefusedStep` in
 [assistantRoutingOutcomes.js](../../../packages/vibe64-terminals/src/server/assistantRoutingOutcomes.js): the
-request waits for the person's Continue with the refusal as its error, its delivery `uncertain` when the step's
+request ends (`complete`) with the refusal as its error, its delivery `uncertain` when the step's
 message may have left (`attemptedMessageId`, so nothing is sent twice), else `pending`. Nothing decides it again
 later: no step is owed to a planned restart (the notice holds no step back), none waits for an AI account to be set,
 and no message from another session passes it. The owner's words (7 Dec 2026): "A failure ... should stop things,
 with the correct message, and then the retry is up to the user."
 
 A next step the server's recovery decides for a turn an earlier server sent and never saw end (a restart cut off its
-scheduling) is delivered like any other: the restart kept the state, and the step was the turn's own. The person's
-Continue of a waiting follow-up records the conversation as it is now before delivering (`refreshFollowup`): their
-Continue is newer than anything the chat holds; it still refuses a plan the step no longer fits (`followupFitsPlan`),
-letting an implementation go on from the active plan as it now is. Stop and Cancel end a waiting step; a new request
-the person sends replaces it like any unsent handoff.
+scheduling) is delivered like any other: the restart kept the state, and the step was the turn's own. A refused step is
+never sent later: the person's next message is a new request that replaces it like any unsent handoff, a stopped plan's
+Retry starts the plan's next turn from the plan as it now is, and Check delivery of an uncertain step only asks the AI
+for the receipt (`continueRequest`).
 
 The turn end itself is never lost to a busy lock: in Main chat, `exclusiveAtTurnEnd` queues again for the session's
 lock after the usual wait, until it runs or routing closes, as `exclusiveAfterWrites` already did behind a Save or
-Update, so no page has to reconcile the session for the request's next step to start. A request an older editor saved
-waiting with `followup.owed`, `followup.awaitsAccount`, an interruption marked `awaitsAccount` or a `resumeAt` reads as
-the waiting request it is: the next step says "Stopped at HH:MM: …" with Continue, and nothing starts it by itself.
+Update, so no page has to reconcile the session for the request's next step to start.
 Focused evidence: `assistantNextStep.unit.test.js`, `assistantRoutingTurnResume.unit.test.js`.
 
 ## Source-less learning uses the same native Main owners
@@ -6403,8 +6394,8 @@ before still running it) is tried once more after one short wait for the whole
 pass (`retryAfterMs`, 5 seconds: at boot the AI engine may not be ready yet, 7
 Dec 2026); failing again it is stopped, unless the run before still runs it
 then: routing's `stopUnrecovered` leaves
-the request waiting with its resume prepared and "Vibe64 could not resume this
-turn after the restart: <reason>. Choose Continue to try again.", writes the red
+the request ended with "Vibe64 could not resume this turn after the restart:
+<reason>. Send a message to go on." (a plan's stops, its message naming Retry), writes the red
 `not-resumed` entry once, logs `vibe64.turn_resume.recovery_stopped`, and records
 the run that sent it (`recoveryStopped`), so later restarts skip that request,
 and a Main chat agent run it left marked active, until it is sent again. Nothing
@@ -6434,27 +6425,27 @@ retry is up to the user") decides the rest, with one automatic step:
   person it ran for; its entry is the green "carried on" line. A send an earlier
   run left unsent is sent as it was left. A resume that can't be sent (an AI
   account its person can't use now, a refusal) stops it: "Vibe64 could not
-  resume this turn after the restart: <reason>. Choose Continue to try again.",
+  resume this turn after the restart: <reason>. Send a message to go on.",
   its `failed` entry. A plan whose final check was running runs its whole check
   again instead of resuming a turn.
 - **Anything else stops it** (`stopTurn`): a crash, the engine stopping, a lost
   connection, an overloaded service, a sign-out, a usage limit, any other error.
-  The request waits with its resume prepared, led by `resumeNoteForAi`, and one
-  plain error (`interruptionStop`: what ended it, then "Choose Continue to try
-  again.", "Sign in to it again in AI Accounts, then choose Continue." after a
-  sign-out, "Choose Continue once the limit resets." at a usage limit), and its
-  red entry (`not-resumed`, `sign-in` or `usage-limit`) is written once. A
-  request that works the plan (`planBound`) stops the plan instead
-  (`records.stopPlan`, reason `interrupted` with a few words such as "the
-  connection to the AI was lost") and ends, its Retry the plan's: its one
-  message names Retry where the chat's names Continue (`interruptionStop`'s
-  `action`; a resume that can't be sent the same), since a plan stopped where
-  nothing failed for the AI to fix offers Retry alone. A send an
-  earlier run left unsent waits as it was left. Nothing is scheduled: no
-  backoff, no wait for a usage limit's reset, no continuation when an AI account
-  is set, and no loop rule, since nothing repeats by itself. The person's
-  Continue (or a new message) is the only way on; a Continue the AI account
-  still refuses sends nothing and leaves it stopped with the refusal.
+  The request ends with one plain error (`interruptionStop`: what ended it,
+  then "Send a message to go on.", "Sign in to it again in AI Accounts, then
+  send a message." after a sign-out, "Once the limit resets, send a message."
+  at a usage limit), and its red entry (`not-resumed`, `sign-in` or
+  `usage-limit`) is written once. A request that carries the plan (`planBound`)
+  stops the plan instead (`records.stopPlan`, reason `interrupted` with a few
+  words such as "the connection to the AI was lost") and ends, its Retry the
+  plan's: its one message names Retry (`interruptionStop`'s `action`; a resume
+  that can't be sent the same), since a plan stopped where nothing failed for
+  the AI to fix offers Retry alone. A send an earlier run left unsent keeps its
+  delivery, so an uncertain one is checked, never sent twice. Nothing is
+  scheduled: no backoff, no wait for a usage limit's reset, no continuation when
+  an AI account is set, and no loop rule, since nothing repeats by itself. The
+  person's next message (a plan's Retry) is the only way on, and the AI reads
+  the red entry with the conversation; a message the AI account still refuses
+  is refused unsent with that reason.
 
 While the latest interruption's usage limit holds (its `resetAt`, which its
 engine named, is still to come), a turn that ends because its conversation no
@@ -6847,14 +6838,12 @@ says a finished plan's Review and Deslop covered them exactly
 works (`vibe64_plan_review_assistant_working`), runs under the session's
 agent-write lock, and leaves Genesis's record files for Save to commit. The
 proof remembers each pass it recorded and is used up only once both are, so
-marking one leaves the other offered. The plan's Continue is the next step's (kind `plan`),
-never the list's. During a goal the list says **A pass can't start during a
+marking one leaves the other offered. A stopped plan's Retry is the next step's, never the
+list's. During a goal the list says **A pass can't start during a
 goal. Continue it above the message box, or cancel it in Goal, first.** A
-`passAction: "continue"` (the next step's, or Colleague's) that arrives while
-the plan's Review and Deslop waits continues that request as its own Continue
-does (`continueRequest` in `assistantRoutingContinue.js`, which both take): the
-same messageId, its account wait and its review message kept, rather than
-saving it stopped and starting a new request. Several passes are never suggested.
+`passAction: "continue"` (the next step's Retry, or Colleague's) at a built plan
+starts its Review and Deslop as a request of its own on Senior
+(`planActionStep`). Several passes are never suggested.
 The session's `passes` read adds the commits on the session's source since each
 `lastRun` (`git rev-list --count`), and the list shows `Last: <date> · <n>
 commits since` (`lastRunLabel`) or `Never completed`. A run's button sends that run's

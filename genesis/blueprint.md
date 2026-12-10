@@ -469,7 +469,8 @@ Routing progress appears with the message, without a duplicate banner above the
 composer.
 A plan's steps are Implementation, Review and Deslop, and Completed, and once
 the person approves it, it runs to the end; only a question for the person or
-Stop pauses it, and Continue resumes it from the plan as it now is. It stays in
+Stop stops it, and Retry (or the person's answer) resumes it from the plan as it
+now is. It stays in
 Implementation until every item is built. Each item names the items it depends
 on (an indented "Depends on: none" or "Depends on: 1, 3" line, which planning
 writes for every item; an item without one depends on every earlier item, so
@@ -552,8 +553,8 @@ continues, pauses or stops the chat's plan.
 The person's messages never stop or pause a plan that is being built; only
 Stop stops a plan (the owner, 8 Dec 2026: "A plan continues when a person
 speaks"). A message sent while the AI's turn runs joins that turn and the plan
-goes on; one sent between the plan's turns joins its next turn, and where the
-plan waits for Continue it is that Continue; one no turn received is answered
+goes on; one sent between the plan's turns joins its next turn, and where that
+turn's delivery is unconfirmed it checks it; one no turn received is answered
 as the person's own request ("Answer my message above.") when the plan ends,
 stops or starts its host check. A request to change the plan mid-build hands the
 running turn over to Senior, who changes the plan, and the build resumes by
@@ -1470,8 +1471,10 @@ changes. Older hooks explicitly report when the cause is unknown.
 
 ## Auto, Senior and Junior
 
-Auto retains three workflow states: Working, Waiting and Complete, with a separate
-Planning, Implementation or Review stage. The working agent explicitly reports
+A chat has one status (10 Dec 2026, the owner: "a single source of a chat's
+status"): its request is Working or Complete and never waits; only a plan waits,
+in its own record (building, checking, or stopped with Retry and Fix it). Auto
+keeps a separate Planning, Implementation or Review stage. The working agent explicitly reports
 Continue, Handoff, Wait or Complete. Continue keeps its stage and role. Handoff
 (or Senior's complete) from an implementation turn on the active plan reports
 the plan finished; the server refuses it, naming the first open item, while
@@ -1501,13 +1504,13 @@ should stop things, with the correct message, and then the retry is up to the
 user"): a lost connection, an overloaded AI service, a usage limit, a sign-out
 or an account the person can't use, a crash, the AI engine stopping or the AI's
 error stops it with that reason and one plain message, and only the person's
-Continue (or a new message) goes on; setting an account or a limit resetting
+next message (a plan's Retry) goes on; setting an account or a limit resetting
 starts nothing. The one automatic step is a restart's: an update or orderly
 restart keeps the state, so the turn that was running resumes once, and a plan
 whose final check was running runs it again; a resume that can't be sent stops,
-saying why. A step any other turn or message came before waits for the person's
-Continue instead. Two turns without reported progress stop the work for
-inspection and the person's Continue (a plan's: Fix it or Retry); no limit
+saying why. A step any other turn or message came before ends instead, saying
+why. Two turns without reported progress stop the work, saying why (a plan's
+for Fix it or Retry, other work for the person's next message); no limit
 counts automatic steps. Stop suppresses late automatic
 work. Recovery never replays a sent message: Retry checks its original
 receipt; a next step whose scheduling a restart cut off, nothing of it sent, is
@@ -1763,17 +1766,15 @@ implementation of the exact active saved plan; continuing planning never grants
 implementation permission. Waiting outcomes keep one explanation under Workflow details in chat history;
 the composer shows only actions. Separate delivery and cleanup errors retain recovery details.
 Main chat shows one next step above the message box, the only place that offers
-to carry on waiting work: one Continue for one waiting thing, the same word
-everywhere, whether it carries on a waiting request (planning, implementation,
-the plan's Review and Deslop, a pass, the full test suite), a built plan's
-Review and Deslop, a waiting goal, or a turn whose progress Vibe64 lost track
-of. It says what waits and why, holds a request's status and error in Details
-with Report a problem, and offers Stop to leave waiting work. A held action says
-when it becomes available ("Continue is available when this answer ends."). The
-Passes list and the Goal menu point to it instead of offering their own
-Continue or Resume, and prompt hints wait while it offers an action. The
-plan's Continue sent while its Review and Deslop waits continues that request
-rather than replacing it. The card is one row: its icon, a headline cut with an
+to carry on what waits: a stopped plan's Fix it and Retry, a plan's Implement
+plan, a goal's Continue, Check delivery for a message that may have reached the
+AI, and Continue for a turn whose progress Vibe64 lost track of. A request never
+waits there (10 Dec 2026): one that ended says why, holding its status and error
+in Details with Report a problem, and the person's next message goes on. It
+offers Stop only for what runs. A held action says when it becomes available
+(its tooltip: "available when this answer ends"). The Passes list and the Goal
+menu point to it instead of offering their own Continue or Resume, and prompt
+hints wait while it offers an action. The card is one row: its icon, a headline cut with an
 ellipsis whose tooltip shows the whole of it, More and its actions. More opens
 the rest (what comes next, why an action waits, Details) and closes again when
 the step changes; Stop and No stay on the row, while on a phone the other

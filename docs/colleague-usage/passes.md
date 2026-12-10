@@ -272,6 +272,6 @@ Colleague can explain the passes, selecting and running them, a
 plan's steps and its Review and Deslop, Mark done, how a deep run's parts are
 counted and how suggestions work, the Full test suite reminder included. Accepting a part as it is stays yours. It
 can start passes for you by sending them to main chat, one or several with a
-run, each as a request of its own, and it can press the plan's **Continue** at
-your word.
+run, each as a request of its own, and it can press a stopped plan's **Retry**
+at your word.
 

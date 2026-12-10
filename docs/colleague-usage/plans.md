@@ -262,8 +262,9 @@ time:
 
 - While the AI's turn runs, your message joins that turn and the plan goes on.
 - Between two of the plan's turns, it joins the plan's next turn, which reads it
-  before its own work. Where the plan waits for **Continue**, your message is
-  that Continue. If the plan ends, stops or starts its final check before a turn
+  before its own work. Where that turn's delivery is unconfirmed, your message
+  checks it, so the turn goes on once. If the plan ends, stops or starts its
+  final check before a turn
   received your message, the AI answers it as a request of your own (the chat
   shows **Answer my message above.**).
 - When the AI asks you something, the plan waits (**Plan waiting: the AI asked
@@ -349,9 +350,9 @@ update or archive-and-replace; Senior asks if that choice is unclear.
 Archiving preserves the exact Plan and Progress pair and removes it from the current slot;
 it does not mark unfinished work completed. Archive is disabled while the
 assistant or its review is running. Wait for that work to finish.
-A step of the plan that waits for you (its implementation or its Review and
-Deslop, stopped or not) ends with the archived plan: the chat no longer offers
-**Continue** for it, and your next message starts a new request.
+A stopped plan's step (its implementation or its Review and Deslop) ends with
+the archived plan: the chat no longer offers **Retry** for it, and your next
+message starts a new request.
 If archiving fails, the plan stays visible and shared error feedback explains
 the problem. If the plan changed, refresh the viewer before trying again.
 
@@ -432,7 +433,7 @@ chat to continue a plan made current. Replacing a current plan with an archive
 ## Auto roles and workflow
 
 For Senior/Junior routing, implementation, review, Deslop, the UI pass, scope deferral and
-Stop or Continue recovery, read [Choose Auto roles and follow the
+Stop and Retry recovery, read [Choose Auto roles and follow the
 workflow](auto-workflow.md). Plan and Progress remain one paired artifact.
 
 

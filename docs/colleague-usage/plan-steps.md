@@ -180,8 +180,9 @@ is answered as a conversation of its own, without moving the plan, except your
 answer to a question the AI asked, which carries the plan on.
 
 A message you send while the plan is built never stops or pauses it: it joins
-the AI's running turn, or, between turns, the plan's next turn (where the plan
-waits for **Continue**, it is that Continue). If the plan ends, stops or starts
+the AI's running turn, or, between turns, the plan's next turn (where that
+turn's delivery is unconfirmed, it checks it, so the turn goes on once). If the
+plan ends, stops or starts
 its final check before a turn received it, the AI answers it as a request of
 your own, shown as **Answer my message above.** Asking to change the plan
 mid-build hands the turn over to Senior, who changes the plan, and the build
