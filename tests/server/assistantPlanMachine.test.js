@@ -267,6 +267,13 @@ test("a failed final check gets one automatic Fix it, sent as the person's own, 
   }
   // A fix that can't fix it says why in its own reply.
   assert.match(fix.input.message, /If you can't fix it, report wait, your reply telling the person in plain words what failed/u);
+  // 10 Dec 2026 (an AI "fixed" a machine's overload by undoing a seven-part split): how the check runs again, plainly.
+  for (const rule of [
+    /The final check's parts that failed: unit tests\./u,
+    /Run again with nothing changed, or with only the failing test files changed, it reruns only what failed, and every other part keeps its pass; any other change \(the app's code, a shared test helper, configuration, dependencies\) reruns every part\./u,
+    /A failure the machine caused \(load, a time limit, a broken download, a part cut off\) gets no change to the code: change nothing, report wait, and explain it in your reply, so the person presses Retry\./u,
+    /Never change how the Stack's Verification is split into parts, or what a part runs, to make the check pass: that is the person's decision\./u
+  ]) assert.match(fix.input.message, rule);
   assert.equal(f.state().automaticFix, true, "the request the automatic fix started says so");
   assert.ok(noticeTexts(f).includes(AUTOMATIC_FIX), noticeTexts(f).join("\n"));
   await fixedOnce(f);

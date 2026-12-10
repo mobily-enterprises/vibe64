@@ -146,7 +146,8 @@ check of named files never gets it. Vibe64 calls it once the plan's
 Review and Deslop has completed the plan, and again only when the person
 chooses Retry, or after an orderly restart (a planned stop or an update) while
 it ran; never after a crash, and never for a part or an item's files after a
-failure.
+failure: a failed part reruns only what failed within this call (`narrowed`
+below).
 
 Its `request` holds:
 
@@ -157,7 +158,8 @@ Its `request` holds:
 | `onPart` | function, optional | Call it once per part, as the part's check is made, with `{ label, index, count, checkId? }` (`index` 1-based, `count` the declared parts, `checkId` the part's check, which `vibe64-helper check follow <checkId>` follows): the plan's record keeps it with the part's start, which `plan read` gives the AI (no person-facing text shows the id); the plan bar shows "Plan: waiting on background commands · the full test suite, part N of M (label)", and the chat's working line "Still working · waiting on background commands (the full test suite, part N of M)…". |
 | `tree` | string | The session's tree as one id (each checkout's content and installed dependencies, the tree's part of a check's key below), "" when it can't be read. For the host's information: which parts need not run again is `answered`'s. |
 | `onPartEnd` | function, optional | Call it with each part's run as that part ends, before the next one starts: `{ label, command, exit, counts, runId, failedFiles, output? }`, as in `parts` below (it may return a promise; waiting for it is the host's choice). Vibe64 keeps the part's pass at once, so a Retry right after Stop answers the parts finished so far even while the stopped part is still being torn down. A part it was not given is kept from `parts` when the check answers. A failed part's failures are kept too, counting as cut short at the final check's limit (20), so the agent's check of that part asked again runs only what failed. |
-| `answered` | object | The parts that passed on exactly what they check (the project's check records, which Vibe64 keeps from every part that ran to its exit, also before a stop), by label: each `{ command, counts, exit: 0, runId, failedFiles: [] }`, that pass's run. Answer it in `parts` as the part's run and don't run the part, so Retry or Resume goes on where the check stopped; call `onPart` only for the parts that run. A runner that ignores it runs every part. |
+| `answered` | object | The parts that passed on exactly what they check (the project's check records, which Vibe64 keeps from every part that ran to its exit, also before a stop), or whose pass carried over to a tree that changed only in the failed parts' failing test files, by label: each `{ command, counts, exit: 0, runId, failedFiles: [] }`, that pass's run. Answer it in `parts` as the part's run and don't run the part, so Retry or Resume goes on where the check stopped; call `onPart` only for the parts that run. A runner that ignores it runs every part. |
+| `narrowed` | object | The parts that run only what failed (the final check's rule under [The project's check records](#the-projects-check-records)), by label: each `{ files: string[], line: string }`. `files` are the failing files from the part's last run, relative to the session's source root, as its runner named them (a runner that names failing tests gives their files, each rerun whole). Run such a part as `runNamedFiles` runs a check of named files: its declared Verification command, then `--`, then the files, planned by the host's named-files machinery from the Stack's `## Test files` entry; print `line` first (it says what reruns and why), call `onPart` and `onPartEnd` for it, and answer it under its label in `parts` as usual, with `argv` (string[]) the command it ran when it can. Vibe64 records the part's run as narrowed when the command it ran (its `argv`, else the words after `--` in its `command`) is not the declared one; its pass completes the part's pass. A runner that ignores it runs the part whole, which records as a whole run, as before, so nothing breaks. No command line crosses the contract: Vibe64 sends files, the host plans their run. |
 
 It answers one of:
 
@@ -319,7 +321,7 @@ pass. The records live in the project's state (`checks/check-runs.json`),
 written under the project's lock by atomic replacement; one that can't be read
 is moved aside with a warning, never replaced unseen. Records of the checks
 before these (`named-checks.json`, and a host's own) are not read, so each
-check runs once more after the upgrade. Three rules read the records, for every
+check runs once more after the upgrade. Four rules read the records, for every
 check a host runs and every run of Vibe64's own plan (an item's runs, the final
 check and the quick check, which Vibe64 answers and records itself around the
 host's runner):
@@ -357,11 +359,34 @@ host's runner):
   whole when a failure is in a file it didn't name (a helper, the code under
   test), and, for a runner that names files only, as asked when every named
   file failed. Such a run keeps no pass and counts toward no full test suite,
-  so the check asked again after it passes runs whole once; the plan's final
-  check and a run before an item's change never run only what failed. An
-  item's run narrows by files through `runNamedFiles`. A record keeps at most
-  100 failing tests (past that, their files) and 50 failing files (past that,
-  nothing: the check runs whole).
+  so the check asked again after it passes runs whole once; a run before an
+  item's change never runs only what failed. An item's run narrows by files
+  through `runNamedFiles`. A record keeps at most 100 failing tests (past
+  that, their files) and 50 failing files (past that, nothing: the check runs
+  whole).
+- **The plan's final check reruns only what failed too.** A part whose last
+  run failed on exactly the same key runs only its failing files (`narrowed`
+  in `runWhole`'s request; for a runner that names failing tests, their files).
+  So does each failed part when the session's tree changed since only in the
+  files the failed parts' last runs named as failing, compared by content,
+  with everything else in the key as it was (folder, command, Development Env,
+  tool set, installed dependencies, connected copies); then each other part
+  that passed on that tree, whose runner the runner table knows (`runnerOf` on
+  its Test files entry or its command), keeps that pass: it is `answered`
+  without running, and recorded as carried over (`carried`). A part that
+  isn't a test runner (a lint, a type check, `jskit check`, a command the
+  table doesn't know) reads every file, so it runs whole; any other change
+  (the app's code, a shared helper, configuration, a lockfile, Env) runs every
+  part as before. A narrowed part's pass completes the whole run it follows
+  (`completes`): it is the part's pass, which answers the next final check and
+  counts toward the full test suite. Its failure keeps no pass, and the next
+  final check narrows again from that failure. A failed part's record keeps
+  the tree's contents (each checkout's HEAD tree and working changes by
+  content id), which the next final check compares with Git; a tree that
+  can't be read runs as before. A report that doesn't name every failure (a
+  crash, a global setup, a run stopped at the failure limit, a runner the
+  table doesn't know, a command with operands of its own) runs the part
+  whole.
 - **A check that grows slow says so.** A run that took over half as long again
   as its command's last pass from the same folder in the same place (the
   host's `where`), and over 30 s more, is recorded with a warning naming both
@@ -455,7 +480,8 @@ files.
 - Answers the record it kept, with the tree Vibe64 worked out (`tree`, a
   64-hex-digit id), and `warning` (string) when the run took noticeably longer
   than its command's last pass: print it. Only a record with `exit` `0`, not
-  narrowed and on inputs still as they were at `key` is a pass.
+  narrowed (or a final check's narrowed part that completes its whole run) and
+  on inputs still as they were at `key` is a pass.
 
 ### `recordWholeRun(sessionId, run)`
 

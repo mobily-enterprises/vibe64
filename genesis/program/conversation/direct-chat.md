@@ -2912,7 +2912,11 @@ with the key it was asked under; a named check given only as `check` and `files`
 gets its passed record, as before. Vibe64's own plan runs meet the same records
 around the host's runner (`checkRunnerRecords.js`): an item's run answers a pass
 and, on the session's tree after a failure, runs only the files that failed;
-the final check's parts that passed go to `runWhole` as `answered`, and each
+the final check's parts that passed go to `runWhole` as `answered`, and its
+failed parts, on the same tree or on one changed since only in the files their
+runs named as failing, as `narrowed` (their failing files and the line that says
+so; their pass completes the part, and on such a changed tree each other test
+part's pass carries over, answered: `consultWhole`), and each
 part is kept as the host finishes it (`onPartEnd`, so a Retry right after Stop
 goes on where it stopped), a failed one with its failures at the final check's
 limit of 20 (reaching it, the part's next check runs whole); the quick
@@ -3492,7 +3496,13 @@ implementation, told "The person resumed the plan where it stopped; nothing
 failed.", and `fix` is **Fix it**, Building with the
 stopped message, first lines and log told to the AI (`planActionStep`,
 `fixRequest`), with `CHECK_ENVIRONMENT_FIRST` before "Fix what failed" so
-failures the machine caused don't send it chasing bugs in the app; a plan its
+failures the machine caused don't send it chasing bugs in the app, and after a
+failed final check `finalCheckRules` (10 Dec 2026: an AI "fixed" a test
+machine's overload by undoing a project's seven-part split): the parts that
+failed, that nothing changed or only the failing test files reruns only what
+failed while any other change reruns every part, that a failure the machine
+caused gets no code change but an explanation and the person's Retry, and that
+the Verification's split into parts is the person's decision; a plan its
 Review completed opens again for the fix, whose finished report goes through
 the Review and Deslop to the check again (only while the chat's full test suite
 switch is on: off, Fix it's words promise only the Review and Deslop). They are

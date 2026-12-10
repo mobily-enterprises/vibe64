@@ -119,11 +119,13 @@
  *   listArgv: string[] | null, cwd: string, red: boolean, onStarted?: (runId: string) => void }) => Promise<CheckRun>} runNamedFiles
  * @property {(request: { session: object, signal?: AbortSignal, tree?: string,
  *   onPart?: (part: { label: string, index: number, count: number, checkId?: string }) => void,
- *   answered?: Record<string, CheckRun> }) => Promise<CheckRun>} runWhole
+ *   answered?: Record<string, CheckRun>, narrowed?: Record<string, { files: string[], line: string }> }) =>
+ *   Promise<CheckRun>} runWhole
  *   the plan's final check: every part, even after one fails, each announced once as its check is made (`checkId`),
  *   until the parts so far have failed 20 tests (`stoppedAfterFailures`, the rest in `notRun`); its `parts` may carry
  *   `firstLines`; a part `answered` names (by label) passed on exactly what it checks and runs nothing, its answer
- *   as given (checkRunnerRecords.js)
+ *   as given; a part `narrowed` names runs only its failing `files` (its declared command, `--`, the files, as a check of
+ *   named files plans them), printing `line` first (checkRunnerRecords.js)
  */
 /**
  * @typedef {{ command: string, counts?: object, exit: number, runId: string, output?: string } |

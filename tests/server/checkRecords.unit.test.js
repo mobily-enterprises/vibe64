@@ -663,3 +663,166 @@ test("a run whose host counted more failures than the end of its output names, o
   // Every failure it counted named: only that file; 3 failed with 1 named, or 20 at a cap of 20: whole.
   assert.deepEqual(asks.map((answer) => answer.narrow?.runArgv ?? (answer.run && "whole")), [[...command, "b.test.js"], "whole", "whole"]);
 });
+
+// The owner, 10 Dec 2026: "The sharding only makes sense if then only the failing tests are fixed. Otherwise it's a
+// monumental waste of time." A plan's final check of three parts: a lint (no test runner of the table) and two node
+// test parts, each a package script, whose failures their own reports name.
+const FINAL_PARTS = [
+  { label: "lint", argv: ["npm", "run", "lint"] },
+  { label: "unit", argv: ["npm", "run", "test:unit"] },
+  { label: "api", argv: ["npm", "run", "test:api"] }
+];
+const failsIn = (file) => B_FAILS.replace("test at b.test.js", `test at ${file}`);
+
+/**
+ * A session's final checks over a scratch source, through the host's runner as Vibe64 wraps it: `outcome(label, files)`
+ * says how each part the host runs ends (`files`: the failing files it was given, null for a whole run); `ran` is what
+ * the host ran, `requests` what it was asked.
+ */
+async function finalChecks(t, outcome) {
+  const root = await scratch(t);
+  const source = path.join(root, "sessions", "active", "session-1", "source");
+  await repository(source, {
+    "package.json": JSON.stringify({ scripts: { lint: "eslint .", "test:unit": "node --test", "test:api": "node --test" } }),
+    "app.js": "export const name = 1;\n",
+    "tests/unit/a.test.js": "export {};\n",
+    "tests/unit/b.test.js": "export {};\n",
+    "tests/api/c.test.js": "export {};\n"
+  });
+  const session = { sessionId: "session-1", metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: source } };
+  const stateRoot = path.join(root, "state");
+  const records = createCheckRecords({ stateRoot: async () => stateRoot, environment: async () => ({}), copiesOf: () => [] });
+  const ran = [];
+  const requests = [];
+  let next = 0;
+  const host = {
+    async runNamedFiles() { return assert.fail("no item runs"); },
+    async runWhole(request) {
+      const { answered = {}, narrowed = {}, onPartEnd } = request;
+      requests.push(request);
+      const parts = [];
+      for (const { label, argv } of FINAL_PARTS) {
+        if (answered[label]) {
+          parts.push({ label, ...answered[label] });
+          continue;
+        }
+        // A narrowed part, as the contract has it: its declared command, `--`, then its failing files.
+        const files = narrowed[label]?.files || null;
+        ran.push([label, files]);
+        next += 1;
+        const { exit = 0, output = "" } = outcome(label, files) || {};
+        const command = `vibe64-helper check -- ${[...argv, ...(files ? ["--", ...files] : [])].join(" ")}`;
+        const part = { label, command, exit, counts: null, runId: `chk_${next}`, failedFiles: [], output };
+        await onPartEnd?.(part);
+        parts.push(part);
+      }
+      return { command: "all", counts: null, exit: parts.find((part) => part.exit !== 0)?.exit ?? 0, runId: "", parts };
+    }
+  };
+  const runner = createRecordedCheckRunner(host, { records, stack: async () => ({ verification: FINAL_PARTS, testFiles: [] }) });
+  const inputs = (argv) => records.inputsOf({ session, argv, cwd: source, treeRoot: source });
+  return {
+    source, session, stateRoot, records, ran, requests,
+    check: () => runner.runWhole({ session }),
+    // Each part's pass on the tree as it is now, and whether every part has one.
+    partPass: async (label) => records.passOf((await inputs(FINAL_PARTS.find((part) => part.label === label).argv)).key),
+    passed: async () => records.entriesPassed((await inputs([])).tree, {}, FINAL_PARTS.map(({ argv }) => argv))
+  };
+}
+
+test("a final check's failed part reruns only its failing files on the same tree; their pass completes the part, which Retry then answers", async (t) => {
+  // The whole run fails, then its first rerun (a busy machine, say); the second passes.
+  let unitFails = 2;
+  const f = await finalChecks(t, (label) => (label === "unit" && unitFails-- > 0 ? { exit: 1, output: failsIn("tests/unit/b.test.js") } : null));
+  assert.equal((await f.check()).exit, 1);
+  assert.deepEqual(f.ran, [["lint", null], ["unit", null], ["api", null]]);
+
+  await f.check();
+  assert.deepEqual(Object.keys(f.requests[1].answered), ["lint", "api"]);
+  assert.deepEqual(f.requests[1].narrowed, {
+    unit: {
+      files: ["tests/unit/b.test.js"],
+      line: "rerunning only the 1 test file that failed in its last run (check chk_2): tests/unit/b.test.js. " +
+        "The rest of the part passed already, so a pass of these completes it."
+    }
+  });
+  assert.deepEqual(f.ran.slice(3), [["unit", ["tests/unit/b.test.js"]]]);
+  assert.equal(await f.partPass("unit"), null, "a narrowed run that fails keeps no pass");
+  assert.equal(await f.passed(), false);
+
+  // Retry narrows again from the newest failure; its pass completes the whole run's.
+  assert.equal((await f.check()).exit, 0);
+  assert.deepEqual(f.requests[2].narrowed.unit.files, ["tests/unit/b.test.js"]);
+  assert.match(f.requests[2].narrowed.unit.line, /\(check chk_4\)/u);
+  const completed = await f.partPass("unit");
+  assert.deepEqual([completed.runId, completed.narrowed.files, completed.completes], ["chk_5", ["tests/unit/b.test.js"], { after: "chk_2" }]);
+  assert.equal(await f.passed(), true, "every part passed on this tree, the completed one included");
+
+  const answered = await f.check();
+  assert.deepEqual([Object.keys(f.requests[3].answered), f.ran.length], [["lint", "unit", "api"], 5], "Retry answers every part");
+  assert.deepEqual(answered.parts.map(({ label, runId }) => [label, runId]), [["lint", "chk_1"], ["unit", "chk_5"], ["api", "chk_3"]]);
+});
+
+test("a fix that changed only the failing test file reruns only it; the other test part keeps its pass, the lint runs whole, and both count toward the suite", async (t) => {
+  let fixed = false;
+  const f = await finalChecks(t, (label) => (label === "unit" && !fixed ? { exit: 1, output: failsIn("tests/unit/b.test.js") } : null));
+  await f.check();
+  // The fix, committed: the failing test file alone.
+  await appendFile(path.join(f.source, "tests/unit/b.test.js"), "// fixed\n");
+  await git(f.source, "commit", "--quiet", "--all", "-m", "fix the test");
+  fixed = true;
+  assert.equal((await f.check()).exit, 0);
+  assert.deepEqual(f.ran.slice(3), [["lint", null], ["unit", ["tests/unit/b.test.js"]]], "the lint reads every file: whole");
+  assert.deepEqual(Object.keys(f.requests[1].answered), ["api"], "api's pass carried over");
+  assert.match(f.requests[1].narrowed.unit.line, /: tests\/unit\/b\.test\.js\. Since then only failing test files changed, so the rest of the part's pass stands/u);
+  const carried = await f.partPass("api");
+  assert.deepEqual([carried.runId, carried.exit, carried.carried.from], ["chk_3", 0, "chk_3"]);
+  assert.equal((await f.partPass("unit")).completes.after, "chk_2");
+  assert.equal(await f.passed(), true, "the completed and the carried parts count");
+
+  // The full test suite record reads the same: a whole run of an entry the person's check reports completes the suite.
+  const policy = createCheckPolicy({
+    project: {
+      createSessionStore: async () => ({ readSessionSourceDescriptor: async () => f.session, readSession: async () => ({}) }),
+      createRuntimeWithoutSource: async () => ({ stateRoot: f.stateRoot }),
+      projectInspectionEnvironment: async () => ({})
+    },
+    stack: async () => ({ verification: FINAL_PARTS })
+  });
+  const lint = { check: null, files: [], argv: ["npm", "run", "lint"], cwd: f.source, treeRoot: f.source };
+  const { key } = await policy.namedCheckRecord("session-1", lint);
+  assert.equal(await readFullTestSuitePass(f.stateRoot), null);
+  await policy.recordWholeRun("session-1", { ...lint, check: lint.argv, key, command: "npm run lint", exit: 0, runId: "chk_person" });
+  assert.ok(await readFullTestSuitePass(f.stateRoot));
+
+  await f.check();
+  assert.deepEqual(Object.keys(f.requests[2].answered), ["lint", "unit", "api"], "Retry answers every part");
+});
+
+test("a fix that changed the app's code reruns every part of the final check whole", async (t) => {
+  let fixed = false;
+  const f = await finalChecks(t, (label) => (label === "unit" && !fixed ? { exit: 1, output: failsIn("tests/unit/b.test.js") } : null));
+  await f.check();
+  await appendFile(path.join(f.source, "tests/unit/b.test.js"), "// fixed\n");
+  await appendFile(path.join(f.source, "app.js"), "// and the code\n");
+  fixed = true;
+  await f.check();
+  assert.deepEqual(f.ran.slice(3), [["lint", null], ["unit", null], ["api", null]]);
+  assert.deepEqual([Object.keys(f.requests[1].answered), f.requests[1].narrowed], [[], {}]);
+});
+
+test("a final check's part whose report doesn't say what failed (a crash) runs whole, beside a part that reruns only what failed", async (t) => {
+  let failing = true;
+  const f = await finalChecks(t, (label) => {
+    if (!failing) return null;
+    if (label === "unit") return { exit: 1, output: failsIn("tests/unit/b.test.js") };
+    return label === "api" ? { exit: 1, output: "Segmentation fault (core dumped)\n" } : null;
+  });
+  await f.check();
+  failing = false;
+  await f.check();
+  assert.deepEqual(Object.keys(f.requests[1].answered), ["lint"]);
+  assert.deepEqual(Object.keys(f.requests[1].narrowed), ["unit"]);
+  assert.deepEqual(f.ran.slice(3), [["unit", ["tests/unit/b.test.js"]], ["api", null]]);
+  assert.equal(await f.passed(), true);
+});

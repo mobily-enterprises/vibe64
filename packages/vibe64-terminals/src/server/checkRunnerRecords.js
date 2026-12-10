@@ -2,11 +2,14 @@
 // check policy: an item's run, the plan's final check and its quick check each answer a pass of exactly what they check
 // and run nothing, and each run is recorded. An item's run on the session's tree whose last run failed runs only the
 // files that failed, through the host's runner as ever (runNamedFiles takes files); a run before an item's change
-// (in check-copies/) and the plan's final check never run only what failed, though a final check's failed part keeps its
-// failures for the agent's next check of it. Where a run's answer carries the end of its
-// output, Vibe64 reads the files that failed from it with its own runner knowledge (testFileFailures.js), never a
-// guess. The host's runner is wrapped once, where Vibe64 receives it, so a plan's code asks it as before. A record that
-// can't be read or written never stops a check: the check runs, as it would with no records.
+// (in check-copies/) never runs only what failed. The plan's final check gives the host the parts to run only what
+// failed (`narrowed`, by label: the failing files and the line that says so, consultWhole) beside the parts it answers,
+// passed or carried over (`answered`); a pass of a part's failing files completes the part. A failed part keeps its
+// failures for the agent's next check of it, and the tree's contents for the next final check. Where a run's answer
+// carries the end of its output, Vibe64 reads the files that failed from it with its own runner knowledge
+// (testFileFailures.js), never a guess. The host's runner is wrapped once, where Vibe64 receives it, so a plan's code
+// asks it as before. A record that can't be read or written never stops a check: the check runs, as it would with no
+// records.
 import path from "node:path";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { failedOnly, namedFilesPlan } from "@local/vibe64-genesis/server";
@@ -88,25 +91,31 @@ function createRecordedCheckRunner(runner, { records, stack = readStackChecks })
     const source = sessionSourcePath(request.session);
     const declared = await quiet(stack(source));
     const entries = declared?.verification || [];
+    const testFilesRunner = (label) => (declared?.testFiles || []).find((candidate) => candidate.label === label)?.argv;
+    // Each part's pass, carried pass or run of only what failed (checkRecords.js consultWhole); none when the records
+    // can't be read: then every part runs whole.
+    const declaredParts = entries.map(({ label, argv }) => ({ label, argv, command: testFilesRunner(label) || argv }));
+    const before = await quiet(records.consultWhole({ session: request.session, cwd: source, treeRoot: source }, declaredParts)) || {};
     const answered = {};
-    const keys = {};
-    for (const { label, argv } of entries) {
-      const before = await quiet(records.consult({ session: request.session, argv, cwd: source, treeRoot: source }));
-      keys[label] = before?.key;
-      if (before?.answer) answered[label] = passAnswer(before.answer);
+    const narrowed = {};
+    for (const { label } of entries) {
+      if (before[label]?.answer) answered[label] = passAnswer(before[label].answer);
+      else if (before[label]?.narrow) narrowed[label] = { files: before[label].narrow.files, line: before[label].narrow.line };
     }
     // Each part that ran to its exit is recorded as the host finishes it (`onPartEnd`), so a Retry right after Stop
     // answers the parts finished so far even while the stopped one is still being torn down (E79); a part the host
     // answers only at the end (in `parts`, also beside a stop's refusal) is recorded then.
     const recorded = new Map();
     const entryOf = (part) => (answered[part?.label] ? null : entries.find((candidate) => candidate.label === part?.label));
-    const testFilesRunner = (label) => (declared?.testFiles || []).find((candidate) => candidate.label === label)?.argv;
     const recordPart = (part) => {
       const entry = entryOf(part);
       // A part answered from its pass is that pass, recorded already; one the host didn't run to its exit is no run. Each
       // part runs once in a final check: given again (in `parts`), it is the run recorded already.
       if (!entry || !Number.isInteger(part.exit) || recorded.has(part.label)) return recorded.get(part?.label);
-      const check = { session: request.session, argv: entry.argv, cwd: source, treeRoot: source, key: keys[part.label] };
+      const check = { session: request.session, argv: entry.argv, cwd: source, treeRoot: source, key: before[part.label]?.key };
+      // A part given only what failed that a host ran whole all the same (it ignores `narrowed`) is a whole run.
+      const ran = Array.isArray(part.argv) ? part.argv.map(String) : argvOf(part.command);
+      const narrow = narrowed[part.label] && ran.length > 0 && !sameArgv(ran, entry.argv) ? before[part.label].narrow : null;
       const kept = quiet(records.record(check, {
         command: part.command,
         counts: part.counts,
@@ -114,12 +123,14 @@ function createRecordedCheckRunner(runner, { records, stack = readStackChecks })
         runId: part.runId,
         output: part.output,
         runnerCommand: testFilesRunner(part.label) || entry.argv,
-        failureCap: FINAL_CHECK_FAILURE_LIMIT
+        failureCap: FINAL_CHECK_FAILURE_LIMIT,
+        narrowed: narrow,
+        keepsTree: true
       }));
       recorded.set(part.label, kept);
       return kept;
     };
-    const answer = await runner.runWhole({ ...request, answered, onPartEnd: recordPart });
+    const answer = await runner.runWhole({ ...request, answered, narrowed, onPartEnd: recordPart });
     const parts = [];
     for (const part of answer?.parts || []) {
       await recordPart(part);

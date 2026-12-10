@@ -12,9 +12,12 @@ runs again until you choose **Fix it** or **Retry** above the message box (see
 [When it fails](#when-it-fails)). A part that already passed on exactly the
 same code, installed dependencies and Development Env isn't run again, also
 when the check stopped after it (Stop, a lost test machine), so **Retry** goes
-on from the part where it stopped; the final check never runs only part of a
-part. Once 20 tests have failed, the
+on from the part where it stopped. Once 20 tests have failed, the
 check stops early (see [Stopped after 20 failures](#stopped-after-20-failures)).
+
+When the check runs again after a failure, only what failed runs again (see
+[What runs again](#what-runs-again)): a failed part reruns only its failing
+test files, saying so first, and their pass completes the part.
 
 Before the final check, while the AI works, a check that failed and is asked
 again runs only what failed, as its test runner reported it (the failing tests,
@@ -158,14 +161,44 @@ anything: a stopped plan never stops you talking.
 
 Then choose:
 
-- **Fix it**: the AI is told what failed (the message, its first error lines
-  and the log), checks the environment first, fixes what failed, and reports
+- **Fix it**: the AI is told what failed (the message, its first error lines,
+  the log and which parts failed), how the check runs again (below), that a
+  failure the machine caused (load, a time limit, a broken download, a part cut
+  off) gets no code change but an explanation, so you press **Retry**, and that
+  it never changes how the project's Verification is split into parts, which
+  is your decision. It checks the environment first, fixes what failed, and reports
   the plan finished; its Review and Deslop and then the final check run again
   (only the Review and Deslop, with **Run full test suite after plan** off). If
   that check fails, it gets its one automatic fix again before the plan stops.
 - **Retry**: the final check runs again as it is (after a fix of your own, or a
   machine that came back, say); parts that already passed on the same code
-  aren't run again. A failure gets its one automatic fix again too.
+  aren't run again, and a failed part reruns only what failed (see [What runs
+  again](#what-runs-again)). A failure gets its one automatic fix again too.
+
+### What runs again
+
+The final check runs again after a failure (the automatic fix, **Fix it** or
+**Retry**) and reruns only what it must:
+
+- **Nothing changed** (a **Retry** after a machine problem, say): each failed
+  part reruns only its failing test files, and every part that passed keeps its
+  pass. The part's output starts with a line saying so, for example
+  **rerunning only the 1 test file that failed in its last run (check …):
+  tests/form.test.js. The rest of the part passed already, so a pass of these
+  completes it.**
+- **Only the failing test files changed** (the fix was in the tests that
+  failed): each failed part reruns only its failing test files, and every other
+  test part keeps its pass from the code it passed on. Parts that aren't tests
+  (a lint, a type check, `jskit check`) read every file, so they run again.
+- **Anything else changed** (the app's code, a shared test helper,
+  configuration, installed dependencies, Development Env): every part runs
+  again, except one that passed on exactly the new code.
+
+A failed part whose report doesn't say exactly what failed (a crash, a setup
+that failed, a run stopped after 20 failures) runs whole. When the failing
+files pass, the part has passed: the plan is Done once every part has. When
+they fail again, the plan stops as before, and the next run reruns only what
+failed this time.
 
 Until then nothing saves the plan's work by itself: **Automatically save
 changes** saves nothing even when a request of yours finishes meanwhile, and

@@ -1,6 +1,6 @@
 // The project's check records: what each check a host ran checked and how it ended, one record per run, kept for the
 // whole project (a workspace's sessions are not walled off from one another), under ONE key of exactly what a check
-// checks. Three rules read them, for every check a host runs, whichever session or plan asks:
+// checks. Four rules read them, for every check a host runs, whichever session or plan asks:
 // - a check that passed is never run again on exactly what it checked: a check with the same key answers that pass
 //   and runs nothing, as `jskit verify` runs a check once per tree (the owner, 9 Dec 2026: "if a test has passed, and
 //   the code hasn't changed, it must NOT run again");
@@ -9,6 +9,12 @@
 //   ever redo the test that failed. The full pass will then catch any cross-breakage."). Such a run keeps no pass and
 //   is no whole run toward the full test suite, so the check asked again after it passes runs whole once. A report that
 //   doesn't name every failure, or names one in a file the check didn't name, runs whole;
+// - the plan's final check reruns only what failed too (the owner, 10 Dec 2026: "The sharding only makes sense if then
+//   only the failing tests are fixed. Otherwise it's a monumental waste of time."): a part whose last run failed on
+//   exactly these inputs runs only its failing files, and so does each failed part when the tree changed since only in
+//   the files the failed parts named as failing, everything else in the key as it was; then each other part that passed
+//   there, whose runner the runner table knows, keeps that pass (`carried`). A part's run of only what failed that
+//   follows a whole run of it completes that run (`completes`): its pass is the part's (consultWhole);
 // - a check that takes noticeably longer than its last pass of the same command says so, naming both times (warn only).
 //
 // The key: the check's command as asked, its files included; its folder in its checkout (the session's source, or a
@@ -30,7 +36,7 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { failedOnly, failedOnlyRun } from "@local/vibe64-genesis/server";
+import { failedOnly, failedOnlyRun, runnerOf } from "@local/vibe64-genesis/server";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { runProjectOperationExclusive } from "@local/vibe64-project/server/projectSourceMutationLock";
 import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
@@ -42,6 +48,9 @@ const RECORDS_KEPT = 2000;
 // FAILING_FILES_KEPT files nothing, so the check runs whole (that many failures is no rerun of a few).
 const FAILING_TESTS_KEPT = 100;
 const FAILING_FILES_KEPT = 50;
+// The most of a tree's contents a final check's failed part keeps, for the next one's comparison: past it (a tree with
+// thousands of working changes) that part's next run runs as though the tree changed anywhere.
+const CONTENTS_KEPT_BYTES = 256 * 1024;
 // Paths per Git call, well under any command line's limit.
 const PATHS_PER_CALL = 200;
 const GIT_TIMEOUT_MS = 60_000;
@@ -142,24 +151,74 @@ async function installedDependencies(root) {
 }
 
 /**
- * A checkout and the session's connected copies as one id: each one's content and installed dependencies. Null when one
- * can't be read, or when the copies' records couldn't be (`copies` null).
+ * A checkout and the session's connected copies, each one's content and installed dependencies (the checkout first, its
+ * name ""): what the tree's id is made of. Null when one can't be read, or when the copies' records couldn't be
+ * (`copies` null).
  * @param {{ root: string, copies?: { name: string, path?: string, root?: string }[] | null }} tree
- * @returns {Promise<string | null>}
  */
-async function treeIdentityOf({ root, copies = [] }) {
+async function treeContentsOf({ root, copies = [] }) {
   if (!root || !Array.isArray(copies)) return null;
   try {
     const roots = [{ name: "", root }, ...copies.map((copy) => ({ name: copy.name, root: copy.root || copy.path }))];
-    const checkouts = await Promise.all(roots.map(async ({ name, root: checkout }) => ({
+    return await Promise.all(roots.map(async ({ name, root: checkout }) => ({
       name,
       ...await checkoutContent(checkout),
       dependencies: await installedDependencies(checkout)
     })));
-    return sha256(JSON.stringify({ schema: SCHEMA, checkouts }));
   } catch {
     return null;
   }
+}
+
+const treeIdOf = (checkouts) => (checkouts ? sha256(JSON.stringify({ schema: SCHEMA, checkouts })) : null);
+
+/**
+ * A checkout and the session's connected copies as one id (treeContentsOf). Null when one can't be read.
+ * @param {{ root: string, copies?: { name: string, path?: string, root?: string }[] | null }} tree
+ * @returns {Promise<string | null>}
+ */
+async function treeIdentityOf(tree) {
+  return treeIdOf(await treeContentsOf(tree));
+}
+
+/**
+ * The entries of the tree `head` among `paths` (from the repository's top at `top`), each as a checkout's content names
+ * a changed file: its content id, " executable" after it for an executable, or its mode first for anything else.
+ */
+async function headFiles(top, head, paths) {
+  const found = {};
+  if (!head || paths.size === 0) return found;
+  for (const entry of (await gitText(top, ["ls-tree", "-r", "-z", head])).split("\0")) {
+    const tab = entry.indexOf("\t");
+    const file = entry.slice(tab + 1);
+    if (tab < 0 || !paths.has(file)) continue;
+    const [mode, , id] = entry.slice(0, tab).split(" ");
+    found[file] = mode === "100644" ? id : mode === "100755" ? `${id} executable` : `${mode} ${id}`;
+  }
+  return found;
+}
+
+/**
+ * What changed in the checkout at `root` between two of its tree contents (treeContentsOf): the paths, from its
+ * repository's top, whose content differs (HEAD's tree with the working changes over it, by Git's content ids). Null when
+ * anything else differs (a connected copy, the installed dependencies, the `.env` files) or Git can't read either tree.
+ */
+async function changedPaths(root, then, now) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const [was, is] = [then?.[0], now?.[0]];
+  if (!was || !is || was.name !== "" || is.name !== "" || !same(then.slice(1), now.slice(1))) return null;
+  if (was.dependencies !== is.dependencies || !same(was.envFiles, is.envFiles)) return null;
+  const top = (await gitText(root, ["rev-parse", "--show-toplevel"])).trim();
+  const paths = new Set([...Object.keys(was.changes), ...Object.keys(is.changes)]);
+  if (was.head !== is.head) {
+    if (!was.head || !is.head) return null;
+    const diff = await gitText(top, ["diff", "--name-only", "-z", "--no-renames", was.head, is.head]);
+    for (const file of diff.split("\0").filter(Boolean)) paths.add(file);
+  }
+  const before = await headFiles(top, was.head, paths);
+  const after = is.head === was.head ? before : await headFiles(top, is.head, paths);
+  const content = (tree, inHead, file) => (Object.hasOwn(tree.changes, file) ? tree.changes[file] : inHead[file] || "deleted");
+  return [...paths].filter((file) => !same(content(was, before, file), content(is, after, file))).sort();
 }
 
 /** The Development Env values as a digest: what a check sees of them, never the values. */
@@ -215,6 +274,41 @@ const sameFile = (named, failing) => plainPath(named) === plainPath(failing) || 
 
 // The project's quick check in a checkout, by the checkout's place.
 const quickOf = async (treeRoot) => sha256(JSON.stringify({ schema: SCHEMA, quick: await realpath(treeRoot).catch(() => treeRoot) }));
+// A check's rerun identity: the same command from the same folder of the same checkout, whatever it holds.
+const rerunOf = async (treeRoot, folder, argv) =>
+  sha256(JSON.stringify({ schema: SCHEMA, tree: await realpath(treeRoot).catch(() => treeRoot), folder, argv: argv.map(String) }));
+// Its command's identity, from that folder of any checkout.
+const namedOf = (folder, argv) => sha256(JSON.stringify({ schema: SCHEMA, folder, argv: argv.map(String) }));
+// A record of exactly what `key` checks: a run of it, or a whole entry's run asked another way.
+const keyed = (record, key) => record.key === key || record.entryKey === key;
+// A record that is a pass: a run that passed, of only what failed only when it completed a final check's part.
+const passes = (record) => record.exit === 0 && (!record.narrowed || Boolean(record.completes));
+
+/**
+ * What a failed final-check part runs instead of its whole self: the files its last run (`failed`) named as failing,
+ * when that run was a whole run of the part or followed one (`whole`, which a pass of these completes) and the part's
+ * runner takes them (failedOnlyRun: never a runner the table doesn't know or a command with operands of its own); else
+ * null, to run it whole. A runner that names failing tests reruns their files.
+ * @param {{ command: string[] }} part
+ * @param {object} failed its last run's record
+ * @param {Record<string, string>} scripts
+ * @param {boolean} changedSince the tree changed since, only in failing files
+ */
+function finalNarrowing(part, failed, scripts, changedSince) {
+  const whole = failed.narrowed ? failed.narrowed.whole : failed.runId;
+  const files = failed.failing?.files || [];
+  if (!whole || files.length === 0) return null;
+  if (!failedOnlyRun({ argv: part.command, scripts, failing: failed.failing, changed: files, whole: true })) return null;
+  const why = changedSince ? "Since then only failing test files changed, so the rest of the part's pass stands"
+    : "The rest of the part passed already";
+  return {
+    files,
+    after: failed.runId,
+    whole,
+    line: `rerunning only ${which(files.length, "test file")} that failed in its last run (check ${failed.runId}): ` +
+      `${files.join(" ")}. ${why}, so a pass of these completes it.`
+  };
+}
 
 /** What a failed run's record keeps of what failed (FAILING_TESTS_KEPT, FAILING_FILES_KEPT), or null to run it whole. */
 function keptFailing(failing) {
@@ -307,22 +401,22 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
   async function inputsOf({ session, argv, cwd, treeRoot, toolset = "" }) {
     const folder = await folderIn(treeRoot, cwd);
     const command = argv.map(String);
-    const rerun = sha256(JSON.stringify({ schema: SCHEMA, tree: await realpath(treeRoot).catch(() => treeRoot), folder, argv: command }));
-    const named = sha256(JSON.stringify({ schema: SCHEMA, folder, argv: command }));
-    if (folder === null) return { key: null, rerun, named, folder, tree: null, values: null };
+    const rerun = await rerunOf(treeRoot, folder, command);
+    const named = namedOf(folder, command);
+    if (folder === null) return { key: null, rerun, named, folder, tree: null, values: null, contents: null };
     const copies = await Promise.resolve().then(() => copiesOf(session)).catch(() => null);
-    const [tree, values] = await Promise.all([
-      treeIdentityOf({ root: treeRoot, copies }),
+    const [contents, values] = await Promise.all([
+      treeContentsOf({ root: treeRoot, copies }),
       environment(session).catch(() => null)
     ]);
-    return { key: keyOf({ argv: command, folder, tree, values, toolset }), rerun, named, folder, tree, values };
+    const tree = treeIdOf(contents);
+    return { key: keyOf({ argv: command, folder, tree, values, toolset }), rerun, named, folder, tree, values, contents };
   }
 
   /** The pass of exactly what `key` checks (a run of it, or a whole entry's run asked another way), or null. */
   async function passOf(key) {
     if (!key) return null;
-    return (await readRecords()).find((record) => (record.key === key || record.entryKey === key) && record.exit === 0 && !record.narrowed)
-      || null;
+    return (await readRecords()).find((record) => keyed(record, key) && passes(record)) || null;
   }
 
   /** The failing files whose content changed since the run that failed, or can't be read now or then. */
@@ -339,7 +433,7 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
    * with the run's record, which keeps a pass only when its inputs are still what they were.
    * @param {{ session: object, argv: string[], cwd: string, treeRoot: string, narrowable?: boolean, command?: string[],
    *   filter?: string[], files?: string[], toolset?: string }} check narrowable: whether its runner may run only what
-   *   failed (never the plan's final check, nor a run before a plan item's change); command: its runner's command before
+   *   failed (never a run before a plan item's change; the plan's final check asks consultWhole); command: its runner's command before
    *   any files (for a whole Verification check, the Stack's Test files entry that runs its tests)
    */
   async function consult(check) {
@@ -377,15 +471,95 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
   }
 
   /**
+   * Before the plan's final check: each of its parts (a Verification entry, run from the checkout's root), by label, with
+   * its `key` and its pass (`answer`), the files it runs instead of its whole self (`narrow`: `files`, the `line` that
+   * says so, the failed run it follows `after`, and the whole run a pass of them completes, `whole`), or `run`. A part
+   * whose last run failed on exactly these inputs runs only what failed. So does each failed part when the tree changed
+   * since their last runs only in the files those runs named as failing, by content, everything else in their keys as it
+   * was (folder, command, Development Env, installed dependencies, connected copies); then each other part that passed
+   * on that tree, whose runner the runner table knows (a lint or a type check reads every file), keeps that pass: it is
+   * answered and recorded as carried over (`carried`). Anything else, or what can't be read, runs as before: a part's
+   * pass on these inputs answers it, and the rest run whole.
+   * @param {{ session: object, cwd: string, treeRoot: string }} check
+   * @param {{ label: string, argv: string[], command: string[] }[]} parts argv: the entry as declared; command: its
+   *   runner's command before any files (its Test files entry, else argv)
+   * @returns {Promise<Record<string, { key: string | null, answer?: object, narrow?: object, run?: true }>>}
+   */
+  async function consultWhole(check, parts) {
+    const inputs = await inputsOf({ ...check, argv: [] });
+    const kept = await readRecords();
+    const scripts = await packageScripts(check.cwd);
+    const keyAt = (argv, tree) => keyOf({ argv, folder: inputs.folder, tree, values: inputs.values });
+    const passAt = (key) => (key && kept.find((record) => keyed(record, key) && passes(record))) || null;
+    const facts = await Promise.all(parts.map(async (part) => {
+      const rerun = await rerunOf(check.treeRoot, inputs.folder, part.argv);
+      const key = keyAt(part.argv, inputs.tree);
+      const last = kept.find((record) => record.rerun === rerun);
+      return { ...part, rerun, key, pass: passAt(key), failed: last && last.exit !== 0 ? last : null };
+    }));
+    const elsewhere = facts.filter((part) => !part.pass && part.failed && part.failed.key !== part.key);
+    const since = elsewhere.length > 0 ? await changedOnlyFailing(check, inputs, elsewhere, keyAt).catch(() => null) : null;
+    const answers = {};
+    for (const part of facts) {
+      const { label, key, pass, failed } = part;
+      const sameInputs = Boolean(key) && failed?.key === key;
+      const narrow = failed && (sameInputs || (since && failed.tree === since)) ? finalNarrowing(part, failed, scripts, !sameInputs) : null;
+      // A part that passed on the tree it carries over from, whose runner the table knows: a lint reads every file.
+      const testRunner = Boolean(runnerOf({ argv: part.command, scripts }));
+      const earlier = !pass && !failed && since && key && testRunner ? passAt(keyAt(part.argv, since)) : null;
+      answers[label] = pass ? { answer: pass, key }
+        : narrow ? { narrow, key }
+          : earlier ? { answer: await carry(part, earlier, since, inputs), key } : { run: true, key };
+    }
+    return answers;
+  }
+
+  /**
+   * The tree the failed parts' last runs (`failed`, on other inputs) failed on, when it changed since only in the files
+   * those runs named as failing that are still files, compared by content, and everything else in their keys is as it
+   * was; else null.
+   */
+  async function changedOnlyFailing(check, inputs, failed, keyAt) {
+    const { tree } = failed[0].failed;
+    const contents = failed.find(({ failed: last }) => last.contents)?.failed.contents;
+    if (!tree || !contents || !inputs.contents) return null;
+    if (failed.some(({ argv, failed: last }) => last.tree !== tree || last.key !== keyAt(argv, tree))) return null;
+    const changed = await changedPaths(check.treeRoot, contents, inputs.contents);
+    if (!changed) return null;
+    const failing = await failingPaths(check.cwd, failed.flatMap(({ failed: last }) => last.failing?.files || []));
+    return changed.every((file) => failing.has(file)) ? tree : null;
+  }
+
+  /** Records `pass`, a part's on the tree it is carried over from, as its pass on these inputs too. */
+  async function carry(part, pass, from, inputs) {
+    return saveRecord({
+      kind: "check-run",
+      key: part.key,
+      rerun: part.rerun,
+      named: namedOf(inputs.folder, part.argv),
+      tree: inputs.tree,
+      argv: part.argv.map(String),
+      command: pass.command,
+      counts: pass.counts ?? null,
+      exit: 0,
+      runId: pass.runId,
+      at: new Date().toISOString(),
+      carried: { from: pass.runId, tree: from }
+    });
+  }
+
+  /**
    * After a check ran to its exit: its record, a pass when it passed on inputs still as they were at the `key` it was
    * asked under, with what failed when it failed (from its output, or `failing` given), and a warning when it took
    * noticeably longer than its command's last pass in the same place.
    * @param {{ session: object, argv: string[], cwd: string, treeRoot: string, key?: string | null, toolset?: string }} check
    * @param {{ command: string, counts?: object | null, exit: number, runId: string, output?: string, durationMs?: number,
    *   where?: string, narrowed?: object | null, runnerCommand?: string[], failing?: object | null, entry?: string[],
-   *   quick?: { label: string }, failureCap?: number }} run entry: the Verification entry a whole run is of, as declared,
-   *   when it was asked otherwise (through a managed runner), counted only for a run from its checkout's root; quick: the
-   *   project's quick check, which the next one asks as this one ran; failureCap: the failure limit the host ran it with
+   *   quick?: { label: string }, failureCap?: number, keepsTree?: boolean }} run narrowed: the narrowing it ran, whose
+   *   `whole` (a final check's, consultWhole) makes its pass complete that whole run's; entry: the Verification entry a
+   *   whole run is of, as declared, when it was asked otherwise (through a managed runner), counted only for a run from its
+   *   checkout's root; quick: the project's quick check, which the next one asks as this one ran; failureCap: the failure
+   *   limit the host ran it with; keepsTree: a final check's part, whose failure keeps the tree's contents
    */
   async function record(check, run) {
     const inputs = await inputsOf(check);
@@ -412,8 +586,14 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
     const narrowed = run.narrowed ? {
       after: run.narrowed.after,
       ...(run.narrowed.tests ? { tests: run.narrowed.tests } : {}),
-      files: run.narrowed.files || []
+      files: run.narrowed.files || [],
+      ...(run.narrowed.whole ? { whole: run.narrowed.whole } : {})
     } : null;
+    // A final check's part that ran only what failed after a whole run of it: its pass completes that run's.
+    const completes = narrowed?.whole && run.exit === 0 && key ? { after: narrowed.whole } : null;
+    // A final check's failed part keeps its tree's contents, so the next one can tell what changed since (consultWhole).
+    const contents = run.keepsTree && run.exit !== 0 && key && JSON.stringify(inputs.contents).length <= CONTENTS_KEPT_BYTES
+      ? inputs.contents : null;
     const records = await readRecords();
     const lastPass = records.find((kept) => kept.named === inputs.named && kept.exit === 0 && !kept.narrowed &&
       Number.isFinite(kept.durationMs) && (kept.where || "") === (run.where || ""));
@@ -438,7 +618,9 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
       ...(Number.isFinite(run.durationMs) ? { durationMs: run.durationMs } : {}),
       ...(run.where ? { where: run.where } : {}),
       ...(narrowed ? { narrowed } : {}),
-      ...(failing ? { failing } : {})
+      ...(completes ? { completes } : {}),
+      ...(failing ? { failing } : {}),
+      ...(contents ? { contents } : {})
     });
     const warning = narrowed ? "" : growthWarning(run.durationMs, lastPass);
     return warning ? { ...saved, warning } : saved;
@@ -459,12 +641,13 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
     const records = await readRecords();
     return entries.every((argv) => {
       const key = keyOf({ argv, folder: ".", tree, values, toolset });
-      return key && records.some((kept) => (kept.key === key || kept.entryKey === key) && kept.exit === 0 && !kept.narrowed);
+      return key && records.some((kept) => keyed(kept, key) && passes(kept));
     });
   }
 
   return Object.freeze({
     consult,
+    consultWhole,
     entriesPassed,
     inputsOf,
     lastQuick,
@@ -479,6 +662,27 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
  * end of exactly one of the checkout's files (Playwright names a file from its test folder).
  */
 async function fileIds(cwd, files) {
+  const where = await filePaths(cwd, files);
+  const found = [...new Set(Object.values(where))];
+  const ids = found.length > 0 ? await contentIds(cwd, found).catch(() => ({})) : {};
+  return Object.fromEntries(files.map((file) => [file, (where[file] && ids[where[file]]) || ""]));
+}
+
+/**
+ * The failing files (named from the check's folder `cwd`) that are files there now, as paths from its repository's top,
+ * as a tree's contents name them (changedPaths).
+ */
+async function failingPaths(cwd, files) {
+  const prefix = (await gitText(cwd, ["rev-parse", "--show-prefix"])).trim();
+  const found = new Set();
+  for (const file of Object.values(await filePaths(cwd, files))) {
+    if ((await lstat(path.join(cwd, file)).catch(() => null))?.isFile()) found.add(path.posix.join(prefix, file));
+  }
+  return found;
+}
+
+/** Where each of `files` is in `cwd`, as fileIds looks for it; a file it can't find has no entry. */
+async function filePaths(cwd, files) {
   const where = {};
   let known = null;
   for (const file of files) {
@@ -495,9 +699,7 @@ async function fileIds(cwd, files) {
     const candidates = known.filter((candidate) => candidate.endsWith(`/${plain}`));
     if (candidates.length === 1) where[file] = candidates[0];
   }
-  const found = [...new Set(Object.values(where))];
-  const ids = found.length > 0 ? await contentIds(cwd, found).catch(() => ({})) : {};
-  return Object.fromEntries(files.map((file) => [file, (where[file] && ids[where[file]]) || ""]));
+  return where;
 }
 
 /** The scripts of package.json in the check's folder, for a runner's command that is a package manager's script. */
