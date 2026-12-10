@@ -375,6 +375,8 @@ async function withSessionSelection(resolveSessionStart, sessionId, context) {
  *   new session's AI, which the first message of a session with none records
  * @param {{ begin: Function, run: Function }} dependencies.planChecker the plan's final check (outcomes'
  *   beginPlanCheck and runPlanCheck), which the person's Retry runs again at a plan stopped in it
+ * @param {import("./types.js").ServerRun} dependencies.serverRun This editor process's run, which a steer's own turn
+ *   names once its request takes it (joinSteering)
  */
 function createAssistantRoutingAdmission({
   routingState,
@@ -392,7 +394,8 @@ function createAssistantRoutingAdmission({
   onTiming,
   resolveSessionStart,
   logger,
-  planChecker
+  planChecker,
+  serverRun
 }) {
   let closing = false;
   const { continueRequest } = createAssistantRoutingContinue({ records, decisions, delivery });
@@ -428,7 +431,7 @@ function createAssistantRoutingAdmission({
         const latest = await read(store, sessionId);
         if (!latest || latest.stopped || latest.messageId !== steered.messageId ||
             latest.steering.some(({ messageId }) => messageId === input.messageId)) return;
-        joinSteering(latest, input, native.turn.id, result);
+        joinSteering(latest, input, native.turn.id, result, serverRun.id);
         await store.writeMetadataValue(sessionId, STATE_KEY, JSON.stringify(latest));
         persisted = latest;
       });
@@ -850,7 +853,7 @@ function createAssistantRoutingAdmission({
           const persisted = await read(current.runtime.store, sessionId);
           if (persisted?.messageId === task.steeringRequestId &&
             !persisted.steering.some(({ messageId }) => messageId === input.messageId)) {
-            joinSteering(persisted, input, task.steeredTurnId, result);
+            joinSteering(persisted, input, task.steeredTurnId, result, serverRun.id);
             await records.save(current, persisted);
           }
         }

@@ -41,7 +41,10 @@ shows one green line, for example **Vibe64 was updated at 7:54 PM; this turn
 carried on.** A plan whose final check was running runs its whole check again
 instead. If the resume can't be sent (for example the AI account can't be used
 now), the turn stops, saying why: **Vibe64 could not resume this turn after the
-restart: …** with **Continue** to try again.
+restart: …** with **Continue** to try again. A message you send as Vibe64 comes
+back, before the turn is resumed, takes the resumed turn's place: the AI answers
+it, and a plan goes on from that turn, with nothing stopped and your message
+never marked failed.
 
 **Anything else stops the turn**, and nothing starts it again by itself: a
 crash, the AI's engine stopping (or stopping the turn itself, for example

@@ -193,7 +193,8 @@ session (such as "please update") never starts, continues, pauses or stops
 your plan: it is answered as a request of its own, and between two of the
 plan's turns it isn't sent, and says so, until the plan's next turn runs or the
 plan stops. An orderly restart or update of the editor keeps the plan where it
-was: a build goes on with its turn, and a final check runs again (parts that
+was: a build goes on with its turn (or with your message's, when you send one
+as the editor comes back), and a final check runs again (parts that
 already passed on the same code aren't run again). After a crash, a plan whose
 check nothing runs any more stops (**Plan stopped: Vibe64 restarted during the
 final check**), also when the restarted editor answered a message first, and

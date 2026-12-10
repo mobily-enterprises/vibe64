@@ -94,7 +94,9 @@ was stopped ("Restarted at 07:40. This was stopped: your turn; the command
 running runs its whole check again. Nothing else starts: an AI that ended its
 turn before the restart, or a turn you stopped, stays as it was; choose
 **Continue** or send a message when you want it to go on. If a turn can't be
-resumed, it stops and says why, with **Continue** to try again. The sessions resume two at a time, the one you have
+resumed, it stops and says why, with **Continue** to try again. A message you
+send as the workspace comes back, before the turn is resumed, takes its place:
+the AI answers it, and a plan goes on from it. The sessions resume two at a time, the one you have
 on screen first, so with many sessions working the last ones go on a little
 later; none is skipped, and a session you switch to while it waits goes next.
 Commands that were stopped are not rerun for you;

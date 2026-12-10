@@ -20,6 +20,11 @@ import {
 // stopped plan's Retry).
 const notResumed = (error, action) => `Vibe64 could not resume this turn after the restart: ${trimEnd(error)}. Choose ${action} to try again.`;
 
+// A resume refused because a turn is already starting or running in the conversation, the person's message sent as the
+// editor came back (10 Dec 2026): JSKIT's refusal while that message is admitted, and routing's while its turn runs
+// (assistantRoutingDelivery.js).
+const CONVERSATION_BUSY = Object.freeze(["conversation_busy", "vibe64_assistant_routing_turn_active"]);
+
 /**
  * What follows a chat turn that an interruption ended (turnInterruptions.js): what ended it, its red entry in the
  * chat's history, and then one of two things. After an orderly restart or an update, which keeps the state, the turn is
@@ -112,7 +117,9 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
    * Resumes the request's turn once after an orderly restart, which keeps the state: its resume, led by the restart's
    * note (what it stopped, and to continue from the notes) or Vibe64's, is sent now as the person it ran for. A request
    * whose message never reached the AI (`unsent`) sends that message as it was left. A resume that can't be sent stops
-   * the turn with why, for the person's Retry.
+   * the turn with why, for the person's Retry; one refused because a turn is already starting in the conversation (the
+   * person's message) stops nothing: the request waits as a refused step does (outcomes' settleRefusedStep), and that
+   * message's turn becomes its turn (joinSteering), so a plan goes on with it.
    */
   async function resumeTurn(sessionId, context, state, interruption, { unsent = false } = {}) {
     state.interruptions = recordInterruption(state.interruptions, interruption, true).history;
@@ -132,7 +139,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
       const entry = state.interruptions.at(-1);
       if (entry) entry.resumedAt = null;
       const summary = "the turn could not be resumed after the restart";
-      if (!await stopPlanOf(context, state, { summary, message: notResumed(error.message, "Retry") })) {
+      if (CONVERSATION_BUSY.includes(error.code) || !await stopPlanOf(context, state, { summary, message: notResumed(error.message, "Retry") })) {
         state.status = "waiting";
         state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
         state.error = notResumed(error.message, "Continue");

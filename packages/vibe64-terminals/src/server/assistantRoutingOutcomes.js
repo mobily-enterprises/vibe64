@@ -653,8 +653,11 @@ function createAssistantRoutingOutcomes({
         if (!state.stopped) delete state.error;
         await records.save(context, state);
       }
-      // A request left preparing or sending ended with the run that sent it, or (in this run) with an error.
-      const leftSending = ["routing", "sending"].includes(state.delivery);
+      // A request left preparing or sending ended with the run that sent it, or (in this run) with an error. A request
+      // that ended (a resume that couldn't be sent stopped its plan, say) keeps the delivery its send left, yet has
+      // nothing left to send: what ended it decided it, once, and no second path marks its message failed or sends it
+      // again (10 Dec 2026).
+      const leftSending = state.status !== "complete" && ["routing", "sending"].includes(state.delivery);
       if (leftSending) {
         state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
         state.status = "waiting";

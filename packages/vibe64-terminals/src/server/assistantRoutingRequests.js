@@ -47,14 +47,17 @@ const steeringLine = (steering) => `Accepted steering: ${JSON.stringify((steerin
  * engine started as a turn of its own, because the request's turn it was sent into ended as it went (the engine
  * stopped that turn to change the signed-in account, say), is the request's turn from then on: the request takes its
  * id and works on, as if its own turn had taken the steer, so its agent can report the step's outcome and the step is
- * decided when that turn ends. The end of the turn it replaced then matches no request. A request the person stopped,
- * one that finished, and one whose next step is being sent or has been sent stay as they are.
+ * decided when that turn ends. The end of the turn it replaced then matches no request. The turn names the run that
+ * sent the steer, as a delivered turn names its run, so its end is read against this run, never against a restart that
+ * ended the turn it replaced. A request the person stopped, one that finished, and one whose next step is being sent or
+ * has been sent stay as they are.
  * @param {object} request the saved routing request, changed in place
  * @param {{ messageId: string, message: string, displayMessage?: string }} input the steer
  * @param {string} steeredTurnId the running turn the steer was sent into
  * @param {object} result the engine's receipt for the steer
+ * @param {string} serverRunId the editor run that sent the steer (turnInterruptions.js)
  */
-function joinSteering(request, input, steeredTurnId, result) {
+function joinSteering(request, input, steeredTurnId, result, serverRunId) {
   request.steering.push({ messageId: input.messageId, text: input.displayMessage || input.message });
   // A report the steer made stale: a turn that then ends without another goes on with its step (afterTurn, item 31).
   if (request.outcome) request.reportSteered = request.outcome.turnId;
@@ -64,7 +67,7 @@ function joinSteering(request, input, steeredTurnId, result) {
   const settled = request.status === "waiting" && ["accepted", "pending"].includes(request.delivery);
   if (result?.deliveryMode !== "new_turn" || !turnId || turnId === request.turnId || !steeredTurnId ||
       request.turnId !== steeredTurnId || request.stopped || request.cancelled || !(undecided || settled)) return;
-  Object.assign(request, { turnId, status: "working", delivery: "accepted" });
+  Object.assign(request, { turnId, status: "working", delivery: "accepted", serverRunId });
   // What the replaced turn's end prepared for Continue belongs to that turn.
   for (const field of ["error", "followup", "awaitingAnswer"]) delete request[field];
 }

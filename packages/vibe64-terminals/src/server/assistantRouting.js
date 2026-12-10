@@ -175,7 +175,8 @@ function createAssistantRouting({
     planChecker: {
       begin: (...args) => outcomes.beginPlanCheck(...args),
       run: (...args) => outcomes.runPlanCheck(...args)
-    }
+    },
+    serverRun
   });
   const outcomes = createAssistantRoutingOutcomes({
     routingState,
