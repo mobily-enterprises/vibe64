@@ -2,8 +2,11 @@
 // Senior's planning turn, assistantPlanHandoff.js) and the act handoff (an action a turn that may only answer or only
 // plan was asked for goes to an implementation turn, assistantActHandoff.js). The plan command records the handoff
 // for the running turn; when that turn completes unstopped, the same request continues in the turn that may do it,
-// with no new message from the person, before any other outcome of the ended turn.
+// with no new message from the person, before any other outcome of the ended turn. The plan start too is the running
+// turn's plan command under the same lock: the person asked in chat to build the plan, so it is Building at once.
 import { read, failure, assistantActHandsOn, assistantPlanHandsOff } from "./assistantRoutingRequests.js";
+import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
+import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { PLAN_HANDOFF_OPERATIONS, assistantPlanHandoffNotice } from "./assistantPlanHandoff.js";
 import { assistantActHandoffNotice, assistantActingRole } from "./assistantActHandoff.js";
 
@@ -98,6 +101,41 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
   }
 
   /**
+   * `vibe64-helper plan start`: the person asked in chat to build the plan (not with Implement plan), so the running
+   * turn starts it before its work and the plan is Building, as Implement plan makes it, instead of only once the turn
+   * ends (11 Dec 2026: whs2's bar said "Plan not started yet" for the whole turn that built Plan B). A plan already
+   * running stays as it is; a stopped plan starts again only by the person's Retry or Fix it; a turn that may only
+   * answer or only plan hands the build on with plan act instead.
+   */
+  async function startPlan(sessionId, input, options) {
+    return exclusiveAfterWrites(sessionId, options, async context => {
+      const state = await read(context.runtime.store, sessionId);
+      const native = await agent.sessionState(sessionId, context);
+      if (!state || state.stopped || state.status !== "working" || state.delivery !== "accepted" || !state.turnId ||
+          input.messageId !== state.messageId || input.turnId !== state.turnId ||
+          !native?.turn?.active || native.turn.id && native.turn.id !== state.turnId) {
+        throw failure("Only the running request's turn starts the plan: nothing changed.", "vibe64_assistant_plan_start_turn_inactive");
+      }
+      if (assistantTaskPurpose(state.task)) {
+        throw failure("A pass started on its own, a Custom or repair chat does not start the plan: nothing changed.", "vibe64_assistant_plan_start_task");
+      }
+      if (assistantActHandsOn(state)) {
+        throw failure("This turn may only answer or only plan, so it starts no plan: run vibe64-helper plan act, and the turn " +
+          "that builds starts it.", "vibe64_assistant_plan_start_act");
+      }
+      const plan = await readWorkPlan(context);
+      if (plan?.status !== "active") throw failure("There is no active plan to start: nothing changed.", "vibe64_assistant_plan_start_no_plan");
+      const current = await readPlanState(context).catch(() => null);
+      if (current?.state === "stopped") {
+        throw failure("The plan stopped: only the person's Retry or Fix it starts it again. Tell them which, and why it " +
+          "stopped; nothing changed.", "vibe64_assistant_plan_start_stopped");
+      }
+      if (!current) await records.recordPlanState(context, { state: "building" });
+      return { ok: true, state: current?.state || "building", started: !current };
+    });
+  }
+
+  /**
    * The turn that could only answer or plan, asked to act, ended: the same request continues as an implementation
    * turn, Junior's after Auto's planning and the turn's own role otherwise, as Router's implementation would have, and
    * then follows implementation's own outcomes. Whatever plan the work involves its own outcome says.
@@ -157,6 +195,7 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
   return Object.freeze({
     handPlanToSenior,
     handActionOn,
+    startPlan,
     continueHandedOn
   });
 }

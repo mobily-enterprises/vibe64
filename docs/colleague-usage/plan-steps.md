@@ -7,7 +7,8 @@ history](plans.md).
 
 ## A plan's steps
 
-Once you approve it (**Implement plan**, or by asking in chat), a plan is
+Once you approve it (**Implement plan**, or by asking in chat, when the AI
+starts it before its first piece of work), a plan is
 **Building**, then **Checking**, then **Done**; or **Stopped**, with one reason,
 until you choose **Fix it** or **Retry**. Nothing else moves it, and nothing
 moves a stopped plan on by itself; only a failed final check gets one fix by

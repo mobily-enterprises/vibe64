@@ -3323,8 +3323,19 @@ so the plan bar and the next step read it with the plan. No record is a plan not
 running; archiving or replacing the plan drops it, and nothing else is read for
 it (no reading of an earlier editor's request: there is no past, 10 Dec 2026).
 Implement plan, Retry and
-Fix it start Building; a chat turn whose report first works a plan not running
-does too.
+Fix it start Building. A plan the person approves by asking in chat starts when
+the turn's AI runs `vibe64-helper plan start` (no input) before any work on it,
+as the plan guidance tells an implementing turn (`workPlanInstructions`), so the
+plan bar says Building from the start, never "Plan not started yet" while the
+plan is being built (11 Dec 2026: whs2's bar said so for the whole turn that
+built Plan B). Routing's `startPlan` (`assistantRoutingHandoffs.js`) checks,
+under the routing lock, that it is the running request's active native turn,
+never a pass or a task, and one that may act (a turn that may only answer or
+only plan is told to run `plan act`), with an active plan: a plan not running
+becomes Building, one already Building or Checking stays as it is, and a stopped
+plan is refused (`vibe64_assistant_plan_start_stopped`): only the person's Retry
+or Fix it starts it again. A chat turn whose report first works a plan not
+running starts it too, when the AI did not.
 
 Building is the plan's implementation turns, each AI `continue` starting the
 next with no step limit, then its Review and Deslop: once the implementing turn

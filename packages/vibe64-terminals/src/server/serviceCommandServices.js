@@ -47,8 +47,9 @@ import { sessionTerminalAdmissionFailure } from "./serviceSessionTerminals.js";
  * @param {PublishAgentSessionChanged} dependencies.publishAgentSessionChanged
  * @param {TerminalSessionChangedPublishers} dependencies.publishSessionChanged
  * @param {AssistantRouting["recordOutcome"]} dependencies.recordWorkflowOutcome
- * @param {() => Pick<AssistantRouting, "handPlanToSenior" | "handActionOn">} dependencies.routingHandoffs routing's plan
- *   and act handoffs, read when the plan command hands a request on: routing is built after the command services
+ * @param {() => Pick<AssistantRouting, "handPlanToSenior" | "handActionOn" | "startPlan">} dependencies.routingHandoffs
+ *   routing's plan and act handoffs and plan start, read when the plan command hands a request on or starts the plan:
+ *   routing is built after the command services
  * @param {RunVibe64Command} dependencies.runCodexGitGatewayCommand
  * @param {SavedEnvValueLinks} dependencies.savedEnvValueLinks
  * @param {import("./types.js").HelperCommandGroup[]} dependencies.helperCommandGroups a host's own vibe64-helper groups, or none
@@ -235,6 +236,7 @@ function createServiceCommandServices({
     },
     handPlanToSenior: (sessionId, input, options) => routingHandoffs().handPlanToSenior(sessionId, input, options),
     handActionOn: (sessionId, input, options) => routingHandoffs().handActionOn(sessionId, input, options),
+    startPlan: (sessionId, input, options) => routingHandoffs().startPlan(sessionId, input, options),
     // vibe64-helper's services group, on the host's control of the servers it runs and Report a problem, through which a
     // shared database server's restart or stop is raised as a problem; then the host's own groups.
     helperCommandGroups: [

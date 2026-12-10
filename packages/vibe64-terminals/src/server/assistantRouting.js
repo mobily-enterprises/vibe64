@@ -210,6 +210,7 @@ function createAssistantRouting({
     recordOutcome: outcomes.recordOutcome,
     handPlanToSenior: outcomes.handPlanToSenior,
     handActionOn: outcomes.handActionOn,
+    startPlan: outcomes.startPlan,
     afterTurn: outcomes.afterTurn,
     prepareGoal: goals.prepareGoal,
     applyGoalSelection: goals.applyGoalSelection,

@@ -772,6 +772,7 @@ function createAssistantRoutingOutcomes({
     recordOutcome,
     handPlanToSenior: handoffs.handPlanToSenior,
     handActionOn: handoffs.handActionOn,
+    startPlan: handoffs.startPlan,
     afterTurn,
     reconcile,
     stopUnrecovered,

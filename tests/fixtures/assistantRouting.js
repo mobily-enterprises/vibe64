@@ -323,6 +323,7 @@ async function planCommands(f, { checkRunner, planCheckStack, planCheckAnswerBy,
   }, reportWorkflowOutcome: (id, input) => f.service.recordOutcome(id, input, f.context),
   handPlanToSenior: (id, input) => { handoffs.push(input); return f.service.handPlanToSenior(id, input, f.context); },
   handActionOn: (id, input) => f.service.handActionOn(id, input, f.context),
+  startPlan: (id, input) => f.service.startPlan(id, input, f.context),
   ...(checkRunner ? { checkRunner } : {}), ...(planCheckStack ? { planCheckStack } : {}), ...(planCheckAnswerBy ? { planCheckAnswerBy } : {}) });
   await commands.bindSession("session-1", { wrapperHostDir: f.context.runtime.stateRoot });
   async function plan(input) {

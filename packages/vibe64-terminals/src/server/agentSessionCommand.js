@@ -172,6 +172,8 @@ const commandServers = createSessionCommandServers({
  *   for Auto's running turn, a plan change only Senior may make, which routing hands to Senior once the turn ends
  * @param {(sessionId: string, input: object, options: object) => Promise<object>} dependencies.handActionOn Records an
  *   action a turn that may only answer or plan was asked for, which routing hands on to a turn that may act
+ * @param {(sessionId: string, input: object, options: object) => Promise<object>} dependencies.startPlan Starts the plan
+ *   for the running turn the person asked in chat to build it: Building, as Implement plan makes it
  * @param {(sessionId: string) => Promise<object>} dependencies.retryWorkspaceSetup
  * @param {(sessionId: string, input: object) => Promise<object>} dependencies.updateSessionWork the session's own Update
  * @param {(sessionId: string, input: object) => Promise<object>} dependencies.saveSessionWork the session's own Save, to
@@ -207,6 +209,7 @@ function createAgentSessionCommandService({
   reportWorkflowOutcome,
   handPlanToSenior,
   handActionOn,
+  startPlan,
   retryWorkspaceSetup,
   updateSessionWork,
   saveSessionWork,
@@ -479,6 +482,13 @@ function createAgentSessionCommandService({
         refuseUnreadFields(fields, { operation: `plan ${operation}`, fields: [] });
         const handed = await (operation === "act" ? handActionOver : handPlanOver)({ sessionId, request, handPlanToSenior, handActionOn });
         return { ok: true, ...handed };
+      }
+      // The person asked in chat to build the plan: the running turn starts it, as Implement plan would.
+      if (operation === "start") {
+        refuseUnreadFields(fields, { operation: "plan start", fields: [] });
+        const turn = { messageId: request?.messageId, turnId: request?.turnId };
+        const started = await startPlan(sessionId, turn, { vibe64User: request?.submittedBy || null });
+        return { ...started, message: started.started ? "The plan is Building: start every ready item." : "The plan is running already." };
       }
       const role = assistantPlanRole(request);
       const context = { runtime: { store }, session: { sessionId } };
