@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fixture, planCommands, publishPlanFixture, planDocument, reportOutcome } from "../fixtures/assistantRouting.js";
+import { startPlan } from "../fixtures/assistantPlanFlow.js";
 import { manageWorkPlan, readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { parseRoutingDecision, assistantWorkflowInstructions, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantWorkflowUpgradeChanges } from "@local/vibe64-runtime/shared/assistantWorkflowUpgrade";
@@ -21,7 +22,9 @@ async function finish(f, decision, options) {
     assistant: { text: "Actual final explanation." }, messages: [{ role: "assistant", text: "Actual final explanation." }] }];
   await f.service.afterTurn("session-1", end(state), f.context);
 }
-async function review(f) { await f.service.send("session-1", request, f.context); await finish(f, "handoff"); }
+// "Execute the plan" asks the turn to build it: as its plan guidance says, it starts the plan first (plan start).
+async function execute(f) { await f.service.send("session-1", request, f.context); await startPlan(f); }
+async function review(f) { await execute(f); await finish(f, "handoff"); }
 /** The chat's system notices, oldest first. */
 const noticeTexts = f => [...f.notices.values()].map(turn => turn.system.text);
 const started = f => noticeTexts(f).filter(text => text.includes("started automatically"));
@@ -144,7 +147,7 @@ for (const stage of ["implementation", "review"]) test(`continue retains ${stage
 
 // The simple plan machine (7 Dec 2026): a plan step that waits stops the plan; only the person's Retry goes on.
 for (const stage of ["implementation", "review"]) test(`wait at ${stage} stops the plan, and only Retry goes on`, async t => {
-  const f = await fixture(t); if (stage === "review") await review(f); else await f.service.send("session-1", request, f.context);
+  const f = await fixture(t); if (stage === "review") await review(f); else await execute(f);
   const count = f.sends.length;
   await finish(f, "wait", { explanation: "A required resource is unavailable." });
   assert.equal(f.state().status, "complete"); assert.equal(await stopReason(f), "ended"); assert.equal(f.sends.length, count);
@@ -193,7 +196,7 @@ test("Junior cannot complete and Senior native success cannot substitute for exp
 });
 
 test("a changed plan after the outcome cannot advance the workflow", async t => {
-  const f = await fixture(t); await f.service.send("session-1", request, f.context); await report(f, "handoff");
+  const f = await fixture(t); await execute(f); await report(f, "handoff");
   const plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "write", text: plan.text + "\n- [ ] Another agreed condition\n", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "senior");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
@@ -217,7 +220,7 @@ test("uncertain Senior delivery is checked against its original receipt without 
 });
 
 for (const blocked of ["goal", "question", "access"]) test(`${blocked} prevents the plan's next step: the plan stops`, async t => {
-  const f = await fixture(t); await f.service.send("session-1", request, f.context); await report(f, "handoff");
+  const f = await fixture(t); await execute(f); await report(f, "handoff");
   if (blocked === "goal") f.agent.readGoal = async () => ({ goal: { status: "active" } });
   if (blocked === "question") f.agent.sessionState = async () => ({ turn: { active: false, waitingForInput: true } });
   if (blocked === "access") f.connections.set("codex:openai", { available: false, errorCode: "disabled", message: "Account disabled" });
@@ -308,9 +311,9 @@ test("Router has exactly four purposes and the agent outcome contract has four d
 });
 
 test("two no-progress turns stop the plan; turns that make progress chain without a step limit", async t => {
-  const f = await fixture(t); await f.service.send("session-1", request, f.context); await finish(f, "continue", { progress: false }); await finish(f, "continue", { progress: false });
+  const f = await fixture(t); await execute(f); await finish(f, "continue", { progress: false }); await finish(f, "continue", { progress: false });
   assert.equal(await stopReason(f), "stalled"); assert.match((await readPlanState(f.context)).stopped.message, /Two turns/);
-  const g = await fixture(t); await g.service.send("session-1", request, g.context);
+  const g = await fixture(t); await execute(g);
   for (let i = 0; i < 9; i++) await finish(g, "continue");
   assert.equal(g.state().status, "working"); assert.equal(g.sends.length, 10);
 });
@@ -409,7 +412,8 @@ test("the bound plan helper returns workflow identity without a plan and forward
     readCurrentProject: async () => ({ slug: "fixture", projectRoot: f.context.runtime.stateRoot }),
     createSessionStore: async () => f.context.runtime.store,
     runInProjectContext: async (_slug, operation) => operation()
-  }, reportWorkflowOutcome: async (id, input, options) => { calls.push(options); return f.service.recordOutcome(id, input, f.context); } });
+  }, reportWorkflowOutcome: async (id, input, options) => { calls.push(options); return f.service.recordOutcome(id, input, f.context); },
+  startPlan: (id, input) => f.service.startPlan(id, input, f.context) });
   await commands.bindSession("session-1", { wrapperHostDir: f.context.runtime.stateRoot });
   const read = await commands.managePlan("session-1", { operation: "read" });
   assert.equal(read.available, false); assert.deepEqual(read.workflow, { messageId: request.messageId, turnId: "turn-1", stage: "implementation", status: "working" });
@@ -463,7 +467,7 @@ function askPerson(f, messages = [{ role: "assistant", text: question }]) {
 }
 
 for (const decision of ["continue", "handoff"]) test(`a final question stops the plan for the person even when the agent reported ${decision}`, async t => {
-  const f = await fixture(t); await f.service.send("session-1", request, f.context);
+  const f = await fixture(t); await execute(f);
   await report(f, decision); askPerson(f);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.equal(f.sends.length, 1, "no automatic turn may start before the person answers");
@@ -476,7 +480,7 @@ for (const decision of ["continue", "handoff"]) test(`a final question stops the
 // questions it wrote before that tool call are saved as commentary.
 for (const [role, decision] of [["commentary", "wait"], ["commentary", "continue"], ["assistant", "handoff"]]) {
   test(`questions followed by a short closing message wait for the answer (questions as ${role}, agent reported ${decision})`, async t => {
-    const f = await fixture(t); await f.service.send("session-1", request, f.context);
+    const f = await fixture(t); await execute(f);
     await report(f, decision);
     askPerson(f, [{ role: "user", text: "Execute the plan" }, { role, text: question }, { role: "thinking", text: "Outcome reported." },
       { role: "assistant", text: "No files have changed. I'll continue once you've answered." }]);
@@ -503,7 +507,7 @@ test("a final question without an outcome is never resumed from the saved reques
 
 test("Stop after a plan's question marks its ended request stopped, changes no stopped plan, and the plan's Retry carries it on", async t => {
   // Its turn was sent and ended asking, so nothing runs: the request already ended (a request never waits, 10 Dec 2026).
-  const f = await fixture(t); await f.service.send("session-1", request, f.context);
+  const f = await fixture(t); await execute(f);
   await report(f, "continue"); askPerson(f);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.deepEqual([f.state().status, f.state().delivery, f.state().awaitingAnswer], ["complete", "accepted", undefined]);
@@ -666,7 +670,7 @@ test("a check of the plan steered after its outcome, that never reports again, g
 test("a person's steer into Junior's implementation keeps the plan Building: its later handoff starts the Review and Deslop", async t => {
   const f = await savingFixture(t, { mode: "auto" });
   await publishPlanFixture(f.context, checkedPlan);
-  await f.service.send("session-1", request, f.context);
+  await execute(f);
   await report(f, "handoff");
   await steer(f);
   assert.equal((await readPlanState(f.context)).state, "building", "the steer never stops the plan");

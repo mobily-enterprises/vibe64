@@ -112,7 +112,9 @@ async function refuseUnmovedPlan(context, state, { involvesPlan, planReview, dec
  * @param {{ turnShellRuns: { start: Function, wholeSuiteRuns: Function }, records: { save: Function } }} owners
  */
 async function refuseWholeSuiteRun(context, state, { involvesPlan, planReview, plan }, { turnShellRuns, records }) {
-  if (!involvesPlan || planReview || state.stage !== "implementation" || assistantRunsWholeChecks(state) ||
+  // Only what this turn ran counts: a turn that recorded no start is never read from the transcripts' beginning (11 Dec
+  // 2026, daniela: a turn that only made a plan was refused for an earlier turn's npm test).
+  if (!involvesPlan || planReview || state.stage !== "implementation" || assistantRunsWholeChecks(state) || !state.planTurn?.transcripts ||
       plan?.status !== "active" || workPlanStep(plan)?.step !== "implementation") return;
   const [run] = await turnShellRuns.wholeSuiteRuns(context, state.planTurn?.transcripts ?? null).catch(() => []);
   if (!run) return;
@@ -338,11 +340,10 @@ function createAssistantRoutingOutcomes({
           ? " It is completed: reopen it with the plan helper (it stays the current plan), then report again." : "";
         throw failure(`The involved plan is no longer active.${reopen}`, "vibe64_assistant_workflow_plan_inactive");
       }
+      // A report never starts the plan: a turn that only made it reports on it too (11 Dec 2026, daniela: a Senior chat's
+      // new plan, waiting for approval, was taken for Building and stopped as its turn ended). The person's Implement
+      // plan, Retry or Fix it starts it, or the turn they asked in chat: plan start, or its first built tick.
       state.planInvolved = involvesPlan;
-      // A turn that worked a plan not running did so at the person's word (they asked in chat): the plan is Building.
-      if (involvesPlan && !planState && plan.status === "active" && state.stage !== "planning") {
-        await records.recordPlanState(context, { state: "building" });
-      }
       state.workPlan = involvesPlan ? plan : null;
       state.outcome = {
         decision,

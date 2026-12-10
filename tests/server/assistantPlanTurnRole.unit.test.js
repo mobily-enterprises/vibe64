@@ -42,6 +42,7 @@ async function planCommand(t, { connected = [], listPasses } = {}) {
     createSessionStore: async () => store, readCurrentProject: async () => ({ slug: "project", projectRoot: root }),
     runInProjectContext: async (_slug, callback) => callback()
   }, publishSessionChanged: async () => {}, handPlanToSenior: async (_id, input) => { handoffs.push(input); return { ok: true }; },
+  startPlan: async () => ({ ok: true, state: "building", started: true }),
   ...(listPasses ? { listPasses } : {}) });
   t.after(() => service.closeAllForSession(sessionId));
   await service.bindSession(sessionId, { wrapperHostDir: path.join(root, "commands") });

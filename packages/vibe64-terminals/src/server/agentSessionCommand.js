@@ -5,7 +5,8 @@ import {
 } from "@local/vibe64-core/server/projectRequestContext";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { PLAN_STATE_CHANGED, dropsPlanState, manageWorkPlan, readDeepRunStatus } from "./assistantWorkPlan.js";
+import { PLAN_STATE_CHANGED, dropsPlanState, manageWorkPlan, readDeepRunStatus, readWorkPlan } from "./assistantWorkPlan.js";
+import { workPlanStep } from "../shared/assistantWorkPlan.js";
 import { deepRunSources } from "./deepRunSources.js";
 import { coverageCommandSource, createAgentCoverageCommand } from "./readCoverage/agentCoverageCommand.js";
 import { sessionReadCoverage } from "./readCoverage/sessionReadCoverage.js";
@@ -161,6 +162,12 @@ const commandServers = createSessionCommandServers({
   errorBody: (payload) => commandLineFailure(payload.error, payload.code),
   directoryMode: 0o700
 });
+
+/** How many of the active plan's items are built (- [~] or - [x]): all of them once it is past Implementation. */
+function builtItems(plan) {
+  const step = plan?.status === "active" ? workPlanStep(plan) : null;
+  return !step ? 0 : step.step === "implementation" ? step.built : step.items;
+}
 
 /**
  * @param {object} dependencies
@@ -484,9 +491,9 @@ function createAgentSessionCommandService({
         return { ok: true, ...handed };
       }
       // The person asked in chat to build the plan: the running turn starts it, as Implement plan would.
+      const turn = { messageId: request?.messageId, turnId: request?.turnId };
       if (operation === "start") {
         refuseUnreadFields(fields, { operation: "plan start", fields: [] });
-        const turn = { messageId: request?.messageId, turnId: request?.turnId };
         const started = await startPlan(sessionId, turn, { vibe64User: request?.submittedBy || null });
         return { ...started, message: started.started ? "The plan is Building: start every ready item." : "The plan is running already." };
       }
@@ -518,6 +525,10 @@ function createAgentSessionCommandService({
         store.paths(sessionId).sessionRoot,
         request
       );
+      // A turn that ticks an item built is building the plan, so a plan not running is Building from that tick, as plan
+      // start makes it: the backstop for a turn the person asked in chat that did not start it (whs2, 11 Dec 2026: "Plan
+      // ready: 1 of 18 built" while its turn built Plan B).
+      const builtBefore = operation === "write" ? builtItems(await readWorkPlan(context).catch(() => null)) : null;
       let result;
       try {
         // The AI's change records the session's source as it is now: the plan view counts the files changed since.
@@ -532,6 +543,12 @@ function createAgentSessionCommandService({
       // A new plan's changes start at the session's HEAD now, whatever an earlier plan recorded (E71, 8 Dec 2026: a base
       // from 29 Nov stayed a new plan's after 258 saved commits came in by Update, and its Review read them all); a plan
       // reopened goes on from the base recorded for it, or HEAD where none is.
+      if (builtBefore !== null && builtItems(await readWorkPlan(context).catch(() => null)) > builtBefore) {
+        // A turn that may not start it (one that only answers or plans, a pass) or a stopped plan leaves it as it is.
+        await startPlan(sessionId, turn, { vibe64User: request?.submittedBy || null }).catch(error => {
+          if (!String(error?.code || "").startsWith("vibe64_assistant_plan_start_")) throw error;
+        });
+      }
       if (input.operation === "new") await rememberAfterPlanBase(store, { ...descriptor, sessionId });
       if (input.operation === "reopen") await rememberAfterPlanBase(store, { ...descriptor, sessionId }, { onlyWhenUnset: true });
       if (!["read", "history"].includes(input.operation)) await publishSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice || "" } });

@@ -3,8 +3,7 @@ import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import {
-  completePlan, end, finish, implement, implementAndReview, noticeTexts, planHistory, planWith, request, requestOf, tickItems, writePlan
-} from "../fixtures/assistantPlanFlow.js";
+  completePlan, end, finish, implement, implementAndReview, noticeTexts, planHistory, planWith, request, requestOf, tickItems, writePlan, startPlan } from "../fixtures/assistantPlanFlow.js";
 import { manageWorkPlan, readPlanState, readWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { afterPlanBase, rememberAfterPlanBase } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
@@ -90,6 +89,7 @@ test("a lesson's Auto plan reported finished never starts its Review and Deslop 
   f.context.runtime.learningScope = { learnerId: "learner-1", attemptId: "attempt-1", noExercise: false };
   await publishPlanFixture(f.context, planWith());
   await f.service.send("session-1", request, f.context);
+  await startPlan(f);
   assert.equal(f.state().reviewsPlan, false);
   await finish(f, "handoff");
   assert.equal(f.sends.length, 1, "nothing starts at the turn's end");
@@ -160,6 +160,7 @@ test("a steer during an unfinished plan never starts the review, at that turn's 
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await publishPlanFixture(f.context, openPlan);
   await f.service.send("session-1", request, f.context);
+  await startPlan(f);
   await reportOutcome(f, "continue", { involved: true });
   // The person steers the running turn, and the turn ends without reporting again.
   await steerIn(f);
@@ -179,6 +180,7 @@ test("a message between the plan's turns joins its Review and Deslop as accepted
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await publishPlanFixture(f.context, planWith());
   await f.service.send("session-1", request, f.context);
+  await startPlan(f);
   await reportOutcome(f, "handoff", { involved: true });
   await f.service.send("session-1", { messageId: "between-1", message: "Also check the surname.", submissionKind: "send" }, f.context);
   assert.equal(f.sends.length, 1, "no request of its own");
@@ -200,6 +202,7 @@ test("a steer after a finish report makes it stale: the turn's end starts no rev
     const f = await fixture(t, { mode }, { readyPlan: false });
     await publishPlanFixture(f.context, planWith());
     await f.service.send("session-1", request, f.context);
+    await startPlan(f);
     await reportOutcome(f, "handoff", { involved: true });
     await steerIn(f, "Wait, also check the surname.");
     const sent = f.sends.length;
@@ -220,6 +223,7 @@ test("a finish report at the stall rule stops the plan, and the person's Retry s
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await publishPlanFixture(f.context, planWith());
   await f.service.send("session-1", request, f.context);
+  await startPlan(f);
   f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), stalledTurns: 1 });
   await finish(f, "handoff", { progress: false });
   assert.equal(f.sends.length, 1, "nothing starts by itself");
@@ -323,6 +327,7 @@ test("a Review and Deslop that can't start at the turn's end (another turn runs)
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await publishPlanFixture(f.context, planWith());
   await f.service.send("session-1", request, f.context);
+  await startPlan(f);
   await reportOutcome(f, "handoff", { involved: true });
   const native = f.agent.sessionState;
   f.agent.sessionState = async () => ({ turn: { active: true, id: "someone-elses-turn" } });

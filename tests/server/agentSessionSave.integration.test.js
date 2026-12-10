@@ -29,6 +29,7 @@ import { createSessionSource } from "../../packages/vibe64-terminals/src/server/
 import { sessionHelper } from "./agentSessionUpdateTestHelpers.js";
 import { commandRunner, git } from "./connectedCopiesTestHelpers.js";
 import { fixture as routingFixture, reportOutcome } from "../fixtures/assistantRouting.js";
+import { startPlan } from "../fixtures/assistantPlanFlow.js";
 import { manageWorkPlan, readPlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { readSourceState } from "../../packages/vibe64-terminals/src/server/planSourceChanges.js";
 
@@ -473,6 +474,8 @@ test("a person's Save while the session's turn runs, through the real Save, is n
   // An earlier turn's work, not saved yet; the turn implementing the plan starts.
   await writeFile(path.join(session.sourcePath, "feature.txt"), "an earlier turn's work\n");
   await f.service.send("session-1", { messageId: "request-1", message: "Build the contact threads", submissionKind: "send" }, f.context);
+  // Asked to build it, the turn starts the plan first (plan start).
+  await startPlan(f);
   // The person saves while the turn runs: the real Save commits that work and publishes it.
   session.agentRuns = [{ active: true }];
   const saved = await bounded(p.work.saveToCurrentDestination("session-1", { vibe64User: PERSON }), "the person's Save");

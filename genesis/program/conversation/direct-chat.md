@@ -3334,8 +3334,14 @@ never a pass or a task, and one that may act (a turn that may only answer or
 only plan is told to run `plan act`), with an active plan: a plan not running
 becomes Building, one already Building or Checking stays as it is, and a stopped
 plan is refused (`vibe64_assistant_plan_start_stopped`): only the person's Retry
-or Fix it starts it again. A chat turn whose report first works a plan not
-running starts it too, when the AI did not.
+or Fix it starts it again. The AI's first tick of an item as built (a plan write
+that builds more items than the plan had) starts a plan not running the same way,
+for a turn that did not run `plan start`; a turn that may not start it, or a
+stopped plan, keeps the tick and leaves the plan as it is. A report never starts a
+plan: a turn that only made the plan reports on it too (11 Dec 2026, daniela: a
+Senior chat's new plan, waiting for approval, went Building on the report and
+stopped as the turn ended). So a plan runs only once someone starts it: the
+person's buttons, `plan start`, or the AI's work on it.
 
 Building is the plan's implementation turns, each AI `continue` starting the
 next with no step limit, then its Review and Deslop: once the implementing turn

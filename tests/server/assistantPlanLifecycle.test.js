@@ -335,7 +335,7 @@ test("the installed plan command uses the admitted role, emits live changes and 
   const service = createAgentSessionCommandService({ logger: silentLogger, project: {
     createSessionStore: async () => store, readCurrentProject: async () => ({ slug: "project", projectRoot: f.root }),
     runInProjectContext: async (_slug, callback) => callback()
-  }, publishSessionChanged: async (_id, event) => events.push(event) });
+  }, publishSessionChanged: async (_id, event) => events.push(event), startPlan: async () => ({ ok: true, state: "building", started: true }) });
   t.after(() => service.closeAllForSession(f.context.session.sessionId));
   const wrapperHostDir = path.join(f.root, "commands");
   const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId: f.context.session.sessionId, wrapperHostDir });

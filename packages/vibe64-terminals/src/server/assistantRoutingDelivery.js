@@ -266,20 +266,21 @@ function createAssistantRoutingDelivery({
       ].filter(Boolean);
       request = [...notes.map((note) => `[Vibe64: ${note}]`), request].join("\n\n");
     }
-    // An implementation turn starts with the active plan's items as they are and the session's source, so its report
-    // can tell whether it changed files without moving an item (assistantRoutingOutcomes, refuseUnmovedPlan); one that
-    // implements the plan hears which of its items to start now, every ready one together.
+    // An implementation turn starts with where the session's transcripts end, so its report is refused only for a whole
+    // suite it ran itself (refuseWholeSuiteRun), also when it makes the plan it then works; and with the active plan's
+    // items as they are and the session's source, so its report can tell whether it changed files without moving an
+    // item (assistantRoutingOutcomes, refuseUnmovedPlan). One that implements the plan hears which of its items to start
+    // now, every ready one together.
     delete state.planTurn;
     if (state.stage === "implementation" && !checks) {
       const plan = await readWorkPlan(context).catch(() => null);
       const step = plan?.status === "active" ? workPlanStep(plan) : null;
-      if (step?.step === "implementation") {
-        state.planTurn = {
-          items: workPlanItemsKey(plan.text),
-          source: await turnSourceStart(context.session).catch(() => null),
-          transcripts: await turnShellRuns.start(context).catch(() => null)
-        };
-      }
+      state.planTurn = {
+        transcripts: await turnShellRuns.start(context).catch(() => null),
+        ...(step?.step === "implementation"
+          ? { items: workPlanItemsKey(plan.text), source: await turnSourceStart(context.session).catch(() => null) }
+          : {})
+      };
       const startNote = state.planInvolved === true ? workPlanStartNote(step) : "";
       if (startNote) request = `[Vibe64: ${startNote}]\n\n${request}`;
     }

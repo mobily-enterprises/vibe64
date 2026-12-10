@@ -41,13 +41,27 @@ async function completePlan(f, role = "review") {
 }
 
 /**
- * Auto's work on the plan: Router sends it to Junior, who implements it, proves it (only proven items go to Review and
- * Deslop) and reports it finished (handoff).
+ * The running turn the person asked in chat to build the plan starts it before any work, as its plan guidance says
+ * (`vibe64-helper plan start`): the plan is Building, as Implement plan makes it.
+ */
+async function startPlan(f) {
+  const state = f.state();
+  const readNative = f.agent.sessionState;
+  f.agent.sessionState = async () => ({ turn: { active: true, id: state.turnId } });
+  try {
+    return await f.service.startPlan("session-1", { messageId: state.messageId, turnId: state.turnId }, f.context);
+  } finally { f.agent.sessionState = readNative; }
+}
+
+/**
+ * Auto's work on the plan: Router sends it to Junior, who starts it (the person asked in chat), implements it, proves
+ * it (only proven items go to Review and Deslop) and reports it finished (handoff).
  */
 async function implement(f) {
   await publishPlanFixture(f.context, planWith());
   await f.service.send("session-1", request, f.context);
   assert.equal(f.sends[0].selection.modelId, f.assignments.junior.modelId);
+  await startPlan(f);
   if (f.source) await f.source.commit("Required-name validation");
   await finish(f, "handoff");
   assert.deepEqual([f.state().stage, f.state().planReview], ["review", true]);
@@ -73,6 +87,7 @@ async function fixedOnce(f) {
 
 export {
   completePlan,
+  startPlan,
   end,
   finish,
   fixedOnce,
