@@ -370,9 +370,22 @@ function createAssistantRoutingOutcomes({
     await startPlanReview(context, state, plan);
   }
 
+  /**
+   * A turn's end, then the plan's final check that end began (its Review and Deslop completed the plan), run to its end
+   * on the host's runner.
+   */
   async function afterTurn(sessionId, payload, routingOptions) {
+    await planChecks.runPlanCheck(sessionId, await endOfTurn(sessionId, payload, routingOptions));
+  }
+
+  /**
+   * What a turn's end decides, and all that follows it but the plan's final check that end began, which it answers for
+   * its caller to run: a turn's end (afterTurn) runs it to its end, and reconcile starts it and never waits for it.
+   * @returns {Promise<object | null>} what beginPlanCheck answered, or null
+   */
+  async function endOfTurn(sessionId, payload, routingOptions) {
     const run = payload?.payload?.agentRun;
-    if (!run || run.active) return;
+    if (!run || run.active) return null;
     let completed;
     let checking = null;
     // Whether the request held messages that joined the plan and no turn received yet: only then does anything answer
@@ -586,13 +599,13 @@ function createAssistantRoutingOutcomes({
       }
     });
     // After the lock: messages that joined the plan and that no turn of it will receive now are answered first
-    // (admission's answerJoined), then the plan's final check runs on the host's check runner, and last, once the turn
-    // has ended, finished work's automatic save, or the automatic fix of a final check the AI's turn ran and failed, or
-    // of one a turn of the person's ran beside (owed).
+    // (admission's answerJoined), and, once the turn has ended, finished work's automatic save, or the automatic fix of
+    // a final check the AI's turn ran and failed, or of one a turn of the person's ran beside (owed). A turn that began
+    // the plan's final check has neither: that check is its caller's to run (`checking`).
     if (joined) await admission.answerJoined(sessionId, routingOptions);
-    await planChecks.runPlanCheck(sessionId, checking);
     await planChecks.afterCheck(sessionId, completed);
     if (owed) await planChecks.afterCheck(sessionId, owed);
+    return checking;
   }
 
   async function reconcile(sessionId, options) {
@@ -703,13 +716,16 @@ function createAssistantRoutingOutcomes({
         }
       }
     });
-    // The interrupted turn's end first, which resumes it at once; then the final check run again starts, whatever that
-    // end did, as the person's Retry starts its check (planChecks.startPlanCheck), and reconcile never waits for it to
-    // end: restart recovery goes on to the next session at once.
+    // The ended turn's end first, which resumes an interrupted turn at once; then the final check run again, and one
+    // that turn's end began (a Review and Deslop that completed the plan, whose end the editor before never decided),
+    // start whatever that end did, as the person's Retry starts its check (planChecks.startPlanCheck). Reconcile never
+    // waits for either to end: restart recovery goes on to the next session at once.
+    let begun = null;
     try {
-      if (outcome) await afterTurn(sessionId, { payload: { agentRun: outcome } }, options);
+      if (outcome) begun = await endOfTurn(sessionId, { payload: { agentRun: outcome } }, options);
     } finally {
       planChecks.startPlanCheck(sessionId, checking);
+      planChecks.startPlanCheck(sessionId, begun);
     }
   }
 

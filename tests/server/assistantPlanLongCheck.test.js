@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readPlanState, readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
-import { fixture } from "../fixtures/assistantRouting.js";
+import { fixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { end, finish, fixedOnce, implement, tickItems, completePlan } from "../fixtures/assistantPlanFlow.js";
 
@@ -346,6 +346,46 @@ test("restart recovery resumes the next session at once while an earlier session
   runner.answer(0, { command: "npm run lint", counts: null, exit: 0, runId: "c-0", parts: [] });
   await checking;
   assert.equal(await readPlanState(f.context), null);
+});
+
+// The same for a plan's first final check: its Review and Deslop completed the plan and reported, then the editor
+// restarted before deciding that turn's end. The next editor's reconcile decides it, which begins the final check;
+// recovery starts it and goes on to the next session's resume.
+test("restart recovery resumes the next session at once while an earlier session's first final check runs", async (t) => {
+  // The first session: its Review and Deslop turn completed the plan and reported complete; its end was never decided.
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: slowRunner(), serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  await reportOutcome(f, "complete", { involved: true });
+  const reviewed = f.state();
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: reviewed.followup?.messageId || reviewed.messageId,
+    text: "Execute the plan" }, assistant: { text: "Actual final explanation." }, messages: [{ role: "assistant", text: "Actual final explanation." }] }];
+  f.context.session.agentRuns = [{ active: false, state: "completed", providerTurnId: reviewed.turnId }];
+  assert.equal((await readPlanState(f.context)).state, "building");
+  // The second session: its Senior chat's turn was running when the editor restarted.
+  const other = await fixture(t, { mode: "senior" }, { serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
+  await other.service.send("session-1", message("request-2", "Add the agreed required-field rule."), other.context);
+  assert.deepEqual([other.state().status, other.sends.length], ["working", 1]);
+
+  const next = slowRunner();
+  t.after(() => next.release());
+  const recovered = [];
+  const pass = (await recovery({
+    "session-1": { f, routing: f.restart({ checkRunner: next, serverRun: nextRun("restart") }) },
+    "session-2": { f: other, routing: other.restart({ serverRun: nextRun("restart") }) }
+  }, recovered))();
+  await until(() => other.sends.length === 2, "the second session's resume");
+  assert.equal(other.sends.at(-1).input.displayMessage, "Continue after the interruption.");
+  assert.deepEqual([next.runs.length, next.running], [1, 1], "the first session's final check runs meanwhile");
+  assert.equal((await pass).ok, true, "the pass ends while that check still runs");
+  assert.deepEqual(recovered, ["session-1", "session-2"]);
+  assert.equal((await readPlanState(f.context)).state, "checking");
+
+  // The check still decides the plan: it passes, and the plan is Done.
+  next.answer(0, PASSED);
+  await until(async () => await readPlanState(f.context) === null, "the plan to be Done");
+  assert.equal(await readWorkPlan(f.context), null);
 });
 
 // After a crash the same left-over Checking record stops the plan with a clear reason, and nothing reruns the check by
