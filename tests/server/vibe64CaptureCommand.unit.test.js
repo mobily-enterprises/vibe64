@@ -138,9 +138,16 @@ test("output past maxBuffer stops being read and fails the command with its firs
   const result = await capture("sh", ["-c", "echo started >&2; exec yes"], { maxBuffer: 1000 });
   assert.equal(result.ok, false);
   assert.equal(result.stdout, "y\n".repeat(500));
-  assert.equal(result.stderr, "started\n");
-  // The command kept writing to the output nobody reads any more.
-  assert.equal(result.signal, "SIGPIPE");
+  // The command kept writing to the output nobody reads any more, so it ended: on SIGPIPE, or, when its output's
+  // socket was reset with unread data in it, on its own write error, which it says (10 Dec 2026, public CI:
+  // "yes: standard output: Connection reset by peer").
+  if (result.signal === "SIGPIPE") {
+    assert.equal(result.stderr, "started\n");
+  } else {
+    assert.equal(result.signal, undefined);
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.stderr, /^started\nyes: standard output: [^\n]+\n$/u);
+  }
   assert.equal(result.error, "Command's stdout was larger than 1000 characters: sh -c 'echo started >&2; exec yes'\nmaxBuffer exceeded");
 });
 

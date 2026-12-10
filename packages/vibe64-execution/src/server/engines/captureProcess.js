@@ -185,7 +185,8 @@ function startCaptureProcess(command, args, {
     output.all.write(chunk);
     if (!output[name].write(chunk)) {
       failure.maxBuffer ||= { limit, stream: name, unit: "characters" };
-      // Reading stops, so a command that keeps writing ends on SIGPIPE. One
+      // Reading stops, so a command that keeps writing ends on SIGPIPE, or on
+      // its own write error when its output's socket is reset. One
       // that stops writing keeps running until it exits or times out.
       child.stopReading(name);
     }
