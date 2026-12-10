@@ -4,6 +4,7 @@ import { assistantStatusServer, relayConversation } from "./support/assistant-st
 import { BASE_URL, DASHBOARD_PATH, directChatSessionId, directChatSessionPayload } from "./support/base-shell-data";
 import { mockDirectChatSession } from "./support/base-shell-mocks";
 import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
+import { poll } from "./support/poll";
 import { openMenu } from "./support/settled-ui";
 
 // Links to files in a chat open the file in Files, in the area it is in: the
@@ -77,9 +78,23 @@ function areaAnswer(area: string, operation: string, filePath: string) {
   return { status: 404, body: { ok: false, code: "vibe64_source_editor_not_found", error: "That file is not there." } };
 }
 
-const conversationServers: Awaited<ReturnType<typeof assistantStatusServer>>[] = [];
+type ConversationServer = Awaited<ReturnType<typeof assistantStatusServer>>;
+
+const conversationServers: ConversationServer[] = [];
 test.afterEach(async () => {
   await Promise.all(conversationServers.splice(0).map((server) => server.close()));
+});
+
+// The main chat's conversation server only answers reads in the tests that do not chat in Colleague or a temporary
+// chat: each worker starts one, and each of those tests gives it the reply it shows (mainChat, below) and relays its
+// own page to it.
+const mainChatTest = test.extend<object, { mainChatServer: ConversationServer }>({
+  // Playwright reads a fixture's dependencies from its first parameter, an object pattern; this one has none.
+  // eslint-disable-next-line no-empty-pattern
+  mainChatServer: [async ({}, use) => {
+    const server = await assistantStatusServer({ session: directChatSessionPayload });
+    try { await use(server); } finally { await server.close(); }
+  }, { scope: "worker" }]
 });
 
 // The links an agent writes, one per kind, in one reply of the main chat.
@@ -144,15 +159,32 @@ async function mockSession(page: Page, { owner = true } = {}) {
   }, { children: true });
 }
 
-type ConversationServer = Awaited<ReturnType<typeof assistantStatusServer>>;
+function showReply(server: ConversationServer, text: string) {
+  server.state.conversationLog = [{ turnId: "links", assistant: { at: "2026-12-01T08:00:00.000Z", role: "assistant", text } }];
+}
 
+// A conversation server of the test's own, for Colleague and the temporary chats, which keep what the test sends.
 async function realConversation(page: Page, text: string, options: { temporaryEngineId?: "codex"; colleague?: boolean } = {}) {
   const server = await assistantStatusServer({ session: directChatSessionPayload, ...options });
   conversationServers.push(server);
   await relayConversation(page, server);
-  server.state.conversationLog = [{ turnId: "links", assistant: { at: "2026-12-01T08:00:00.000Z", role: "assistant", text } }];
+  showReply(server, text);
   return server;
 }
+
+// The worker's main chat server, showing this test's reply.
+async function mainChat(page: Page, server: ConversationServer, text: string) {
+  await relayConversation(page, server);
+  showReply(server, text);
+}
+
+// What the app shows after its own work (its start, Files opening after a click, a chat's reply) is waited for at the
+// poll helper's 25 ms. Playwright's own waits (an assertion, an action's wait for its element) recheck at 20, 50, 100
+// and 100 ms, then only every 500 ms, so each of those waits saw it up to half a second late. The assertion or action
+// after it is unchanged.
+const shown = (locator: Locator) => poll(() => locator.first().isVisible()).toBe(true);
+const attached = (locator: Locator) => poll(() => locator.count()).toBeGreaterThan(0);
+const atUrl = (page: Page, address: RegExp) => poll(() => page.url()).toMatch(address);
 
 const reply = Object.values(LINKS).map(([label, href]) => `- [${label}](${href})`).join("\n");
 
@@ -163,15 +195,26 @@ async function showChat(page: Page) {
 
 async function clickLink(page: Page, [label]: string[]) {
   await showChat(page);
-  await page.locator(".assistant-transcript").getByRole("link", { name: label, exact: true }).click();
+  await clickWhenShown(page.locator(".assistant-transcript").getByRole("link", { name: label, exact: true }));
+}
+
+async function clickWhenShown(locator: Locator) {
+  await shown(locator);
+  await locator.click();
 }
 
 function selectedTab(page: Page, name: string) {
   return page.getByRole("tab", { name, exact: true, selected: true });
 }
 
+async function expectSelectedTab(page: Page, name: string) {
+  await shown(selectedTab(page, name));
+  await expect(selectedTab(page, name)).toBeVisible();
+}
+
 // An open file: editable text in a writable area, a preview in a read-only one.
 async function expectAreaFile(area: Locator, name: string, text: string, { readOnly = false } = {}) {
+  await shown(area.getByRole("heading", { name, exact: true }));
   await expect(area.getByRole("heading", { name, exact: true })).toBeVisible();
   const contents = area.getByLabel(`Contents of ${name}`, { exact: true });
   await (readOnly ? expect(contents).toHaveText(text) : expect(contents).toHaveValue(text));
@@ -191,20 +234,22 @@ const CASES: { name: string; run: (page: Page) => Promise<void> }[] = [
   { name: "session-dropzone-file", async run(page) {
     // An absolute path into the Session Dropzone opens the file there, once.
     await clickLink(page, LINKS.dropZoneFile);
-    await expect(selectedTab(page, "Session Dropzone")).toBeVisible();
+    await expectSelectedTab(page, "Session Dropzone");
     await expectAreaFile(dropZone(page), "q3.csv", FILES["drop-zone"]["reports/q3.csv"]);
     await expect(page).not.toHaveURL(/[?&](?:area|path)=/u);
   } },
   { name: "session-dropzone-folder", async run(page) {
     // The coding agent's own name for the folder opens the folder.
     await clickLink(page, LINKS.dropZoneFolder);
-    await expect(selectedTab(page, "Session Dropzone")).toBeVisible();
+    await expectSelectedTab(page, "Session Dropzone");
+    await shown(dropZone(page).locator("[aria-current=location]"));
     await expect(dropZone(page).locator("[aria-current=location]")).toHaveText("reports");
     await expect(dropZone(page).getByText("q3.csv", { exact: true })).toBeVisible();
   } },
   { name: "copy-ai-path", async run(page) {
     // Copy AI path copies the open folder, and that path, as a link, opens it again.
     await clickLink(page, LINKS.dropZoneFolder);
+    await shown(dropZone(page).locator("[aria-current=location]"));
     await expect(dropZone(page).locator("[aria-current=location]")).toHaveText("reports");
     const more = dropZone(page).getByRole("button", { name: "More folder actions", exact: true });
     if (await more.isVisible()) {
@@ -213,56 +258,65 @@ const CASES: { name: string; run: (page: Page) => Promise<void> }[] = [
     } else {
       await dropZone(page).getByRole("button", { name: "Copy AI path", exact: true }).click();
     }
+    await shown(page.getByText("AI path copied.", { exact: true }));
     await expect(page.getByText("AI path copied.", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(COPIED_FOLDER);
     await dropZone(page).getByRole("button", { name: "Session Dropzone", exact: true }).click();
     await expect(dropZone(page).locator("[aria-current=location]")).toHaveCount(0);
     await clickLink(page, ["the copied folder"]);
+    await shown(dropZone(page).locator("[aria-current=location]"));
     await expect(dropZone(page).locator("[aria-current=location]")).toHaveText("reports");
   } },
   { name: "project-dropzone", async run(page) {
     await clickLink(page, LINKS.projectDropZone);
+    await atUrl(page, /\/dashboard\/project-files(?:\?|$)/u);
     await expect(page).toHaveURL(/\/dashboard\/project-files(?:\?|$)/u);
-    await expect(selectedTab(page, "Project Dropzone")).toBeVisible();
+    await expectSelectedTab(page, "Project Dropzone");
     await expectAreaFile(projectArea(page, "Project Dropzone"), "brief.md", FILES["project-drop-zone"]["brief.md"]);
     await expect(page).not.toHaveURL(/[?&](?:area|path)=/u);
   } },
   { name: "project-backups", async run(page) {
     await clickLink(page, LINKS.backups);
+    await atUrl(page, /\/dashboard\/project-files(?:\?|$)/u);
     await expect(page).toHaveURL(/\/dashboard\/project-files(?:\?|$)/u);
-    await expect(selectedTab(page, "Project Backups")).toBeVisible();
+    await expectSelectedTab(page, "Project Backups");
     await expectAreaFile(projectArea(page, "Project Backups"), "db-2026-12-01.sql", FILES.backups["db-2026-12-01.sql"]);
   } },
   { name: "session-area", async run(page) {
     // The owner's Session area, read only.
     await clickLink(page, LINKS.session);
-    await expect(selectedTab(page, "Session")).toBeVisible();
+    await expectSelectedTab(page, "Session");
     await expectAreaFile(sessionFiles(page).getByLabel("Session files, read only", { exact: true }), "private.txt", FILES.session["private.txt"], { readOnly: true });
   } },
   { name: "repo-file", async run(page) {
     await clickLink(page, LINKS.repoFile);
-    await expect(selectedTab(page, "Repo")).toBeVisible();
+    await expectSelectedTab(page, "Repo");
     // The file's header and its Interface both name it; its source view holds its text.
+    await shown(editor(page).getByRole("heading", { name: "app.js", exact: true }));
     await expect(editor(page).getByRole("heading", { name: "app.js", exact: true }).first()).toBeVisible();
-    await editor(page).getByRole("button", { name: "Code", exact: true }).click();
+    await clickWhenShown(editor(page).getByRole("button", { name: "Code", exact: true }));
+    await shown(editor(page).locator(".cm-content"));
     await expect(editor(page).locator(".cm-content")).toContainText(FILES.repo["src/app.js"].trim());
   } },
   { name: "repo-folder", async run(page) {
     await clickLink(page, LINKS.repoFolder);
-    await expect(selectedTab(page, "Repo")).toBeVisible();
+    await expectSelectedTab(page, "Repo");
+    await shown(editor(page).locator(".vibe64-source-tree__button").filter({ hasText: "util.js" }));
     await expect(editor(page).locator(".vibe64-source-tree__button").filter({ hasText: "util.js" })).toBeVisible();
   } },
   { name: "through-repo-link", async run(page) {
     // A folder in Repo that links to the Session Dropzone opens there.
     await clickLink(page, LINKS.throughLink);
-    await expect(selectedTab(page, "Session Dropzone")).toBeVisible();
+    await expectSelectedTab(page, "Session Dropzone");
     await expectAreaFile(dropZone(page), "notes.txt", FILES["drop-zone"]["notes.txt"]);
   } },
   { name: "outside-refused", async run(page) {
     // A path outside every area says so and stays put.
     const before = page.url();
     await clickLink(page, LINKS.outside);
-    await expect(page.getByText("“passwd” is not in this session's or this project's Files, so Vibe64 cannot open it.", { exact: true })).toBeVisible();
+    const refusal = page.getByText("“passwd” is not in this session's or this project's Files, so Vibe64 cannot open it.", { exact: true });
+    await shown(refusal);
+    await expect(refusal).toBeVisible();
     expect(page.url()).toBe(before);
   } }
 ];
@@ -271,24 +325,26 @@ const COPIED_FOLDER = `${ROOTS["drop-zone"]}/reports`;
 for (const width of [390, 1280]) {
   for (const scheme of ["light", "dark"] as const) {
     for (const { name, run } of CASES) {
-      test(`@file-links ${name} at ${width}px in ${scheme}`, async ({ page, context }, testInfo) => {
+      mainChatTest(`@file-links ${name} at ${width}px in ${scheme}`, async ({ page, context, mainChatServer }, testInfo) => {
         page.setDefaultTimeout(15_000);
         await page.setViewportSize({ width, height: 900 });
         await page.emulateMedia({ colorScheme: scheme });
         await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
         await mockSession(page);
-        await realConversation(page, `Here is everything:\n\n${reply}\n- [the copied folder](${COPIED_FOLDER})`);
+        await mainChat(page, mainChatServer, `Here is everything:\n\n${reply}\n- [the copied folder](${COPIED_FOLDER})`);
         const errors: string[] = [];
         page.on("pageerror", (error) => errors.push(error.message));
         try {
           await page.goto(`${BASE_URL}${DASHBOARD_PATH}`);
           await expect(page.locator(`.v-theme--${scheme}`).first()).toBeAttached();
+          await attached(page.getByLabel("Message AI assistant"));
           await expect(page.getByLabel("Message AI assistant")).toBeAttached();
           await run(page);
           await expectNoSidewaysScroll(page);
           expect(errors).toEqual([]);
-        } finally {
-          await page.screenshot({ path: testInfo.outputPath(`${name}-${width}-${scheme}.png`), animations: "disabled" }).catch(() => {});
+        } catch (error) {
+          await page.screenshot({ path: testInfo.outputPath(`${name}-${width}-${scheme}-failed.png`), animations: "disabled" }).catch(() => {});
+          throw error;
         }
       });
     }
@@ -322,11 +378,12 @@ const OTHER_CHATS: {
   reply: (page: Page, server: ConversationServer, width: number) => Promise<Locator>;
 }[] = [
   { name: "colleague", server: { colleague: true }, async reply(page, _server, width) {
-    await page.getByRole("button", { name: "Open Colleague", exact: true }).click();
+    await clickWhenShown(page.getByRole("button", { name: "Open Colleague", exact: true }));
     // Below 600px a full-screen dialog, from 600px a drawer beside the page.
     const panel = width < 600
       ? page.getByRole("dialog", { name: "Colleague conversation", exact: true })
       : page.locator(".v-navigation-drawer--active").filter({ has: page.locator(".vibe64-colleague") });
+    await shown(panel.getByLabel("Message Colleague", { exact: true }));
     await panel.getByLabel("Message Colleague", { exact: true }).fill("Where is the Q3 report?");
     await panel.getByRole("button", { name: "Send to Colleague", exact: true }).click();
     return panel;
@@ -337,13 +394,14 @@ const OTHER_CHATS: {
     return `?aiTask=${encodeURIComponent(task.id)}`;
   }, async reply(page, server) {
     const window = page.locator("[data-vibe64-ai-task]");
+    await poll(() => window.getAttribute("data-vibe64-ai-task-phase")).toBe("working");
     await expect(window).toHaveAttribute("data-vibe64-ai-task-phase", "working");
     const { captured } = server.temporary!;
-    await expect.poll(() => captured.startedTurns).toBeGreaterThan(0);
+    await poll(() => captured.startedTurns).toBeGreaterThan(0);
     await server.temporary!.endNativeTurn(new URL(page.url()).searchParams.get("aiTask") || "", { text: OTHER_CHAT_REPLY, message: OTHER_CHAT_REPLY });
     await server.aiTasks.settled();
     // The window opens on its Progress; the AI's reply is in its Chat.
-    await window.getByRole("tab", { name: /^Chat\b/u }).click();
+    await clickWhenShown(window.getByRole("tab", { name: /^Chat\b/u }));
     return window;
   } },
   { name: "temporary-chat", server: { temporaryEngineId: "codex" }, async prepare(server) {
@@ -355,6 +413,7 @@ const OTHER_CHATS: {
     // The chat's header shows Open temporary AI, or keeps it in Session actions when narrow.
     const open = page.getByRole("button", { name: /^Open temporary AI(?::|$)/u });
     const actions = page.getByRole("button", { name: /^Session actions(?::|$)/u });
+    await shown(open.or(actions));
     await expect(open.or(actions).first()).toBeVisible();
     if (await open.isVisible()) await open.click();
     else {
@@ -362,10 +421,11 @@ const OTHER_CHATS: {
       await page.locator("[data-vibe64-temporary-ai-action]").click();
     }
     const workspace = page.getByRole("region", { name: "Temporary AI workspace", exact: true });
+    await shown(workspace.getByLabel("Message temporary AI"));
     await workspace.getByLabel("Message temporary AI").fill("Where is the Q3 report?");
     await workspace.getByRole("button", { name: "Send message", exact: true }).click();
     // The AI's turn has started before it ends.
-    await expect.poll(() => server.temporary!.captured.startedTurns).toBe(1);
+    await poll(() => server.temporary!.captured.startedTurns).toBe(1);
     await server.temporary!.endNativeTurn("links", { text: OTHER_CHAT_REPLY, message: OTHER_CHAT_REPLY });
     return workspace;
   } }
@@ -388,17 +448,19 @@ for (const width of [390, 1280]) {
           await page.goto(`${BASE_URL}${DASHBOARD_PATH}${query}`);
           await expect(page.locator(`.v-theme--${scheme}`).first()).toBeAttached();
           const where = await chat.reply(page, server, width);
-          await where.locator(".assistant-transcript").getByRole("link", { name: "the Q3 report", exact: true }).click();
-          await expect(selectedTab(page, "Session Dropzone")).toBeVisible();
+          await clickWhenShown(where.locator(".assistant-transcript").getByRole("link", { name: "the Q3 report", exact: true }));
+          await expectSelectedTab(page, "Session Dropzone");
           await expectAreaFile(dropZone(page), "q3.csv", FILES["drop-zone"]["reports/q3.csv"]);
           // In front: nothing covers the file it opened.
           await dropZone(page).getByRole("heading", { name: "q3.csv", exact: true }).click({ trial: true, timeout: 5_000 });
           await expect(page).not.toHaveURL(/[?&](?:area|path)=/u);
           await expectNoSidewaysScroll(page);
           expect(errors).toEqual([]);
+        } catch (error) {
+          await page.screenshot({ path: testInfo.outputPath(`${chat.name}-link-${width}-${scheme}-failed.png`), animations: "disabled" }).catch(() => {});
+          throw error;
         } finally {
           restoreModel();
-          await page.screenshot({ path: testInfo.outputPath(`${chat.name}-link-${width}-${scheme}.png`), animations: "disabled" }).catch(() => {});
         }
       });
     }
@@ -432,19 +494,19 @@ for (const width of [390, 1280]) {
       try {
         await page.goto(`${BASE_URL}${DASHBOARD_PATH}`);
         await expect(page.locator(`.v-theme--${scheme}`).first()).toBeAttached();
-        await launcher.click();
-        await page.getByRole("button", { name: "Previous conversations", exact: true }).click();
-        await history.getByRole("button", { name: /0 unconfirmed/u }).click();
-        await earlierLink.click();
-        await expect(selectedTab(page, "Session Dropzone")).toBeVisible();
+        await clickWhenShown(launcher);
+        await clickWhenShown(page.getByRole("button", { name: "Previous conversations", exact: true }));
+        await clickWhenShown(history.getByRole("button", { name: /0 unconfirmed/u }));
+        await clickWhenShown(earlierLink);
+        await expectSelectedTab(page, "Session Dropzone");
         await expectAreaFile(dropZone(page), "q3.csv", FILES["drop-zone"]["reports/q3.csv"]);
         // In front: nothing covers the file it opened.
         await dropZone(page).getByRole("heading", { name: "q3.csv", exact: true }).click({ trial: true, timeout: 5_000 });
         await expectNoSidewaysScroll(page);
-        await page.screenshot({ path: testInfo.outputPath(`colleague-history-link-${width}-${scheme}.png`), animations: "disabled" });
         // Back in Colleague, Previous conversations open on the same earlier conversation.
-        if (width < 600) await launcher.click();
-        await page.getByRole("button", { name: "Previous conversations", exact: true }).click();
+        if (width < 600) await clickWhenShown(launcher);
+        await clickWhenShown(page.getByRole("button", { name: "Previous conversations", exact: true }));
+        await shown(earlierLink);
         await expect(earlierLink).toBeVisible();
         expect(errors).toEqual([]);
       } catch (error) {
@@ -457,12 +519,12 @@ for (const width of [390, 1280]) {
 
 for (const width of [390, 1280]) {
   for (const scheme of ["light", "dark"] as const) {
-    test(`@file-links archived-chat a link in an archived session's chat opens the project's file at ${width}px in ${scheme}`, async ({ page }, testInfo) => {
+    mainChatTest(`@file-links archived-chat a link in an archived session's chat opens the project's file at ${width}px in ${scheme}`, async ({ page, mainChatServer }, testInfo) => {
       page.setDefaultTimeout(15_000);
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: scheme });
       await mockSession(page);
-      await realConversation(page, "Nothing here.");
+      await mainChat(page, mainChatServer, "Nothing here.");
       const archived = { ...directChatSessionPayload, sessionId: "archived-1", status: "archived", archivedAt: "2026-11-30T10:00:00.000Z", sourcePath: "" };
       await routeApiEndpoint(page, "/vibe64/sessions/archived-1", (route) => fulfillJson(route, archived));
       // An archived session's own areas went with its archive: only the project's remain.
@@ -477,15 +539,20 @@ for (const width of [390, 1280]) {
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/history/archived-1`);
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      // On a phone the chat stays in front; History is on the project side.
-      if (width < 600) await page.getByRole("button", { name: "Show project", exact: true }).click();
-      await page.locator(".studio-archived-session-detail__conversation .assistant-transcript").getByRole("link", { name: "the brief", exact: true }).click();
-      await expect(page).toHaveURL(/\/dashboard\/project-files(?:\?|$)/u);
-      await expect(selectedTab(page, "Project Dropzone")).toBeVisible();
-      await expectAreaFile(page.getByLabel("Project files", { exact: true }).getByLabel("Project Dropzone", { exact: true }), "brief.md", FILES["project-drop-zone"]["brief.md"]);
-      await expectNoSidewaysScroll(page);
-      await page.screenshot({ path: testInfo.outputPath(`archived-chat-link-${width}-${scheme}.png`), animations: "disabled" });
-      expect(errors).toEqual([]);
+      try {
+        // On a phone the chat stays in front; History is on the project side.
+        if (width < 600) await clickWhenShown(page.getByRole("button", { name: "Show project", exact: true }));
+        await clickWhenShown(page.locator(".studio-archived-session-detail__conversation .assistant-transcript").getByRole("link", { name: "the brief", exact: true }));
+        await atUrl(page, /\/dashboard\/project-files(?:\?|$)/u);
+        await expect(page).toHaveURL(/\/dashboard\/project-files(?:\?|$)/u);
+        await expectSelectedTab(page, "Project Dropzone");
+        await expectAreaFile(page.getByLabel("Project files", { exact: true }).getByLabel("Project Dropzone", { exact: true }), "brief.md", FILES["project-drop-zone"]["brief.md"]);
+        await expectNoSidewaysScroll(page);
+        expect(errors).toEqual([]);
+      } catch (error) {
+        await page.screenshot({ path: testInfo.outputPath(`archived-chat-link-${width}-${scheme}-failed.png`), animations: "disabled" }).catch(() => {});
+        throw error;
+      }
     });
   }
 }
