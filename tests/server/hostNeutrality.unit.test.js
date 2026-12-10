@@ -18,6 +18,8 @@ const OTHER_SOFTWARE_LOCATIONS = new Set([
   "/etc/gitconfig", "/var/lib/extrausers",
   // GitHub's runner tool cache, where CI's Node lives.
   "/opt/hostedtoolcache",
+  // The OS's release file and apt's own configuration, which CI's apt sources step reads and adds the Ubuntu archive to.
+  "/etc/os-release", "/etc/apt",
   // Database and Ruby packages' own install and data folders.
   "/usr/lib/postgresql", "/var/lib/postgres", "/var/lib/pgsql", "/var/lib/mysql", "/opt/mariadb", "/var/lib/gems",
   // The example application's own tool folder, which its machine setup script installs into on the machines a
