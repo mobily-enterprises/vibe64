@@ -728,6 +728,16 @@ test("@preview-lifecycle renders through the proxy and displays the target URL",
   ).toBeVisible();
 });
 
+// The page clock runs a second at a time until done() holds, as that much time passing would, instead of the test
+// waiting out the page's own timers (the starting page's check once a second, the editor's status recovery).
+async function runPageClockUntil(page: Page, done: () => boolean | Promise<boolean>) {
+  await expect.poll(async () => {
+    if (await done()) return true;
+    await page.clock.runFor(1_000);
+    return false;
+  }).toBe(true);
+}
+
 test("@preview-lifecycle a page caught while the target is down opens the app by itself once the target answers", async ({ page }) => {
   const target = await proxiedTargetThatIsDown((url) => url === "/next"
     ? "<h1>Next page</h1>"
@@ -738,6 +748,7 @@ test("@preview-lifecycle a page caught while the target is down opens the app by
       if (request.url().startsWith(target.proxyOrigin)) requests.push(request);
     });
     const documents = () => requests.filter((request) => request.isNavigationRequest()).length;
+    await page.clock.install();
     await mockLaunchTerminalSocket(page);
     await mockLaunchSession(page, { initialLaunchStatus: launchStatusPayload({ previewHref: target.previewHref }) });
 
@@ -747,12 +758,14 @@ test("@preview-lifecycle a page caught while the target is down opens the app by
     await expect(preview.getByText("Starting preview.", { exact: true })).toBeVisible();
     // It checks again and again while staying the same page: nothing blinks.
     const loaded = documents();
-    await expect.poll(() => requests.filter((request) => request.resourceType() === "fetch").length).toBeGreaterThan(2);
+    await runPageClockUntil(page, () => requests.filter((request) => request.resourceType() === "fetch").length > 2);
     expect(documents()).toBe(loaded);
 
     await target.bringUp();
 
-    await expect(preview.getByRole("heading", { name: "App is back" })).toBeVisible();
+    const appIsBack = preview.getByRole("heading", { name: "App is back" });
+    await runPageClockUntil(page, () => appIsBack.isVisible());
+    await expect(appIsBack).toBeVisible();
     // The editor still follows the page, so it treated the reload as its own frame's.
     await preview.getByRole("link", { name: "Next page" }).click();
     await expect(preview.getByRole("heading", { name: "Next page" })).toBeVisible();
@@ -780,6 +793,7 @@ test("@preview-identity the default identity waits for the app when the first pa
         ok: true
       });
     });
+    await page.clock.install();
     await mockLaunchTerminalSocket(page);
     const previewIdentity = previewIdentityCapability();
     await mockLaunchSession(page, {
@@ -797,8 +811,10 @@ test("@preview-identity the default identity waits for the app when the first pa
 
     await target.bringUp();
 
+    const appIsBack = preview.getByRole("heading", { name: "App is back" });
+    await runPageClockUntil(page, () => appIsBack.isVisible());
     await expect(identityButton).toHaveAttribute("aria-label", "Previewing as admin — ada@example.com");
-    await expect(preview.getByRole("heading", { name: "App is back" })).toBeVisible();
+    await expect(appIsBack).toBeVisible();
     expect(exchanges).toBe(1);
   } finally {
     await page.unrouteAll({ behavior: "wait" });
@@ -866,8 +882,9 @@ test("@render-recovery creates three sessions while previews finish in the backg
     }
   });
   await mockLaunchTerminalSocket(page);
-  await mockLaunchSession(page, {
-    previewResponseDelayMs: 1000,
+  // Each session's preview page stays loading while the sessions are created, and finishes while they are switched.
+  const launchSession = await mockLaunchSession(page, {
+    holdPreviewResponses: true,
     sessionList: []
   });
   await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
@@ -876,6 +893,7 @@ test("@render-recovery creates three sessions while previews finish in the backg
     await submitAssistantSessionDialog(page);
     await expect(page.locator(".studio-ai-sessions__tab:visible")).toHaveCount(index);
   }
+  launchSession.openPreviewResponses();
   for (let round = 0; round < 3; round += 1) {
     for (let index = 1; index <= 3; index += 1) {
       await page.locator(`.studio-autopilot:visible [data-vibe64-session-id='session-created-${index}']`).click();
@@ -904,8 +922,9 @@ test("@render-recovery completes hidden preview loads across toolbar moves", asy
     sessionId: index ? `session-${sessionName}` : SESSION_ID,
     sessionName
   }));
-  await mockLaunchSession(page, {
-    previewResponseDelayMs: 2000,
+  // Each round's preview pages stay loading while the toolbar moves, and finish once it has moved.
+  const launchSession = await mockLaunchSession(page, {
+    holdPreviewResponses: true,
     previewIdentity: previewIdentityCapability(),
     previewIdentityExchange: () => ({ ok: true, identity: { email: "admin@example.com" } }),
     session: sessions[0], sessionList: sessions
@@ -916,6 +935,7 @@ test("@render-recovery completes hidden preview loads across toolbar moves", asy
     await expect(page.locator(`.studio-ai-session-runtime[data-vibe64-session-runtime-id='${session.sessionId}'] iframe`)).toBeAttached();
   }
   for (let round = 0; round < 3; round += 1) {
+    launchSession.closePreviewResponses();
     await page.getByRole("tab", { name: "Dashboard", exact: true }).click();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Show project", exact: true }).click();
@@ -925,6 +945,7 @@ test("@render-recovery completes hidden preview loads across toolbar moves", asy
     await page.getByRole("button", { name: "Show chat", exact: true }).click();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.locator(".studio-autopilot:visible").getByRole("button", { name: "Reload chat", exact: true }).click();
+    launchSession.openPreviewResponses();
     await expect(page.frameLocator(".vibe64-launch-controls__preview-frame:visible").getByText("Preview app")).toBeVisible();
     expect(errors).toEqual([]);
   }
@@ -1115,7 +1136,8 @@ test("@preview-identity switches between real app identities and Guest without r
           },
       ok: true
     }),
-    previewIdentityExchangeDelayMs: 500
+    // The first exchange answers once the test has seen the preview opening as its identity.
+    holdPreviewIdentityExchanges: true
   });
 
   await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
@@ -1126,6 +1148,7 @@ test("@preview-identity switches between real app identities and Guest without r
   await expect(page.locator(".vibe64-launch-controls__preview-overlay")).toContainText(
     "Opening preview as"
   );
+  launchSession.openPreviewIdentityExchanges();
   await expect(identityButton).toHaveAttribute(
     "aria-label",
     "Previewing as admin — ada@example.com"
@@ -1348,9 +1371,10 @@ test("@preview-lifecycle attaches multiple visible preview frames and stops each
     });
   });
   await mockLaunchTerminalSocket(page);
+  // The preview page and each upload answer once the test has seen them pending.
   const launchSession = await mockLaunchSession(page, {
-    attachmentUploadResponseDelayMs: 800,
-    previewResponseDelayMs: 800
+    holdAttachmentUploads: true,
+    holdPreviewResponses: true
   });
 
   await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`, {
@@ -1369,6 +1393,7 @@ test("@preview-lifecycle attaches multiple visible preview frames and stops each
   ).toHaveCount(0);
   await expect(page.locator(".vibe64-launch-controls__preview-overlay")).toBeVisible();
   await expect(captureButton).toHaveCount(0);
+  launchSession.openPreviewResponses();
   await expect(page.frameLocator(".vibe64-launch-controls__preview-frame").getByText("Preview app"))
     .toBeVisible();
   await composerActions.getByRole("button", { name: "Add to message", exact: true }).click();
@@ -1379,6 +1404,8 @@ test("@preview-lifecycle attaches multiple visible preview frames and stops each
   await expect(page.getByRole("progressbar", {
     name: /Upload progress for vibe64-preview-/u
   })).toHaveCount(1);
+  launchSession.releaseAttachmentUpload();
+  launchSession.releaseAttachmentUpload();
   await captureButton.click();
   await expect(page.locator(".assistant-attachment-queue__item")).toHaveCount(2);
   await expect(page.locator(".assistant-attachment-queue__item--ready")).toHaveCount(2);
@@ -1420,8 +1447,9 @@ test("@preview-lifecycle attaches multiple visible preview frames and stops each
 test("@preview-lifecycle attaches isolated proxied-app console and network diagnostics", async ({ page }) => {
   await showUploadMotion(page);
   await mockLaunchTerminalSocket(page);
+  // The upload answers once the test has seen it in progress.
   const launchSession = await mockLaunchSession(page, {
-    attachmentUploadResponseDelayMs: 800
+    holdAttachmentUploads: true
   });
   await page.route("http://127.0.0.1:49000/api/diagnostics", async (route) => {
     await route.fulfill({
@@ -1505,6 +1533,7 @@ test("@preview-lifecycle attaches isolated proxied-app console and network diagn
   await expect(diagnosticsRow.getByRole("progressbar", {
     name: /Upload progress for vibe64-preview-diagnostics-/u
   })).toBeVisible();
+  launchSession.releaseAttachmentUpload();
   await expect(page.locator(".assistant-attachment-queue__item--ready")).toHaveCount(1);
   await expect.poll(() => launchSession.getAttachmentUploads().length).toBe(1);
 
@@ -1638,8 +1667,9 @@ test("@preview-lifecycle reduced motion keeps unknown upload progress stationary
     };
   });
   await mockLaunchTerminalSocket(page);
-  await mockLaunchSession(page, {
-    attachmentUploadResponseDelayMs: 1000
+  // The upload answers once the test has measured it in progress.
+  const launchSession = await mockLaunchSession(page, {
+    holdAttachmentUploads: true
   });
   await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
 
@@ -1666,6 +1696,7 @@ test("@preview-lifecycle reduced motion keeps unknown upload progress stationary
   await expect(row.locator(".assistant-attachment-queue__progress--stationary")).toBeVisible();
   const activeHeight = Number((await row.boundingBox())?.height || 0);
 
+  launchSession.releaseAttachmentUpload();
   await expect(row).toContainText("Ready", { timeout: 12_000 });
   const readyHeight = Number((await row.boundingBox())?.height || 0);
   expect(Math.abs(activeHeight - readyHeight)).toBeLessThanOrEqual(6);
@@ -1674,8 +1705,9 @@ test("@preview-lifecycle reduced motion keeps unknown upload progress stationary
 test("@preview-lifecycle Temporary AI keeps its shared upload queue across task switches on mobile", async ({ page }) => {
   await page.setViewportSize({ height: 844, width: 390 });
   await mockLaunchTerminalSocket(page);
+  // The upload answers once the test has switched tasks and back with it in progress.
   const launchSession = await mockLaunchSession(page, {
-    attachmentUploadResponseDelayMs: 1000,
+    holdAttachmentUploads: true,
     realChat: true,
     temporaryCreates: []
   });
@@ -1711,6 +1743,7 @@ test("@preview-lifecycle Temporary AI keeps its shared upload queue across task 
   }).click();
   await navigation.getByRole("button", { name: "Temporary 1", exact: true }).click();
   await expect(row).toBeVisible();
+  launchSession.releaseAttachmentUpload();
   await expect(row).toContainText("Ready", { timeout: 12_000 });
   await expect(send).toBeEnabled();
 
@@ -1939,7 +1972,8 @@ test("@preview-lifecycle Codex interactive terminal keeps one attachment queue a
   const launchSession = await mockLaunchSession(page, {
     agentTerminalControlOutcomes: ["failure", "success"],
     attachmentUploadOutcomes: ["success", "failure"],
-    attachmentUploadResponseDelayMs: 800,
+    // Each upload answers once the test has seen it in progress.
+    holdAttachmentUploads: true,
     session: sessionPayload({
       agentTerminal: {
         commandPreview: "codex",
@@ -1985,6 +2019,7 @@ test("@preview-lifecycle Codex interactive terminal keeps one attachment queue a
   await expect(terminalHost).toBeVisible();
   await expect(attachFiles).toBeVisible();
   await expect(row).toBeVisible();
+  launchSession.releaseAttachmentUpload();
 
   await expect(row).toContainText("Sending failed");
   await expect(row).toContainText("The test terminal rejected the attachment path.");
@@ -2033,6 +2068,7 @@ test("@preview-lifecycle Codex interactive terminal keeps one attachment queue a
   const failedRow = terminal.getByRole("region", { name: "Message attachments" })
     .locator(".assistant-attachment-queue__item", { hasText: secondFileName });
   await expect(terminalHost).toBeVisible();
+  launchSession.releaseAttachmentUpload();
   await expect(failedRow).toContainText("Upload failed");
   await failedRow.getByRole("button", { name: `Remove ${secondFileName}` }).click();
   await expect(terminal.getByRole("region", { name: "Message attachments" })).toHaveCount(0);
@@ -2046,8 +2082,9 @@ for (const viewportWidth of [390, 1600]) {
       width: viewportWidth
     });
     await mockLaunchTerminalSocket(page);
+    // The upload answers once the test has checked the picker with it in progress.
     const launchSession = await mockLaunchSession(page, {
-      attachmentUploadResponseDelayMs: 800,
+      holdAttachmentUploads: true,
       session: sessionPayload({
         agentTerminal: {
           commandPreview: "codex",
@@ -2092,6 +2129,7 @@ for (const viewportWidth of [390, 1600]) {
       document.documentElement.scrollWidth <= window.innerWidth
     ))).toBe(true);
     await expect.poll(() => launchSession.getAttachmentUploads().length).toBe(1);
+    launchSession.releaseAttachmentUpload();
     await expect(terminal.getByRole("region", { name: "Message attachments" })).toHaveCount(0);
   });
 }
@@ -2512,7 +2550,8 @@ for (const cancelHint of [false, true]) {
         turnId: "completed-preview-work"
       }],
       initialLaunchStatus: idleLaunchStatusPayload(launchStatusPayload().outputTargets),
-      launchTerminalDelayMs: 1500
+      // The automatic start answers once the hints are pending beside it.
+      holdLaunchStarts: true
     });
     await page.route("**/vibe64/settings", (route) => fulfillJson(route, {
       ok: true,
@@ -2542,6 +2581,8 @@ for (const cancelHint of [false, true]) {
       await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
       await expect.poll(() => hintStarted).toBe(true);
       await expect(page.getByText("Thinking of a few ideas", { exact: true })).toBeVisible();
+      await expect.poll(() => launchSession.getLaunchStartPayloads()).toHaveLength(1);
+      launchSession.openLaunchStarts();
       const preview = page.locator(".vibe64-launch-controls__preview-frame");
       await expect(preview).toBeVisible();
       const previewSrc = await preview.getAttribute("src");
@@ -2566,6 +2607,7 @@ for (const cancelHint of [false, true]) {
       await page.screenshot({ path: testInfo.outputPath("preview-after-hints.png") });
     } finally {
       hintGate.resolve();
+      launchSession.openLaunchStarts();
     }
   });
 }
@@ -2654,7 +2696,8 @@ test("@preview-lifecycle auto-starts without exposing passive actions", async ({
         presentation: { kind: "web" }
       }
     ]),
-    launchTerminalDelayMs: 1000
+    // The start answers once the test has checked the page while it is pending.
+    holdLaunchStarts: true
   });
 
   await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
@@ -2674,9 +2717,13 @@ test("@preview-lifecycle auto-starts without exposing passive actions", async ({
   ]);
   await expect(page.locator(".vibe64-launch-controls__run-button")).toHaveCount(0);
   await expect(page.getByText("Run built app")).toHaveCount(0);
+  const startAnswered = page.waitForResponse((response) => response.url().endsWith("/output-runs"));
+  launchSession.openLaunchStarts();
+  await startAnswered;
 });
 
 test("@preview-lifecycle automatically recovers when the first status has no targets", async ({ page }) => {
+  await page.clock.install();
   await mockLaunchTerminalSocket(page);
   const launchSession = await mockLaunchSession(page, {
     launchStatusSequence: [
@@ -2697,6 +2744,8 @@ test("@preview-lifecycle automatically recovers when the first status has no tar
 
   await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
 
+  // The page clock runs through the status recovery's first wait and the start's stability delay.
+  await runPageClockUntil(page, () => launchSession.getLaunchStartPayloads().length > 0);
   await expect.poll(() => launchSession.getLaunchStartPayloads()).toEqual([
     {
       automatic: true,
@@ -2777,8 +2826,9 @@ test("@preview-lifecycle lets the user recheck a disabled target without a sessi
 
 test("@preview-lifecycle keeps the loading explanation visible until the iframe loads", async ({ page }) => {
   await mockLaunchTerminalSocket(page);
-  await mockLaunchSession(page, {
-    previewResponseDelayMs: 1000
+  // The page answers once the test has read the loading explanation.
+  const launchSession = await mockLaunchSession(page, {
+    holdPreviewResponses: true
   });
 
   await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
@@ -2788,6 +2838,7 @@ test("@preview-lifecycle keeps the loading explanation visible until the iframe 
   await expect(loadingOverlay).toContainText("The server is ready; the browser is still loading the app.");
   await expect(loadingOverlay.locator(".vibe64-launch-controls__preview-pulse")).toBeVisible();
   await expect(loadingOverlay.getByRole("button")).toHaveCount(0);
+  launchSession.openPreviewResponses();
   await expect(
     page.frameLocator(".vibe64-launch-controls__preview-frame").getByText("Preview app")
   ).toBeVisible();
@@ -2852,13 +2903,18 @@ test("@preview-lifecycle bounds automatic retries when an app module keeps faili
 });
 
 test("@preview-lifecycle lets a slow first iframe load finish without restarting it", async ({ page }) => {
+  await page.clock.install();
   await mockLaunchTerminalSocket(page);
   const launchSession = await mockLaunchSession(page, {
-    previewResponseDelayMs: 6500
+    holdPreviewResponses: true
   });
 
   await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
 
+  // The page clock runs 6.5 s while the first page load is still unanswered; the page then answers.
+  await expect.poll(() => launchSession.getPreviewLoadCount()).toBe(1);
+  await page.clock.runFor(6_500);
+  launchSession.openPreviewResponses();
   await expect(
     page.frameLocator(".vibe64-launch-controls__preview-frame").getByText("Preview app")
   ).toBeVisible({
@@ -4059,8 +4115,9 @@ test("@preview-lifecycle switching to per-session databases restores the ordinar
 
 test("session panel shows loading feedback instead of empty create state while sessions load", async ({ page }) => {
   await mockLaunchTerminalSocket(page);
-  await mockLaunchSession(page, {
-    sessionListDelayMs: 3000
+  // The session list answers once the test has checked the loading state.
+  const launchSession = await mockLaunchSession(page, {
+    holdSessionList: true
   });
 
   await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
@@ -4073,6 +4130,7 @@ test("session panel shows loading feedback instead of empty create state while s
   await expect(page.getByRole("button", {
     name: "New session"
   })).toHaveCount(0);
+  launchSession.openSessionList();
 
   await expect(page.locator(".vibe64-launch-controls__preview-frame")).toBeVisible();
   await expect(page.getByText("Create a session to start preview.")).toHaveCount(0);
@@ -4723,23 +4781,39 @@ async function realConversation(page: Page, session: Record<string, unknown> = s
   return server;
 }
 
+// A mocked answer the test holds until it has seen the state in between: pass() waits while the gate is closed,
+// open() lets every waiting and later answer through, close() holds the next ones again.
+function answerGate(initiallyOpen: boolean) {
+  let opened = initiallyOpen;
+  const waiting: Array<() => void> = [];
+  return {
+    pass: () => opened ? Promise.resolve() : new Promise<void>((resolve) => { waiting.push(resolve); }),
+    open() {
+      opened = true;
+      for (const resolve of waiting.splice(0)) resolve();
+    },
+    close() {
+      opened = false;
+    }
+  };
+}
+
 async function mockLaunchSession(page: Page, {
   agentTerminalControlOutcomes = [],
   assistantAccess = PERSONAL_ASSISTANT_ACCESS,
   assistantCatalog = assistantCatalogPayload(),
   attachmentUploadOutcomes = [],
-  attachmentUploadResponseDelayMs = 0,
   holdAttachmentUploads = false,
   conversationLog = [],
   initialLaunchStatus = null,
   launchStatusSequence = null,
-  launchTerminalDelayMs = 0,
+  holdLaunchStarts = false,
   previewBootstrapToken = "",
   previewIdentity = null,
   previewIdentityExchange = null,
-  previewIdentityExchangeDelayMs = 0,
+  holdPreviewIdentityExchanges = false,
   previewModuleFailureCount = 0,
-  previewResponseDelayMs = 0,
+  holdPreviewResponses = false,
   previewModuleDelayMs = 0,
   session = sessionPayload(),
   sessionList = null,
@@ -4747,7 +4821,7 @@ async function mockLaunchSession(page: Page, {
   sourceExplanationResponses = [],
   sessionCreationDeferred = false,
   sessionCreationOutcomes = [],
-  sessionListDelayMs = 0,
+  holdSessionList = false,
   sharedDevelopmentDatabase = false,
   temporaryCreates = null,
   aiTaskStarts = null,
@@ -4757,18 +4831,20 @@ async function mockLaunchSession(page: Page, {
   assistantAccess?: Record<string, unknown>;
   assistantCatalog?: ReturnType<typeof assistantCatalogPayload>;
   attachmentUploadOutcomes?: Array<"failure" | "success">;
-  attachmentUploadResponseDelayMs?: number;
   holdAttachmentUploads?: boolean;
   conversationLog?: unknown[];
   initialLaunchStatus?: ReturnType<typeof launchStatusPayload> | null;
   launchStatusSequence?: unknown[] | null;
-  launchTerminalDelayMs?: number;
+  // Each Preview start answers once the test calls openLaunchStarts().
+  holdLaunchStarts?: boolean;
   previewBootstrapToken?: string;
   previewIdentity?: Record<string, unknown> | null;
   previewIdentityExchange?: ((selection: PreviewIdentitySelection) => PreviewIdentityExchangeResult) | null;
-  previewIdentityExchangeDelayMs?: number;
+  // Each identity exchange answers once the test calls openPreviewIdentityExchanges().
+  holdPreviewIdentityExchanges?: boolean;
   previewModuleFailureCount?: number;
-  previewResponseDelayMs?: number;
+  // Each preview page answers once the test calls openPreviewResponses(); closePreviewResponses() holds the next ones.
+  holdPreviewResponses?: boolean;
   previewModuleDelayMs?: number;
   session?: ReturnType<typeof sessionPayload>;
   sessionList?: ReturnType<typeof sessionPayload>[] | null;
@@ -4776,7 +4852,8 @@ async function mockLaunchSession(page: Page, {
   sourceExplanationResponses?: SourceExplanationResponse[];
   sessionCreationDeferred?: boolean;
   sessionCreationOutcomes?: Array<"failure" | "success">;
-  sessionListDelayMs?: number;
+  // The session list answers once the test calls openSessionList().
+  holdSessionList?: boolean;
   sharedDevelopmentDatabase?: boolean;
   temporaryCreates?: Record<string, unknown>[] | null;
   // AI task starts; each is refused, so the page stays where it was.
@@ -4802,6 +4879,10 @@ async function mockLaunchSession(page: Page, {
   // arrives lets the next one through.
   const heldAttachmentUploads: Array<() => void> = [];
   let releasedAttachmentUploads = 0;
+  const launchStartGate = answerGate(!holdLaunchStarts);
+  const previewIdentityExchangeGate = answerGate(!holdPreviewIdentityExchanges);
+  const previewResponseGate = answerGate(!holdPreviewResponses);
+  const sessionListGate = answerGate(!holdSessionList);
   let launchStarted = sequencedLaunchStatuses.length > 0
     ? Boolean((sequencedLaunchStatuses[0] as { activeTerminal?: unknown })?.activeTerminal)
     : !initialLaunchStatus || Boolean(initialLaunchStatus.activeTerminal);
@@ -4816,7 +4897,6 @@ async function mockLaunchSession(page: Page, {
   const previewServer = previewBootstrapToken
     ? await startPreviewAppServer({
         bootstrapToken: previewBootstrapToken,
-        responseDelayMs: previewResponseDelayMs,
         targetOrigin: new URL(TARGET_APP_URL).origin
       })
     : null;
@@ -4959,11 +5039,7 @@ async function mockLaunchSession(page: Page, {
     }
     if (method === "POST" && url.pathname.endsWith("/output-runs")) {
       launchStartPayloads.push(request.postDataJSON());
-      if (launchTerminalDelayMs > 0) {
-        await new Promise((resolve) => {
-          setTimeout(resolve, launchTerminalDelayMs);
-        });
-      }
+      await launchStartGate.pass();
       initialLaunchStatusActive = false;
       launchStarted = true;
       await fulfillJson(route, {
@@ -5051,11 +5127,6 @@ async function mockLaunchSession(page: Page, {
     if (method === "POST" && url.pathname.endsWith("/agent-attachments")) {
       const attachment = await readMultipartAttachment(request);
       attachmentUploads.push(attachment);
-      if (attachmentUploadResponseDelayMs > 0) {
-        await new Promise((resolve) => {
-          setTimeout(resolve, attachmentUploadResponseDelayMs);
-        });
-      }
       if (holdAttachmentUploads && releasedAttachmentUploads > 0) {
         releasedAttachmentUploads -= 1;
       } else if (holdAttachmentUploads) {
@@ -5163,11 +5234,7 @@ async function mockLaunchSession(page: Page, {
       });
       return;
     }
-    if (sessionListDelayMs > 0) {
-      await new Promise((resolve) => {
-        setTimeout(resolve, sessionListDelayMs);
-      });
-    }
+    await sessionListGate.pass();
     await fulfillJson(route, {
       ...currentSessionCreationPolicy(),
       ok: true,
@@ -5212,11 +5279,7 @@ async function mockLaunchSession(page: Page, {
           return;
         }
         previewIdentityGrants.delete(grant);
-        if (previewIdentityExchangeDelayMs > 0) {
-          await new Promise((resolve) => {
-            setTimeout(resolve, previewIdentityExchangeDelayMs);
-          });
-        }
+        await previewIdentityExchangeGate.pass();
         const result = previewIdentityExchange?.(selection) || {
           identity: selection.mode === "guest" ? null : {
             email: selection.selector?.type === "email" ? selection.selector.value : "",
@@ -5233,11 +5296,7 @@ async function mockLaunchSession(page: Page, {
         return;
       }
       previewLoadCount += 1;
-      if (previewResponseDelayMs > 0) {
-        await new Promise((resolve) => {
-          setTimeout(resolve, previewResponseDelayMs);
-        });
-      }
+      await previewResponseGate.pass();
       await route.fulfill({
         body: previewAppHtml({
           lateModule: previewModuleDelayMs > 0 || previewModuleFailureCount > 0,
@@ -5294,6 +5353,11 @@ async function mockLaunchSession(page: Page, {
       if (held) held();
       else releasedAttachmentUploads += 1;
     },
+    openLaunchStarts: launchStartGate.open,
+    openPreviewIdentityExchanges: previewIdentityExchangeGate.open,
+    openPreviewResponses: previewResponseGate.open,
+    closePreviewResponses: previewResponseGate.close,
+    openSessionList: sessionListGate.open,
     getAttachmentDeletes() {
       return [...attachmentDeletes];
     },
@@ -5789,15 +5853,13 @@ async function proxiedTargetThatIsDown(html: (url: string) => string) {
 
 async function startPreviewAppServer({
   bootstrapToken = "",
-  responseDelayMs = 0,
   targetOrigin = new URL(TARGET_APP_URL).origin
 }: {
   bootstrapToken?: string;
-  responseDelayMs?: number;
   targetOrigin?: string;
 } = {}) {
   let loadCount = 0;
-  const server = createHttpServer(async (request, response) => {
+  const server = createHttpServer((request, response) => {
     loadCount += 1;
     const address = server.address() as AddressInfo;
     const origin = `http://127.0.0.1:${address.port}`;
@@ -5810,11 +5872,6 @@ async function startPreviewAppServer({
       });
       response.end();
       return;
-    }
-    if (responseDelayMs > 0) {
-      await new Promise((resolve) => {
-        setTimeout(resolve, responseDelayMs);
-      });
     }
     response.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8"
@@ -6298,8 +6355,6 @@ for (const engine of ["codex", "opencode"]) {
         const uploaded = await readMultipartAttachment(request);
         const id = `aaaaaaaa-aaaa-4aaa-8aaa-${String(uploads.size + 1).padStart(12, "0")}`;
         uploads.set(id, uploaded);
-        // jskit-test: fixed-wait - the upload latency this stand-in attachment route simulates, one.png's the longest, so the three uploads answer out of the order they were chosen
-        await new Promise((resolve) => setTimeout(resolve, uploaded.fileName === "one.png" ? 700 : 150));
         await fulfillJson(route, { ok: true, attachmentId: id, fileName: uploaded.fileName, size: uploaded.bytes.length, path: `/private/upload/${id}`, contentType: uploaded.contentType });
       } else if (request.method() === "DELETE") {
         deleted.push(url.pathname.split("/").at(-1) || "");

@@ -367,8 +367,15 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       }
     });
     try {
+      // A busy restore tries again a second later (useVibe64TemporaryAiRestore): the page's clock moves past that wait
+      // instead of the test sleeping through it.
+      await page.clock.install();
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
-      await expect.poll(() => events.filter(event => event !== "preparing")).toEqual(["busy", "restored"]);
+      await expect.poll(() => events).toContain("busy");
+      await expect.poll(async () => {
+        if (!events.includes("restored")) await page.clock.fastForward(500);
+        return events.filter(event => event !== "preparing");
+      }).toEqual(["busy", "restored"]);
       expect(events).toContain("preparing");
       expect(events).not.toContain("ready");
       await expect(page.getByLabel("Message AI assistant")).toBeVisible();
@@ -469,7 +476,9 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
         hintRealtime.state.goal = codexGoalView({ id: "goal-resize", objective: "Review the changes", status: "active", timeUsedSeconds: 73056 });
         Object.assign(agentTurn, { active: true, id: "resize-turn", state: "inProgress" });
         hintRealtime.state.session.agentSession.turn = { ...agentTurn };
-        await page.reload();
+        // The goal and its turn start while the page is open, and the conversation owner announces each.
+        hintRealtime.sessionChanged("codex-goal");
+        hintRealtime.publishTurn();
         await expect(page.getByRole("button", { name: "Goal running", exact: true })).toBeVisible();
         await expect(chat.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
         await input.fill("Keep this draft while resizing");
@@ -2581,151 +2590,159 @@ async function openAiAccounts(page: Page) {
   await page.getByRole("tab", { name: "AI Accounts", exact: true }).click();
 }
 
-for (const width of [320, 390, 820, 1280, 2048]) {
-  colleagueHostTest(`@colleague-mobile session Send remains usable beside Colleague at ${width}px`, async ({ page, hintRealtime }, info) => {
-    test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", "Requires a composed host with Colleague mounted.");
-    await page.setViewportSize({ width, height: 844 });
-    const sent = hintRealtime.state.messages;
-    await mockDirectChat(page);
-    await mockColleagueHostSettings(page);
-    await routeColleagueVoice(page);
-    const errors: string[] = [];
-    page.on("pageerror", error => errors.push(error.message));
-    await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
-    const composer = page.getByLabel("Message AI assistant");
-    await expect(composer).toBeVisible();
-    const launcher = page.getByRole("button", { name: "Open Colleague", exact: true });
-    await expect(launcher).toBeVisible();
-    await composer.fill("A session message with Colleague minimized");
-    await page.getByRole("button", { name: "Send message", exact: true }).click({ timeout: 10000 });
-    await expect.poll(() => sent.length).toBe(1);
-    expect(sent[0].message).toBe("A session message with Colleague minimized");
-    await expect(page.getByTestId("jskit-shell-app-bar").getByRole("button", { name: "Open Colleague" })).toBeVisible();
-    // Colleague's voice controls stay with its conversation while it is minimized.
-    const colleague = page.getByRole("complementary", { name: "Colleague", exact: true });
-    const talk = colleague.getByRole("button", { name: "Talk", exact: true });
-    await expect(talk).not.toBeVisible();
-    await composer.fill("Keep the session draft");
-    await launcher.focus();
-    await page.keyboard.press("Enter");
-    const colleagueDraft = page.getByLabel("Message Colleague", { exact: true });
-    await expect(colleagueDraft).toBeVisible();
-    await colleagueDraft.fill("Keep the Colleague draft");
-    await expect(talk).toBeVisible();
-    const panel = colleaguePanel(page, width);
-    await expect(panel).toBeVisible();
-    await page.screenshot({ path: info.outputPath(`colleague-${width}.png`), animations: "disabled" });
-    if (width < 600) {
-      expect(await panel.locator(".conversation-dialog__surface").boundingBox()).toEqual({ x: 0, y: 0, width, height: 844 });
-    } else {
-      // The drawer sits beside the session, whose Send stays usable to its left.
-      const box = await panel.boundingBox();
-      expect(Math.round(box!.width)).toBe(380);
-      expect(Math.round(box!.x + box!.width)).toBe(width);
-      expect(Math.round(box!.y + box!.height)).toBe(844);
-      const send = page.getByRole("button", { name: "Send message", exact: true });
-      await expect(send).toBeEnabled();
-      const sendBox = await send.boundingBox();
-      expect(sendBox!.x + sendBox!.width).toBeLessThanOrEqual(box!.x);
-    }
-    await page.setViewportSize({ width, height: 500 });
-    await expect(page.getByRole("button", { name: "Send to Colleague", exact: true })).toBeInViewport();
-    await expect(panel.getByRole("button", { name: "Close Colleague", exact: true })).toBeInViewport();
-    await page.keyboard.press("Escape");
-    await expect(panel).not.toBeVisible();
-    await expect(launcher).toBeFocused();
-    await expect(composer).toHaveValue("Keep the session draft");
-    await launcher.click();
-    await expect(colleagueDraft).toHaveValue("Keep the Colleague draft");
-    await panel.getByRole("button", { name: "Close Colleague", exact: true }).click();
-    await expect(panel).not.toBeVisible();
-    await page.getByRole("button", { name: "Send message", exact: true }).click();
-    await expect.poll(() => sent.length).toBe(2);
-    expect(errors).toEqual([]);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  });
-}
-
-hintTest("@mobile-preview-resources hides meters only in mobile Preview", async ({ page }, info) => {
-  test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", "Requires the composed host project shell.");
-  await page.setViewportSize({ width: 390, height: 720 });
-  await mockDirectChat(page);
-  await page.route("**/api/vibe64/colleague**", route => fulfillJson(route, { ok: true, messages: [], status: "ready" }));
-  await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
-  const meters = page.getByRole("button", { name: /Show CPU and RAM activity/ });
-  await expect(meters).toBeVisible();
-  await page.getByRole("button", { name: "Show project", exact: true }).click();
-  await expect(meters).toBeVisible();
-  await page.getByRole("button", { name: "Go to preview", exact: true }).click();
-  await expect(meters).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Open Colleague", exact: true })).toBeInViewport();
-  await page.screenshot({ path: info.outputPath("mobile-preview-header.png"), animations: "disabled" });
-  await page.getByRole("button", { name: "Show chat", exact: true }).click();
-  await expect(meters).toBeVisible();
-  await page.getByRole("button", { name: "Show project", exact: true }).click();
-  await expect(meters).toHaveCount(0);
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(meters).toBeVisible();
+// The Colleague-host tests need a composed host: each group is skipped as declared, before any page or server
+// starts for its tests.
+test.describe(() => {
+  test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", "Requires a composed host with Colleague mounted.");
+  for (const width of [320, 390, 820, 1280, 2048]) {
+    colleagueHostTest(`@colleague-mobile session Send remains usable beside Colleague at ${width}px`, async ({ page, hintRealtime }, info) => {
+      await page.setViewportSize({ width, height: 844 });
+      const sent = hintRealtime.state.messages;
+      await mockDirectChat(page);
+      await mockColleagueHostSettings(page);
+      await routeColleagueVoice(page);
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      const composer = page.getByLabel("Message AI assistant");
+      await expect(composer).toBeVisible();
+      const launcher = page.getByRole("button", { name: "Open Colleague", exact: true });
+      await expect(launcher).toBeVisible();
+      await composer.fill("A session message with Colleague minimized");
+      await page.getByRole("button", { name: "Send message", exact: true }).click({ timeout: 10000 });
+      await expect.poll(() => sent.length).toBe(1);
+      expect(sent[0].message).toBe("A session message with Colleague minimized");
+      await expect(page.getByTestId("jskit-shell-app-bar").getByRole("button", { name: "Open Colleague" })).toBeVisible();
+      // Colleague's voice controls stay with its conversation while it is minimized.
+      const colleague = page.getByRole("complementary", { name: "Colleague", exact: true });
+      const talk = colleague.getByRole("button", { name: "Talk", exact: true });
+      await expect(talk).not.toBeVisible();
+      await composer.fill("Keep the session draft");
+      await launcher.focus();
+      await page.keyboard.press("Enter");
+      const colleagueDraft = page.getByLabel("Message Colleague", { exact: true });
+      await expect(colleagueDraft).toBeVisible();
+      await colleagueDraft.fill("Keep the Colleague draft");
+      await expect(talk).toBeVisible();
+      const panel = colleaguePanel(page, width);
+      await expect(panel).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`colleague-${width}.png`), animations: "disabled" });
+      if (width < 600) {
+        expect(await panel.locator(".conversation-dialog__surface").boundingBox()).toEqual({ x: 0, y: 0, width, height: 844 });
+      } else {
+        // The drawer sits beside the session, whose Send stays usable to its left.
+        const box = await panel.boundingBox();
+        expect(Math.round(box!.width)).toBe(380);
+        expect(Math.round(box!.x + box!.width)).toBe(width);
+        expect(Math.round(box!.y + box!.height)).toBe(844);
+        const send = page.getByRole("button", { name: "Send message", exact: true });
+        await expect(send).toBeEnabled();
+        const sendBox = await send.boundingBox();
+        expect(sendBox!.x + sendBox!.width).toBeLessThanOrEqual(box!.x);
+      }
+      await page.setViewportSize({ width, height: 500 });
+      await expect(page.getByRole("button", { name: "Send to Colleague", exact: true })).toBeInViewport();
+      await expect(panel.getByRole("button", { name: "Close Colleague", exact: true })).toBeInViewport();
+      await page.keyboard.press("Escape");
+      await expect(panel).not.toBeVisible();
+      await expect(launcher).toBeFocused();
+      await expect(composer).toHaveValue("Keep the session draft");
+      await launcher.click();
+      await expect(colleagueDraft).toHaveValue("Keep the Colleague draft");
+      await panel.getByRole("button", { name: "Close Colleague", exact: true }).click();
+      await expect(panel).not.toBeVisible();
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      await expect.poll(() => sent.length).toBe(2);
+      expect(errors).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    });
+  }
 });
 
-for (const width of [320, 390, 820]) {
-  colleagueHostTest(`@colleague-hold touch recording previews text before Send or Discard at ${width}px`, async ({ page, hintRealtime }, info) => {
-    test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", "Requires a composed Colleague host.");
-    await page.setViewportSize({ width, height: 720 });
+test.describe(() => {
+  test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", "Requires the composed host project shell.");
+  hintTest("@mobile-preview-resources hides meters only in mobile Preview", async ({ page }, info) => {
+    await page.setViewportSize({ width: 390, height: 720 });
     await mockDirectChat(page);
-    // What Colleague accepted, as its owner received it.
-    const sent = hintRealtime.colleague!.sent;
-    await mockColleagueHostSettings(page);
-    await fakeMicrophone(page);
-    await routeColleagueVoice(page);
-    const errors: string[] = [];
-    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/api/vibe64/colleague**", route => fulfillJson(route, { ok: true, messages: [], status: "ready" }));
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
-    const launcher = page.getByRole("button", { name: "Open Colleague", exact: true });
-    await expect(launcher).toBeVisible();
-    const touch = await page.context().newCDPSession(page);
-    const panel = colleaguePanel(page, width);
-    const colleague = page.getByRole("complementary", { name: "Colleague", exact: true });
-    // The held words are an unsent message in Colleague's own conversation.
-    const review = colleague.locator(".assistant-transcript__message--pending");
-    const buttons = { Discard: review.getByRole("button", { name: "Discard unsent message", exact: true }),
-      Send: review.getByRole("button", { name: "Send", exact: true }) };
-    for (const action of ["Discard", "Send"] as const) {
-      const box = await launcher.boundingBox();
-      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 }] });
-      // Holding opens Colleague on the words heard so far, which cannot be sent yet.
-      await expect(panel).toBeVisible();
-      await expect(review.getByText("Please inspect", { exact: true })).toBeVisible();
-      await expect(buttons.Send).toHaveCount(0);
-      if (action === "Send") await page.screenshot({ path: info.outputPath(`voice-holding-${width}.png`), animations: "disabled" });
-      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-      // Releasing finishes the words for review; nothing is sent before Send.
-      await expect(review.getByText("Please inspect this project.", { exact: true })).toBeVisible();
-      expect(sent).toHaveLength(0);
-      await expect(buttons[action]).toBeInViewport();
-      const reviewBox = await review.boundingBox();
-      for (const button of await review.getByRole("button").all()) {
-        expect((await touchTarget(button)).height).toBeGreaterThanOrEqual(48);
-        const target = await button.boundingBox();
-        expect(target!.x + target!.width).toBeLessThanOrEqual(reviewBox!.x + reviewBox!.width);
-      }
-      if (action === "Send") await page.screenshot({ path: info.outputPath(`voice-review-${width}.png`), animations: "disabled" });
-      await buttons[action].click();
-      await expect(review).toHaveCount(0);
-      if (action === "Discard") {
-        expect(sent).toHaveLength(0);
-        // The launcher records again once Colleague is closed.
-        await panel.getByRole("button", { name: "Close Colleague", exact: true }).click();
-        await expect(panel).not.toBeVisible();
-      }
-    }
-    await expect.poll(() => sent.length).toBe(1);
-    expect(sent[0].message).toBe("Please inspect this project.");
-    // Colleague answers in its conversation, from the fixed local reply.
-    await expect(colleague.getByRole("region", { name: "Conversation history", exact: true }).getByText("Looking now.", { exact: true })).toBeVisible();
-    expect(errors).toEqual([]);
+    const meters = page.getByRole("button", { name: /Show CPU and RAM activity/ });
+    await expect(meters).toBeVisible();
+    await page.getByRole("button", { name: "Show project", exact: true }).click();
+    await expect(meters).toBeVisible();
+    await page.getByRole("button", { name: "Go to preview", exact: true }).click();
+    await expect(meters).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Open Colleague", exact: true })).toBeInViewport();
+    await page.screenshot({ path: info.outputPath("mobile-preview-header.png"), animations: "disabled" });
+    await page.getByRole("button", { name: "Show chat", exact: true }).click();
+    await expect(meters).toBeVisible();
+    await page.getByRole("button", { name: "Show project", exact: true }).click();
+    await expect(meters).toHaveCount(0);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect(meters).toBeVisible();
   });
-}
+});
+
+test.describe(() => {
+  test.skip(process.env.VIBE64_E2E_COLLEAGUE_HOST !== "1", "Requires a composed Colleague host.");
+  for (const width of [320, 390, 820]) {
+    colleagueHostTest(`@colleague-hold touch recording previews text before Send or Discard at ${width}px`, async ({ page, hintRealtime }, info) => {
+      await page.setViewportSize({ width, height: 720 });
+      await mockDirectChat(page);
+      // What Colleague accepted, as its owner received it.
+      const sent = hintRealtime.colleague!.sent;
+      await mockColleagueHostSettings(page);
+      await fakeMicrophone(page);
+      await routeColleagueVoice(page);
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
+      const launcher = page.getByRole("button", { name: "Open Colleague", exact: true });
+      await expect(launcher).toBeVisible();
+      const touch = await page.context().newCDPSession(page);
+      const panel = colleaguePanel(page, width);
+      const colleague = page.getByRole("complementary", { name: "Colleague", exact: true });
+      // The held words are an unsent message in Colleague's own conversation.
+      const review = colleague.locator(".assistant-transcript__message--pending");
+      const buttons = { Discard: review.getByRole("button", { name: "Discard unsent message", exact: true }),
+        Send: review.getByRole("button", { name: "Send", exact: true }) };
+      for (const action of ["Discard", "Send"] as const) {
+        const box = await launcher.boundingBox();
+        await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 }] });
+        // Holding opens Colleague on the words heard so far, which cannot be sent yet.
+        await expect(panel).toBeVisible();
+        await expect(review.getByText("Please inspect", { exact: true })).toBeVisible();
+        await expect(buttons.Send).toHaveCount(0);
+        if (action === "Send") await page.screenshot({ path: info.outputPath(`voice-holding-${width}.png`), animations: "disabled" });
+        await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        // Releasing finishes the words for review; nothing is sent before Send.
+        await expect(review.getByText("Please inspect this project.", { exact: true })).toBeVisible();
+        expect(sent).toHaveLength(0);
+        await expect(buttons[action]).toBeInViewport();
+        const reviewBox = await review.boundingBox();
+        for (const button of await review.getByRole("button").all()) {
+          expect((await touchTarget(button)).height).toBeGreaterThanOrEqual(48);
+          const target = await button.boundingBox();
+          expect(target!.x + target!.width).toBeLessThanOrEqual(reviewBox!.x + reviewBox!.width);
+        }
+        if (action === "Send") await page.screenshot({ path: info.outputPath(`voice-review-${width}.png`), animations: "disabled" });
+        await buttons[action].click();
+        await expect(review).toHaveCount(0);
+        if (action === "Discard") {
+          expect(sent).toHaveLength(0);
+          // The launcher records again once Colleague is closed.
+          await panel.getByRole("button", { name: "Close Colleague", exact: true }).click();
+          await expect(panel).not.toBeVisible();
+        }
+      }
+      await expect.poll(() => sent.length).toBe(1);
+      expect(sent[0].message).toBe("Please inspect this project.");
+      // Colleague answers in its conversation, from the fixed local reply.
+      await expect(colleague.getByRole("region", { name: "Conversation history", exact: true }).getByText("Looking now.", { exact: true })).toBeVisible();
+      expect(errors).toEqual([]);
+    });
+  }
+});
 
 // A practice project is named by its lesson, not its training-<attempt> slug,
 // and on a phone the project name, the open session's controls, the pane switch
@@ -2864,44 +2881,48 @@ for (const [width, header] of [320, 360, 390, 540].flatMap(width => [[width, "se
 }
 
 for (const width of [390, 1280]) {
-  hintTest(`@workflow-continue a waiting review's Continue reaches the session action and shows rejection at ${width}px`, async ({ page, hintRealtime }, testInfo) => {
+  // A request never waits for a Continue of its own (4a055bd6f, 10 Dec 2026): the review a request would have waited on
+  // stops the plan's own record instead (assistantRoutingOutcomes.js, startPlanReview), and the plan's Retry starts it.
+  hintTest(`@plan-retry a stopped plan's Retry reaches the plan's own action, and a refused one shows beside it and can be pressed again at ${width}px`, async ({ page, hintRealtime }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
-    const messageId = "original-review-request";
-    const message = "Finish the agreed review.";
-    const requests: Record<string, unknown>[] = [];
+    const why = "Every item is proven. Its Review and Deslop doesn't start by itself in this chat: Retry starts it.";
+    const refusal = "This conversation is preparing a request. Cancel it or wait before sending another.";
+    const sent = hintRealtime.state.messages;
     hintRealtime.state.conversationLog = [{
-      turnId: "000001", user: { role: "user", messageId, text: message },
-      assistant: { role: "assistant", text: "The review is waiting for your choice." }
+      turnId: "000001", user: { role: "user", messageId: "plan-request", text: "Implement the plan." },
+      assistant: { role: "assistant", text: "Every item is built and proven." }
     }];
+    // The conversation owner refuses the first Retry before sending it, as routing does while a request is prepared,
+    // and accepts the next.
+    hintRealtime.state.deliver = (message) => {
+      if (sent.length === 1) throw notSentRefusal(refusal, "vibe64_assistant_routing_request_preparing", message.messageId);
+      return { ok: true, delivered: true, messageId: message.messageId };
+    };
     await mockDirectChat(page);
-    const session = { ...directSession(), metadata: {
-      assistant_routing: JSON.stringify({ mode: "auto", ...SAVE_DEFAULTS }),
-      assistant_routing_request: JSON.stringify({ schemaVersion: 8, messageId, input: { message },
-        mode: "auto", resolvedMode: "senior", status: "waiting", delivery: "accepted", stage: "review",
-        workflow: true, followup: { messageId: "review-followup", message: "Continue review." } })
-    } };
-    await routeApiEndpoint(page, `/vibe64/sessions/${SESSION_ID}`, route => fulfillJson(route, { ok: true, ...session }));
-    await routeApiEndpoint(page, `/vibe64/sessions/${SESSION_ID}/agent-message`, async route => {
-      requests.push(requestBodyWithoutOrigin(route.request()));
-      if (requests.length === 1) {
-        await route.fulfill({ status: 409, contentType: "application/json",
-          body: JSON.stringify({ ok: false, error: "Review could not continue. Try again." }) });
-      } else await fulfillJson(route, { ok: true, delivered: true, messageId, sessionId: SESSION_ID });
-    });
+    await routePlan(page, SESSION_ID, { step: "implementation", items: 6, built: 6, tested: 6, working: [], ready: [], blocked: [], waiting: [],
+      planState: { state: "stopped", at: new Date().toISOString(), stopped: { reason: "ended", stoppedIn: "building",
+        summary: "its Review and Deslop waits for Retry", message: why } } });
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
-    // The review's next step above the message box: one Continue, which retries the waiting review.
-    const continueReview = page.getByTestId("vibe64-next-step").getByRole("button", { name: "Continue", exact: true });
-    await expect(continueReview).toBeVisible();
-    await continueReview.click();
-    await expect.poll(() => requests.length).toBe(1);
-    expect(requests[0]).toMatchObject({ messageId, message, reviewAction: "retry" });
-    await expect(page.getByRole("alert").filter({ hasText: "Review could not continue. Try again." })).toBeVisible();
-    await expect(continueReview).toBeEnabled();
-    await page.screenshot({ path: testInfo.outputPath(`continue-review-error-${width}.png`), animations: "disabled" });
-    await continueReview.click();
-    await expect.poll(() => requests.length).toBe(2);
-    expect(requests[1]).toMatchObject({ messageId, message, reviewAction: "retry" });
-    await expect(page.getByRole("alert").filter({ hasText: "Review could not continue. Try again." })).toHaveCount(0);
+    // The plan's next step above the message box: its headline, why it stopped, and Retry, its one action.
+    const card = page.getByTestId("vibe64-next-step");
+    await expect(card).toHaveAttribute("data-state", "stopped");
+    await expect(card.getByText("Plan stopped: its Review and Deslop waits for Retry", { exact: true })).toBeVisible();
+    await expect(card.getByTestId("vibe64-plan-stopped-why")).toHaveText(why);
+    const retry = card.getByRole("button", { name: "Retry", exact: true });
+    await expect(retry).toBeVisible();
+    await expect(card.getByRole("button", { name: /^(Continue|Fix it)$/u })).toHaveCount(0);
+    await retry.click();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0]).toMatchObject({ message: "Resume the plan where it stopped.", passAction: "continue" });
+    // Refused: the reason beside Retry, which can be pressed again.
+    const refused = card.getByRole("alert");
+    await expect(refused).toHaveText(refusal);
+    await expect(retry).toBeEnabled();
+    await page.screenshot({ path: testInfo.outputPath(`plan-retry-refused-${width}.png`), animations: "disabled" });
+    await retry.click();
+    await expect.poll(() => sent.length).toBe(2);
+    expect(sent[1]).toMatchObject({ message: "Resume the plan where it stopped.", passAction: "continue" });
+    await expect(refused).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 }

@@ -21,6 +21,7 @@ import { DASHBOARD_PATH, directChatSessionId, directChatSessionPayload } from ".
 import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
 import { touchTarget } from "./support/touch-target";
 import { atOtherWidths, expectUsable } from "./support/other-widths";
+import { poll } from "./support/poll";
 
 /** One of these tests' widths, 1000 px high, as the other-widths helpers take it. */
 function at(width: number) {
@@ -435,7 +436,7 @@ test("@data-overview a stale expansion cannot replace a newer collapse", async (
     await openDiagram(page, server.url, { view: "Overview", waitForReady: false });
     await worker.hold();
     await page.getByRole("button", { name: "Explore Bookings", exact: true }).click();
-    await expect.poll(worker.pending).toBe(1);
+    await poll(worker.pending).toBe(1);
     await page.getByRole("button", { name: "Data overview", exact: true }).click();
     await worker.release();
     await expect(page.locator(".database-overview .vue-flow__node-table")).toHaveCount(0);
@@ -569,7 +570,7 @@ test("@data-overview generation levels and new-only scope preserve reviewed Othe
     await openMenu(page).getByRole("option", { name: "Not abstract", exact: true }).click();
     await dialog.getByRole("button", { name: "Generate overview", exact: true }).click();
     await expect(page.locator("[data-vibe64-ai-task]")).toHaveAttribute("data-vibe64-ai-task-phase", "working");
-    await expect.poll(() => turns.length).toBe(1);
+    await poll(() => turns.length).toBe(1);
     expect(turns[0].message).toContain("Process only coverage.unreviewed");
     expect(turns[0].message).toContain("Preserve existing actors, names, descriptions, memberships and manual choices");
     expect(turns[0].message).toContain("Not abstract (none)");
@@ -594,8 +595,8 @@ for (const provider of ["codex", "opencode"]) {
       await openDiagram(page, server.url, { view: "Overview", waitForReady: false, provider });
       await page.getByRole("button", { name: "Create with AI", exact: true }).click();
       await page.getByRole("button", { name: "Generate overview", exact: true }).click();
-      await expect.poll(() => created.length).toBe(1);
-      await expect.poll(() => turns.length).toBe(1);
+      await poll(() => created.length).toBe(1);
+      await poll(() => turns.length).toBe(1);
       expect(created[0]).not.toHaveProperty("policy");
       expect(turns[0]).not.toHaveProperty("policy");
       expect(turns[0].message).toContain("vibe64-helper database overview --json");
@@ -801,7 +802,7 @@ for (const view of ["Overview", "ERD"] as const) {
         await expect(diagram.getByText("Arranging tables…", { exact: true })).toHaveCount(0);
         if (view === "ERD") {
           const finalZoom = Number(previous!.match(/scale\(([^)]+)\)/)![1]);
-          await expect.poll(() => (server.saves.at(-1)?.layout as { viewport: { zoom: number } } | undefined)?.viewport.zoom).toBeCloseTo(finalZoom, 5);
+          await poll(() => (server.saves.at(-1)?.layout as { viewport: { zoom: number } } | undefined)?.viewport.zoom).toBeCloseTo(finalZoom, 5);
           // The final camera is saved, without a write/reload for every tick. The camera saves once it has settled
           // for 600 ms after a gesture ends, so a host slow enough to pause that long between two ticks saves there.
           const pauses = inputs.slice(1).filter((input, index) => input - inputs[index] > 600).length;
@@ -850,7 +851,7 @@ for (const pendingAction of ["remote move", "local column change"]) {
       const routing = await controlRoutingWorker(second);
       await openDiagram(first, server.url);
       await openDiagram(second, server.url);
-      await expect.poll(server.clients).toBe(2);
+      await poll(server.clients).toBe(2);
       const reset = second.getByRole("button", { name: "Fit", exact: true });
       const orders = '.vue-flow__node[data-id="public.orders"]';
       const position = (page: Page) => page.locator(orders).evaluate((node: HTMLElement) => node.style.transform);
@@ -864,23 +865,23 @@ for (const pendingAction of ["remote move", "local column change"]) {
       } else {
         await diagramAction(second, "All columns");
       }
-      await expect.poll(routing.pending).toBe(1);
+      await poll(routing.pending).toBe(1);
       await dragTable(first, "orders", -70, 130);
       const expectedSaves = initialSaves + (pendingAction === "remote move" ? 2 : 1);
-      await expect.poll(() => server.saves.length).toBe(expectedSaves);
-      await expect.poll(() => position(second)).not.toBe(initialPosition);
+      await poll(() => server.saves.length).toBe(expectedSaves);
+      await poll(() => position(second)).not.toBe(initialPosition);
       await expect(reset).toBeDisabled();
 
       // Finish only the older route. The latest real-worker request is still
       // held, so the stale operation must neither unlock controls nor save.
       await routing.release();
-      await expect.poll(routing.pending).toBe(1);
+      await poll(routing.pending).toBe(1);
       await second.screenshot({ path: testInfo.outputPath("newer-layout-still-routing.png") });
       expect.soft(server.saves).toHaveLength(expectedSaves);
       await expect.soft(reset).toBeDisabled();
       await routing.release();
       await expect(reset).toBeEnabled();
-      await expect.poll(() => position(second)).toBe(await position(first));
+      await poll(() => position(second)).toBe(await position(first));
       expect(await camera.getAttribute("style")).toBe(initialCamera);
       expect(server.saves).toHaveLength(expectedSaves);
       expect(errors).toEqual([]);
@@ -900,7 +901,7 @@ test("shared ERD moves reach another browser without reloads or echo saves", asy
     const second = await bob.newPage();
     await openDiagram(first, server.url);
     await openDiagram(second, server.url);
-    await expect.poll(server.clients).toBe(2);
+    await poll(server.clients).toBe(2);
     const customers = '.vue-flow__node[data-id="public.customers"]';
     const orders = '.vue-flow__node[data-id="public.orders"]';
     const position = (page: Page, selector: string) => page.locator(selector).evaluate((node: HTMLElement) => node.style.transform);
@@ -908,35 +909,35 @@ test("shared ERD moves reach another browser without reloads or echo saves", asy
     const camera = await second.locator(".database-workspace__main > .database-erd .vue-flow__transformationpane").getAttribute("style");
     const startSaves = server.saves.length;
     await dragTable(first, "customers", 100, 90);
-    await expect.poll(() => server.saves.length).toBe(startSaves + 1);
-    await expect.poll(() => position(second, customers)).not.toBe(original);
-    await expect.poll(() => position(second, customers)).toBe(await position(first, customers));
+    await poll(() => server.saves.length).toBe(startSaves + 1);
+    await poll(() => position(second, customers)).not.toBe(original);
+    await poll(() => position(second, customers)).toBe(await position(first, customers));
     expect(await second.locator(".database-workspace__main > .database-erd .vue-flow__transformationpane").getAttribute("style")).toBe(camera);
     expect(server.saves.at(-1)!.actor).toBe("alice");
 
     await dragTable(second, "orders", -70, 130);
-    await expect.poll(() => server.saves.length).toBe(startSaves + 2);
-    await expect.poll(() => position(first, orders)).toBe(await position(second, orders));
+    await poll(() => server.saves.length).toBe(startSaves + 2);
+    await poll(() => position(first, orders)).toBe(await position(second, orders));
     expect(server.saves.at(-1)!.actor).toBe("bob");
     const saved = await position(first, orders);
     await second.reload();
     await second.getByRole("button", { name: "ERD", exact: true }).click();
-    await expect.poll(() => position(second, orders)).toBe(saved);
+    await poll(() => position(second, orders)).toBe(saved);
     expect(server.saves).toHaveLength(startSaves + 2);
 
     await first.getByRole("tab", { name: "Preview", exact: true }).click();
     const hiddenReads = server.reads.filter((actor) => actor === "alice").length;
     await dragTable(second, "customers", 40, 35);
-    await expect.poll(() => server.saves.length).toBe(startSaves + 3);
+    await poll(() => server.saves.length).toBe(startSaves + 3);
     expect(server.reads.filter((actor) => actor === "alice")).toHaveLength(hiddenReads);
     await first.getByRole("tab", { name: "Dashboard", exact: true }).click();
-    await expect.poll(() => position(first, customers)).toBe(await position(second, customers));
+    await poll(() => position(first, customers)).toBe(await position(second, customers));
     expect(server.saves).toHaveLength(startSaves + 3);
 
     await diagramAction(second, "Reset positions");
-    await expect.poll(() => server.saves.length).toBe(startSaves + 4);
-    await expect.poll(() => position(first, customers)).toBe(await position(second, customers));
-    await expect.poll(() => position(first, orders)).toBe(await position(second, orders));
+    await poll(() => server.saves.length).toBe(startSaves + 4);
+    await poll(() => position(first, customers)).toBe(await position(second, customers));
+    await poll(() => position(first, orders)).toBe(await position(second, orders));
     const card = (await first.locator(customers).boundingBox())!;
     await first.mouse.move(card.x + 80, card.y + 18);
     await first.mouse.down();
@@ -947,9 +948,9 @@ test("shared ERD moves reach another browser without reloads or echo saves", asy
     await (await remoteRead).json();
     await first.evaluate(() => new Promise(requestAnimationFrame));
     await first.mouse.up();
-    await expect.poll(() => server.saves.length).toBe(startSaves + 6);
-    await expect.poll(() => position(first, orders)).toBe(await position(second, orders));
-    await expect.poll(() => position(second, customers)).toBe(await position(first, customers));
+    await poll(() => server.saves.length).toBe(startSaves + 6);
+    await poll(() => position(first, orders)).toBe(await position(second, orders));
+    await poll(() => position(second, customers)).toBe(await position(first, customers));
   } finally {
     await Promise.allSettled([alice.close(), bob.close()]);
     await server.close();
@@ -974,7 +975,7 @@ for (const width of [390, 960, 1600]) {
 
       await diagramAction(page, "All columns");
       await expect(jobs.locator("[data-column]")).toHaveCount(315);
-      await expect.poll(() => server.saves.length).toBe(initialSaves + 1);
+      await poll(() => server.saves.length).toBe(initialSaves + 1);
       expect(await positions()).toEqual(initialPositions);
       expect(await camera.getAttribute("style")).toBe(initialCamera);
 
@@ -982,7 +983,7 @@ for (const width of [390, 960, 1600]) {
       await expect(jobs.locator("[data-column]")).toHaveCount(1);
       await jobs.getByRole("button", { name: "Show all 315", exact: true }).click();
       await expect(jobs.locator("[data-column]")).toHaveCount(315);
-      await expect.poll(() => server.saves.length).toBe(initialSaves + 3);
+      await poll(() => server.saves.length).toBe(initialSaves + 3);
       expect(await positions()).toEqual(initialPositions);
       expect(await camera.getAttribute("style")).toBe(initialCamera);
 
@@ -990,12 +991,12 @@ for (const width of [390, 960, 1600]) {
       await expect(jobs.locator("[data-column]")).toHaveCount(0);
       await jobs.getByRole("button", { name: "Expand table", exact: true }).click();
       await expect(jobs.locator("[data-column]")).toHaveCount(315);
-      await expect.poll(() => server.saves.length).toBe(initialSaves + 5);
+      await poll(() => server.saves.length).toBe(initialSaves + 5);
       expect(await positions()).toEqual(initialPositions);
       expect(await camera.getAttribute("style")).toBe(initialCamera);
 
       await diagramAction(page, "Reset positions");
-      await expect.poll(() => server.saves.length).toBe(initialSaves + 6);
+      await poll(() => server.saves.length).toBe(initialSaves + 6);
       expect(await positions()).not.toEqual(initialPositions);
       await expect(jobs.locator("[data-column]")).toHaveCount(315);
     } finally {
@@ -1048,7 +1049,7 @@ for (const saved of [false, true]) for (const next of ["All columns and Keys onl
       });
       const reset = page.getByRole("button", { name: "Fit", exact: true });
       await openDiagram(page, server.url, { waitForReady: false });
-      await expect.poll(() => page.evaluate(() => (window as any).erdRoutingRequests)).toBeGreaterThan(0);
+      await poll(() => page.evaluate(() => (window as any).erdRoutingRequests)).toBeGreaterThan(0);
       // Typing lands while the routed connections are drawn.
       const search = page.getByRole("combobox", { name: "Find table or column" });
       await search.fill("table_1");
@@ -1066,7 +1067,7 @@ for (const saved of [false, true]) for (const next of ["All columns and Keys onl
         return count;
       });
       expect(diagramNodes).toBeLessThan(19_000);
-      await expect.poll(() => server.saves.length).toBe(1);
+      await poll(() => server.saves.length).toBe(1);
       // Saved, the first draw is complete: every connection is the worker's last answer, in its order, along its route.
       const { answer, drawn } = await page.evaluate(() => ({
         answer: (window as any).erdWorkerRoutes as Array<{ id: string, points: Array<{ x: number, y: number }> }>,
@@ -1082,11 +1083,11 @@ for (const saved of [false, true]) for (const next of ["All columns and Keys onl
         const positions = () => page.locator(".database-workspace__main > .database-erd .vue-flow__node").evaluateAll((nodes: HTMLElement[]) => nodes.map(node => ({ id: node.dataset.id, position: node.style.transform })));
         const initial = await positions();
         await diagramAction(page, "All columns");
-        await expect.poll(() => server.saves.length).toBe(2);
+        await poll(() => server.saves.length).toBe(2);
         expect(await positions()).toEqual(initial);
         await expect(page.locator(".database-workspace__main > .database-erd .vue-flow__edge")).toHaveCount(479);
         await diagramAction(page, "Keys only");
-        await expect.poll(() => server.saves.length).toBe(3);
+        await poll(() => server.saves.length).toBe(3);
       } else {
         // Reset starts in Keys only, the column mode the first draw opens in and the column changes end in.
         await diagramAction(page, "Reset positions");
@@ -1181,7 +1182,7 @@ test("@data-overview uses the whole project pane across sidebar breakpoints", as
       // Opening the overview at this width chose its view and fitted it: both controls take a click here.
       await page.getByRole("button", { name: "Overview", exact: true }).click({ trial: true });
       await page.getByRole("button", { name: "Fit", exact: true }).click({ trial: true });
-      const fillsPane = (state: string) => expect.poll(async () => { const size = await widths(); return size.overview / size.body; },
+      const fillsPane = (state: string) => poll(async () => { const size = await widths(); return size.overview / size.body; },
         { message: `the overview's share of the project pane at ${width}, ${state}` }).toBeGreaterThan(0.98);
       await fillsPane("as opened");
       const toggle = page.getByRole("button", { name: "Collapse chat", exact: true });
@@ -1245,7 +1246,7 @@ test("@data-overview defaults to Overview without SQL and keeps the AI-selected 
     expect(queries).toHaveLength(0);
     await page.getByRole("button", { name: "Data overview", exact: true }).click();
     await page.getByRole("button", { name: "Data", exact: true }).click();
-    await expect.poll(() => queries.length).toBe(1);
+    await poll(() => queries.length).toBe(1);
   } finally { await context.close(); await server.close(); }
 });
 
@@ -1317,7 +1318,7 @@ for (const view of ["Overview", "ERD"] as const) {
       await waitForDiagramViewport(page);
       const solidTables = () => cards.evaluateAll(elements => elements.filter(element => getComputedStyle(element).opacity === "1").map(element => element.querySelector("strong")!.textContent).sort());
       const allTables = (await cards.locator("strong").allTextContents()).sort();
-      await expect.poll(solidTables).toEqual(allTables);
+      await poll(solidTables).toEqual(allTables);
       // Unselected cards stay the theme's solid surface colour.
       const surface = await cards.first().evaluate(element => `rgb(${getComputedStyle(element).getPropertyValue("--v-theme-surface").split(",").map(part => part.trim()).join(", ")})`);
       expect(surface).toMatch(/^rgb\(\d+, \d+, \d+\)$/u);
@@ -1338,28 +1339,28 @@ for (const view of ["Overview", "ERD"] as const) {
         await expect(edge.locator(".vue-flow__edge-text")).toHaveCount(2);
       };
       await hoverEdge();
-      await expect.poll(solidTables).toEqual(allTables);
+      await poll(solidTables).toEqual(allTables);
       await diagram.locator('[data-id="public.checklists"] strong').click();
-      await expect.poll(solidTables).toEqual(["checklists", "invoice_groups"]);
+      await poll(solidTables).toEqual(["checklists", "invoice_groups"]);
       for (const card of await diagram.locator(".database-erd-node--dimmed").all()) await expect(card).toHaveCSS("opacity", "0.35");
       await hoverEdge();
-      await expect.poll(solidTables).toEqual(["checklists", "invoice_groups"]);
+      await poll(solidTables).toEqual(["checklists", "invoice_groups"]);
       await page.screenshot({ path: testInfo.outputPath(`${view}-selected-neighbours.png`) });
       await diagram.getByRole("button", { name: "Close diagram details", exact: true }).click();
-      await expect.poll(solidTables).toEqual(allTables);
+      await poll(solidTables).toEqual(allTables);
       await hoverEdge();
       await page.mouse.down();
       await page.mouse.up();
       await expect(diagram.locator(".database-erd__inspector")).toContainText("Relationship");
-      await expect.poll(solidTables).toEqual(["invoice_groups", "transactions"]);
+      await poll(solidTables).toEqual(["invoice_groups", "transactions"]);
       await diagram.getByRole("button", { name: "Close diagram details", exact: true }).click();
-      await expect.poll(solidTables).toEqual(allTables);
+      await poll(solidTables).toEqual(allTables);
       if (view === "Overview") {
         await expect(page.locator(".database-overview__map")).toHaveCSS("opacity", "0.12");
         await diagram.locator('[data-id="public.checklists"] strong').click();
         await page.getByRole("button", { name: "Data overview", exact: true }).click();
         await page.getByRole("button", { name: "Explore Bookings", exact: true }).click();
-        await expect.poll(solidTables).toEqual(allTables);
+        await poll(solidTables).toEqual(allTables);
         expect(server.saves).toHaveLength(0);
       }
       expect(errors).toEqual([]);
@@ -1482,7 +1483,7 @@ for (const { width, otherWidths } of [{ width: 390, otherWidths: [768] }, { widt
         await page.screenshot({ path: testInfo.outputPath(`simplified-${shown}.png`) });
         if (shown === 1600) {
           await diagramAction(page, "Full screen");
-          await expect.poll(() => toolbar.evaluate(element => document.fullscreenElement?.contains(element))).toBe(true);
+          await poll(() => toolbar.evaluate(element => document.fullscreenElement?.contains(element))).toBe(true);
           await expect(toolbar.getByRole("combobox", { name: "Find table or column", exact: true })).toBeVisible();
           await diagramAction(page, "Exit full screen");
           await expect(overviewToolbar.getByLabel("ERD controls")).toBeVisible();
@@ -1524,7 +1525,7 @@ for (const view of ["Overview", "ERD"] as const) {
       for (const fullscreen of [false, true]) {
         if (fullscreen) {
           await diagramAction(page, "Full screen");
-          await expect.poll(() => toolbar.evaluate(element => document.fullscreenElement?.contains(element))).toBe(true);
+          await poll(() => toolbar.evaluate(element => document.fullscreenElement?.contains(element))).toBe(true);
         }
         for (const modifier of ["Control", "Meta"]) {
           await diagramAction(page, "All columns");
@@ -1576,29 +1577,29 @@ test("@data-overview dragging actors persists positions, reroutes connections an
     await page.mouse.move(box.x + 110, box.y + 95, { steps: 8 });
     await expect(path).not.toHaveAttribute("d", oldRoute!);
     await page.mouse.up();
-    await expect.poll(async () => JSON.parse(await server.readOverviewFile()).positions?.["public.bookings"]).toBeTruthy();
+    await poll(async () => JSON.parse(await server.readOverviewFile()).positions?.["public.bookings"]).toBeTruthy();
     await expect(page.getByText("Arranging actors…")).toHaveCount(0);
-    await expect.poll(position).not.toBe(before);
+    await poll(position).not.toBe(before);
     await expect(page.locator(".database-overview__detail")).toHaveCount(0);
     const moved = await position();
-    await expect.poll(() => second.locator('[data-id="actor:public.bookings"]').evaluate((node: HTMLElement) => node.style.transform)).toBe(moved);
+    await poll(() => second.locator('[data-id="actor:public.bookings"]').evaluate((node: HTMLElement) => node.style.transform)).toBe(moved);
     await page.getByRole("button", { name: "Explore Bookings", exact: true }).click();
     await expect(page.locator(".database-overview__detail .vue-flow__node-table")).toHaveCount(4);
     await expect(page.locator(".database-overview__detail .vue-flow__node-table.draggable")).toHaveCount(4);
     await page.getByRole("button", { name: "Data overview", exact: true }).click();
-    await expect.poll(position).toBe(moved);
+    await poll(position).toBe(moved);
     await page.getByRole("button", { name: "Overview options", exact: true }).click();
     await page.getByRole("checkbox", { name: "All connections", exact: true }).check();
     await expect(page.locator(".database-overview__map .vue-flow__edge")).toHaveCount(3);
-    await expect.poll(position).toBe(moved);
+    await poll(position).toBe(moved);
     await page.reload();
     await page.getByRole("button", { name: "Overview", exact: true }).click();
     await expect(page.getByText("Arranging actors…")).toHaveCount(0);
-    await expect.poll(position).toBe(moved);
+    await poll(position).toBe(moved);
     expect(server.saves).toHaveLength(0);
     await overviewAction(page, "Reset actor positions");
-    await expect.poll(async () => JSON.parse(await server.readOverviewFile()).positions).toEqual({});
-    await expect.poll(position).toBe(before);
+    await poll(async () => JSON.parse(await server.readOverviewFile()).positions).toEqual({});
+    await poll(position).toBe(before);
     expect(errors).toEqual([]);
   } finally { await context.close().catch(() => {}); await server.close(); }
 });
@@ -1635,7 +1636,7 @@ test("@overview-drag-stability drops stay still and repeated drags work while ro
     await page.mouse.move(box.x + 90, box.y + 65, { steps: 8 });
     const dropped = await positions();
     await page.mouse.up();
-    await expect.poll(() => requests.length).toBe(1);
+    await poll(() => requests.length).toBe(1);
     expect(dropped).not.toEqual(before);
     expect(await positions()).toEqual(dropped);
     await expect(actor).toHaveClass(/draggable/);
@@ -1669,8 +1670,8 @@ test("@overview-drag-stability drops stay still and repeated drags work while ro
       (window as any).stopOverviewFrames = () => { observer.disconnect(); cancelAnimationFrame(raf); return frames; };
     });
     releaseSave();
-    await expect.poll(() => requests.length).toBe(2);
-    await expect.poll(async () => JSON.parse(await server.readOverviewFile()).positions).toEqual(requests[1].definition.positions);
+    await poll(() => requests.length).toBe(2);
+    await poll(async () => JSON.parse(await server.readOverviewFile()).positions).toEqual(requests[1].definition.positions);
     await expect(page.getByRole("button", { name: "Explore Bookings", exact: true })).toBeVisible();
     await page.evaluate(() => { (window as any).erdRoutingControl.held = false; });
     while (await worker.pending()) {
@@ -1684,7 +1685,7 @@ test("@overview-drag-stability drops stay still and repeated drags work while ro
     expect(requests).toHaveLength(2);
     await page.reload();
     await page.getByRole("button", { name: "Overview", exact: true }).click();
-    await expect.poll(positions).toEqual(latest);
+    await poll(positions).toEqual(latest);
     expect(server.saves).toHaveLength(0);
     expect(errors).toEqual([]);
   } finally { releaseSave(); await context.close().catch(() => {}); await server.close(); }
@@ -1717,7 +1718,7 @@ test("@overview-drag-stability an acknowledged save and older route cannot inter
     await page.mouse.down();
     await page.mouse.move(first.x + 80, first.y + 45, { steps: 8 });
     await page.mouse.up();
-    await expect.poll(() => requests.length).toBe(1);
+    await poll(() => requests.length).toBe(1);
     const dogs = page.locator('[data-id="actor:public.dogs"]');
     const second = (await dogs.boundingBox())!;
     await page.mouse.move(second.x + 20, second.y + 15);
@@ -1727,7 +1728,7 @@ test("@overview-drag-stability an acknowledged save and older route cannot inter
     const reloaded = page.waitForResponse(response => response.url().endsWith(`/database/sessions/${directChatSessionId}`));
     releaseSave();
     await reloaded;
-    await expect.poll(() => responses.length).toBe(1);
+    await poll(() => responses.length).toBe(1);
     await worker.release();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     expect(await dogs.evaluate((node: HTMLElement) => node.style.transform)).toBe(held);
@@ -1735,7 +1736,7 @@ test("@overview-drag-stability an acknowledged save and older route cannot inter
     await page.mouse.move(second.x - 60, second.y - 20, { steps: 8 });
     const dropped = await dogs.evaluate((node: HTMLElement) => node.style.transform);
     await page.mouse.up();
-    await expect.poll(() => responses.length).toBe(2);
+    await poll(() => responses.length).toBe(2);
     expect(responses.every(response => response.ok)).toBe(true);
     expect(requests[1].baseHash).toBe(responses[0].overview.hash);
     expect(JSON.parse(await server.readOverviewFile()).positions).toEqual(requests[1].definition.positions);
@@ -1773,9 +1774,9 @@ test("@overview-drag-stability a failed save discards queued writes and restores
       await page.mouse.up();
     }
     expect(await position()).not.toBe(before);
-    await expect.poll(() => writes).toBe(1);
+    await poll(() => writes).toBe(1);
     releaseSave();
-    await expect.poll(position).toBe(before);
+    await poll(position).toBe(before);
     expect(JSON.parse(await server.readOverviewFile()).positions).toBeUndefined();
     expect(writes).toBe(1);
     await expect(actor).toHaveClass(/draggable/);
@@ -1816,9 +1817,9 @@ test("@erd-controls saved views, groups, filters and fullscreen remain usable fr
     await page.getByText("Customer view", { exact: true }).click();
     await expect(page.locator('.database-erd .vue-flow__node:visible')).toHaveCount(1);
     await diagramAction(page, "Full screen");
-    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.classList.contains("database-erd"))).toBe(true);
+    await poll(() => page.evaluate(() => document.fullscreenElement?.classList.contains("database-erd"))).toBe(true);
     await diagramAction(page, "Exit full screen");
-    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+    await poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
     expect(errors).toEqual([]);
   } finally { await context.close().catch(() => {}); await server.close(); }
 });
@@ -1854,7 +1855,7 @@ test("@erd-controls a saved view chosen while the previous change is saving stay
     await expect(page.getByRole("dialog")).toBeHidden();
     type SavedLayout = { activeGroup: string; views: { activeGroup: string }[] };
     const lastSave = () => server.saves.at(-1)?.layout as SavedLayout | undefined;
-    await expect.poll(() => lastSave()?.views.length).toBe(1);
+    await poll(() => lastSave()?.views.length).toBe(1);
     const viewGroup = lastSave()!.views[0].activeGroup;
     expect(viewGroup).not.toBe("");
 
@@ -1871,7 +1872,7 @@ test("@erd-controls a saved view chosen while the previous change is saving stay
     await options.locator(".v-select").click({ timeout: 5000 });
     await openMenu(page).getByRole("option", { name: "All tables", exact: true }).click();
     await expect(visibleTables).toHaveCount(2);
-    await expect.poll(() => heldSaves).toBe(1);
+    await poll(() => heldSaves).toBe(1);
     await openOptions();
     await options.getByRole("button", { name: "Saved views", exact: true }).click();
     const customerView = page.getByText("Customer view", { exact: true });
@@ -1879,7 +1880,7 @@ test("@erd-controls a saved view chosen while the previous change is saving stay
       void (window as typeof window & { releaseLayoutSave: () => Promise<void> }).releaseLayoutSave();
     }, { capture: true, once: true }));
     await customerView.click();
-    await expect.poll(() => lastSave()?.activeGroup).toBe(viewGroup);
+    await poll(() => lastSave()?.activeGroup).toBe(viewGroup);
     await expect(visibleTables).toHaveCount(1);
   } finally { releaseSave(); await context.close().catch(() => {}); await server.close(); }
 });
@@ -1898,7 +1899,7 @@ test("@erd-camera zoom saves after settling and closing the page cancels a pendi
     await page.mouse.wheel(0, -100);
     await waitForDiagramViewport(page);
     expect(server.saves).toHaveLength(before);
-    await expect.poll(() => server.saves.length).toBe(before + 1);
+    await poll(() => server.saves.length).toBe(before + 1);
     const camera = diagram.locator(".vue-flow__transformationpane");
     const savedCamera = await camera.getAttribute("style");
     await page.mouse.wheel(0, 100);
@@ -1926,7 +1927,7 @@ test("@overview-transition details fade in at their final positions while the ov
     const backgroundCamera = await overview.locator(".vue-flow__transformationpane").getAttribute("style");
     await worker.hold();
     await page.getByRole("button", { name: "Explore Bookings", exact: true }).click();
-    await expect.poll(worker.pending).toBe(1);
+    await poll(worker.pending).toBe(1);
     const diagram = page.locator(".database-overview__detail .database-erd__flow");
     await expect(diagram).toHaveCSS("opacity", "0");
     await expect(page.getByText("Preparing diagram…", { exact: true })).toBeVisible();
@@ -1980,7 +1981,7 @@ test("@overview-transition details fade in at their final positions while the ov
     await page.screenshot({ path: info.outputPath("ready.png") });
     await page.getByRole("button", { name: "Data overview", exact: true }).click();
     await page.getByRole("button", { name: "Explore Bookings", exact: true }).click();
-    await expect.poll(worker.pending).toBe(1);
+    await poll(worker.pending).toBe(1);
     await expect(diagram).toHaveCSS("opacity", "0");
     await worker.release();
     await expect(diagram).toHaveCSS("opacity", "1");
@@ -2022,7 +2023,7 @@ test("@overview-spacing saved positions stay intact until Reset fits nine actors
     await expect(page.getByText("Arranging actors…")).toHaveCount(0);
     expect(Object.fromEntries(await map.locator(".vue-flow__node-actor").evaluateAll(nodes => nodes.map((node: HTMLElement) => [node.dataset.id!.slice(6), node.style.transform])))).toEqual(savedCoordinates);
     await overviewAction(page, "Reset actor positions");
-    await expect.poll(async () => JSON.parse(await server.readOverviewFile()).positions).toEqual({});
+    await poll(async () => JSON.parse(await server.readOverviewFile()).positions).toEqual({});
     await expect(page.getByText("Arranging actors…")).toHaveCount(0);
     await expect(camera).not.toHaveAttribute("style", originalCamera!);
     const bounds = (await map.boundingBox())!;
@@ -2131,10 +2132,10 @@ test('@erd-continuity agent moves appear with the inspected connection paths and
   try {
     const page = await context.newPage();
     await openDiagram(page, server.url);
-    await expect.poll(server.clients).toBe(1);
+    await poll(server.clients).toBe(1);
     const erd = page.locator('.database-workspace__main > .database-erd');
     const node = erd.locator('[data-id="public.orders"]');
-    await expect.poll(async () => (await server.readErd()).connections.length).toBe(1);
+    await poll(async () => (await server.readErd()).connections.length).toBe(1);
     const before = await server.readErd();
     const moved = await server.moveErd({ revision: before.revision, moves: [{ table: 'public.orders', x: 750, y: 180 }] });
     expect(moved.ok, moved.error).toBe(true);

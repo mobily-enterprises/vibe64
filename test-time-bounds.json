@@ -95,13 +95,6 @@
   },
   "browser": {
     "tests": {
-      "tests/e2e/github-issues.spec.ts": {
-        "edit issues and comments and reopen": {
-          "ms": 35000,
-          "measuredMs": 15400,
-          "reason": "edits, comments on and reopens issues through the whole issue flow; 14.0 to 15.4 s in six green Vibe64 Nightly Browser runs on GitHub's runners, 8 and 9 Dec 2026"
-        }
-      },
       "tests/e2e/integrations.spec.ts": {
         "integration form saves the CLI configuration and protects drafts": {
           "ms": 40000,

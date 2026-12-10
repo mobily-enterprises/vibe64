@@ -8,7 +8,7 @@ import { createService } from "../../packages/vibe64-source-editor/src/server/se
 import { mockDirectChatSession } from "./support/base-shell-mocks";
 import { mockIntegrationShellReads } from "./support/integration-shell-mocks";
 import { DASHBOARD_PATH, directChatSessionId, viewports } from "./support/base-shell-data";
-import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
+import { apiEndpointPattern, fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
 import { INTEGRATIONS_AFTER_CALENDAR_FLOW, INTEGRATIONS_AFTER_TOKEN_FLOW } from "./support/integration-calendar-flow";
 import { atOtherWidths, expectUsable, expectUsableAtOtherWidths, viewportsNamed } from "./support/other-widths";
 
@@ -530,9 +530,12 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
       // page opens afresh at each of them through that width's own navigation.
       const checkOtherWidths = () => expectUsableAtOtherWidths(page, ".integrations-panel", otherWidths);
       const openAtOtherWidths = async () => {
-        await checkOtherWidths();
-        for (const width of otherWidths) {
-          await page.setViewportSize(width);
+        // The in-place checks stay at the last width they check, and the page opens afresh there first: a trip back to
+        // this width and out again would show nothing the reloads below look at.
+        await expectUsableAtOtherWidths(page, ".integrations-panel", otherWidths, { returnHome: false });
+        const shown = page.viewportSize()!.width;
+        for (const width of [...otherWidths].sort((a, b) => Number(b.width === shown) - Number(a.width === shown))) {
+          if (page.viewportSize()!.width !== width.width) await page.setViewportSize(width);
           await page.reload();
           if (width.name !== "expanded") await showProject.click();
           await expect(panel.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible();
@@ -603,8 +606,12 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await ads.getByRole("checkbox", { name: "I verified the conversion tag and successful lead event on the landing site" }).check();
         await ads.getByRole("checkbox", { name: "I verified account billing, advertiser requirements and the website, and approve spending this budget" }).check();
         await launch.click();
+        // The launch is answered once its request has been recorded, so the count is read when that answer arrives.
+        const launched = page.waitForResponse((response) => /\/integrations\/[^/]+\/setup$/u.test(new URL(response.url()).pathname)
+          && response.request().postDataJSON()?.operation === "ads-launch", { timeout: 10_000 });
         await page.getByRole("button", { name: "Confirm launch", exact: true }).click();
-        await expect.poll(() => setupRequests.filter((input: any) => input.operation === "ads-launch").length).toBe(1);
+        await launched;
+        expect(setupRequests.filter((input: any) => input.operation === "ads-launch").length).toBe(1);
         await ads.getByRole("button", { name: "Review pause", exact: true }).click();
         await page.getByRole("button", { name: "Confirm pause", exact: true }).click();
         await ads.getByRole("button", { name: "Read last 30 days report" }).click();
@@ -1111,7 +1118,6 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           await connectionPanel.getByRole("button", { name: "Check connection", exact: true }).click();
           await connectionPanel.getByRole("button", { name: "Reconnect", exact: true }).click();
           await expect(connectionPanel.getByText("Connected", { exact: true })).toBeVisible();
-          await connectionPanel.screenshot({ path: `/tmp/integration-connection-${viewport.name}.png` });
           await waitForFeedbackToClear(page);
         }
         const file = JSON.parse(await readFile(filePath, "utf8"));
@@ -2004,7 +2010,6 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await expect(connection.getByText("Reconnect required", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
-        await connection.screenshot({ path: `/tmp/wix-package-proof/connection-${viewport.name}.png` });
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
         await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
@@ -2062,11 +2067,9 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await expect(panel.getByRole("link", { name: "Open Development Env", exact: true })).toBeVisible();
         const modelFieldHeight = () => model.locator("xpath=ancestor::*[contains(@class,'v-field')][1]").evaluate((element) => element.getBoundingClientRect().height);
         expect(await modelFieldHeight()).toBeGreaterThanOrEqual(48);
-        await page.screenshot({ path: `/tmp/vibe64-integrations-dev/ai-${viewport.name}.png`, fullPage: true });
         // The model field's height is the width's own layout: measured at each other width too.
         await atOtherWidths(page, otherWidths, async (width) => {
           expect(await modelFieldHeight(), `the model field at ${width.name}`).toBeGreaterThanOrEqual(48);
-          await page.screenshot({ path: `/tmp/vibe64-integrations-dev/ai-${width.name}.png`, fullPage: true });
         });
       }
       if (providerBatch === "wiz") {
@@ -4925,8 +4928,12 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await expect(env.getByRole("textbox", { name: "Value", exact: true })).toHaveValue(url);
         expect(writes).toEqual([]);
         await expect(env.getByText(/already has a value/)).toBeVisible();
+        // Each Env write is answered once it has been recorded, so the writes are counted when that answer arrives.
+        const envWritten = () => page.waitForResponse(apiEndpointPattern("/vibe64/env/user-values"), { timeout: 10_000 });
+        let written = envWritten();
         await env.getByRole("button", { name: "Replace value", exact: true }).click();
-        await expect.poll(() => writes.length).toBe(1);
+        await written;
+        expect(writes).toHaveLength(1);
         expect(writes[0]).toMatchObject({ environment: "dev", sessionId: directChatSessionId,
           values: { GOOGLE_CALENDAR_CALLBACK_URL: { value: url, secret: false } } });
         await page.goBack();
@@ -4941,8 +4948,10 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await expect(env.getByRole("checkbox", { name: "Secret", exact: true })).toBeChecked();
         expect(writes).toHaveLength(1);
         await secretValue.fill("fixture-provider-secret");
+        written = envWritten();
         await env.getByRole("button", { name: "Add", exact: true }).click();
-        await expect.poll(() => writes.length).toBe(2);
+        await written;
+        expect(writes).toHaveLength(2);
         expect(writes[1]).toMatchObject({ environment: "dev", sessionId: directChatSessionId,
           values: { GOOGLE_CALENDAR_CLIENT_SECRET: { value: "fixture-provider-secret", secret: true } } });
         expect(page.url()).not.toContain("fixture-provider-secret");
@@ -4955,8 +4964,10 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await expect(secretValue).toHaveValue("");
         await expect(secretValue).toHaveAttribute("type", "password");
         await secretValue.fill("fixture-resend-secret");
+        written = envWritten();
         await env.getByRole("button", { name: "Add", exact: true }).click();
-        await expect.poll(() => writes.length).toBe(3);
+        await written;
+        expect(writes).toHaveLength(3);
         expect(writes[2]).toMatchObject({ environment: "dev", sessionId: directChatSessionId,
           values: { RESEND_KEY: { value: "fixture-resend-secret", secret: true } } });
         expect(page.url()).not.toContain("fixture-resend-secret");

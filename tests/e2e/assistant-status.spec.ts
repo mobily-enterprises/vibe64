@@ -951,7 +951,7 @@ test.describe("a turn interruption", () => {
         { cause: "crash", at: "2026-11-24T04:18:05.000Z", outcome: "resumed", crashMessage: "read ECONNRESET" },
         "Vibe64 crashed at 04:18 UTC: read ECONNRESET.\nResumed after Vibe64 restarted at 04:18 UTC."),
       interruption("crashed-again", "2026-11-24T04:21:00.000Z", { cause: "crash", at: "2026-11-24T04:20:40.000Z", outcome: "loop" },
-        "Vibe64 restarted at 04:20 UTC (the server stopped unexpectedly).\nNot resumed: stopped: Vibe64 stopped unexpectedly three times in a row while it ran. Choose Continue to try again.")
+        "Vibe64 restarted at 04:20 UTC (the server stopped unexpectedly).\nNot resumed: stopped: Vibe64 stopped unexpectedly three times in a row while it ran.")
     ];
     await openChat(page);
     const entries = page.locator(".vibe64-turn-interruption");
@@ -959,8 +959,9 @@ test.describe("a turn interruption", () => {
       await expect(entries).toHaveCount(2);
       // Each entry ends with Report a problem, which reports it with this chat.
       await expect(entries.nth(0)).toHaveText(/^\s*Vibe64 crashed at 12:18: read ECONNRESET\.\s*Resumed after Vibe64 restarted at 12:18\.\s*Report a problem\s*$/u);
+      // A request's red entry names no control (only a goal's keeps its Continue): the person's next message goes on.
       await expect(entries.nth(1)).toHaveText(new RegExp("^\\s*Vibe64 restarted at 12:20 \\(the server stopped unexpectedly\\)\\.\\s*" +
-        "Not resumed: stopped: Vibe64 stopped unexpectedly three times in a row while it ran\\. Choose Continue to try again\\.\\s*Report a problem\\s*$", "u"));
+        "Not resumed: stopped: Vibe64 stopped unexpectedly three times in a row while it ran\\.\\s*Report a problem\\s*$", "u"));
       for (const index of [0, 1]) {
         // The theme's error colour, as a note in the history rather than an alert that interrupts a screen reader.
         await expect(entries.nth(index)).toHaveClass(/\btext-error\b/u);

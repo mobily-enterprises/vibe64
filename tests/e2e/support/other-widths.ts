@@ -74,16 +74,20 @@ async function expectUsable(page: Page, root: string, width: string) {
  * shows at home when home is narrow, else the one `narrowPane` names (the project unless told otherwise). The pane is
  * changed only while the screen is wide, where the project stays shown either way: a narrow screen showing the other
  * pane would hide the field being edited, which then loses its focus and what was typed into it. The chat's toggle is
- * pressed without a pointer or a focus change, which would close an open menu or dialog.
+ * pressed without a pointer or a focus change, which would close an open menu or dialog, and found and pressed in one
+ * read of the page. `returnHome: false` leaves the page at the last of `widths`, in that width's layout, for a caller
+ * that opens the page afresh next, so the trip back would show nothing.
  */
 async function atOtherWidths(page: Page, widths: Viewport[], check: (width: Viewport) => Promise<void>,
-  { narrowPane }: { narrowPane?: "project" | "chat" } = {}) {
+  { narrowPane, returnHome = true }: { narrowPane?: "project" | "chat"; returnHome?: boolean } = {}) {
   const home = page.viewportSize()!;
   const narrow = (size: { width: number }) => size.width <= 980;
   const toggle = (name: string) => page.getByRole("button", { name, exact: true });
-  const press = async (name: string) => {
-    if (await toggle(name).count() > 0) await toggle(name).evaluate((button: HTMLElement) => button.click());
-  };
+  const press = (name: string) => toggle(name).evaluateAll((buttons: HTMLElement[], label) => {
+    // As a locator's evaluate does, refuse a name that more than one button answers to.
+    if (buttons.length > 1) throw new Error(`${buttons.length} buttons are named "${label}"`);
+    buttons[0]?.click();
+  }, name);
   const homeChatShown = await toggle(narrow(home) ? "Show project" : "Collapse chat").count() > 0;
   const narrowChatShown = narrow(home) ? homeChatShown : narrowPane === "chat";
   await page.evaluate(() => {
@@ -103,6 +107,7 @@ async function atOtherWidths(page: Page, widths: Viewport[], check: (width: View
     await moveTo(width, true);
     await check(width);
   }
+  if (!returnHome) return;
   await moveTo(home, homeChatShown);
   if (!narrow(home)) await press(homeChatShown ? "Show chat" : "Collapse chat");
   await page.evaluate(() => {
@@ -115,8 +120,10 @@ async function atOtherWidths(page: Page, widths: Viewport[], check: (width: View
 /**
  * Checks, at each of `widths` in place, that everything shown in `root` is usable (expectUsable), unless the page shows
  * exactly what it showed at its last check: the same document and styles at the same widths give the same layout.
+ * `returnHome` is atOtherWidths' own: false leaves the page at the last width it checked, when it checked any.
  */
-async function expectUsableAtOtherWidths(page: Page, root: string, widths: Viewport[]) {
+async function expectUsableAtOtherWidths(page: Page, root: string, widths: Viewport[],
+  { returnHome = true }: { returnHome?: boolean } = {}) {
   if (widths.length === 0) return;
   const unchanged = await page.evaluate(([rootSelector, openOverlays]) => {
     const shown = [document.querySelector(rootSelector), ...document.querySelectorAll(openOverlays)]
@@ -126,7 +133,7 @@ async function expectUsableAtOtherWidths(page: Page, root: string, widths: Viewp
     browser.lastWidthCheck = shown;
     return same;
   }, [root, OPEN_OVERLAYS]);
-  if (!unchanged) await atOtherWidths(page, widths, (width) => expectUsable(page, root, width.name));
+  if (!unchanged) await atOtherWidths(page, widths, (width) => expectUsable(page, root, width.name), { returnHome });
 }
 
 function viewportsNamed(...names: string[]): Viewport[] {

@@ -55,6 +55,17 @@ import { SHELL_READS } from "./shell-reads.ts";
 const noHeldMessage = () => null;
 // The reads every page's shell makes, answered as nothing to show.
 const shellReads = new Map<string, unknown>(SHELL_READS);
+// The app's build, read once per worker: every page load asks for the same few files, and the build does not change
+// while the tests run. A file that could not be read is not kept, so the next request reads it again.
+const builtFiles = new Map<string, Promise<Buffer>>();
+function builtFile(asset: string) {
+  if (!builtFiles.has(asset)) {
+    const reading = readFile(path.join(process.env.VIBE64_STATUS_E2E_DIST || "dist", asset));
+    builtFiles.set(asset, reading);
+    reading.catch(() => builtFiles.delete(asset));
+  }
+  return builtFiles.get(asset)!;
+}
 
 // The real server configures the Studio project context at startup; this
 // fixture's conversation actions read it the same way.
@@ -462,7 +473,7 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
       const route = url.pathname.replace(/^\/api(?:\/app\/[^/]+)?/u, "");
       if (!url.pathname.startsWith("/api/")) {
         const asset = url.pathname.startsWith("/assets/") ? url.pathname.slice(1) : "index.html";
-        const file = await readFile(path.join(process.env.VIBE64_STATUS_E2E_DIST || "dist", asset));
+        const file = await builtFile(asset);
         const mime = asset.endsWith(".js") ? "text/javascript" : asset.endsWith(".css") ? "text/css" : asset.endsWith(".svg") ? "image/svg+xml" : "text/html";
         response.writeHead(200, { "content-type": mime });
         response.end(file);

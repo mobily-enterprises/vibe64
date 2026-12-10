@@ -5,6 +5,7 @@ import { assistantStatusServer } from "./support/assistant-status-server";
 import {
   aiTaskWorld, conflictAnswer, endTurn, expectPhase, openFix, saveTaskWorld, taskIdOf, taskWindow
 } from "./support/ai-task-world";
+import { poll } from "./support/poll";
 
 const VIEWPORTS = [
   { width: 320, height: 568, touch: true },
@@ -26,7 +27,10 @@ function serverFixture() {
     page.on("pageerror", error => shared.pageErrors.push(error.message));
   });
   test.afterEach(async ({ page }, testInfo) => {
-    if (!page.isClosed()) await page.screenshot({ path: testInfo.outputPath("final.png") }).catch(() => {});
+    // Where a failed test ended, beside its trace; a passing test's last screen is read by no one.
+    if (testInfo.status !== testInfo.expectedStatus && !page.isClosed()) {
+      await page.screenshot({ path: testInfo.outputPath("final.png") }).catch(() => {});
+    }
     await shared.server.close();
     expect(shared.pageErrors).toEqual([]);
   });
@@ -340,7 +344,7 @@ for (const viewport of [VIEWPORTS[5], VIEWPORTS[1]]) {
       // record of its runs, so no stop in order is known: each restart counts as an unexpected one.
       await shared.server.aiTasks.restart(() => shared.server.temporary!.setNativeStatus(taskId, "interrupted"));
       // The AI continues by itself, once, in the same chat, with Vibe64's note leading its message.
-      await expect.poll(() => shared.server.temporary!.captured.temporaryTurns.length).toBe(turns + 1);
+      await poll(() => shared.server.temporary!.captured.temporaryTurns.length).toBe(turns + 1);
       expect(shared.server.temporary!.captured.temporaryTurns.at(-1).message).toMatch(/^\[Vibe64 note: your previous turn was interrupted\. /u);
       await expectPhase(page, "working");
       await taskWindow(page).locator("[data-vibe64-ai-task-view='chat']").click();
@@ -349,7 +353,7 @@ for (const viewport of [VIEWPORTS[5], VIEWPORTS[1]]) {
       await expect(entry).toContainText(/Resumed after Vibe64 restarted at \d\d:\d\d/u);
       // Interrupted again at once: the second in a row is continued too.
       await shared.server.aiTasks.restart(() => shared.server.temporary!.setNativeStatus(taskId, "interrupted"));
-      await expect.poll(() => shared.server.temporary!.captured.temporaryTurns.length).toBe(turns + 2);
+      await poll(() => shared.server.temporary!.captured.temporaryTurns.length).toBe(turns + 2);
       await expect(entry).toHaveCount(2);
       // A third time at once: a crash loop waits for the person.
       await shared.server.aiTasks.restart(() => shared.server.temporary!.setNativeStatus(taskId, "interrupted"));
@@ -361,7 +365,7 @@ for (const viewport of [VIEWPORTS[5], VIEWPORTS[1]]) {
       expect(shared.server.temporary!.captured.temporaryTurns.length).toBe(turns + 2);
       await taskWindow(page).locator("[data-vibe64-ai-task-action='continue']").click();
       await expectPhase(page, "working");
-      await expect.poll(() => shared.server.temporary!.captured.temporaryTurns.length).toBe(turns + 3);
+      await poll(() => shared.server.temporary!.captured.temporaryTurns.length).toBe(turns + 3);
     });
 
     test("a restart in checking runs the same check again and finishes", async ({ page }) => {
@@ -443,7 +447,7 @@ for (const viewport of [VIEWPORTS[5], VIEWPORTS[1]]) {
       expect(shared.server.aiTasks.saves).toHaveLength(0);
       shared.server.aiTasks.mainTurn = { active: false };
       await shared.server.aiTasks.mainTurnEnded();
-      await expect.poll(() => shared.server.aiTasks.saves.length).toBe(1);
+      await poll(() => shared.server.aiTasks.saves.length).toBe(1);
     });
 
     test("Cancel during Update stops the run, stays Cancelling… and pressable until Update answers, then ends the fix", async ({ page }) => {
@@ -463,7 +467,7 @@ for (const viewport of [VIEWPORTS[5], VIEWPORTS[1]]) {
       await window.locator("[data-vibe64-ai-task-cancel]").click();
       await window.locator("[data-vibe64-ai-task-cancel-confirm]").click();
       await expectPhase(page, "cancelling");
-      await expect.poll(() => (shared.server.aiTasks.updates[0].signal as AbortSignal).aborted).toBe(true);
+      await poll(() => (shared.server.aiTasks.updates[0].signal as AbortSignal).aborted).toBe(true);
       const cancel = window.locator("[data-vibe64-ai-task-cancel]");
       await expect(cancel).toHaveText("Cancelling…");
       await expect(cancel).toBeEnabled();
@@ -480,7 +484,7 @@ for (const viewport of [VIEWPORTS[5], VIEWPORTS[1]]) {
       shared.server.sessionChanged("assistant-routing-changed", { conversationId: taskId });
       await shared.server.aiTasks.settled();
       await expectPhase(page, "working");
-      await expect.poll(() => shared.server.temporary!.captured.temporaryTurns.length).toBe(1);
+      await poll(() => shared.server.temporary!.captured.temporaryTurns.length).toBe(1);
     });
 
     test("archiving ends an open task", async ({ page }) => {
@@ -520,7 +524,7 @@ for (const viewport of [VIEWPORTS[5], VIEWPORTS[1]]) {
       await expect(window.getByRole("button", { name: "Send message" })).toBeFocused();
       await page.keyboard.press("Enter");
       await expectPhase(page, "working");
-      await expect.poll(() => shared.server.temporary!.captured.temporaryTurns.length).toBe(2);
+      await poll(() => shared.server.temporary!.captured.temporaryTurns.length).toBe(2);
       expect(shared.server.temporary!.captured.temporaryTurns[1].displayMessage).toBe("Keep the newer one.");
       await expect(window.getByRole("button", { name: "Stop", exact: true })).toBeInViewport();
       await expect(input).toBeInViewport();
@@ -597,7 +601,7 @@ test.describe("what the rest of the page does", () => {
     captured.afterTurnStart = () => new Promise<void>((resolve) => { recorded = resolve; });
     await aiTaskWorld(page, shared.server);
     await openFix(page, shared.server);
-    await expect.poll(() => captured.startedTurns).toBe(1);
+    await poll(() => captured.startedTurns).toBe(1);
     await expectPhase(page, "working");
     recorded();
   });
@@ -713,7 +717,7 @@ test.describe("what the rest of the page does", () => {
       await (await chooser).setFiles(names.map(name => ({ name, mimeType: "text/plain", buffer: Buffer.from(`Contents of ${name}`) })));
       const queue = window.getByRole("region", { name: "Message attachments" });
       await expect(queue.locator(".assistant-attachment-queue__item")).toHaveCount(3);
-      await expect.poll(() => received.length).toBe(1);
+      await poll(() => received.length).toBe(1);
       await expect(send).toBeDisabled();
       release.resolve();
       await expect(queue.locator(".assistant-attachment-queue__item--ready")).toHaveCount(3);
@@ -726,7 +730,7 @@ test.describe("what the rest of the page does", () => {
       const { captured } = shared.server.temporary!;
       const sent = captured.temporaryTurns.length;
       await send.click();
-      await expect.poll(() => captured.temporaryTurns.length).toBe(sent + 1);
+      await poll(() => captured.temporaryTurns.length).toBe(sent + 1);
       expect((captured.temporaryTurns.at(-1) as Record<string, unknown>).attachmentIds)
         .toEqual(["attachment-1", "attachment-2", "attachment-3"]);
     } finally {
@@ -762,7 +766,7 @@ test.describe("what the rest of the page does", () => {
     await expect(transcript.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await input.fill("A newer draft.");
     await transcript.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect.poll(() => captured.temporaryTurns.length).toBe(4);
+    await poll(() => captured.temporaryTurns.length).toBe(4);
     await expect(transcript.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
     await expect(input).toHaveValue("A newer draft.");
     const [, , failed, retry] = captured.temporaryTurns as Array<Record<string, any>>;

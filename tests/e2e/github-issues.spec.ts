@@ -576,22 +576,24 @@ test("GitHub issue filters preserve labels and page context", async ({ page }, t
   expect(errors).toEqual([]);
 });
 
-test("edit issues and comments and reopen", async ({ page }, testInfo) => {
+// Editing the issue, editing its comment and reopening it are independent: each test opens the same closed issue,
+// whose comment and description the person may edit, on routes of its own, and keeps its own width checks.
+async function openEditableIssue(page: Page) {
   await page.setViewportSize(compact);
   await mockGithubIssues(page);
   const comment = { id: "IC_edit", body: "Original comment", author: { login: "alice" }, createdAt: issue.createdAt, viewerCanUpdate: true };
   const current = { ...issue, state: "CLOSED", viewerCanUpdate: true,
     comments: { ...issue.comments, totalCount: 1, nodes: [comment] } };
-  let issueAttempts = 0;
-  let commentAttempts = 0;
+  const attempts = { issue: 0, comment: 0, reopen: 0 };
   await routeApiEndpoint(page, "/vibe64/issues/1001", async (route) => {
     const request = route.request();
     if (request.method() === "PUT") {
-      issueAttempts++;
+      attempts.issue++;
       expect(request.postDataJSON()).toEqual({ title: "Revised issue", body: "Revised description" });
-      if (issueAttempts === 1) return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "GitHub refused this edit." }) });
+      if (attempts.issue === 1) return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "GitHub refused this edit." }) });
       Object.assign(current, request.postDataJSON());
     } else if (request.method() === "PATCH") {
+      attempts.reopen++;
       expect(request.postDataJSON()).toEqual({ state: "open" });
       current.state = "OPEN";
     }
@@ -600,8 +602,8 @@ test("edit issues and comments and reopen", async ({ page }, testInfo) => {
   await routeApiEndpoint(page, "/vibe64/issues/1001/comments/IC_edit", async (route) => {
     expect(route.request().method()).toBe("PATCH");
     expect(route.request().postDataJSON()).toEqual({ body: "Revised comment" });
-    commentAttempts++;
-    if (commentAttempts === 1) return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "GitHub refused this comment edit." }) });
+    attempts.comment++;
+    if (attempts.comment === 1) return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "GitHub refused this comment edit." }) });
     comment.body = "Revised comment";
     await fulfillJson(route, { ok: true, comment });
   });
@@ -609,8 +611,13 @@ test("edit issues and comments and reopen", async ({ page }, testInfo) => {
   await page.goto(address);
   await showProjectPaneIfNeeded(page);
   const panel = page.locator(".issues-panel");
-  await expect(panel.getByRole("button", { name: "Edit labels", exact: true })).toHaveCount(0);
   await expect(panel.getByRole("button", { name: "Edit issue", exact: true })).toBeVisible();
+  return { address, attempts, panel };
+}
+
+test("editing an issue keeps the draft through a refused save, and saving again saves it", async ({ page }, testInfo) => {
+  const { attempts, panel } = await openEditableIssue(page);
+  await expect(panel.getByRole("button", { name: "Edit labels", exact: true })).toHaveCount(0);
   await usableAtOtherWidths(page, ".issues-panel");
   await panel.getByRole("button", { name: "Edit issue", exact: true }).click();
   const dialog = page.getByRole("dialog");
@@ -633,6 +640,11 @@ test("edit issues and comments and reopen", async ({ page }, testInfo) => {
   await expect(panel.getByRole("heading", { name: "Revised issue", exact: true })).toBeVisible();
   await expect(panel.getByText("Revised description", { exact: true })).toBeVisible();
   await usableAtOtherWidths(page, ".issues-panel");
+  expect(attempts).toEqual({ issue: 2, comment: 0, reopen: 0 });
+});
+
+test("editing a comment keeps the draft through a refused save, and saving again saves it", async ({ page }) => {
+  const { attempts, panel } = await openEditableIssue(page);
   await panel.getByRole("button", { name: "Edit comment", exact: true }).click();
   const commentInput = panel.getByRole("textbox", { name: "Edit comment", exact: true });
   await expect(commentInput).toHaveValue("Original comment");
@@ -646,10 +658,14 @@ test("edit issues and comments and reopen", async ({ page }, testInfo) => {
   await expect(commentInput).toHaveCount(0);
   await expect(panel.getByText("Revised comment", { exact: true })).toBeVisible();
   await usableAtOtherWidths(page, ".issues-panel");
+  expect(attempts).toEqual({ issue: 0, comment: 2, reopen: 0 });
+});
+
+test("reopening a closed issue offers Close again, also on a first load at every width", async ({ page }, testInfo) => {
+  const { address, attempts, panel } = await openEditableIssue(page);
   await panel.getByRole("button", { name: "Reopen issue", exact: true }).click();
   await expect(panel.getByRole("button", { name: "Close issue", exact: true })).toBeEnabled();
-  expect(issueAttempts).toBe(2);
-  expect(commentAttempts).toBe(2);
+  expect(attempts).toEqual({ issue: 0, comment: 0, reopen: 1 });
   await atEveryWidth(page, ".issues-panel", async (width) => {
     await expectNoHorizontalOverflow(page);
     await panel.screenshot({ path: testInfo.outputPath(`issue-edited-${width}.png`) });
