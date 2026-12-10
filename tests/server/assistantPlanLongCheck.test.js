@@ -170,38 +170,12 @@ test("a slow final check that fails at lint: one check at a time, a message is a
   assert.equal(f.sends.length, aiTurns + 2, "only the person's message and the automatic fix went to the AI");
 });
 
-// A Checking record never outlives its check (item 2). A message during a host-run check replaces the check's request
-// (E81), so the request no longer says a check runs; a restart then finds the plan Checking with nothing running or
-// resuming it. Startup recovery stops it with a clear reason instead of leaving it Checking forever.
-test("a restart after a message during the final check stops the plan, which no check runs any more", async (t) => {
-  const runner = slowRunner();
-  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
-  t.after(() => runner.release());
-  await implement(f);
-  await tickItems(f);
-  await completePlan(f);
-  const checking = finish(f, "complete");
-  await runner.started(0);
-  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
-  const answer = await f.service.send("session-1", message("m-1", "Why is this taking so long?"), f.context);
-  assert.equal(answer.delivered, true);
-  assert.notEqual(f.state().planVerification?.status, "running", "the message's request owns no check");
-  // The message's answer ends: the chat's request is not at work, only the plan's record says Checking.
-  await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.notEqual(f.state().status, "working");
-  assert.equal((await readPlanState(f.context)).state, "checking");
-
-  // The restart: startup recovery visits the session for its Checking record alone, and its reconcile stops the plan.
+/** Startup recovery of the open projects' chats (serviceTurnRecovery.js), as the restarted editor runs it for the one session. */
+async function recovery(f, restarted, recovered) {
   const { createServiceTurnRecovery } = await import("../../packages/vibe64-terminals/src/server/serviceTurnRecovery.js");
   const { silentLogger } = await import("@jskit-ai/kernel/server/runtime/logger");
-  const next = slowRunner();
-  t.after(() => next.release());
-  const restarted = f.restart({ checkRunner: next, serverRun: { ...NO_SERVER_RUN, id: "run-2",
-    startedAt: new Date(Date.now() + 1000).toISOString(),
-    endOf: async (id) => id === "run-1" ? { cause: "restart", at: "2026-12-08T09:00:00.000Z" } : null } });
   f.context.runtime.store.listSessionConversations = async () => [];
-  const recovered = [];
-  const recover = createServiceTurnRecovery({
+  return createServiceTurnRecovery({
     state: { lifecycle: { closing: false }, shutdownSignal: new AbortController(),
       assistantRuntime: { authorizeProjectMessage: async (sender) => sender } },
     logger: silentLogger,
@@ -218,25 +192,113 @@ test("a restart after a message during the final check stops the plan, which no 
     serverRun: { id: "run-2", isRunning: async () => false },
     retryAfterMs: 5
   });
-  assert.equal((await recover()).ok, true);
+}
+const PASSED = { command: "npm run lint; npm test; npm run test:e2e", counts: null, exit: 0, runId: "c-9", parts: [] };
+// The editor after run-1, which stopped in order (an orderly hot patch restart) or crashed; it started after every
+// record of run-1's, as a restarted editor does.
+const nextRun = (cause) => {
+  const ended = { cause, at: "2026-12-10T10:10:00.000Z" };
+  return { ...NO_SERVER_RUN, id: "run-2", startedAt: new Date(Date.now() + 1000).toISOString(),
+    endOf: async (id) => id === "run-1" ? ended : null, previousEnd: async () => ended };
+};
+
+// A Checking record never outlives its check (item 2). A message during a host-run check replaces the check's request
+// (E81), so the request no longer says a check runs; a restart then finds the plan Checking with nothing running or
+// resuming it. 10 Dec 2026: an orderly hot patch restart came after the person asked "Where are the tests running
+// now?", and the plan stopped ("Plan stopped: Vibe64 restarted during the final check") until their Retry. An orderly
+// restart keeps the plan's state, so startup recovery runs the check again, as it does a check its request owns.
+test("an orderly restart after a message during the final check runs the check again, and its pass makes the plan Done", async (t) => {
+  const runner = slowRunner();
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
+  t.after(() => runner.release());
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const checking = finish(f, "complete");
+  await runner.started(0);
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  const answer = await f.service.send("session-1", message("m-1", "Where are the tests running now?"), f.context);
+  assert.equal(answer.delivered, true);
+  assert.notEqual(f.state().planVerification?.status, "running", "the message's request owns no check");
+  // The message's answer ends: the chat's request is not at work, only the plan's record says Checking.
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.notEqual(f.state().status, "working");
+  assert.equal((await readPlanState(f.context)).state, "checking");
+  const request = f.state();
+
+  // The restart: startup recovery visits the session for its Checking record alone, and its reconcile runs the check
+  // again from the start, on the restarted editor's runner, leaving the message's request as it was.
+  const next = slowRunner();
+  t.after(() => next.release());
+  const restarted = f.restart({ checkRunner: next, serverRun: nextRun("restart") });
+  const recovered = [];
+  const recovering = (await recovery(f, restarted, recovered))();
+  await until(() => next.runs.length === 1, "the check to run again");
   assert.deepEqual(recovered, ["session-1"], "recovery visited the Checking session");
-  const { state, stopped } = await readPlanState(f.context);
-  assert.deepEqual([state, stopped?.reason, stopped?.stoppedIn], ["stopped", "interrupted", "checking"]);
-  assert.match(stopped.message, /final check stopped when Vibe64 restarted: Retry runs it again/u);
-  // The card's one line says what stopped: no AI turn was running.
-  assert.equal(stopped.summary, "Vibe64 restarted during the final check");
-  assert.equal(next.runs.length, 0, "nothing reran the check by itself");
+  assert.equal((await readPlanState(f.context)).state, "checking");
+  assert.deepEqual(f.state(), request);
+
+  // It passes: the plan is Done and archived, and the message's request stays as it was.
+  next.answer(0, PASSED);
+  assert.equal((await recovering).ok, true);
+  assert.equal(await readPlanState(f.context), null, "the plan is Done");
+  assert.equal(await readWorkPlan(f.context), null);
+  assert.deepEqual(f.state(), request);
+  assert.equal(next.runs.length, 1, "once");
   // The cut-short check's end changes nothing.
   runner.answer(0, { command: "npm run lint", counts: null, exit: 0, runId: "c-0", parts: [] });
   await checking;
-  assert.equal((await readPlanState(f.context)).stopped.reason, "interrupted");
+  assert.equal(await readPlanState(f.context), null);
 });
 
-// The same left-over Checking record, when the restarted editor admits a message before it reconciles the chat (the
-// first recovery try waited for the editor before, say): the request is now this editor's, but the record is older than
-// this editor and nothing runs its check, so the chat's reconcile still stops the plan. Left Checking, Stop and Retry
-// could not reach it, and the session would read as busy for good.
-test("a Checking record older than the editor is stopped even after the editor answered a message first", async (t) => {
+// The same restart while the message's answer still ran: the answer resumes first, the check runs again beside it, and
+// a failure's automatic fix waits for the answer to end, as it would have before the restart.
+test("an orderly restart during the answer to a message sent while the final check ran resumes the answer, runs the check again beside it, and its fix waits for the answer", async (t) => {
+  const runner = slowRunner();
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
+  t.after(() => runner.release());
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const checking = finish(f, "complete");
+  await runner.started(0);
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  // A question, which Router answers as a conversation of its own.
+  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"conversation"}' });
+  await f.service.send("session-1", message("m-1", "Where are the tests running now?"), f.context);
+  assert.deepEqual([f.state().messageId, f.state().status, f.state().serverRunId], ["m-1", "working", "run-1"]);
+
+  const next = slowRunner();
+  t.after(() => next.release());
+  const restarted = f.restart({ checkRunner: next, serverRun: nextRun("restart") });
+  const reconciling = restarted.reconcile("session-1", f.context);
+  await until(() => next.runs.length === 1, "the check to run again");
+  assert.equal(f.sends.at(-1).input.displayMessage, "Continue after the interruption.", "the answer resumed first");
+  assert.deepEqual([f.state().messageId, f.state().status], ["m-1", "working"]);
+  assert.equal((await readPlanState(f.context)).state, "checking");
+
+  // Lint fails while the answer runs: the plan stops, its automatic fix owed to the answer's end.
+  const sent = f.sends.length;
+  next.answer(0, failAtLint("c-41"));
+  await reconciling;
+  const { state, stopped } = await readPlanState(f.context);
+  assert.deepEqual([state, stopped?.reason, stopped?.owed], ["stopped", "check-failed", "fix"]);
+  assert.equal(f.sends.length, sent, "nothing starts beside the answer");
+  await restarted.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(f.sends.length, sent + 1, "the answer's end starts the fix, once");
+  assert.equal(f.sends.at(-1).input.displayMessage, "Fix what stopped the plan.");
+  assert.equal((await readPlanState(f.context)).state, "building");
+  runner.answer(0, { command: "npm run lint", counts: null, exit: 0, runId: "c-0", parts: [] });
+  await checking;
+  assert.equal((await readPlanState(f.context)).state, "building");
+});
+
+// After a crash the same left-over Checking record stops the plan with a clear reason, and nothing reruns the check by
+// itself: a check that brought the editor down must never rerun itself in a loop. This holds when the restarted editor
+// admits a message before it reconciles the chat (the first recovery try waited for the editor before, say): the
+// request is now this editor's, but the record is older than this editor and the run before it crashed. Left
+// Checking, Stop and Retry could not reach it, and the session would read as busy for good.
+test("after a crash a Checking record older than the editor is stopped, also when the editor answered a message first", async (t) => {
   const runner = slowRunner();
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
   t.after(() => runner.release());
@@ -249,8 +311,9 @@ test("a Checking record older than the editor is stopped even after the editor a
   await f.service.send("session-1", message("m-1", "Why is this taking so long?"), f.context);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
 
-  const restarted = f.restart({ checkRunner: slowRunner(), serverRun: { ...NO_SERVER_RUN, id: "run-2",
-    startedAt: new Date(Date.now() + 1000).toISOString(), endOf: async () => ({ cause: "restart", at: "2026-12-08T09:00:00.000Z" }) } });
+  const next = slowRunner();
+  t.after(() => next.release());
+  const restarted = f.restart({ checkRunner: next, serverRun: nextRun("crash") });
   const answer = await restarted.send("session-1", message("m-2", "Is it still running?"), f.context);
   assert.equal(answer.delivered, true);
   assert.equal(f.state().serverRunId, "run-2", "the request is this editor's");
@@ -258,8 +321,14 @@ test("a Checking record older than the editor is stopped even after the editor a
   await restarted.reconcile("session-1", f.context);
   const { state, stopped } = await readPlanState(f.context);
   assert.deepEqual([state, stopped?.reason, stopped?.stoppedIn], ["stopped", "interrupted", "checking"]);
+  assert.match(stopped.message, /final check stopped when Vibe64 restarted: Retry runs it again/u);
+  // The card's one line says what stopped: no AI turn was running.
+  assert.equal(stopped.summary, "Vibe64 restarted during the final check");
+  assert.equal(next.runs.length, 0, "nothing reran the check by itself");
+  // The cut-short check's end changes nothing.
   runner.answer(0, { command: "npm run lint", counts: null, exit: 0, runId: "c-0", parts: [] });
   await checking;
+  assert.equal((await readPlanState(f.context)).stopped.reason, "interrupted");
 });
 
 // A check this editor ran ends, and its end waits for the lock behind a reconcile (a page opening the chat): no check

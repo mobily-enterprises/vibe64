@@ -192,8 +192,9 @@ never stops a plan; only **Stop** stops a check. When the check ends, it passed 
 plan is done), or the plan stops with every failure; if the AI's answer changed
 the code meanwhile, a pass counts only for the code it checked, and the plan
 waits for **Resume**, which checks the new code. After the editor's
-orderly restart or update the check runs again by itself; after a crash the plan
-stops and waits for your **Retry**.
+orderly restart or update the check runs again by itself, beside your message's
+answer if the restart cut that short too (the answer resumes first); after a
+crash the plan stops and waits for your **Retry**.
 
 While the check runs, the AI is told, in any turn your message starts, that
 the check keeps running, that only **Stop** stops it, that if its turn

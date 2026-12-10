@@ -167,6 +167,39 @@ function createAssistantRoutingPlanChecks({
   }
 
   /**
+   * Whether the final check is the host's quick check (such as jskit check, seconds): the chat's "Run full test suite
+   * after plan" is off and the host's runner has one.
+   */
+  function quickInstead(context) {
+    // readable-check: allow method-probe - optional operation: a host's runner may offer a quick check (hostChecks.js)
+    return !runsFullTestSuite(context.session.metadata) && typeof checkRunner?.runQuickCheck === "function";
+  }
+
+  /**
+   * The host's runner runs the final check after the lock (runPlanCheck), and the chat says so. Its end is `state`'s
+   * while that request still owns the check (its planVerification runs), and otherwise the plan's (E81).
+   * @param {object} state the request the check starts under, as it is now
+   * @param {string} startedAt when the check starts, which names its notice
+   * @param {boolean} quick the host's quick check, not the whole Verification
+   */
+  async function hostCheck(context, state, startedAt, quick) {
+    await records.writeNotice(context, state, {
+      messageId: `assistant-plan-check:${noticeKey(state)}:${startedAt}`,
+      text: quick ? "The plan is built and reviewed: the full test suite is off for this chat, so Vibe64 runs the project's quick " +
+        "check before saving." : "The plan is built and reviewed: Vibe64 runs its final check, the project's whole Verification, once."
+    });
+    // Its signal aborts when the plan stops while it runs.
+    // The request as it is now: the check's end uses it if a message replaced the request meanwhile (E81).
+    return {
+      messageId: state.messageId,
+      request: { ...state },
+      session: context.session,
+      running: records.startCheck(context),
+      ...(quick ? { quick: true } : {})
+    };
+  }
+
+  /**
    * The plan's reviewed end: Checking begins. With the host's runner the check runs after the lock (runPlanCheck,
    * given what this answers); without one, one AI turn runs it now (null), as a plan not reviewed yet goes to its
    * Review and Deslop instead (null). A chat whose "Run full test suite after plan" is off never enters Checking: the
@@ -187,8 +220,7 @@ function createAssistantRoutingPlanChecks({
     // Off, a host whose runner has a quick check (such as jskit check, seconds) runs that instead, before Save: a plan is
     // never saved that no check looked at (8 Dec 2026: a fixed sleep jskit check refuses reached main that way).
     const fullSuite = runsFullTestSuite(context.session.metadata);
-    // readable-check: allow method-probe - optional operation: a host's runner may offer a quick check (hostChecks.js)
-    const quick = !fullSuite && typeof checkRunner?.runQuickCheck === "function";
+    const quick = quickInstead(context);
     if (!fullSuite && !quick) {
       // Nothing is left to deliver for this request: a request left sending would read as interrupted (reconcile).
       state.delivery = "accepted";
@@ -206,20 +238,7 @@ function createAssistantRoutingPlanChecks({
       state.delivery = "accepted";
       state.serverRunId = serverRun.id;
       await records.save(context, state);
-      await records.writeNotice(context, state, {
-        messageId: `assistant-plan-check:${noticeKey(state)}:${state.planVerification.startedAt}`,
-        text: quick ? "The plan is built and reviewed: the full test suite is off for this chat, so Vibe64 runs the project's quick " +
-          "check before saving." : "The plan is built and reviewed: Vibe64 runs its final check, the project's whole Verification, once."
-      });
-      // Its signal aborts when the plan stops while it runs.
-      // The request as it is now: the check's end uses it if a message replaced the request meanwhile (E81).
-      return {
-        messageId: state.messageId,
-        request: { ...state },
-        session: context.session,
-        running: records.startCheck(context),
-        ...(quick ? { quick: true } : {})
-      };
+      return hostCheck(context, state, state.planVerification.startedAt, quick);
     }
     Object.assign(state, {
       wholeChecks: { status: "run" },
@@ -238,6 +257,19 @@ function createAssistantRoutingPlanChecks({
       else await stopWithRequest(context, state, { reason: "check-not-run", message: `The plan's final check couldn't start: ${error.message}` });
     }
     return null;
+  }
+
+  /**
+   * A plan an earlier editor left Checking after a message replaced its check's request (E81), once that editor
+   * stopped in order (outcomes' reconcile): the host's runner runs the final check again from the start, as it ran
+   * before the restart, beside the request the message made, which it never changes. The plan is Checking again, now
+   * this editor's, and the check's end is the plan's, as a replaced check's is (runPlanCheck).
+   * @param {object} state the chat's request, the message's
+   * @returns {Promise<object>} what runPlanCheck runs after the lock
+   */
+  async function checkAgain(context, state) {
+    await records.recordPlanState(context, { state: "checking" });
+    return hostCheck(context, state, new Date().toISOString(), quickInstead(context));
   }
 
   /**
@@ -438,7 +470,9 @@ function createAssistantRoutingPlanChecks({
   async function checkEnded(context, state, stop, run = null, { saves = true, suitePassed = Boolean(run) } = {}) {
     if (stop) {
       const fixed = state.automaticFix === true;
-      const when = await ownTurnWhen(context, state);
+      // A check whose request a message replaced (`saves` false) is the plan's alone: every request of the chat's is
+      // the person's, even one its own end is told as (a check run again after a restart, checkAgain).
+      const when = await ownTurnWhen(context, saves ? state : null);
       // A failure the automatic fix hasn't met gets it (not in a Custom chat, as Fix it refuses there); a host's run
       // that stops the plan gets the report turn; the AI's own check turn is its own report.
       const explains = stop.reason === "check-failed" && !fixed && !["custom", "fix"].includes(state.mode) ? "fix" : run ? "report" : "";
@@ -530,6 +564,7 @@ function createAssistantRoutingPlanChecks({
 
   return Object.freeze({
     beginPlanCheck,
+    checkAgain,
     runPlanCheck,
     afterCheck,
     owedAtTurnEnd,

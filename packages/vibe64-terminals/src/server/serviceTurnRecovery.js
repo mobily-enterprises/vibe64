@@ -187,7 +187,7 @@ function createServiceTurnRecovery({
     // One chat at work is reconciled, which resumes or stops its turn; any other is left as it is.
     const settle = (chat, request, working, reconcile) => (working ? recover(chat, request, reconcile) : undefined);
     // A plan left Checking is visited too, whatever its request says: a message may have replaced the check's request
-    // (E81), and the chat's reconcile stops a check nothing runs or resumes any more.
+    // (E81), and the chat's reconcile runs that check again after an orderly restart, or stops it after a crash.
     const mainWorking = sessionWasWorking(session) || await planChecking(context);
     await settle("main", assistantRoutingRequestForDisplay(session.metadata), mainWorking, async actor => {
       const result = await ensureAgentSession(sessionId, actor ? { vibe64User: actor } : {});

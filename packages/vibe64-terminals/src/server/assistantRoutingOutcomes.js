@@ -635,16 +635,24 @@ function createAssistantRoutingOutcomes({
       }
       // A plan left Checking that no check runs or resumes: a message replaced the check's request (E81), then the
       // editor that ran the check ended. A request that owns its check (resumed above, or an AI turn's) and a check
-      // this server runs keep it, as does a record this server wrote (its check's end may be waiting for this lock);
-      // a record older than this server stops the plan, so a Checking record never outlives its check.
+      // this server runs keep it, as does a record this server wrote (its check's end may be waiting for this lock).
+      // For a record older than this server, how the editor before this one ended decides (the record names no run),
+      // as for a check its request owns: after an orderly restart the host's runner runs the check again from the
+      // start, beside the message's request (planChecks.checkAgain; 10 Dec 2026, the plan stopped and waited for
+      // Retry); after a crash, or without a host runner, the plan stops. A Checking record never outlives its check.
       if (state.planVerification?.status !== "running" && !records.checkRunning(context) &&
           await checkingBefore(context, serverRun.startedAt)) {
-        await records.stopPlan(context, {
-          reason: "interrupted",
-          stoppedIn: "checking",
-          summary: "Vibe64 restarted during the final check",
-          message: "The plan's final check stopped when Vibe64 restarted: Retry runs it again."
-        });
+        const ended = await serverRun.previousEnd();
+        if (checkRunner && (!ended || restartResumes(ended.cause))) {
+          checking = await planChecks.checkAgain(context, state);
+        } else {
+          await records.stopPlan(context, {
+            reason: "interrupted",
+            stoppedIn: "checking",
+            summary: "Vibe64 restarted during the final check",
+            message: "The plan's final check stopped when Vibe64 restarted: Retry runs it again."
+          });
+        }
       }
       if (["sending", "uncertain"].includes(state.delivery) && state.attemptedMessageId &&
           await context.runtime.store.conversationMessageIdExists(sessionId, state.attemptedMessageId)) {
@@ -695,8 +703,9 @@ function createAssistantRoutingOutcomes({
         }
       }
     });
-    await planChecks.runPlanCheck(sessionId, checking);
+    // The turn's end first: a check run again beside a message's request runs for as long as the whole check takes.
     if (outcome) await afterTurn(sessionId, { payload: { agentRun: outcome } }, options);
+    await planChecks.runPlanCheck(sessionId, checking);
   }
 
   return Object.freeze({

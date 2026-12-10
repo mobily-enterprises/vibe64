@@ -91,7 +91,8 @@ The restart keeps where the work was. The AI in each session whose turn was
 running resumes by itself, once, as the person who sent the request, told what
 was stopped ("Restarted at 07:40. This was stopped: your turn; the command
 `npm test`. Continue from your notes."), and a plan whose final check was
-running runs its whole check again. Nothing else starts: an AI that ended its
+running runs its whole check again, also when you had sent a message while it
+ran. Nothing else starts: an AI that ended its
 turn before the restart, or a turn you stopped, stays as it was; choose
 **Continue** or send a message when you want it to go on. If a turn can't be
 resumed, it stops and says why, with **Continue** to try again. A message you
