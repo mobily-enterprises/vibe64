@@ -93,7 +93,9 @@ test("assistant engines share one complete session command environment", async (
       SESSION_BOUNDARY: "ready",
       VIBE64_DROP_ZONE: "/managed/project-state/sessions/active/session-1/drop-zone",
       VIBE64_PROJECT_DROP_ZONE: "/managed/project-state/drop-zone",
-      VIBE64_PROJECT_BACKUPS: "/managed/project-state/backups"
+      VIBE64_PROJECT_BACKUPS: "/managed/project-state/backups",
+      VIBE64_PROJECT: "catalogue",
+      VIBE64_SESSION_ID: "session-1"
     },
     hostWrapperDir: "/managed/session-wrappers",
     ok: true,

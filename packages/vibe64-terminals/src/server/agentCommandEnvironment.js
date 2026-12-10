@@ -249,6 +249,9 @@ async function prepareAgentSessionCommandEnvironmentUnlocked({
   const projectBackupsRoot = toText(filePaths?.projectBackupsRoot);
   const projectDropZoneRoot = toText(filePaths?.projectDropZoneRoot);
   if (projectBackupsRoot || projectDropZoneRoot) await runtime.store.prepareProjectFileAreas();
+  // Which project and session a command runs in, for tools that name what they make by it (a host's sign-ins, say).
+  const { slug, name } = normalizeObject(project);
+  const projectSlug = toText(slug || name);
   return {
     env: Object.assign(
       {},
@@ -258,7 +261,9 @@ async function prepareAgentSessionCommandEnvironmentUnlocked({
         VIBE64_DROP_ZONE: dropZoneRoot
       } : {},
       projectDropZoneRoot ? { VIBE64_PROJECT_DROP_ZONE: projectDropZoneRoot } : {},
-      projectBackupsRoot ? { VIBE64_PROJECT_BACKUPS: projectBackupsRoot } : {}
+      projectBackupsRoot ? { VIBE64_PROJECT_BACKUPS: projectBackupsRoot } : {},
+      projectSlug ? { VIBE64_PROJECT: projectSlug } : {},
+      { VIBE64_SESSION_ID: normalizedSessionId }
     ),
     hostWrapperDir,
     ok: true,
