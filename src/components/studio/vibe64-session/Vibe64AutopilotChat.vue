@@ -82,11 +82,11 @@
           v-if="sessionChecks && props.session?.sessionId && !props.sessionSelectionArchived"
           :project-slug="projectSlug"
           :session-id="sessionId"
-          :icon-target="'#' + (nextStep ? checksPlanHostId : checksComposerHostId)"
+          :icon-target="'#' + (nextStep ? planChecksPlace(checksPlanHostId, nextStep) : checksComposerHostId)"
         />
         <Vibe64NextStep
           :step="nextStep"
-          :checks-host-id="sessionChecks ? checksPlanHostId : ''"
+          :checks-host-id="sessionChecks ? planChecksPlace(checksPlanHostId, nextStep) : ''"
           :request="routingRequest"
           :active="props.active && conversationLogVisible"
           :action-error="routingActionError"
@@ -297,7 +297,7 @@ import Vibe64ComposerDelivery from "./Vibe64ComposerDelivery.vue";
 import Vibe64MainChatApprovals from "./Vibe64MainChatApprovals.vue";
 import Vibe64TemporaryAiWorkspace from "@/components/studio/vibe64-session/Vibe64TemporaryAiWorkspace.vue";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
-import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY } from "@/lib/vibe64SessionChecks.js";
+import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY, planChecksPlace } from "@/lib/vibe64SessionChecks.js";
 import { chatTurnsWithPlanState } from "@/lib/vibe64ChatDelivery.js";
 import { useVibe64MainChatPromptHints } from "@/composables/useVibe64MainChatPromptHints.js";
 import { useVibe64Passes } from "@/composables/useVibe64Passes.js";
