@@ -63,37 +63,16 @@ function planStopRecord({ reason, message, stoppedIn = "building", summary = "",
 }
 
 /**
- * What an earlier editor's request says of its plan, which kept no plan state, read once as the states now: a request
- * working on the plan builds it (checks it while its Verification ran); one waiting at a step of it (the person's
- * Stop, a question, a turn that ended or waited) stopped it. Null when the request says nothing of a plan.
- * @param {object | null | undefined} request the saved routing request
- */
-function earlierPlanState(request) {
-  if (!request) return null;
-  const stopped = (reason, stoppedIn = "building") =>
-    ({ state: "stopped", stopped: planStopRecord({ reason, stoppedIn, message: request.error || "" }) });
-  if (request.planPaused) return stopped("stop");
-  if (request.planInvolved !== true || !["implementation", "review"].includes(request.stage)) return null;
-  const checking = ["running", "pending", "ai"].includes(request.planVerification?.status) || request.wholeChecks?.status === "run";
-  if (request.status === "working") return { state: checking ? "checking" : "building" };
-  if (request.status !== "waiting") return null;
-  if (request.stopped) return stopped("stop", checking ? "checking" : "building");
-  return stopped(request.awaitingAnswer ? "question" : "ended", checking ? "checking" : "building");
-}
-
-/**
  * The plan's state: "done" once completed with nothing left to check, its record's state ("building", "checking" or
- * "stopped", with its part or why it stopped), or, without one, what an earlier editor's request says
- * (earlierPlanState); else "ready", a plan not running. Null without a plan step.
+ * "stopped", with its part or why it stopped), else "ready", a plan not running. Null without a plan step.
  * @param {{ step: string, planState?: object | null } | null} step the plan's step (workPlanStep), with its record
- * @param {object | null} [request] the saved routing request
  * @returns {{ state: "ready" | "building" | "checking" | "stopped" | "done", part?: object, stopped?: object } | null}
  */
-function workPlanState(step, request = null) {
+function workPlanState(step) {
   if (!step) return null;
   if (step.planState && PLAN_STATES.includes(step.planState.state)) return step.planState;
   if (step.step === "completed") return { state: "done" };
-  return earlierPlanState(request) || { state: "ready" };
+  return { state: "ready" };
 }
 
 /**

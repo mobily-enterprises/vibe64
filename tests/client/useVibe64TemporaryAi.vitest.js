@@ -94,7 +94,7 @@ function serverCancel(temporary, taskId, answer = () => true) {
     const current = temporary.activeTask.value;
     const route = JSON.parse(current.routingMetadata?.assistant_routing_request || "null");
     if (route?.messageId === messageId) current.routingMetadata = { assistant_routing_request:
-      JSON.stringify({ ...route, status: "waiting", stopped: true, cancelled: true }) };
+      JSON.stringify({ ...route, status: "complete", stopped: true, cancelled: true }) };
     task.delivery.remove(messageId);
     return true;
   });
@@ -310,7 +310,7 @@ describe("useVibe64TemporaryAi", () => {
   });
 
   it("checks a restored unconfirmed request without changing its ID or the newer draft", async () => {
-    const route = { messageId: "interrupted-1", status: "waiting", delivery: "uncertain", input: { message: "Original prompt.", displayMessage: "Original prompt." } };
+    const route = { messageId: "interrupted-1", status: "complete", delivery: "uncertain", input: { message: "Original prompt.", displayMessage: "Original prompt." } };
     mocks.responses.push({ conversations: [{ conversationId: createdId, status: "uncertain", messages: [],
       draft: "Newer draft.", routingMetadata: { assistant_routing_request: JSON.stringify(route) } }] });
     const temporary = await mountTemporaryAi({ assistantReady: () => true });

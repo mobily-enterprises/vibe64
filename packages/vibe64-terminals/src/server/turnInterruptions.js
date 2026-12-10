@@ -419,19 +419,21 @@ const STOP_SUMMARIES = Object.freeze({
  *   stopped plan's Retry (its only button where nothing failed for the AI to fix, shared/assistantNextStep.js)
  * @returns {{ outcome: string, error: string, summary: string }}
  */
-function interruptionStop(interruption, { action = "Continue" } = {}) {
-  // The plain words of what ended it, without the time its red entry shows.
+function interruptionStop(interruption, { action = "" } = {}) {
+  // The plain words of what ended it, without the time its red entry shows; how to go on: the plan's action (Retry), or
+  // for a request, which ends, the person's next message.
   const headline = turnInterruptionHeadline({ ...interruption, at: "" }, utcClock);
+  const goOn = action ? `choose ${action}` : "send a message";
   if (interruption.cause === INTERRUPTION_CAUSE.SIGN_IN) {
-    const error = `${headline} Sign in to it again in AI Accounts, then choose ${action}.`;
+    const error = `${headline} Sign in to it again in AI Accounts, then ${goOn}.`;
     return { outcome: "sign-in", error, summary: "the AI account is signed out" };
   }
   if (interruption.cause === INTERRUPTION_CAUSE.USAGE_LIMIT) {
-    const error = `${headline} Choose ${action} once the limit resets.`;
+    const error = `${headline} Once the limit resets, ${goOn}.`;
     return { outcome: "usage-limit", error, summary: "the AI account reached its usage limit" };
   }
   const summary = STOP_SUMMARIES[interruption.cause] || "the turn was interrupted";
-  return { outcome: "not-resumed", error: `${headline} Choose ${action} to try again.`, summary };
+  return { outcome: "not-resumed", error: `${headline} ${action ? `Choose ${action} to try again.` : "Send a message to go on."}`, summary };
 }
 
 /**

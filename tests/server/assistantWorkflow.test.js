@@ -261,15 +261,16 @@ test("a planning request that finds nothing to change ends with complete; the pl
   assert.equal((await readWorkPlan(f.context))?.status, before?.status, "the plan's status is untouched: only its Review and Deslop completes it");
 });
 
-test("explicit Implement plan replaces repeated planning continuations with a new human implementation request", async t => {
+test("a planning wait ends its request, nothing continues the planning, and explicit Implement plan starts a new human implementation request", async t => {
   const f = await fixture(t);
   f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"planning"}' });
   await f.service.send("session-1", { ...request, message: "Make a plan" }, f.context);
   await finish(f, "wait", { explanation: "The saved plan awaits implementation approval." });
+  assert.deepEqual([f.state().status, f.state().stage, f.state().followup], ["complete", "planning", undefined]);
   for (let attempt = 0; attempt < 2; attempt++) {
-    await f.service.send("session-1", { messageId: request.messageId, reviewAction: "retry" }, f.context);
-    assert.equal(f.state().stage, "planning");
-    await finish(f, "wait", { explanation: "Planning is finished; implementation is not authorised." });
+    await assert.rejects(f.service.send("session-1", { messageId: request.messageId, reviewAction: "retry" }, f.context),
+      { code: "vibe64_assistant_routing_nothing_to_resume" });
+    assert.equal(f.state().stage, "planning"); assert.equal(f.sends.length, 1, "nothing continues a planning request that waited");
   }
   const plan = await readWorkPlan(f.context);
   const implement = { messageId: "human-implementation", message: "Implement the saved plan. I authorize implementation within its agreed scope.",
@@ -285,7 +286,7 @@ test("explicit Implement plan replaces repeated planning continuations with a ne
   assert.equal(f.helperCalls(), 1, "Explicit plan approval cannot be reclassified as planning");
   assert.equal((await readWorkPlan(f.context)).revision, plan.revision);
   await f.service.send("session-1", implement, f.context);
-  assert.equal(f.sends.length, 4, "The same human request cannot dispatch twice");
+  assert.equal(f.sends.length, 2, "The same human request cannot dispatch twice");
   await finish(f, "handoff");
   assert.equal(f.state().stage, "review");
   assert.equal(f.sends.at(-1).selection.modelId, f.assignments.senior.modelId);
@@ -319,6 +320,7 @@ test("offline conversion preserves identities and temporary records without gran
   const record = { conversationId: "temporary-1", history: ["preserved"], nativeBindings: { codex: "native" }, routingMetadata: { unrelated: "keep", assistant_routing_request: JSON.stringify(old) } };
   const result = assistantWorkflowUpgradeChanges({ metadata: { assistant_routing_request: JSON.stringify(old) }, conversations: [record] });
   const converted = JSON.parse(result.metadata.assistant_routing_request);
+  // The October upgrade's own schema 5, as published; 20261211-requests-never-wait ends it once the chain reaches 8.
   assert.equal(converted.status, "waiting"); assert.equal(converted.stage, "review"); assert.equal(converted.delivery, "uncertain");
   assert.equal(converted.attemptedMessageId, "review-message"); assert.equal(converted.followup.messageId, "review-message"); assert.deepEqual(converted.submittedBy, old.submittedBy);
   assert.deepEqual(result.conversations[0].history, record.history); assert.deepEqual(result.conversations[0].nativeBindings, record.nativeBindings); assert.equal(result.conversations[0].routingMetadata.unrelated, "keep");
@@ -381,7 +383,11 @@ for (const final of ["missing", "archive-failure", "obsolete"]) test(`${final} c
   }
   const published = f.events.length;
   await f.service.afterTurn("session-1", final === "obsolete" ? end({ turnId: "old-turn" }) : end(terminal), f.context);
-  assert.notEqual(f.state().status, "complete"); assert.equal((await readWorkPlan(f.context)).status, "completed");
+  // A stale turn's end changes nothing; the request's own end without a confirmed explanation, or with a plan it couldn't
+  // archive, ends the request saying why, and the plan stays completed, unarchived.
+  assert.equal(f.state().status, final === "obsolete" ? "working" : "complete");
+  assert.equal((await readWorkPlan(f.context)).status, "completed");
+  if (final === "missing") assert.match(f.state().error, /final explanation was not confirmed/);
   if (final !== "archive-failure") assert.equal((await planHistory(f.context)).length, 0);
   else {
     assert.match(f.state().error, /could not be archived/);
@@ -432,13 +438,20 @@ test("an explicitly chosen Junior reviewer hands verification to Senior instead 
   await finish(f, "handoff"); assert.equal(f.state().stage, "review"); assert.equal(f.sends[1].selection.modelId, "gpt-6-astra");
 });
 
-test("Stop during the first implementation resumes at implementation with a fresh message and keeps the stopped receipt", async t => {
+test("Stop during the first implementation ends the request, and Implement plan starts implementation again with a fresh message", async t => {
   const f = await fixture(t); await f.service.send("session-1", request, f.context);
   assert.equal(await f.service.cancel("session-1", f.context), false, "the caller must interrupt the admitted native turn");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.equal(f.sends.length, 1);
-  await f.service.send("session-1", { messageId: request.messageId, reviewAction: "retry" }, f.context);
-  assert.equal(f.state().status, "working"); assert.equal(f.state().stage, "implementation"); assert.equal(f.state().stopped, false);
+  // Its turn reported nothing on the plan, which stays ready with nothing built: the request ends, stopped.
+  assert.deepEqual([f.state().status, f.state().stopped], ["complete", true]);
+  await assert.rejects(f.service.send("session-1", { messageId: request.messageId, reviewAction: "retry" }, f.context),
+    { code: "vibe64_assistant_routing_nothing_to_resume" });
+  assert.equal(f.sends.length, 1, "the stopped request itself is never continued");
+  const plan = await readWorkPlan(f.context);
+  await f.service.send("session-1", { messageId: "implement-again", message: "Implement the saved plan. I authorize implementation within its agreed scope.",
+    planRevision: plan.revision, submissionKind: "send" }, f.context);
+  assert.equal(f.state().status, "working"); assert.equal(f.state().stage, "implementation"); assert.equal(f.state().stopped, undefined);
   assert.equal(f.sends.length, 2); assert.notEqual(f.sends[1].input.messageId, f.sends[0].input.messageId);
 });
 
@@ -449,12 +462,14 @@ function askPerson(f, messages = [{ role: "assistant", text: question }]) {
     messages }];
 }
 
-for (const decision of ["continue", "handoff"]) test(`a final question waits for the person even when the agent reported ${decision}`, async t => {
+for (const decision of ["continue", "handoff"]) test(`a final question stops the plan for the person even when the agent reported ${decision}`, async t => {
   const f = await fixture(t); await f.service.send("session-1", request, f.context);
   await report(f, decision); askPerson(f);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.equal(f.sends.length, 1, "no automatic turn may start before the person answers");
-  assert.equal(f.state().status, "waiting"); assert.equal(f.state().stage, "implementation"); assert.equal(f.state().awaitingAnswer, true);
+  // The plan's step ends with the plan stopped on the question; the plan's stop, not the request, waits for the person.
+  assert.equal(f.state().status, "complete"); assert.equal(f.state().stage, "implementation"); assert.equal(f.state().awaitingAnswer, undefined);
+  assert.equal(await stopReason(f), "question");
 });
 
 // The AI often asks, reports its outcome and closes with one short line; the
@@ -467,8 +482,8 @@ for (const [role, decision] of [["commentary", "wait"], ["commentary", "continue
       { role: "assistant", text: "No files have changed. I'll continue once you've answered." }]);
     await f.service.afterTurn("session-1", end(f.state()), f.context);
     assert.equal(f.sends.length, 1, "no automatic turn may start before the person answers");
-    assert.equal(f.state().status, "waiting"); assert.equal(f.state().awaitingAnswer, true);
-    assert.equal(f.state().error, "Waiting for your answer. Reply in chat to continue.");
+    assert.equal(f.state().status, "complete"); assert.equal(f.state().awaitingAnswer, undefined); assert.equal(f.state().error, undefined);
+    assert.equal(await stopReason(f), "question", "the plan stops on the question, whatever outcome was reported");
   });
 }
 
@@ -476,23 +491,28 @@ test("a final question without an outcome is never resumed from the saved reques
   const f = await fixture(t); await f.service.send("session-1", request, f.context);
   askPerson(f);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(f.state().status, "waiting"); assert.equal(f.state().followup, undefined);
+  // Its turn reported nothing on the plan: the request ends waiting for the person's answer, the plan untouched.
+  assert.equal(f.state().status, "complete"); assert.equal(f.state().followup, undefined); assert.equal(f.state().awaitingAnswer, true);
   await f.restart().reconcile("session-1", f.context);
-  await assert.rejects(f.service.send("session-1", { messageId: request.messageId, reviewAction: "retry" }, f.context), /Answer the question/);
+  await assert.rejects(f.service.send("session-1", { messageId: request.messageId, reviewAction: "retry" }, f.context),
+    { code: "vibe64_assistant_routing_nothing_to_resume" });
   assert.equal(f.sends.length, 1, "neither recovery nor Continue may resend the original request");
   await f.service.send("session-1", { messageId: "answer-1", message: "Yes, fix them", submissionKind: "send" }, f.context);
   assert.equal(f.sends.length, 2); assert.equal(f.sends[1].input.messageId, "answer-1"); assert.equal(f.state().messageId, "answer-1");
 });
 
-test("Stop of a request whose final question waits for the person ends that wait instead of answering it: no turn of its own is left to interrupt, and the plan's Retry carries it on", async t => {
-  // The next step's Stop beside "… needs you" (29 Nov 2026): its turn was sent and ended asking, so nothing runs.
+test("Stop after a plan's question marks its ended request stopped, changes no stopped plan, and the plan's Retry carries it on", async t => {
+  // Its turn was sent and ended asking, so nothing runs: the request already ended (a request never waits, 10 Dec 2026).
   const f = await fixture(t); await f.service.send("session-1", request, f.context);
   await report(f, "continue"); askPerson(f);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.deepEqual([f.state().status, f.state().delivery, f.state().awaitingAnswer], ["waiting", "accepted", true]);
+  assert.deepEqual([f.state().status, f.state().delivery, f.state().awaitingAnswer], ["complete", "accepted", undefined]);
   assert.equal(await stopReason(f), "question", "the question stopped the plan");
-  assert.equal(await f.service.stop("session-1", f.context), true, "Stop has no turn of its own to interrupt");
+  // Its question moved to the plan's stop, so the request holds no answer: Stop finds a sent turn, and its caller's
+  // interrupt finds none running.
+  assert.equal(await f.service.stop("session-1", f.context), false);
   assert.deepEqual([f.state().status, f.state().stopped, f.state().awaitingAnswer, f.state().error], ["complete", true, undefined, undefined]);
+  assert.equal(await stopReason(f), "question", "Stop changes no stopped plan");
   assert.equal(f.sends.length, 1, "nothing starts by itself");
   await f.service.send("session-1", retry(), f.context);
   assert.equal(f.sends.length, 2, "the plan's Retry carries it on");
@@ -700,7 +720,7 @@ test("a check of the plan still waits when the only reply comes after another re
   await report(f, "complete");
   transcript(f, [entry(f.state().followup.messageId), entry("another-request"), entry("", "Unrelated answer.")]);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(f.state().status, "waiting"); assert.match(f.state().error, /final explanation was not confirmed/);
+  assert.equal(f.state().status, "complete"); assert.match(f.state().error, /final explanation was not confirmed/);
   assert.deepEqual(f.saves, []);
 });
 
@@ -709,7 +729,7 @@ test("Stop runs nothing after the stopped turn and saves nothing", async t => {
   await f.service.send("session-1", request, f.context);
   await f.service.cancel("session-1", f.context);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(f.state().status, "waiting"); assert.equal(f.state().stopped, true);
+  assert.equal(f.state().status, "complete"); assert.equal(f.state().stopped, true);
   assert.equal(f.sends.length, 1); assert.deepEqual(started(f), []); assert.deepEqual(f.saves, []);
 });
 
@@ -730,13 +750,16 @@ test("a direct turn that ends without reporting is a plain reply: nothing runs a
   assert.equal(f.sends.length, 1); assert.deepEqual(started(f), []); assert.deepEqual(f.saves, []);
 });
 
-test("wait holds the work until it is reported finished, then it is saved", async t => {
+test("wait ends its request and saves nothing; the person's next message does the work, and that is saved", async t => {
   const f = await savingFixture(t, { mode: "senior" }, { readyPlan: false });
   await f.service.send("session-1", request, f.context);
   await finish(f, "wait", { involved: false, explanation: "Which error colour should I use?" });
-  assert.equal(f.state().status, "waiting"); assert.equal(f.state().stage, "implementation");
-  assert.equal(f.sends.length, 1); assert.deepEqual(started(f), []);
-  await f.service.send("session-1", { messageId: request.messageId, reviewAction: "retry" }, f.context);
+  assert.equal(f.state().status, "complete"); assert.equal(f.state().stage, "implementation");
+  assert.equal(f.sends.length, 1); assert.deepEqual(started(f), []); assert.deepEqual(f.saves, []);
+  await assert.rejects(f.service.send("session-1", { messageId: request.messageId, reviewAction: "retry" }, f.context),
+    { code: "vibe64_assistant_routing_nothing_to_resume" });
+  await f.service.send("session-1", { messageId: "answer-1", message: "Red.", submissionKind: "send" }, f.context);
+  assert.equal(f.state().messageId, "answer-1");
   await finish(f, "handoff", { involved: false });
   assert.equal(f.state().status, "complete"); assert.equal(f.sends.length, 2);
   assert.deepEqual(started(f), [AUTO_SAVE_STARTED]); assert.deepEqual(f.saves, [0]);
@@ -919,7 +942,7 @@ for (const [reason, message] of PLAN_REQUESTS_ROUTED_TO_JUNIOR) {
     const reopened = await plan({ operation: "reopen", ...await revisions() });
     assert.equal(reopened.status, "active");
     await finish(f, "wait", { explanation: "The plan is saved; implementing it waits for your go-ahead." });
-    assert.equal(f.sends.length, 2); assert.equal(f.state().status, "waiting"); assert.equal(f.state().stage, "planning");
+    assert.equal(f.sends.length, 2); assert.equal(f.state().status, "complete"); assert.equal(f.state().stage, "planning");
   });
 }
 

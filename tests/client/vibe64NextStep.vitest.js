@@ -17,8 +17,8 @@ import NextStep from "../../src/components/studio/vibe64-session/Vibe64NextStep.
 // one action, and the action that stops it starting by itself.
 let app;
 afterEach(() => { app?.unmount(); feedback.report.mockReset(); problemReport.available = false; });
-function mount(request, { width } = {}) {
-  const props = ref({ request, step: assistantNextStep({ request, mode: "auto" }), active: true });
+function mount(request, { width, step = null } = {}) {
+  const props = ref({ request, step: assistantNextStep({ request, step, mode: "auto" }), active: true });
   const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
   // One component for the whole test: a new one per render would mount a new card each time the props change.
   const component = { ...NextStep, render: () => null };
@@ -29,12 +29,16 @@ function mount(request, { width } = {}) {
   return { props };
 }
 
-const request = (stage = "review", delivery = "pending", extra = {}) => ({ messageId: "workflow", status: "waiting",
+// A request runs or it ended (10 Dec 2026: none waits for a Continue): an ended one, unless a test says otherwise.
+const request = (stage = "review", delivery = "pending", extra = {}) => ({ messageId: "workflow", status: "complete",
   stage, workflow: true, delivery, resolvedMode: "junior", followup: { messageId: "followup" }, ...extra });
+// A plan ready to start: Implement plan is its next step, once what answered has ended.
+const READY = { step: "implementation", items: 2, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Required-name validation" }],
+  blocked: [], waiting: [] };
 // A phone (360 px) or a computer's width, as Vuetify's display reads it.
 const vuetify = (width = 1280) => createVuetify({ ssr: { clientWidth: width, clientHeight: 800 } });
-async function render(value, selection, { mode = "auto", busy = "", pendingAction = "", actionError = "", width } = {}) {
-  const step = assistantNextStep({ request: value, selection, mode, busy, pendingAction });
+async function render(value, selection, { mode = "auto", busy = "", pendingAction = "", actionError = "", width, step: plan = null } = {}) {
+  const step = assistantNextStep({ request: value, step: plan, selection, mode, busy, pendingAction });
   const instance = createSSRApp(NextStep, { request: value, step, actionError });
   instance.use(vuetify(width));
   return renderToString(instance);
@@ -54,20 +58,21 @@ it("keeps normal routing and active review in chat, with no step above the messa
   }
 });
 
-it("offers Continue for every stage, with Stop and the reason, on its one row", async () => {
+// whs2, 10 Dec 2026: "Waits for you: changing the plan", Continue, and the same answer again. A request that ended
+// without finishing says why, and offers nothing to press: the person's next message goes on.
+it("says why a request ended early, with no Continue and no Stop, at every stage", async () => {
   for (const stage of ["planning", "implementation", "review"]) {
-    const value = request(stage, "pending", { error: "Scheduling disconnected before the handoff was sent." });
+    const value = request(stage, "accepted", { error: `The ${stage} turn ended without reporting how far it got. Send a message to go on.` });
     const html = await render(value, null, { mode: "senior" });
-    expect(html).toMatch(CONTINUE); expect(html).toMatch(STOP);
-    expect(html).not.toContain("Implement plan"); expect(html).not.toContain(`Continue ${stage}`);
-    expect(html).toContain(value.error); expect(html).toContain("vibe64-next-step__actions");
+    expect(html).not.toMatch(CONTINUE); expect(html).not.toMatch(STOP);
+    expect(html).not.toContain("Implement plan"); expect(html).not.toContain("Waits for you");
+    expect(html).toContain("Stopped before it finished."); expect(html).toContain(value.error);
   }
 });
 
 it("keeps a long explanation under Details, closed, with the step's action outside it", async () => {
-  const value = request("planning", "pending", { error: "Planning finished; explicit implementation authorization is required.",
-    workPlan: { status: "active", revision: "saved-plan" } });
-  const html = await render(value);
+  const value = request("planning", "accepted", { error: "Planning finished; explicit implementation authorization is required." });
+  const html = await render(value, null, { step: READY });
   const details = html.match(/<details\b[^>]*>[\s\S]*?<\/details>/u)?.[0];
   expect(details).toContain("Details"); expect(details).toContain(value.error);
   expect(details).not.toMatch(/<details[^>]*\bopen/u);
@@ -77,10 +82,9 @@ it("keeps a long explanation under Details, closed, with the step's action outsi
   expect(row(html)).toContain("Implement plan");
 });
 
-it("keeps a waiting outcome in the conversation, with only its action above the message box", async () => {
+it("keeps the AI's wait in the conversation, with only Implement plan above the message box", async () => {
   const explanation = "The saved plan needs implementation approval.";
-  const html = await render(request("planning", "pending", { error: explanation,
-    outcome: { decision: "wait", explanation }, workPlan: { status: "active", revision: "saved-plan" } }));
+  const html = await render(request("planning", "accepted", { outcome: { decision: "wait", explanation } }), null, { step: READY });
   expect(html).toContain("Implement plan"); expect(html).toContain("View plan");
   expect(html).not.toContain(explanation); expect(html).not.toContain("Details");
   expect(html).not.toContain("Planning waiting");
@@ -96,29 +100,30 @@ it("shows Check delivery without Stop for an unconfirmed delivery", async () => 
 });
 
 it("keeps a refused action visible beside it", async () => {
-  const html = await render(request("review", "pending"), null, { actionError: "The retained plan changed." });
-  expect(html).toMatch(CONTINUE);
-  expect(html).toContain("The retained plan changed.");
+  const html = await render(request("review", "uncertain"), null, { actionError: "The delivery check was refused." });
+  expect(html).toContain("Check delivery");
+  expect(html).toContain("The delivery check was refused.");
   expect(html).toContain('role="alert"');
 });
 
-it("can continue a stopped first implementation without an existing follow-up", async () => {
-  const value = request("implementation", "accepted", { stopped: true, followup: null, error: "Paused at your request." });
-  expect(assistantNextStep({ request: value }).primary.kind).toBe("continue");
-  const html = await render(value); expect(html).toMatch(CONTINUE); expect(html).toContain("Paused at your request.");
-  expect(html).toContain("It was stopped."); expect(html).not.toMatch(STOP);
+it("offers no Continue for a request the person stopped: it ended, and their next message goes on", async () => {
+  const value = request("implementation", "accepted", { stopped: true, followup: null });
+  expect(assistantNextStep({ request: value })?.primary ?? null).toBe(null);
+  const html = await render(value); expect(html).not.toMatch(CONTINUE); expect(html).not.toContain("Paused");
 });
 
-it("offers Implement plan and View plan only for a saved active plan at the waiting planning stage", async () => {
-  const value = request("planning", "pending", { workflow: false, workPlan: { status: "active", revision: "saved-plan" } });
-  const html = await render(value);
+it("offers Implement plan and View plan only for a plan ready to start, once what answered has ended", async () => {
+  const value = request("planning", "accepted", { workflow: false });
+  const html = await render(value, null, { step: READY });
   expect(html).toContain("Implement plan"); expect(html).toContain("View plan"); expect(html).not.toMatch(CONTINUE);
-  for (const changed of [
-    { delivery: "uncertain" }, { status: "working" }, { stage: "implementation" }, { stage: "review" },
-    { workPlan: null }, { workPlan: { status: "completed", revision: "done" } }, { helper: { executionId: "pending-cleanup" } }
-  ]) expect(await render({ ...value, ...changed })).not.toContain("Implement plan");
-  expect(await render(value, null, { mode: "senior" })).not.toContain("Implement plan");
-  const busy = await render(value, null, { busy: "turn" });
+  for (const changed of [{ delivery: "uncertain" }, { status: "working" }, { helper: { executionId: "pending-cleanup" } }]) {
+    expect(await render({ ...value, ...changed }, null, { step: READY })).not.toContain("Implement plan");
+  }
+  for (const step of [null, { ...READY, built: 1 }, { ...READY, planState: { state: "building" } }]) {
+    expect(await render(value, null, { step })).not.toContain("Implement plan");
+  }
+  expect(await render(value, null, { mode: "senior", step: READY })).not.toContain("Implement plan");
+  const busy = await render(value, null, { busy: "turn", step: READY });
   expect(busy).toMatch(/disabled[^>]*>[\s\S]*?Implement plan/u);
   // A held action says why beside it, and the button points at that reason.
   expect(busy).toContain("Implement plan is available when this answer ends.");
@@ -127,18 +132,18 @@ it("offers Implement plan and View plan only for a saved active plan at the wait
   expect(busy).toContain(`id="${described}"`);
 });
 
-it("says why Continue can't be pressed while an answer runs, and when it can", async () => {
-  // Seen on 25 Nov 2026: a greyed-out Continue implementation with no reason, while the assistant answered a question.
-  const paused = request("implementation", "pending");
-  const html = await render(paused, null, { mode: "senior", busy: "turn" });
-  expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Continue/u);
-  expect(html).toContain("Continue is available when this answer ends.");
-  expect(html).toMatch(STOP);
-  for (const [busy, reason] of [["message", "Continue is available once your message is sent."], ["voice", "Continue is available once your spoken message is sent."]]) {
-    expect(await render(paused, null, { mode: "senior", busy })).toContain(reason);
+it("says why an action can't be pressed while an answer runs, and when it can", async () => {
+  // Seen on 25 Nov 2026: a greyed-out action with no reason, while the assistant answered a question.
+  const ready = request("planning", "accepted", { workflow: false });
+  const html = await render(ready, null, { busy: "turn", step: READY });
+  expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Implement plan/u);
+  expect(html).toContain("Implement plan is available when this answer ends.");
+  for (const [busy, reason] of [["message", "Implement plan is available once your message is sent."],
+    ["voice", "Implement plan is available once your spoken message is sent."]]) {
+    expect(await render(ready, null, { busy, step: READY })).toContain(reason);
   }
-  const idle = await render(paused, null, { mode: "senior" });
-  expect(idle).not.toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Continue/u);
+  const idle = await render(ready, null, { step: READY });
+  expect(idle).not.toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Implement plan/u);
   expect(idle).not.toContain("is available");
   // Check delivery only reads the saved attempt, so it stays available, with no reason, during an answer.
   const checking = await render(request("implementation", "uncertain"), null, { mode: "senior", busy: "turn" });
@@ -163,10 +168,11 @@ it("does not replay waiting or stopped steps when restored or when hidden", asyn
   expect(feedback.report).not.toHaveBeenCalled();
 });
 
-it("reports a newly stopped active workflow once through the snackbar", async () => {
+it("reports a newly stopped active workflow once through the snackbar, naming who stopped it, never you", async () => {
   const f = mount(request("review", "accepted", { status: "working" }));
-  f.props.value = { ...f.props.value, request: request("review", "accepted", { stopped: true }) }; await nextTick();
-  expect(feedback.report).toHaveBeenCalledWith(expect.objectContaining({ message: "Paused at your request.", channel: "snackbar" }));
+  const stoppedBy = { by: "person", name: "Ana", at: "2026-12-03T14:03:00.000Z" };
+  f.props.value = { ...f.props.value, request: request("review", "accepted", { stopped: true, stoppedBy }) }; await nextTick();
+  expect(feedback.report).toHaveBeenCalledWith(expect.objectContaining({ message: "Stopped by Ana.", channel: "snackbar" }));
   f.props.value = { ...f.props.value, request: { ...f.props.value.request } }; await nextTick(); expect(feedback.report).toHaveBeenCalledTimes(1);
 });
 
@@ -181,27 +187,22 @@ it("explains an old unconfirmed attempt after changing assistants, keeping its r
 });
 
 it("labels the submitted action at once, keeping its focus, and offers nothing else meanwhile", async () => {
-  const value = request("planning", "pending", { workPlan: { status: "active", revision: "saved-plan" } });
-  for (const [pendingAction, label] of [["continue", "Continuing…"], ["implement", "Starting…"]]) {
-    const html = await render({ ...value, ...(pendingAction === "continue" ? { workPlan: null } : {}) }, null, { pendingAction });
-    expect(html).toContain(label);
-    // Pending, not disabled: the pressed button keeps keyboard focus (v-pending).
-    expect(html).not.toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?(Implement plan|Continue)/u);
-    expect(html).not.toContain("View plan"); expect(html).not.toMatch(STOP);
-    expect(await render({ ...value, ...(pendingAction === "continue" ? { workPlan: null } : {}) }, null, { pendingAction, width: 360 }),
-      "nor behind More on a phone").not.toContain("View plan");
-  }
-  expect(await render({ ...value, delivery: "uncertain" }, null, { pendingAction: "continue" })).toContain("Checking…");
-  expect(await render(value)).not.toContain("Continuing…");
+  const value = request("planning", "accepted", { workflow: false });
+  const html = await render(value, null, { pendingAction: "implement", step: READY });
+  expect(html).toContain("Starting…");
+  // Pending, not disabled: the pressed button keeps keyboard focus (v-pending).
+  expect(html).not.toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Implement plan/u);
+  expect(html).not.toContain("View plan"); expect(html).not.toMatch(STOP);
+  expect(await render(value, null, { pendingAction: "implement", step: READY, width: 360 }), "nor behind More on a phone").not.toContain("View plan");
+  expect(await render({ ...value, delivery: "uncertain" }, null, { pendingAction: "check" })).toContain("Checking…");
+  expect(await render(value, null, { step: READY })).not.toContain("Starting…");
 });
 
-it("offers no Continue while the workflow waits for the person's answer", async () => {
-  const value = request("implementation", "accepted", { followup: undefined, awaitingAnswer: true,
-    error: "Waiting for your answer. Reply in chat to continue." });
+it("says the AI asked the person something once its request ended asking, with no Continue: their reply goes on", async () => {
+  const value = request("implementation", "accepted", { followup: undefined, awaitingAnswer: true });
   const html = await render(value);
   expect(html).toContain("Needs you: your request"); expect(html).not.toMatch(CONTINUE);
-  const planning = await render(request("planning", "accepted", { followup: undefined, awaitingAnswer: true, error: value.error,
-    workPlan: { status: "active", revision: "saved-plan" } }));
+  const planning = await render(request("planning", "accepted", { followup: undefined, awaitingAnswer: true }), null, { step: READY });
   expect(planning).toContain("Implement plan"); expect(planning).not.toMatch(CONTINUE);
 });
 
@@ -231,11 +232,6 @@ it("offers Stop for running work, a small JSKIT button that shows Stopping… an
   // Refused, the reason stays beside it on the row, and Stop can be pressed again.
   const refused = await card({ actionError: "It did not stop. Try Stop again." });
   expect(row(refused)).toMatch(/role="alert"[^>]*>It did not stop\. Try Stop again\.</u); expect(refused).toMatch(STOP);
-  // Waiting work's Stop shows Stopping… the same way, and Continue waits meanwhile.
-  const waiting = request("implementation", "pending");
-  const both = await renderToString(createSSRApp(NextStep, { request: waiting, step: assistantNextStep({ request: waiting }), stopping: true })
-    .use(vuetify()));
-  expect(both).toContain("Stopping…"); expect(both).not.toMatch(CONTINUE);
 });
 
 // The owner, 5 Dec 2026, of the long card a stopped plan showed: "This takes 2/3 of the screen on my phone! I had a ticket
@@ -246,10 +242,9 @@ it("is one row whether its work runs, is stopped or waits, with the rest behind 
   const runningRequest = { messageId: "item-3", status: "working", stage: "implementation", workflow: true, delivery: "accepted", mode: "auto" };
   const cases = [
     ["running", runningRequest, { step: plan, running: true }],
-    ["stopped", request("implementation", "accepted", { stopped: true, followup: null, error: "Paused at your request." }), { step: plan }],
-    ["waiting", request("implementation", "pending", { error: "Scheduling disconnected before the handoff was sent." }), { step: plan }],
-    ["plan ready", request("planning", "pending", { workflow: false, workPlan: { status: "active", revision: "saved-plan" } }),
-      { step: { ...plan, built: 0 } }]
+    ["ended early", request("implementation", "accepted", { error: "The implementation turn interrupted. Send a message to go on." }), { step: plan }],
+    ["unconfirmed", request("implementation", "uncertain", { error: "Scheduling disconnected before the handoff was sent." }), { step: plan }],
+    ["plan ready", request("planning", "accepted", { workflow: false }), { step: { ...plan, built: 0 } }]
   ];
   for (const width of [360, 1280]) {
     for (const [name, value, input] of cases) {
@@ -284,8 +279,8 @@ it("is one row whether its work runs, is stopped or waits, with the rest behind 
 // The chat's column on a computer can be narrowed to 320 px (useVibe64ChatColumnResize), narrower than a phone's screen:
 // the card's own width, not the window's, decides whether View plan and Report a problem fit on its row.
 it("moves the secondary actions behind More when the chat's column is too narrow for them, on a computer too", async () => {
-  const ready = request("planning", "pending", { workflow: false, workPlan: { status: "active", revision: "saved-plan" } });
-  mount(ready, { width: 1280 });
+  const ready = request("planning", "accepted", { workflow: false });
+  mount(ready, { width: 1280, step: READY });
   const card = app._instance.subTree.component.setupState;
   expect([card.rowSecondary, card.movedSecondary], "a wide column keeps View plan on the row").toEqual([true, false]);
   card.cardWidth = 300; await nextTick();
@@ -294,12 +289,12 @@ it("moves the secondary actions behind More when the chat's column is too narrow
   expect([card.rowSecondary, card.movedSecondary]).toEqual([true, false]);
 });
 
-it("keeps Stop on the row on a phone, and moves Report a problem behind More", async () => {
+it("keeps the card's action on the row on a phone, and moves Report a problem behind More", async () => {
   problemReport.available = true;
-  const waiting = request("implementation", "pending", { error: "Scheduling disconnected before the handoff was sent." });
+  const unconfirmed = request("implementation", "uncertain", { error: "Scheduling disconnected before the handoff was sent." });
   for (const width of [360, 1280]) {
-    const report = await render(waiting, null, { width });
-    expect(row(report)).toMatch(STOP); expect(row(report)).toMatch(CONTINUE);
+    const report = await render(unconfirmed, null, { width });
+    expect(row(report)).toContain("Check delivery");
     expect(width === 360 ? more(report) : row(report), `Report a problem at ${width} px`).toContain("Report a problem");
     expect(width === 360 ? row(report) : more(report), `Report a problem at ${width} px`).not.toContain("Report a problem");
     // More controls the panel it opens.
@@ -309,7 +304,7 @@ it("keeps Stop on the row on a phone, and moves Report a problem behind More", a
 });
 
 it("More opens the rest, and the card closes again when its step changes", async () => {
-  const stopped = request("implementation", "accepted", { stopped: true, followup: null, error: "Paused at your request." });
+  const stopped = request("implementation", "accepted", { error: "The implementation turn interrupted. Send a message to go on." });
   const f = mount(stopped);
   const card = app._instance.subTree.component.setupState;
   expect(card.open).toBe(false);
@@ -662,7 +657,7 @@ it("keeps one place for the host's checks icon first among its actions, closed o
   const places = (html) => html.match(/<span\b[^>]*\bid="plan-checks-host"[^>]*>/gu) || [];
   const quiet = { state: "running", icon: "$pending", headline: "Working on the plan", supporting: "", next: "", primary: null,
     secondary: null, label: "", details: "", report: false };
-  const closed = assistantNextStep({ request: request("review", "pending"), mode: "auto" });
+  const closed = assistantNextStep({ request: request("review", "uncertain"), mode: "auto" });
   expect(closed.primary).toBeTruthy();
   for (const [label, step, actions] of [["closed, with its action", closed, "vibe64-next-step__actions"],
     ["closed, with no action", quiet, "vibe64-next-step__actions"],
@@ -671,7 +666,7 @@ it("keeps one place for the host's checks icon first among its actions, closed o
     expect(places(html), label).toHaveLength(1);
     expect(places(html)[0], label).toMatch(/\bclass="vibe64-next-step__checks"/u);
     expect(places(html)[0], label).toMatch(/\bdata-testid="vibe64-next-step-checks"/u);
-    // Closed: the actions' first child, before Stop and Continue, or alone. Stopped: the stopped actions' first child,
+    // Closed: the actions' first child, before the card's action, or alone. Stopped: the stopped actions' first child,
     // just before Retry and Fix it (each in its tooltip's wrapper).
     if (step === quiet) expect(html, label).toMatch(/<div class="vibe64-next-step__actions"[^>]*><span\b[^>]*id="plan-checks-host"[^>]*><\/span><\/div>/u);
     else if (step === closed) expect(html, label).toMatch(/<div class="vibe64-next-step__actions"[^>]*><span\b[^>]*id="plan-checks-host"[^>]*><\/span><button\b/u);

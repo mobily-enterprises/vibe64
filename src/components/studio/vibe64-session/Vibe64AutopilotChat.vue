@@ -442,13 +442,12 @@ function showApprovedMessage(entry) {
 watch([() => routingRequest.value?.messageId, () => routingRequest.value?.stage, () => routingRequest.value?.status,
   () => routingRequest.value?.delivery], () => routingFeedback.success());
 /**
- * The next step's action: Implement plan, Continue (the waiting request's own, the goal's, or "Continue." after lost
- * progress), Check delivery, or a stopped plan's Fix it and Retry.
- * @param {"implement" | "continue" | "check" | "goal" | "lost" | "fix" | "retry"} kind
+ * The next step's action: Implement plan, Check delivery, Continue (the goal's, or "Continue." after lost progress), or
+ * a stopped plan's Fix it and Retry. A request never waits for a Continue of its own (10 Dec 2026).
+ * @param {"implement" | "check" | "goal" | "lost" | "fix" | "retry"} action
  */
-async function sendRoutingAction(kind) {
+async function sendRoutingAction(action) {
   const request = routingRequest.value;
-  const action = { check: "continue" }[kind] || kind;
   if (routingActionSending.value || !request && !["goal", "lost", "fix", "retry"].includes(action)) return;
   routingActionSending.value = action;
   routingFeedback.success();
@@ -470,6 +469,7 @@ async function sendRoutingAction(kind) {
       result = await props.sendAgentMessage({ message: "Implement the saved plan. I authorize implementation within its agreed scope.",
         planRevision: workPlanViewer.value?.revision || request.workPlan?.revision, submissionKind: "send" });
     } else {
+      // Check delivery: the AI's receipt decides, so the step is never sent twice.
       result = await props.conversationRuntime.continueWorkflow(request);
     }
     if (result === false || result?.ok === false) {

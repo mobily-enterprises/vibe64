@@ -61,7 +61,7 @@ for (const [result, entries] of [["failed", [/^vibe64-turn-interrupted:.+:not-re
   test(`an Auto conversation turn that ${result} waits, with no Status message`, async t => {
     const f = await conversation(t);
     await f.service.afterTurn("session-1", ended(f.state(), result), f.context);
-    assert.equal(f.state().status, "waiting"); assert.equal(f.sends.length, 1);
+    assert.equal(f.state().status, "complete"); assert.equal(f.sends.length, 1);
     const written = [...f.notices.keys()];
     assert.equal(written.length, entries.length, JSON.stringify(written));
     entries.forEach((entry, index) => assert.match(written[index], entry));
@@ -166,35 +166,39 @@ for (const mode of DIRECT_MODES) test(`a ${mode} chat's unreported answer ends i
   assert.deepEqual(f.saves, [0], "Save runs once, after the work's last turn");
 });
 
-for (const mode of DIRECT_MODES) for (const reported of ["", "wait", "continue"]) test(`a ${mode} chat's question to the person waits for the answer${reported ? `, with ${reported} reported` : ", with nothing reported"}`, async t => {
+for (const mode of DIRECT_MODES) for (const reported of ["", "wait", "continue"]) test(`a ${mode} chat's question to the person ends its request awaiting the answer${reported ? `, with ${reported} reported` : ", with nothing reported"}`, async t => {
   const f = await direct(t, mode);
   if (reported) await reportOutcome(f, reported);
   replied(f, askingQuestion);
   await f.service.afterTurn("session-1", ended(f.state()), f.context);
   const state = f.state();
-  assert.equal(state.status, "waiting"); assert.equal(state.awaitingAnswer, true);
-  assert.equal(state.error, "Waiting for your answer. Reply in chat to continue.");
+  assert.equal(state.status, "complete"); assert.equal(state.awaitingAnswer, true);
+  // A question is no failure: the request ends as a finished reply, and the session waits for the person's answer.
+  assert.equal(state.error, undefined); assert.equal(assistantRoutingStatusLabel(state), "Reply finished.");
   assert.equal(f.sends.length, 1, "no turn starts before the person answers"); assert.deepEqual(f.saves, []);
 });
 
-for (const mode of DIRECT_MODES) for (const result of ["failed", "interrupted"]) test(`a ${mode} chat's first turn that ${result} without an outcome waits to continue, never complete`, async t => {
+for (const mode of DIRECT_MODES) for (const result of ["failed", "interrupted"]) test(`a ${mode} chat's first turn that ${result} without an outcome ends its request saying why, and the next message starts a new one`, async t => {
   const f = await direct(t, mode);
   replied(f);
   await f.service.afterTurn("session-1", ended(f.state(), result), f.context);
   const state = f.state();
-  assert.equal(state.status, "waiting"); assert.equal(state.stage, "implementation");
-  // The AI's own error is an interruption that stops the turn with its one plain message (interruptionStop, 7 Dec
-  // 2026: nothing resumes it by itself); an interrupted turn with nothing to say is not one, and reads as its stage's.
-  if (result === "failed") assert.equal(state.error, "The AI stopped with an error. Choose Continue to try again.");
-  else assert.match(state.error, new RegExp(`The implementation turn ${result}`, "u"));
-  assert.equal(state.delivery, "pending", "Continue implementation is offered"); assert.equal(f.sends.length, 1);
+  assert.equal(state.status, "complete"); assert.equal(state.stage, "implementation");
+  // The AI's own error is an interruption that ends the request with its one plain message (interruptionStop: nothing
+  // resumes it by itself); an interrupted turn with nothing to say is not one, and reads as its stage's.
+  if (result === "failed") assert.equal(state.error, "The AI stopped with an error. Send a message to go on.");
+  else assert.equal(state.error, `The implementation turn ${result}. Send a message to go on.`);
+  assert.notEqual(state.delivery, "pending", "nothing is offered to continue"); assert.equal(f.sends.length, 1);
+  assert.equal(assistantRoutingStatusLabel(state), "Stopped before it finished.");
+  await f.service.send("session-1", { messageId: "request-2", message: "Add the required-name check.", submissionKind: "send" }, f.context);
+  assert.equal(f.state().messageId, "request-2"); assert.equal(f.state().error, undefined); assert.equal(f.sends.length, 2);
 });
 
-for (const mode of DIRECT_MODES) test(`a ${mode} chat's Stop leaves its answer waiting, saved by nothing, and the next request replaces it`, async t => {
+for (const mode of DIRECT_MODES) test(`a ${mode} chat's Stop ends its answer as stopped, saved by nothing, and the next request replaces it`, async t => {
   const f = await direct(t, mode);
   await f.service.cancel("session-1", f.context);
   await f.service.afterTurn("session-1", ended(f.state()), f.context);
-  assert.equal(f.state().status, "waiting"); assert.equal(f.state().stopped, true); assert.deepEqual(f.saves, []);
+  assert.equal(f.state().status, "complete"); assert.equal(f.state().stopped, true); assert.deepEqual(f.saves, []);
   await f.service.send("session-1", { messageId: "request-2", message: "Add the required-name check.", submissionKind: "send" }, f.context);
   assert.equal(f.state().messageId, "request-2"); assert.equal(f.state().stopped, undefined);
 });
@@ -204,7 +208,7 @@ for (const mode of DIRECT_MODES) for (const result of ["completed", "interrupted
   replied(f);
   f.context.session.agentRuns = [{ id: "codex_app_server", state: result, turnId: f.state().turnId }];
   await f.restart().reconcile("session-1", f.context);
-  assert.equal(f.state().status, result === "completed" ? "complete" : "waiting");
+  assert.equal(f.state().status, "complete");
   assert.deepEqual(statusMessages(f), []); assert.equal(f.sends.length, 1);
 });
 

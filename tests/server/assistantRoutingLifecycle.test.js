@@ -152,7 +152,7 @@ for (const mode of ["senior", "junior"]) {
       onPromptSending: async () => { throw new Error("Interrupted before admission"); }
     }), /Interrupted before admission/);
     const saved = f.state();
-    assert.equal(saved.status, "waiting");
+    assert.equal(saved.status, "complete");
     assert.equal(saved.delivery, "failed");
     f.metadata.assistant_routing_request = JSON.stringify({ ...saved, review: true,
       workPlan: { status: "active", text: "An old plan", approvedRevision: "old-revision" },
@@ -183,7 +183,10 @@ for (const planStatus of ["absent", "active", "completed"]) {
       await f.restart().afterTurn("session-1", completion("turn-1", outcome === "stopped" ? "completed" : outcome), f.context, { recovered: true });
       assert.deepEqual(await readWorkPlan(f.context), before);
       assert.equal(f.sends.length, 1);
-      assert.equal(f.state().status, outcome === "completed" ? "complete" : "waiting");
+      // A request never waits: it ends, saying why where it failed, and the person's next message goes on.
+      assert.equal(f.state().status, "complete");
+      assert.equal(f.state().error, outcome === "failed" ? "The AI stopped with an error. Send a message to go on." : undefined);
+      assert.equal(f.state().stopped, outcome === "stopped" ? true : undefined);
     });
   }
 }
@@ -261,7 +264,7 @@ test("generated Junior stops before inference when its domain receipt cannot be 
   }), /Configuration changed/);
   assert.equal(f.sends.length, 0);
   assert.equal(f.helperCalls(), 0);
-  assert.equal(f.state().status, "waiting");
+  assert.equal(f.state().status, "complete");
 });
 
 test("generated Junior cannot change the mode of an unfinished Senior goal", async (t) => {
@@ -314,9 +317,10 @@ for (const mode of ["senior", "junior"]) {
       assert.equal(f.state().stage, "review");
     }
     assert.equal(f.sends.length, mode === "junior" ? 2 : 1);
-    // Senior's planning waits for the person; the plan's Review and Deslop that waits stops the plan, its request ended
-    // (shared/planState.js), and the plan's Retry goes on.
-    assert.equal(f.state().status, mode === "junior" ? "complete" : "waiting");
+    // Senior's planning ends at its wait: its reply says what it needs, and the person's next message goes on. The plan's
+    // Review and Deslop that waits stops the plan, its request ended (shared/planState.js), and the plan's Retry goes on.
+    assert.equal(f.state().status, "complete");
+    assert.equal(f.state().error, undefined, "a wait is no error");
   });
 }
 
@@ -325,7 +329,7 @@ test("interrupted Router results retain the provider error and never dispatch pa
   f.router.respond = async () => ({ ok: true, status: "interrupted",
     text: '{"mode":"junior","reason":"implementation"}', error: "Claude output exceeded its size limit." });
   await assert.rejects(f.service.send("session-1", request, f.context), /Claude output exceeded its size limit/u);
-  assert.equal(f.state().status, "waiting");
+  assert.equal(f.state().status, "complete");
   assert.equal(f.state().error, "Claude output exceeded its size limit.");
   assert.equal(f.state().helper, null);
   assert.equal(f.cleanupCalls(), 1);
@@ -390,7 +394,7 @@ test("an unconfirmed request blocks only its own retry: a failing check stays un
   f.failAdmission(false);
   f.agent.inspectMessageAdmission = async () => { throw new Error("Native history unavailable."); };
   await assert.rejects(f.service.send("session-1", request, f.context),
-    { code: "vibe64_assistant_routing_delivery_uncertain", message: /Or Cancel this request/ });
+    { code: "vibe64_assistant_routing_delivery_uncertain", message: /Cancel this request/ });
   assert.equal(f.state().delivery, "uncertain");
   const next = { ...request, messageId: "request-2", message: "Do this instead." };
   await assert.rejects(f.service.send("session-1", next, f.context), { code: "vibe64_assistant_routing_request_unresolved" });
@@ -401,7 +405,7 @@ test("an unconfirmed request blocks only its own retry: a failing check stays un
   assert.equal(f.state().messageId, next.messageId);
 });
 
-test("a finished turn whose receipt check fails leaves its request waiting with a way out, never working", async (t) => {
+test("a finished turn whose receipt check fails ends its request saying why, never working", async (t) => {
   const f = await fixture(t, { mode: "senior" });
   f.failAdmission();
   await assert.rejects(f.service.send("session-1", request, f.context), /Lost admission/);
@@ -413,9 +417,13 @@ test("a finished turn whose receipt check fails leaves its request waiting with 
   f.agent.sessionState = async () => ({ turn: { active: false } });
   f.agent.inspectMessageAdmission = async () => { throw new Error("Native history unavailable."); };
   await f.service.afterTurn("session-1", completion("turn-1"), f.context);
-  assert.equal(f.state().status, "waiting");
-  assert.match(f.state().error, /Resume to continue it, or Cancel this request/);
+  assert.equal(f.state().status, "complete");
+  assert.equal(f.state().error, "The AI's turn for this request could not be confirmed. Send a message to go on.");
   assert.equal(f.sends.length, 1);
+  // Its way out is the person's next message, a request of its own.
+  f.failAdmission(false);
+  assert.equal((await f.service.send("session-1", { ...request, messageId: "request-2", message: "Go on." }, f.context)).delivered, true);
+  assert.deepEqual([f.state().messageId, f.sends.length], ["request-2", 2]);
 });
 
 test("successful direct and automatic sends never publish uncertain delivery", async (t) => {
@@ -457,7 +465,7 @@ test("accepted work settles on reconciliation when its native turn is no longer 
   f.context.session.agentRuns = [{ id: "claude_stream_json", state: "interrupted", turnId: "turn-restarted" }];
   await f.restart().reconcile("session-1", f.context);
   assert.equal(f.state().delivery, "accepted");
-  assert.equal(f.state().status, "waiting");
+  assert.equal(f.state().status, "complete");
   assert.match(f.state().error, /stopped before this request finished/);
   assert.equal(f.sends.length, 1);
   // A request already stuck as working with no turn ID settles the same way.
@@ -465,7 +473,7 @@ test("accepted work settles on reconciliation when its native turn is no longer 
   delete stuck.error;
   f.metadata.assistant_routing_request = JSON.stringify(stuck);
   await f.restart().reconcile("session-1", f.context);
-  assert.equal(f.state().status, "waiting");
+  assert.equal(f.state().status, "complete");
   // An unavailable native state is not proof that the turn ended.
   f.metadata.assistant_routing_request = JSON.stringify(stuck);
   f.agent.sessionState = async () => { throw new Error("Native state unavailable."); };
@@ -473,7 +481,7 @@ test("accepted work settles on reconciliation when its native turn is no longer 
   assert.equal(f.state().status, "working");
 });
 
-test("a stopped request stays waiting when its late saved receipt confirms delivery", async t => {
+test("a stopped request stays ended when its late saved receipt confirms delivery", async t => {
   const f = await fixture(t, { mode: "senior" });
   f.failAdmission();
   await assert.rejects(f.service.send("session-1", request, f.context), /Lost admission/);
@@ -482,7 +490,7 @@ test("a stopped request stays waiting when its late saved receipt confirms deliv
   await f.restart().reconcile("session-1", f.context);
   assert.equal(f.state().delivery, "accepted");
   assert.equal(f.state().stopped, true);
-  assert.equal(f.state().status, "waiting");
+  assert.equal(f.state().status, "complete");
   assert.equal(f.sends.length, 1);
 });
 
@@ -584,7 +592,7 @@ test("Stop cancels routing while helper cleanup finishes and prevents delivery",
   await started.promise;
   assert.equal(await f.service.cancel("session-1", f.context), true);
   await assert.rejects(sending, /cancelled/);
-  assert.equal(f.state().status, "waiting");
+  assert.equal(f.state().status, "complete");
   assert.equal(f.sends.length, 0);
   assert.equal(f.cleanupCalls(), 1);
 });
@@ -606,14 +614,14 @@ test("Stop after classification finishes still prevents delivery while its helpe
   try {
     assert.equal(f.helperCalls(), 1);
     assert.equal(await f.service.cancel("session-1", f.context), true);
-    assert.equal(f.state().status, "waiting");
+    assert.equal(f.state().status, "complete");
     assert.equal(f.sends.length, 0);
   } finally {
     release.resolve();
   }
   await rejected;
   await f.restart().reconcile("session-1", f.context);
-  assert.equal(f.state().status, "waiting");
+  assert.equal(f.state().status, "complete");
   assert.equal(f.state().helper, null);
   assert.equal(f.state().input.message, request.message);
   assert.equal(f.cleanupCalls(), 1);
@@ -642,7 +650,7 @@ test("Stop reports a clean routing cancellation instead of the provider's AbortE
   await f.service.cancel("session-1", f.context);
   await assert.rejects(sending, { code: "vibe64_assistant_routing_cancelled", statusCode: 409 });
   assert.equal(f.state().helper, null);
-  assert.equal(f.state().status, "waiting");
+  assert.equal(f.state().status, "complete");
   assert.equal(f.sends.length, 0);
   assert.equal(f.state().stopped, true);
 });
@@ -693,7 +701,7 @@ test("shutdown cancels routing and waits for helper cleanup before native provid
   const shutdown = f.service.close().then(() => { closed = true; });
   await cleaning.promise;
   assert.equal(closed, false);
-  assert.equal(f.state().status, "waiting");
+  assert.equal(f.state().status, "complete");
   assert.ok(f.state().helper);
   releaseCleanup.resolve();
   await shutdown;
@@ -702,7 +710,7 @@ test("shutdown cancels routing and waits for helper cleanup before native provid
   assert.equal(f.sends.length, 0);
   await assert.rejects(f.service.send("session-1", { ...request, messageId: "late" }, f.context), /shutting down/);
   await f.restart().reconcile("session-1", f.context);
-  assert.equal(f.state().status, "waiting");
+  assert.equal(f.state().status, "complete");
   assert.equal(f.sends.length, 0);
 });
 
@@ -870,7 +878,7 @@ for (const key of ["engineId", "modelId", "command"]) {
       mode: "junior", reason: "implementation", [key]: "untrusted-router-value"
     }) });
     await assert.rejects(f.service.send("session-1", request, f.context), /Routing returned an invalid decision/);
-    assert.equal(f.state().status, "waiting");
+    assert.equal(f.state().status, "complete");
     assert.equal(f.state().helper, null);
     assert.equal(f.cleanupCalls(), 1);
     assert.equal(f.sends.length, 0);
@@ -906,7 +914,7 @@ test("failed Router cleanup retains ownership across restart and blocks a new re
   };
   assert.equal(await f.restart().cancel("session-1", f.context), true);
   assert.equal(f.state().helper, null);
-  assert.equal(f.state().status, "waiting");
+  assert.equal(f.state().status, "complete");
   assert.equal(f.sends.length, 0);
 });
 
@@ -933,7 +941,7 @@ test("Stop during native helper startup stops the late turn before delivery", as
   finishStart.resolve();
   await assert.rejects(sending, /cancelled/);
   assert.equal(stops, 2);
-  assert.equal(f.state().status, "waiting");
+  assert.equal(f.state().status, "complete");
   assert.equal(f.state().helper, null);
   assert.equal(f.sends.length, 0);
 });
@@ -958,7 +966,7 @@ for (const [role, refusal] of [["owner", null], ["member", "vibe64_main_chat_app
   test(`a migrated unsent ${role} request goes through fresh admission as its original actor`, async (t) => {
     const f = await fixture(t, { mode: "junior" });
     const original = JSON.stringify({ schemaVersion: 8, delivery: "failed", stage: null, workflow: false, admissionRequired: true, workflowEngineId: "codex",
-      messageId: request.messageId, input: { message: request.message }, mode: "junior", resolvedMode: "junior", status: "waiting", review: false,
+      messageId: request.messageId, input: { message: request.message }, mode: "junior", resolvedMode: "junior", status: "complete", review: false,
       assignments: { junior: f.assignments.junior }, settingsRevision: 1, submittedBy: { role, username: `original-${role}` } });
     f.metadata.assistant_routing_request = original;
     if (refusal) {
@@ -987,7 +995,7 @@ for (const actorFields of [{}, { submittedBy: null }]) {
       }
     });
     const original = JSON.stringify({ schemaVersion: 8, delivery: "failed", stage: null, workflow: false, admissionRequired: true, workflowEngineId: "codex",
-      messageId: request.messageId, input: { message: request.message }, mode: "junior", resolvedMode: "junior", status: "waiting", review: false,
+      messageId: request.messageId, input: { message: request.message }, mode: "junior", resolvedMode: "junior", status: "complete", review: false,
       assignments: { junior: f.assignments.junior }, settingsRevision: 1, ...actorFields });
     f.metadata.assistant_routing_request = original;
     await assert.rejects(f.restart().send("session-1", request, f.context), { code: "vibe64_assistant_actor_unavailable" });
@@ -1008,7 +1016,7 @@ test("standalone admission can retry a migrated request without a signed-in acto
   const f = await fixture(t, { mode: "junior" });
   f.context.vibe64User = null;
   f.metadata.assistant_routing_request = JSON.stringify({ schemaVersion: 8, delivery: "failed", stage: null, workflow: false, admissionRequired: true, workflowEngineId: "codex",
-    messageId: request.messageId, input: { message: request.message }, mode: "junior", resolvedMode: "junior", status: "waiting", review: false,
+    messageId: request.messageId, input: { message: request.message }, mode: "junior", resolvedMode: "junior", status: "complete", review: false,
     assignments: { junior: f.assignments.junior }, settingsRevision: 1, submittedBy: null });
   await f.service.send("session-1", request, f.context);
   assert.equal(f.sends.length, 1);
@@ -1019,7 +1027,7 @@ test("standalone admission can retry a migrated request without a signed-in acto
 test("a migrated uncertain request can inspect admission without authorizing fresh inference", async (t) => {
   const f = await fixture(t, { mode: "junior" });
   f.metadata.assistant_routing_request = JSON.stringify({ schemaVersion: 8, delivery: "uncertain", stage: null, workflow: false, admissionRequired: true, workflowEngineId: "codex",
-    messageId: request.messageId, input: { message: request.message }, mode: "junior", resolvedMode: "junior", status: "waiting", review: false,
+    messageId: request.messageId, input: { message: request.message }, mode: "junior", resolvedMode: "junior", status: "complete", review: false,
     assignments: { junior: f.assignments.junior }, attemptedMessageId: request.messageId, threadId: "retained-thread", settingsRevision: 1 });
   f.agent.resolveAssistantPurpose = async () => { throw new Error("No inference admission should run for receipt inspection"); };
   f.agent.inspectMessageAdmission = async (_id, input) => {
@@ -1901,7 +1909,7 @@ test("Cancel answers while another chat's slow startup holds the write lock, sto
     assert.equal(f.interrupts.length, 1, "the turn this message may have started is interrupted at once");
     assert.equal(f.state().stopped, true);
     assert.equal(f.state().cancelled, true, "Cancel, unlike Stop, never returns the message to the draft");
-    assert.equal(f.state().status, "waiting");
+    assert.equal(f.state().status, "complete");
     assert.deepEqual(f.discards, [], "the native attempt waits for the lock");
     assert.deepEqual(JSON.parse(f.metadata.assistant_cancelled_messages).map(({ messageId, settled }) => ({ messageId, settled })),
       [{ messageId: request.messageId, settled: false }]);
@@ -1998,7 +2006,7 @@ test("Stop while a Save or Update holds the write lock stops a request being pre
     assert.equal(await promptly(f.service.stop("session-1", f.context)), true, "an unsent request leaves no turn to interrupt");
     assert.equal(stops, 1, "its classifier stops at once");
     assert.equal(f.state().stopped, true, "the stopped request is recorded without the lock");
-    assert.equal(f.state().status, "waiting");
+    assert.equal(f.state().status, "complete");
   } finally {
     write.release();
   }
@@ -2109,7 +2117,7 @@ test("a Cancel that arrives during dispatch stops the turn the message started",
   await sending;
   assert.equal(f.interrupts.length, 2, "the admitted turn is stopped again once dispatch returns");
   assert.equal(f.state().stopped, true, "a later save keeps the request stopped");
-  assert.equal(f.state().status, "waiting");
+  assert.equal(f.state().status, "complete");
   await afterQueuedLockWork(f);
   assert.deepEqual(f.discards, [request.messageId]);
 });

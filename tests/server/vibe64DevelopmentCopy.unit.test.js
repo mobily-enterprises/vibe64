@@ -19,7 +19,7 @@ test("offline workflow preparation preserves uncertain delivery while stopping s
   const before = structuredClone(metadata);
   const copy = prepareCopiedAssistantRouting(metadata);
   const saved = JSON.parse(copy.assistant_routing_request);
-  assert.equal(saved.status, "waiting");
+  assert.equal(saved.status, "complete");
   assert.equal(saved.stopped, true);
   assert.equal(saved.delivery, "uncertain");
   assert.equal(saved.attemptedMessageId, "pending");

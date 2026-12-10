@@ -4,7 +4,7 @@ import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/
 import { sessionWaitsForPerson } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 
 const working = new Set(["starting", "inProgress", "working", "preparing"]);
-const attention = new Set(["failed", "interrupted", "cancelled", "closing", "archived", "uncertain", "waiting"]);
+const attention = new Set(["failed", "interrupted", "cancelled", "closing", "archived", "uncertain"]);
 
 /**
  * These reads use ordinary actions and their current actor/project authority.
@@ -32,7 +32,8 @@ async function readWatchedConversation(actions, watch, context) {
     error = result.error || "";
     messages = result.messages || [];
     route = assistantRoutingRequestForDisplay(result.routingMetadata);
-    waits = { needsPerson: route?.status === "waiting", waitsFor: "" };
+    // A temporary chat waits for the person as Main chat's request does (it has no plan of its own to stop).
+    waits = sessionWaitsForPerson({ metadata: result.routingMetadata || {} });
   } else {
     const session = await execute("vibe64.sessions.inspect", { sessionId: watch.sessionId });
     const turn = session.agentSession?.turn;

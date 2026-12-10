@@ -25,12 +25,12 @@ for (const child of ["Vibe64AgentPlanUsage", "Vibe64WorkPlan", "Vibe64ChatModeCo
   vi.doMock(`../../src/components/studio/vibe64-session/${child}.vue`, () => ({ default: { render: () => null } }));
 }
 
-// The refusal the owner's Continue implementation met on 28 Nov 2026, with a plan waiting at item 9 of 14.
+// The refusal the owner's action met on 28 Nov 2026, with a plan at item 9 of 14.
 const REFUSAL = "The selected AI connection changed. Cancel this request and send it again.";
-// A Senior chat's plan, waiting for Continue implementation after its turn was stopped.
-const waiting = { messageId: "plan-request", status: "waiting", stage: "implementation", workflow: true, delivery: "pending",
-  resolvedMode: "senior", followup: { messageId: "plan-followup" }, input: { message: "Implement the plan." },
-  error: "The implementation turn interrupted. Resume when ready." };
+// A Senior chat's plan step whose delivery was left unconfirmed: its one action is Check delivery (a request never
+// waits for a Continue, 10 Dec 2026).
+const unconfirmed = { messageId: "plan-request", status: "complete", stage: "implementation", workflow: true, delivery: "uncertain",
+  resolvedMode: "senior", followup: { messageId: "plan-followup" }, attemptedMessageId: "plan-followup", input: { message: "Implement the plan." } };
 
 let app;
 afterEach(() => { app?.unmount(); app = null; feedback.report.mockClear(); feedback.dismiss.mockClear(); });
@@ -40,7 +40,7 @@ async function mountChat(extra = {}) {
   // The session as each read returns it: the saved request travels as text, so every read brings a new object.
   const props = reactive({
     active: true,
-    session: { sessionId: "shop-session", metadata: { assistant_routing_request: JSON.stringify(waiting) } },
+    session: { sessionId: "shop-session", metadata: { assistant_routing_request: JSON.stringify(unconfirmed) } },
     conversationRuntime: { continueWorkflow: vi.fn() },
     sendAgentMessage: vi.fn(),
     interruptAgentTurn: vi.fn(async () => true)
@@ -69,18 +69,18 @@ async function mountChat(extra = {}) {
   };
 }
 
-it("keeps a refused Continue implementation readable after the read that follows it, and reports it in the snackbar", async () => {
+it("keeps a refused Check delivery readable after the read that follows it, and reports it in the snackbar", async () => {
   // Seen on 28 Nov 2026: the refusal showed right of Details for a fraction of a second, then the bar was as before.
   const chat = await mountChat();
   chat.props.conversationRuntime.continueWorkflow.mockRejectedValueOnce(new Error(REFUSAL));
-  expect(await chat.state().sendRoutingAction("continue")).toBe(false);
+  expect(await chat.state().sendRoutingAction("check")).toBe(false);
   expect(chat.state().routingActionError).toBe(REFUSAL);
   // The refresh continueWorkflow starts, then a request-status event, each bring the same request back.
   await chat.read();
   await chat.read();
   expect(chat.state().routingActionError).toBe(REFUSAL);
   const html = await chat.notice();
-  expect(html).toMatch(/>\s*Continue\s*</u);
+  expect(html).toMatch(/>\s*Check delivery\s*</u);
   expect(html).toMatch(new RegExp(`role="alert"[^>]*>${REFUSAL.replaceAll(".", "\\.")}</p>`, "u"));
   // A refused command also goes through the shell's action feedback, as the app's other refused commands do.
   expect(feedback.report).toHaveBeenCalledWith(expect.objectContaining({
@@ -90,7 +90,7 @@ it("keeps a refused Continue implementation readable after the read that follows
 
 it("keeps a refused Implement plan readable the same way", async () => {
   const chat = await mountChat();
-  await chat.read({ ...waiting, stage: "planning", workPlan: { status: "active", revision: "saved-plan" } });
+  await chat.read({ ...unconfirmed, stage: "planning", delivery: "accepted", attemptedMessageId: undefined, workPlan: { status: "active", revision: "saved-plan" } });
   chat.props.sendAgentMessage.mockResolvedValueOnce({ ok: false, error: "The saved plan changed. View the plan and implement it again." });
   expect(await chat.state().sendRoutingAction("implement")).toBe(false);
   await chat.read();
@@ -101,29 +101,29 @@ it("keeps a refused Implement plan readable the same way", async () => {
 it("clears a refusal when the person acts again or the request really moves on", async () => {
   const chat = await mountChat();
   chat.props.conversationRuntime.continueWorkflow.mockRejectedValueOnce(new Error(REFUSAL));
-  await chat.state().sendRoutingAction("continue");
-  // Pressing Continue again clears it while the new attempt is sent.
+  await chat.state().sendRoutingAction("check");
+  // Pressing Check delivery again clears it while the new attempt is sent.
   let finish;
   chat.props.conversationRuntime.continueWorkflow.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const again = chat.state().sendRoutingAction("continue");
-  expect(chat.state().routingActionSending).toBe("continue");
+  const again = chat.state().sendRoutingAction("check");
+  expect(chat.state().routingActionSending).toBe("check");
   expect(chat.state().routingActionError).toBe("");
   finish({ ok: true });
   expect(await again).toEqual({ ok: true });
   // Refused, then the request starts working: the refusal no longer describes the bar.
   chat.props.conversationRuntime.continueWorkflow.mockRejectedValueOnce(new Error(REFUSAL));
-  await chat.state().sendRoutingAction("continue");
+  await chat.state().sendRoutingAction("check");
   expect(chat.state().routingActionError).toBe(REFUSAL);
-  await chat.read({ ...waiting, status: "working", delivery: "accepted" });
+  await chat.read({ ...unconfirmed, status: "working", delivery: "accepted" });
   expect(chat.state().routingActionError).toBe("");
   // Refused, then another request replaces this one.
   chat.props.conversationRuntime.continueWorkflow.mockRejectedValueOnce(new Error(REFUSAL));
-  await chat.state().sendRoutingAction("continue");
-  await chat.read({ ...waiting, messageId: "next-request" });
+  await chat.state().sendRoutingAction("check");
+  await chat.read({ ...unconfirmed, messageId: "next-request" });
   expect(chat.state().routingActionError).toBe("");
 });
 
-it("the next step's Stop is the composer's own Stop while an answer runs, else the same stop of the waiting work; refused, it says so beside it", async () => {
+it("the next step's Stop is the composer's own Stop while an answer runs, else the same stop of the background work; refused, it says so beside it", async () => {
   // The composer's Stop, as the view gives it to the message box (its stop event) and to the next step.
   let stopped;
   const requestAgentInterrupt = vi.fn(() => new Promise((resolve) => { stopped = resolve; }));
@@ -138,7 +138,7 @@ it("the next step's Stop is the composer's own Stop while an answer runs, else t
   await pressed;
   expect(chat.state().nextStepStopping).toBe(false);
   expect(chat.state().routingActionError).toBe("");
-  // With no answer running (a pass waiting for the person's reply), the stop the waiting work's Stop has always used.
+  // With no answer running (the plan's full test suite in the background), the stop the running card's Stop has always used.
   agentStopEnabled.value = false;
   await chat.state().pressNextStepSecondary("stop");
   expect(chat.props.interruptAgentTurn).toHaveBeenCalledWith({ reason: "skip-review" });

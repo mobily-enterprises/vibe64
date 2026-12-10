@@ -124,7 +124,7 @@ describe("session tab that needs the person", () => {
   });
 
   it("marks a session whose request waits for the person's reply, as a question does", async () => {
-    const tab = await renderTab({ ...base, metadata: { assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "waiting",
+    const tab = await renderTab({ ...base, metadata: { assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "complete",
       delivery: "accepted", stage: "implementation", awaitingAnswer: true }) } });
     expect(tab.classes).toContain("studio-ai-sessions__tab--needs-you");
     expect(tab.status).toBe("Needs you");

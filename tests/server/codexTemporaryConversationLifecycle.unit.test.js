@@ -3762,8 +3762,8 @@ test("The main chat's AI counts as working while a turn runs or a request it has
   assert.equal(sessionAssistantWorking(session({ status: "working", delivery: "routing" })), true, "being routed");
   assert.equal(sessionAssistantWorking(session({ status: "working", delivery: "accepted", workflow: true })), true, "between workflow turns");
   // Neither a delivery still being checked nor a stopped request's helper cleanup is the AI at work.
-  assert.equal(sessionAssistantWorking(session({ status: "waiting", delivery: "uncertain", attemptedMessageId: "sent" })), false);
-  assert.equal(sessionAssistantWorking(session({ status: "waiting", delivery: "routing", stopped: true, helper: { id: "helper" } })), false);
+  assert.equal(sessionAssistantWorking(session({ status: "complete", delivery: "uncertain", attemptedMessageId: "sent" })), false);
+  assert.equal(sessionAssistantWorking(session({ status: "complete", delivery: "routing", stopped: true, helper: { id: "helper" } })), false);
   assert.equal(sessionAssistantWorking(session({ status: "working", delivery: "accepted", stopped: true })), false);
   assert.equal(sessionAssistantWorking(session({ status: "working", delivery: "accepted" })), false, "a plain reply whose turn ended");
 });
@@ -3834,7 +3834,7 @@ for (const work of ["Save", "Update"]) {
         assert.deepEqual(interrupts, ["turn-1"], "Stop interrupts the running turn at once");
         const request = await routedRequest(store, sessionId);
         assert.equal(request.stopped, true, "the stopped request is recorded without the lock");
-        assert.equal(request.status, "waiting");
+        assert.equal(request.status, "complete");
       } finally {
         write.release();
       }
@@ -3865,10 +3865,11 @@ test("a person's Stop of a Codex Main turn names that person, not the one who se
     const run = await store.readAgentRun(sessionId, "codex_app_server");
     assert.equal(run.error, "Stopped by Ben.");
     assert.deepEqual({ ...run.stopped, at: "" }, { by: "person", name: "Ben", at: "" });
-    // The saved request's card names the same person, and when, on the viewer's clock.
+    // The saved request records the same person, and when; the request is over, so no card waits for a Continue of it.
     const request = await routedRequest(store, sessionId);
     assert.deepEqual({ ...request.stoppedBy, at: "" }, { by: "person", name: "Ben", at: "" });
-    assert.match(assistantNextStep({ request, clock: () => "09:03" }).supporting, /^Stopped by Ben at 09:03\. Continue carries it on/u);
+    assert.deepEqual([request.status, request.stopped], ["complete", true]);
+    assert.equal(assistantNextStep({ request, clock: () => "09:03" }), null);
     assert.doesNotMatch(JSON.stringify([run.error, run.stopped, request.stoppedBy]), /Ana|example\.test|You stopped/u);
   }, { throughTerminalService: true });
 });
@@ -3915,7 +3916,7 @@ test("A Stop recorded as Save ends keeps the request stopped, so the finished tu
       (state) => state.status !== "working" || captures.turns.length > 1, "the finished turn's routing to settle");
     assert.equal(captures.turns.length, 1, "no turn starts after the Stop");
     assert.equal(settled.stopped, true);
-    assert.equal(settled.status, "waiting");
+    assert.equal(settled.status, "complete");
     store.writeMetadataValue = writeMetadata;
   }, { throughTerminalService: true });
 });

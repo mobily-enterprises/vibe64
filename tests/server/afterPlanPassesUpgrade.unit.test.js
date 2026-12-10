@@ -10,6 +10,7 @@ import afterPlanPasses from "../../packages/vibe64-core/src/server/stateUpgrades
 import { __testables, upgradeAfterPlanPasses } from "../../packages/vibe64-terminals/src/server/afterPlanPassesUpgrade.js";
 import { __testables as passesInPlans } from "../../packages/vibe64-terminals/src/server/passesInPlansUpgrade.js";
 import { __testables as planReviewOnly } from "../../packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js";
+import { __testables as requestsNeverWait } from "../../packages/vibe64-terminals/src/server/requestsNeverWaitUpgrade.js";
 import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 
 // This upgrade runs on state from before 20261203-trusted-records, which kept a session's trusted records in
@@ -134,7 +135,13 @@ test("every converted value reads back at runtime once the later upgrades have r
   const raw = afterPlanPassesChanges({ metadata: { assistant_routing_request: request({}) } }).metadata.assistant_routing_request;
   assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: raw }, () => true),
     (error) => error.code === "vibe64_assistant_workflow_upgrade_required", "version 6 waits for 20261123-passes-in-plans");
-  const current = planReviewOnly.reviewOnlyRequest(passesInPlans.passesInPlansRequest(raw));
+  const reviewed = planReviewOnly.reviewOnlyRequest(passesInPlans.passesInPlansRequest(raw));
+  // A version 8 request left waiting is refused until 20261211-requests-never-wait ends it.
+  if (JSON.parse(reviewed).status === "waiting") {
+    assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: reviewed }, () => true),
+      (error) => error.code === "vibe64_assistant_workflow_invalid", "a waiting request waits for 20261211-requests-never-wait");
+  }
+  const current = requestsNeverWait.endedRequest(reviewed);
   assert.equal(assistantRoutingRequestForMessage({ assistant_routing_request: current }, (id) => id === "m1").messageId, "m1");
   assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: request({}) }, () => true),
     (error) => error.code === "vibe64_assistant_workflow_upgrade_required");

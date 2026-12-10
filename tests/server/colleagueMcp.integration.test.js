@@ -700,8 +700,8 @@ test("a session whose plan's full test suite runs is in the background state, ke
   checking.route = { schemaVersion: 8, status: "working", delivery: "accepted", stage: "implementation" };
   const asking = chat("suite-asking", "suite");
   asking.planChecking = true;
-  asking.route = { schemaVersion: 8, status: "waiting", delivery: "accepted", stage: "implementation",
-    outcome: { decision: "wait", explanation: "Which payment provider?" } };
+  // Its AI's turn ended asking the person (which payment provider?): the request ended, and their answer goes on.
+  asking.route = { schemaVersion: 8, status: "complete", delivery: "accepted", stage: "implementation", awaitingAnswer: true };
   const working = chat("suite-working", "suite");
   working.planChecking = true;
   working.active = true;

@@ -9,6 +9,7 @@ import passesInPlans from "../../packages/vibe64-core/src/server/stateUpgrades/2
 import { __testables, upgradePassesInPlans } from "../../packages/vibe64-terminals/src/server/passesInPlansUpgrade.js";
 import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 import { __testables as planReviewOnly } from "../../packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js";
+import { __testables as requestsNeverWait } from "../../packages/vibe64-terminals/src/server/requestsNeverWaitUpgrade.js";
 
 // This upgrade runs on state from before 20261203-trusted-records, which kept a session's trusted records in
 // its own folder: the upgrade command runs it so (inTrustedRecordsFormerPlace), and so does this file.
@@ -75,7 +76,13 @@ test("a converted request reads back at runtime, and one that missed the upgrade
   const raw = passesInPlansChanges({ metadata: { assistant_routing_request: request({ passChain }) } }).metadata.assistant_routing_request;
   assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: raw }, () => true),
     (error) => error.code === "vibe64_assistant_workflow_upgrade_required", "version 7 waits for 20261205-plan-review-only");
-  const current = planReviewOnly.reviewOnlyRequest(raw);
+  const reviewed = planReviewOnly.reviewOnlyRequest(raw);
+  // A version 8 request left waiting is refused until 20261211-requests-never-wait ends it.
+  if (JSON.parse(reviewed).status === "waiting") {
+    assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: reviewed }, () => true),
+      (error) => error.code === "vibe64_assistant_workflow_invalid", "a waiting request waits for 20261211-requests-never-wait");
+  }
+  const current = requestsNeverWait.endedRequest(reviewed);
   assert.equal(assistantRoutingRequestForMessage({ assistant_routing_request: current }, (id) => id === "m1").messageId, "m1");
   assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: request({}) }, () => true),
     (error) => error.code === "vibe64_assistant_workflow_upgrade_required");

@@ -40,7 +40,7 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, l
         expectedProgressRevision: plan.progressRevision || ""
       }, "review");
     } catch (error) {
-      state.status = "waiting";
+      state.status = "complete";
       state.error = `The work finished, but the plan could not be archived: ${error.message}. Use Plan history recovery after inspecting the saved pair.`;
       if (saves) await records.save(context, state);
       // The plan view shows the completed plan, which stays current, and whatever the archive left.
@@ -149,7 +149,7 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, l
    */
   async function planEnded(context) {
     const state = await read(context.runtime.store, context.session.sessionId);
-    if (!planBound(state) || state.status !== "waiting") return;
+    if (!planBound(state) || state.status === "working") return;
     endWithPlan(state);
     await records.save(context, state);
   }

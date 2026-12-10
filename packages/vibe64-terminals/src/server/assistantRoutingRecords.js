@@ -56,7 +56,7 @@ function createAssistantRoutingRecords({
     if (assistantWorkflowMessageIds(state).some(id => isCancelling(sessionId, context, id) ||
         routingState.stopping.has(cancelKey(sessionId, context, id)))) {
       state.stopped = true;
-      state.status = "waiting";
+      state.status = "complete";
     }
     const written = await context.runtime.store.writeMetadataValue(sessionId, STATE_KEY, JSON.stringify(state));
     await announce(context, state, written?.revision);
@@ -284,25 +284,6 @@ function createAssistantRoutingRecords({
     return problems + assistantPlanReviewMessage({ ...requests, fullTestSuite: runsFullTestSuite(context.session.metadata) });
   }
 
-  /**
-   * The request's prepared step, unsent, decided again from the conversation and plan as they are now: what its
-   * delivery compares with them. Its message, and so the step itself, stays as it was prepared, but for the steering
-   * accepted since (a message that joined the step while it waited, item 32): its line names every entry now.
-   * @param {object} context
-   * @param {object} state the saved routing request, with its prepared follow-up
-   * @param {{ revision: string } | null} plan the current plan, when the request involves one
-   */
-  async function refreshFollowup(context, state, plan) {
-    // The step's own line follows its original request, which may quote a line of its own (an answer's request).
-    const original = `Original request: ${state.input.message}`;
-    const message = state.followup.message;
-    const after = message.includes(original) ? message.indexOf(original) + original.length : 0;
-    Object.assign(state.followup, await followupConversation(context.runtime.store, context.session.sessionId), {
-      planRevision: plan?.revision || null,
-      message: message.slice(0, after) + message.slice(after).replace(/^Accepted steering: .*$/mu, () => steeringLine(state.steering))
-    });
-  }
-
   return Object.freeze({
     mark,
     keyFor,
@@ -322,8 +303,7 @@ function createAssistantRoutingRecords({
     releaseHelper,
     readRoutingSettings,
     prepareFollowup,
-    planReviewMessage,
-    refreshFollowup
+    planReviewMessage
   });
 }
 

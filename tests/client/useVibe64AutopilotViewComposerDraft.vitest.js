@@ -125,7 +125,7 @@ function serverCancel(props, answer = () => true) {
     if (agreed === true) {
       const route = JSON.parse(props.session.metadata.assistant_routing_request || "null");
       if (route?.messageId === messageId) {
-        props.session.metadata.assistant_routing_request = JSON.stringify({ ...route, status: "waiting", stopped: true, cancelled: true });
+        props.session.metadata.assistant_routing_request = JSON.stringify({ ...route, status: "complete", stopped: true, cancelled: true });
         await nextTick();
       }
       props.conversationRuntime.delivery.remove(messageId);
@@ -262,7 +262,7 @@ describe("useVibe64AutopilotView direct chat", () => {
     const messageId = props.sendAgentMessage.mock.calls[0][0].messageId;
     expect(view.composerAttachments.value).toEqual([]);
     view.composerDraft.value = "New text.";
-    props.session.metadata.assistant_routing_request = JSON.stringify({ messageId, status: "waiting", delivery: "failed", stopped: true, helper: null });
+    props.session.metadata.assistant_routing_request = JSON.stringify({ messageId, status: "complete", delivery: "failed", stopped: true, helper: null });
     await nextTick();
     expect(view.composerDraft.value).toBe("Original prompt.\n\nNew text.");
     delivery.reject(Object.assign(new Error("Routing cancelled."), { code: "vibe64_assistant_routing_cancelled" }));
@@ -283,7 +283,7 @@ describe("useVibe64AutopilotView direct chat", () => {
     const messageId = first.props.sendAgentMessage.mock.calls[0][0].messageId;
     first.scope.stop();
     const recovered = await createViewWithProps();
-    recovered.props.session.metadata.assistant_routing_request = JSON.stringify({ messageId, status: "waiting", delivery: "failed", stopped: true, helper: null });
+    recovered.props.session.metadata.assistant_routing_request = JSON.stringify({ messageId, status: "complete", delivery: "failed", stopped: true, helper: null });
     await nextTick();
     expect(recovered.view.composerDraft.value).toBe("Keep the stopped request.");
     expect(recovered.view.chatTurns.value).toEqual([]);
@@ -296,7 +296,7 @@ describe("useVibe64AutopilotView direct chat", () => {
       view.composerDraft.value = "Unresolved request.";
       await view.submitComposerMessage();
       const messageId = props.sendAgentMessage.mock.calls[0][0].messageId;
-      props.session.metadata.assistant_routing_request = JSON.stringify({ messageId, status: "waiting", delivery: "failed", stopped: true, ...pending });
+      props.session.metadata.assistant_routing_request = JSON.stringify({ messageId, status: "complete", delivery: "failed", stopped: true, ...pending });
       await nextTick();
       expect(view.composerDraft.value).toBe("");
       expect(view.chatTurns.value[0].optimistic).toMatchObject({ status: "failed", error: "Check this request" });
@@ -332,7 +332,7 @@ describe("useVibe64AutopilotView direct chat", () => {
   it("checks an unconfirmed request with its original ID and rejects Edit while delivery is unknown", async () => {
     const { view, props } = await createViewWithProps();
     props.session.metadata.assistant_routing_request = JSON.stringify({
-      messageId: "interrupted-1", status: "waiting", delivery: "uncertain", input: { message: "Keep this exact prompt." },
+      messageId: "interrupted-1", status: "complete", delivery: "uncertain", input: { message: "Keep this exact prompt." },
       error: "Delivery was interrupted.", assignments: {}
     });
     view.composerDraft.value = "A newer draft.";
@@ -358,7 +358,7 @@ describe("useVibe64AutopilotView direct chat", () => {
       const { view, props } = await createViewWithProps({}, { runtimeOptions: { inspectConversationDelivery: inspect } });
       props.cancelAgentMessage = serverCancel(props, server);
       await vi.waitFor(() => expect(props.conversationRuntime.available.value).toBe(true));
-      const route = { messageId, status: "waiting", delivery: "uncertain", input: { message: "Say OK." }, assignments: {} };
+      const route = { messageId, status: "complete", delivery: "uncertain", input: { message: "Say OK." }, assignments: {} };
       props.session.metadata.assistant_routing_request = JSON.stringify(route);
       props.conversationRuntime.delivery.state.messages.push({ id: messageId, text: "Say OK.", payload: route.input, status: "uncertain" });
       const cancelled = view.cancelOptimisticMessage(messageId);
@@ -405,7 +405,7 @@ describe("useVibe64AutopilotView direct chat", () => {
   it("Cancel of an uncertain message restored from browser storage ends on the server's agreement and stays gone after reload", async () => {
     vi.stubGlobal("window", { sessionStorage: memoryStorage() });
     const first = await createViewWithProps();
-    const route = { messageId: "stored-1", status: "waiting", delivery: "uncertain", input: { message: "Say OK." }, assignments: {} };
+    const route = { messageId: "stored-1", status: "complete", delivery: "uncertain", input: { message: "Say OK." }, assignments: {} };
     first.props.session.metadata.assistant_routing_request = JSON.stringify(route);
     first.props.conversationRuntime.delivery.state.messages.push({ id: "stored-1", text: "Say OK.", payload: route.input, status: "pending" });
     await nextTick();
@@ -439,7 +439,7 @@ describe("useVibe64AutopilotView direct chat", () => {
     view.composerDraft.value = "Discard this.";
     await view.submitComposerMessage();
     const messageId = props.sendAgentMessage.mock.calls[0][0].messageId;
-    props.session.metadata.assistant_routing_request = JSON.stringify({ messageId, status: "waiting", delivery: "failed", input: { message: "Discard this." } });
+    props.session.metadata.assistant_routing_request = JSON.stringify({ messageId, status: "complete", delivery: "failed", input: { message: "Discard this." } });
     // The server's stopped route arrives while the message is still shown;
     // a cancelled route, unlike Stop, never returns it to the draft.
     await expect(view.cancelOptimisticMessage(messageId)).resolves.toBe(true);
@@ -457,7 +457,7 @@ describe("useVibe64AutopilotView direct chat", () => {
     const messageId = first.props.sendAgentMessage.mock.calls[0][0].messageId;
     expect(first.view.chatTurns.value[0].optimistic.status).toBe("failed");
     first.props.session.metadata.assistant_routing_request = JSON.stringify({
-      messageId, status: "waiting", delivery: "failed", input: { message: "x".repeat(32_001) }
+      messageId, status: "complete", delivery: "failed", input: { message: "x".repeat(32_001) }
     });
     first.props.cancelAgentMessage = serverCancel(first.props);
     await expect(first.view.cancelOptimisticMessage(messageId)).resolves.toBe(true);
@@ -473,7 +473,7 @@ describe("useVibe64AutopilotView direct chat", () => {
     const { view, props } = await createViewWithProps();
     const answers = [deferredResult(), deferredResult()];
     props.cancelAgentMessage = serverCancel(props, () => answers[props.cancelAgentMessage.mock.calls.length - 1].promise);
-    props.session.metadata.assistant_routing_request = JSON.stringify({ messageId: "cancel-now", status: "waiting", delivery: "failed", input: { message: "Cancel me." } });
+    props.session.metadata.assistant_routing_request = JSON.stringify({ messageId: "cancel-now", status: "complete", delivery: "failed", input: { message: "Cancel me." } });
     expect(view.chatTurns.value).toHaveLength(1);
     const first = view.cancelOptimisticMessage("cancel-now");
     // The delivery now holds it, so it shows Cancelling… and Cancel again.
@@ -568,7 +568,7 @@ describe("useVibe64AutopilotView direct chat", () => {
     // Seen on 25 Nov 2026: a Senior chat's plan paused, the assistant working, and the person's message only "Pending".
     const delivery = deferredResult();
     const { view, props } = await createViewWithProps({ sendAgentMessage: vi.fn(() => delivery.promise) });
-    props.session.metadata.assistant_routing_request = JSON.stringify({ messageId: "plan-request", status: "waiting",
+    props.session.metadata.assistant_routing_request = JSON.stringify({ messageId: "plan-request", status: "complete",
       stage: "implementation", workflow: true, delivery: "pending", mode: "senior", resolvedMode: "senior",
       followup: { messageId: "followup-1" }, input: { message: "Implement the plan." }, assignments: {} });
     props.session.agentSession.turn = { active: true, id: "turn-1", state: "active" };
@@ -942,7 +942,7 @@ describe("useVibe64AutopilotView direct chat", () => {
     const { props, view } = await createViewWithProps();
     view.composerDraft.value = "Continue implementation.";
     for (const stage of ["review", "planning", "implementation"]) {
-      props.session.metadata.assistant_routing_request = JSON.stringify({ status: "waiting", delivery: "pending", stage, error: "Helper schema rejected.", helper: null });
+      props.session.metadata.assistant_routing_request = JSON.stringify({ status: "complete", delivery: "pending", stage, error: "Helper schema rejected.", helper: null });
       expect(view.composerCanSubmit.value).toBe(true);
     }
     for (const blocked of [
@@ -960,7 +960,7 @@ describe("useVibe64AutopilotView direct chat", () => {
     const claude = { engineId: "claude", modelProviderId: "anthropic", modelId: "opus", agentId: "claude", variantId: "medium" };
     const codex = { engineId: "codex", modelProviderId: "openai", modelId: "gpt-6-astra", agentId: "codex", variantId: "high" };
     props.session.assistantSelection = claude;
-    const request = { messageId: "previous-request", status: "waiting", delivery: "uncertain", stage: "implementation", stopped: true,
+    const request = { messageId: "previous-request", status: "complete", delivery: "uncertain", stage: "implementation", stopped: true,
       attemptedMessageId: "previous-delivery", observedSelection: claude, deliverySelection: claude,
       error: "Claude has no active turn for this message.", helper: null };
     props.session.metadata.assistant_routing_request = JSON.stringify(request);

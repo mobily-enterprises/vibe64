@@ -2,7 +2,6 @@ import { assistantRoutingRequestCanBeReplaced, assistantRoutingStatusLabel } fro
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { workPlanCurrent, workPlanStatusLine, workPlanTitles, workPlanWaitingWork, workPlanWork } from "./assistantWorkPlan.js";
 import { planStopFailed, planStopLine, planStopWhy, workPlanState } from "./planState.js";
-import { turnStopSentence } from "./turnStopText.js";
 
 // When an action held by other work becomes available: during the assistant's turn, while the person's message is
 // sent, or while their spoken message is taken. A stopped plan's card shows it only as the held action's tooltip and
@@ -15,7 +14,6 @@ const HELD_UNTIL = Object.freeze({
 // What the pressed action's button shows while it is submitted.
 const PROGRESS = Object.freeze({
   implement: "Starting…",
-  continue: "Continuing…",
   plan: "Continuing…",
   goal: "Continuing…",
   lost: "Continuing…",
@@ -23,8 +21,8 @@ const PROGRESS = Object.freeze({
   fix: "Starting…",
   retry: "Retrying…"
 });
-// The secondary action that stops what runs or waits: the composer's Stop while an answer runs, else the stop of the
-// work that waits (the chat's pressNextStepSecondary); both are the server's one Stop (stopSessionWork).
+// The secondary action that stops what runs: the composer's Stop while an answer runs, else the running card's (the
+// chat's pressNextStepSecondary); both are the server's one Stop (stopSessionWork).
 const STOP = Object.freeze({ kind: "stop", label: "Stop" });
 // The one line of a plan a message paused.
 const MESSAGE_PAUSE = "Plan is paused. A message was received. Press 'Resume'.";
@@ -61,44 +59,37 @@ function stepWork(step, request) {
 }
 
 /**
- * The saved request's own state: whether it shows, the action it takes (Implement plan, Continue, or Check delivery,
- * with whether it can be pressed now), and the delivery it was left in.
+ * The saved request's own state: whether it shows, the action it takes (Implement plan, or Check delivery, with whether
+ * it can be pressed now), and the delivery it was left in. A request never waits for a Continue (10 Dec 2026): it runs or
+ * it ends, and the person's next message goes on; a plan waits in its own record (shared/planState.js).
  */
 function requestState(request, { mode, selection, busy, pendingAction, step }) {
   const previousAttempt = Boolean(request.stopped && request.delivery === "uncertain" &&
     assistantRoutingRequestCanBeReplaced(request, selection));
   const label = previousAttempt ? "Previous assistant delivery unconfirmed" : assistantRoutingStatusLabel(request);
-  const canImplement = mode === "auto" && request.stage === "planning" && request.status === "waiting" &&
-    ["pending", "accepted"].includes(request.delivery) && !request.helper && request.workPlan?.status === "active" &&
-    Boolean(request.workPlan.revision);
   // A plan the person hasn't approved (Plan ready, nothing built: shared/planState.js), once what answered since has
-  // ended or they stopped it: Implement plan is its next step, never a Continue that would implement it.
-  const approves = mode === "auto" && step?.step === "implementation" && !step.built && workPlanState(step, request).state === "ready" &&
+  // ended or they stopped it: Implement plan is its next step.
+  const approves = mode === "auto" && step?.step === "implementation" && !step.built && workPlanState(step).state === "ready" &&
     !request.helper && (request.status === "complete" || request.stopped) && ["pending", "accepted"].includes(request.delivery);
-  // While Auto waits for the person's answer only their reply (or Implement plan) moves on.
-  const resumable = request.followup || request.delivery === "accepted" && (request.workflow || request.stage === "planning");
-  const needsAction = approves || (request.awaitingAnswer ? canImplement : Boolean(request.status === "waiting" && resumable ||
-    request.delivery === "uncertain" && (request.followup || previousAttempt)));
+  const needsAction = approves || request.delivery === "uncertain" && Boolean(request.followup || previousAttempt);
   // The original unsent message's delivery controls stay on its bubble.
   const hidden = request.stopped && !request.followup && !request.attemptedMessageId && !request.helper && !needsAction ||
     !request.followup && !request.helper && !previousAttempt && ["failed", "uncertain"].includes(request.delivery);
   const shown = !hidden && Boolean(label && (request.error || needsAction));
   let action = null;
   if (shown && needsAction) {
-    let kind = "continue";
-    if (canImplement || approves) kind = "implement";
-    else if (request.delivery === "uncertain") kind = "check";
-    // Checking delivery only reads the saved attempt, so it works during a turn; the others wait for it.
+    const kind = approves ? "implement" : "check";
+    // Checking delivery only reads the saved attempt, so it works during a turn; Implement plan waits for it.
     const held = kind === "check" ? "" : HELD_UNTIL[busy] || "";
     action = {
       kind,
-      label: { implement: "Implement plan", check: "Check delivery" }[kind] || "Continue",
+      label: kind === "implement" ? "Implement plan" : "Check delivery",
       enabled: !pendingAction && !held,
       waits: pendingAction ? "" : held,
       progress: pendingAction ? PROGRESS[kind] : ""
     };
   }
-  return { shown, label, previousAttempt, action, stop: shown && needsAction && request.delivery === "pending" && !request.stopped };
+  return { shown, label, previousAttempt, action };
 }
 
 /** The action a primary button takes, held while other work holds the chat and labelled while it is submitted. */
@@ -113,14 +104,12 @@ const behindLine = (freshness) => freshness?.behind ? freshness.changed.replace(
 /**
  * The one next step above Main chat's message box: what waits, why, and the one action that continues it, or what
  * runs. It is the only place that decides whether something waits and what continues it, so the chat shows one
- * Continue for one waiting thing. Precedence, top wins: a decision (questions, Implement plan); a stopped plan, with
- * Fix it (`fix`) and Retry (`retry`, the plan's Continue); a delivery left unconfirmed; a request waiting to go on
- * (stopped by the person, stopped by an interruption with its reason, or held), which only the person's Continue
- * carries on; a goal waiting for Continue; what runs; the progress Vibe64 lost track of; the plan's line. Continue
- * always carries on the work that waits: a waiting request (`continue`, the request's own Continue), a goal (`goal`),
- * or a turn whose progress was lost (`lost`, which sends "Continue."). The secondary action stops the waiting work:
- * Stop, as the composer's Stop stops the answer itself. Whatever runs, and work waiting for the person's reply, has
- * Stop too, which ends it instead of answering it.
+ * action for one waiting thing. Precedence, top wins: a decision (questions, Implement plan); a stopped plan, with
+ * Fix it (`fix`) and Retry (`retry`); a delivery left unconfirmed (Check delivery); a request's error, which only says
+ * what went wrong (a request never waits: the person's next message goes on, 10 Dec 2026); a goal waiting for Continue;
+ * what runs; the progress Vibe64 lost track of; the plan's line. Continue carries on a goal (`goal`) or a turn whose
+ * progress was lost (`lost`, which sends "Continue."). Whatever runs has Stop as its secondary action, as the
+ * composer's Stop stops the answer itself.
  * @param {object} input
  * @param {object | null} [input.request] the saved routing request
  * @param {object | null} [input.step] the open plan's step (workPlanStep)
@@ -172,12 +161,10 @@ function assistantNextStep({
   });
 
   // A decision: the person's answer, or Implement plan.
-  if (questions > 0 && step && step.step !== "completed" || request?.status === "waiting" && request.awaitingAnswer && own?.action?.kind !== "implement") {
+  if (questions > 0 && step && step.step !== "completed" || request?.awaitingAnswer && !request.stopped && own?.action?.kind !== "implement") {
     const asked = questions > 0 ? `It asked ${questions} ${questions === 1 ? "question" : "questions"}. Answer below` : "It asked you something. Reply below";
-    // Work that waits for the reply, or to go on, has Stop, which ends it instead of answering it.
-    const waits = request?.status === "waiting" && request.awaitingAnswer && !request.stopped || own?.stop;
-    const needsYou = facts("needs-you", "$info", request?.stage ? `Needs you: ${waitsOn || work}` : "The assistant needs you", `${asked}; your reply goes back to it.`);
-    return { ...needsYou, secondary: waits ? STOP : null };
+    // Nothing runs or waits but the person: their reply, or any message, goes on, so the card has no Stop.
+    return facts("needs-you", "$info", request?.stage ? `Needs you: ${waitsOn || work}` : "The assistant needs you", `${asked}; your reply goes back to it.`);
   }
   if (own?.action?.kind === "implement") {
     // The headline carries what matters, so the card closed to its one line still says it: the items' titles are behind
@@ -198,7 +185,7 @@ function assistantNextStep({
   // its commands, check ids, file lists and error lines stay in the plan's record, for the AI. Nothing goes on by itself
   // (a failed check's one automatic fix starts before the card shows a stop); where Main chat can't go on with a plan (a
   // goal holds it, or a team member's chat) it only says so.
-  const planNow = step ? workPlanState(step, request) : null;
+  const planNow = step ? workPlanState(step) : null;
   if (planNow?.state === "stopped") {
     const { reason, part = "" } = planNow.stopped;
     // A message paused it (the owner, 8 Dec 2026: one line and Resume, which goes on as Retry does). Resume is held
@@ -230,20 +217,8 @@ function assistantNextStep({
         : "Vibe64 couldn't confirm the AI got it. Check delivery asks again without sending it twice.";
       return card("unconfirmed", "$warning", own.previousAttempt ? own.label : `Did the AI get ${work}?`, supporting, own.action);
     }
-    const stop = own.stop ? STOP : null;
-    const interruption = Array.isArray(request.interruptions) ? request.interruptions.at(-1) : null;
-    const at = interruption?.at && !interruption.resumedAt ? clock(interruption.at) : "";
-    if (own.action) {
-      if (request.stopped) {
-        // Who or what stopped it, and when on the viewer's clock, for everyone who reads the chat: never "you".
-        const who = turnStopSentence(request.stoppedBy, clock) || "It was stopped.";
-        const paused = `${who} Continue carries it on, or send a message to do something else.`;
-        return card("paused", "$pending", `Paused: ${work}`, paused, own.action);
-      }
-      const waits = at ? `Stopped at ${at}: ${work}` : waitsOn ? `Plan: ${waitsOn}` : `Waits for you: ${work}`;
-      return card("waiting", "$replay", waits, "Continue carries it on.", own.action, stop, { reason: true });
-    }
-    // Shown for its error alone (a routing helper's cleanup, say): no action, its Details say what went wrong.
+    // Shown for its error alone (a turn that ended unreported, say): no action, its Details say what went wrong, and the
+    // person's next message goes on.
     return card("notice", "$errorFilled", own.label, "", null, null, { reason: true });
   }
   // A goal waiting for Continue: paused, blocked, or at its usage limit.

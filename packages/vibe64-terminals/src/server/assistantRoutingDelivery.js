@@ -161,14 +161,14 @@ function createAssistantRoutingDelivery({
       if (receipt?.admission === "not-admitted") {
         delete state.attemptedMessageId;
         state.delivery = followup ? "pending" : "failed";
-        state.status = "waiting";
+        state.status = "complete";
         await records.save(context, state);
         if (inspectionOnly) return { status: "not-sent", messageId, error: "This request was not sent." };
       } else {
         if (inspectionOnly && receipt?.admission !== "accepted") return { ok: false, delivered: false, messageId };
         if (receipt?.admission !== "accepted") {
           throw failure(
-            "Delivery is uncertain. Retry to check the receipt; this will not send a duplicate. Or Cancel this request so other messages can be sent.",
+            "Delivery is uncertain. Check delivery asks again without sending it twice; or Cancel this request so other messages can be sent.",
             "vibe64_assistant_routing_delivery_uncertain"
           );
         }
@@ -217,8 +217,8 @@ function createAssistantRoutingDelivery({
     if (native?.turn?.active) throw failure("Wait for the current turn to finish before sending a new request.", "vibe64_assistant_routing_turn_active");
     // The goal read above is already inside this same exclusive section.
     if (followup && assistantGoalIsActive(goal)) {
-      state.status = "waiting";
-      state.error = "Finish or cancel the goal before resuming this workflow.";
+      state.status = "complete";
+      state.error = "The goal runs, so this request's next step didn't start.";
       await records.save(context, state);
       return { ok: true, skipped: true };
     }
@@ -365,7 +365,7 @@ function createAssistantRoutingDelivery({
       onPromptRejected: async () => {
         delete state.attemptedMessageId;
         state.delivery = followup ? "pending" : "failed";
-        state.status = "waiting";
+        state.status = "complete";
         await records.save(context, state);
       }
     }, sendContext);

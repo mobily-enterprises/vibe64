@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fixture } from "../fixtures/assistantRouting.js";
 
-// 29 Nov 2026: the owner's Review pass stopped after Claude signed out. Continue, pressed while the account still
-// can't be used, sends nothing and leaves the request stopped, saying why, with its resume kept: the person's Continue
-// once an account they can use is set sends it, once. Setting an account starts nothing by itself (7 Dec 2026).
+// 29 Nov 2026: the owner's Review pass stopped after Claude signed out. The request ends saying why; nothing continues
+// it, and nothing starts by itself (7 Dec 2026). A message while the account still can't be used sends nothing; once an
+// account they can use is set, the person's next message sends, once. A request never waits for a Continue
+// (10 Dec 2026).
 
 const SIGNED_OUT = "Not logged in · Please run /login";
 const end = (turnId, state, error) => ({ payload: { agentRun: { active: false, state, error, providerTurnId: turnId } } });
@@ -15,32 +16,32 @@ const setAccount = (f, change = {}) => {
   f.connections.set(`${engineId}:${modelProviderId}`, { connectionIdentity: "replacement-account", ...change });
 };
 
-test("Continue while the account still can't be used keeps the request stopped with its resume; Continue once it can be used sends it once", async (t) => {
-  const f = await fixture(t, { mode: "senior" });
+test("a sign-out ends the request saying why; a message while the account still can't be used sends nothing, and once it can be used the next message sends once", async (t) => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
   await f.service.send("session-1", { messageId: "request-1", message: "Execute the plan", submissionKind: "send" }, f.context);
   assert.equal(f.state().turnId, "turn-1", f.state().error);
-  // Signed out while the turn ran: its end stops it, saying so.
+  // Signed out while the turn ran: its end ends the request, saying so, with nothing prepared to continue it.
   setAccount(f, { available: false, connectionIdentity: "" });
   f.agent.sessionState = async () => ({ turn: { active: false } });
   await f.service.afterTurn("session-1", end("turn-1", "failed", SIGNED_OUT), f.context);
-  assert.deepEqual([f.state().status, f.state().delivery], ["waiting", "pending"]);
-  assert.match(f.state().error, /^The AI account needs signing in again: .+ Sign in to it again in AI Accounts, then choose Continue\.$/u);
-  const resume = f.state().followup?.messageId;
-  assert.ok(resume, "its resume is prepared");
+  assert.deepEqual([f.state().status, f.state().delivery, f.state().followup], ["complete", "accepted", undefined]);
+  assert.match(f.state().error, /^The AI account needs signing in again: .+ Sign in to it again in AI Accounts, then send a message\.$/u);
   assert.equal(f.sends.length, 1);
+  await assert.rejects(f.service.send("session-1", { messageId: "request-1", message: "Execute the plan", reviewAction: "retry" }, f.context),
+    { code: "vibe64_assistant_routing_nothing_to_resume" });
 
-  // The person's Continue while still signed out: nothing is sent, and the request stays stopped with its resume.
-  const { messageId, input } = f.state();
-  await assert.rejects(f.service.send("session-1", { messageId, message: input.message, reviewAction: "retry" }, f.context));
+  // The person's message while still signed out: nothing is sent.
+  const next = { messageId: "request-2", message: "Carry on with the plan", submissionKind: "send" };
+  await assert.rejects(f.service.send("session-1", next, f.context));
   assert.equal(f.sends.length, 1, "nothing is sent while the account can't be used");
-  assert.deepEqual([f.state().status, f.state().delivery], ["waiting", "pending"]);
-  assert.ok(f.state().followup, "the resume is kept");
 
-  // An account the person can use is set: nothing starts by itself; their Continue sends the resume once.
+  // An account the person can use is set: nothing starts by itself; their message sends once.
   setAccount(f);
   await f.service.reconcile("session-1", f.context);
   assert.equal(f.sends.length, 1);
-  await f.service.send("session-1", { messageId, message: input.message, reviewAction: "retry" }, f.context);
+  await f.service.send("session-1", next, f.context);
   assert.equal(f.sends.length, 2, f.state().error);
-  assert.equal(f.state().status, "working");
+  assert.deepEqual([f.state().messageId, f.state().status], ["request-2", "working"]);
+  await f.service.send("session-1", next, f.context);
+  assert.equal(f.sends.length, 2, "the same message never sends twice");
 });

@@ -33,6 +33,7 @@ import { upgradeChatFinishingSteps } from "@local/vibe64-terminals/server/chatFi
 import { upgradeAfterPlanPasses } from "@local/vibe64-terminals/server/afterPlanPassesUpgrade";
 import { upgradePassesInPlans } from "@local/vibe64-terminals/server/passesInPlansUpgrade";
 import { upgradePlanReviewOnly } from "@local/vibe64-terminals/server/planReviewOnlyUpgrade";
+import { upgradeRequestsNeverWait } from "@local/vibe64-terminals/server/requestsNeverWaitUpgrade";
 
 try {
   const { values } = parseArgs({ options: {
@@ -100,6 +101,7 @@ try {
     upgradeAfterPlanPasses,
     upgradePassesInPlans,
     upgradePlanReviewOnly,
+    upgradeRequestsNeverWait,
     removeOldSessionTempFolders,
     moveSessionSecretValues,
     upgradeChatTranscriptLogs,

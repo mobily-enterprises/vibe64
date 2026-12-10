@@ -13,7 +13,8 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const NAMES_A_MISSING_CONTROL = /Resume goal|Cancel to leave it/u;
 const clock = () => "13:32";
 
-test("a goal's red entries name Continue, as a turn's do", () => {
+// A goal waits for its Continue; a turn's request ended (10 Dec 2026: a request never waits), so its entries name no control.
+test("a goal's red entries name its Continue; a turn's name none, its request having ended", () => {
   for (const goal of [false, true]) {
     for (const outcome of ["resumed", "resuming", "loop", "stopped", "sign-in", "account", "usage-limit", "not-resumed", "uncertain", "failed"]) {
       for (const extra of [{}, { error: "Sign in to Claude Code with your Claude account before continuing." }, { connected: true }]) {
@@ -21,8 +22,13 @@ test("a goal's red entries name Continue, as a turn's do", () => {
         assert.doesNotMatch(line, NAMES_A_MISSING_CONTROL, `${goal ? "a goal's" : "a turn's"} ${outcome} entry: ${line}`);
       }
     }
-    assert.match(turnInterruptionOutcomeLine({ cause: "crash", outcome: "loop", goal }, clock), /Choose Continue to try again\.$/u);
-    assert.match(turnInterruptionOutcomeLine({ cause: "restart", outcome: "not-resumed", goal }, clock), /choose Continue to try again\.$/u);
+    const loop = turnInterruptionOutcomeLine({ cause: "crash", outcome: "loop", goal }, clock);
+    const notResumed = turnInterruptionOutcomeLine({ cause: "restart", outcome: "not-resumed", goal }, clock);
+    if (goal) {
+      assert.match(loop, /Choose Continue to try again\.$/u); assert.match(notResumed, /choose Continue to try again\.$/u);
+    } else {
+      assert.doesNotMatch(loop, /Continue/u, loop); assert.equal(notResumed, "Not resumed.");
+    }
     for (const connected of [false, true]) {
       const wait = turnInterruptionAccountWait("account", "The AI account needs signing in again.", { goal, connected });
       assert.doesNotMatch(wait, NAMES_A_MISSING_CONTROL, wait);

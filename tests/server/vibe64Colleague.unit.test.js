@@ -1658,7 +1658,7 @@ test("restart restores watch cursors but waits for fresh authentication before r
   assert.equal(saved.includes("requestMeta"), false);
 });
 
-test("Main conversation observations keep implementation handoffs working and incomplete outcomes needing attention", async () => {
+test("Main conversation observations keep implementation handoffs working and a request that ended needing the person needing attention", async () => {
   let route;
   let planChecking = false;
   let archived = false;
@@ -1668,27 +1668,31 @@ test("Main conversation observations keep implementation handoffs working and in
       agentSession: { turn: { id: "main-1", active: turnActive, state: turnActive ? "inProgress" : "completed" } },
       metadata: { assistant_routing_request: JSON.stringify(route) } }
     : { conversationLog: [{ messages: [{ role: "assistant", text: "Done: first part. Other work remains." }] }] } };
+  // A request never waits (10 Dec 2026): it ended needing the person when its AI asked them something, or when its
+  // step's delivery waits for Check delivery. The AI's wait ends it like any reply.
+  const asked = { awaitingAnswer: true };
+  const waited = { outcome: { decision: "wait", explanation: "blocked" } };
   // archived > working (an AI turn runs) > background (only the plan's full test suite runs) > the rest.
-  for (const [status, delivery, checking, observedStatus, working, settled, attention, needsUser, isArchived = false, active = false] of [
-    ["working", "pending", false, "working", true, false, false, false],
-    ["working", "sending", false, "working", true, false, false, false],
-    ["waiting", "uncertain", false, "waiting", false, true, true, true],
-    ["waiting", "accepted", false, "waiting", false, true, true, true],
-    ["complete", "accepted", false, "completed", false, true, false, false],
-    ["complete", "accepted", true, "background", true, false, false, false],
+  for (const [status, delivery, extra, checking, observedStatus, working, settled, attention, needsUser, isArchived = false, active = false] of [
+    ["working", "pending", {}, false, "working", true, false, false, false],
+    ["working", "sending", {}, false, "working", true, false, false, false],
+    ["complete", "uncertain", {}, false, "completed", false, true, true, true],
+    ["complete", "accepted", asked, false, "completed", false, true, true, true],
+    ["complete", "accepted", waited, false, "completed", false, true, false, false],
+    ["complete", "accepted", {}, false, "completed", false, true, false, false],
+    ["complete", "accepted", {}, true, "background", true, false, false, false],
     // The host runs the check under the plan's own request, which stays working with no AI turn.
-    ["working", "accepted", true, "background", true, false, false, false],
-    ["working", "accepted", true, "working", true, false, false, false, false, true],
-    ["waiting", "accepted", true, "background", true, false, true, true],
-    ["complete", "accepted", true, "archived", false, true, true, false, true]
+    ["working", "accepted", {}, true, "background", true, false, false, false],
+    ["working", "accepted", {}, true, "working", true, false, false, false, false, true],
+    ["complete", "accepted", asked, true, "background", true, false, true, true],
+    ["complete", "accepted", {}, true, "archived", false, true, true, false, true]
   ]) {
-    route = { schemaVersion: 8, status, delivery, stage: "implementation",
-      ...(status === "waiting" ? { outcome: { decision: "wait", explanation: "blocked" } } : {}) };
+    route = { schemaVersion: 8, status, delivery, stage: "implementation", ...extra };
     planChecking = checking;
     archived = isArchived;
     turnActive = active;
     const observed = await readWatchedConversation(actions, { sessionId: "session-1", projectSlug: "alpha" }, {});
-    const row = `${status}/${delivery}/planChecking=${checking}/archived=${isArchived}/turnActive=${active}`;
+    const row = `${status}/${delivery}/${JSON.stringify(extra)}/planChecking=${checking}/archived=${isArchived}/turnActive=${active}`;
     assert.equal(observed.status, observedStatus, row);
     assert.equal(observed.working, working, row);
     assert.equal(observed.settled, settled, row);

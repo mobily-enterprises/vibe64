@@ -37,20 +37,26 @@ function passesInPlansRequest(raw) {
   return JSON.stringify(next);
 }
 
-const changedValues = (values) => values.assistant_routing_request
-  ? { assistant_routing_request: passesInPlansRequest(values.assistant_routing_request) }
-  : {};
-
-/** Main chat's and its temporary chats' saved routing requests. */
-function passesInPlansChanges({ metadata = {}, conversations = [] }) {
-  return {
+/**
+ * A routing upgrade's transform that converts Main chat's and each temporary chat's saved routing request with
+ * `convert` (the saved text in, the new text out), leaving every other value as it is.
+ * @param {(raw: string) => string} convert
+ */
+function routingRequestChanges(convert) {
+  const changedValues = (values) => values.assistant_routing_request
+    ? { assistant_routing_request: convert(values.assistant_routing_request) }
+    : {};
+  return ({ metadata = {}, conversations = [] }) => ({
     metadata: changedValues(metadata),
     conversations: conversations.map((record) => !record.routingMetadata ? record : {
       ...record,
       routingMetadata: { ...record.routingMetadata, ...changedValues(record.routingMetadata) }
     })
-  };
+  });
 }
+
+/** Main chat's and its temporary chats' saved routing requests. */
+const passesInPlansChanges = routingRequestChanges(passesInPlansRequest);
 
 /**
  * 20261123: a plan's passes live in its Passes section. Saved routing requests move to schema
@@ -77,4 +83,4 @@ async function upgradePassesInPlans(context) {
 
 const __testables = Object.freeze({ passesInPlansChanges, passesInPlansRequest });
 
-export { upgradePassesInPlans, __testables };
+export { routingRequestChanges, upgradePassesInPlans, __testables };

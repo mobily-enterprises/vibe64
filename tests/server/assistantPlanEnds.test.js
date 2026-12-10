@@ -20,9 +20,9 @@ configureStudioProjectContext({ env: process.env });
 // A request whose step belongs to a plan (its Review and Deslop, an implementation from it) can't outlive
 // that plan. The owner's screen of 1 Dec: after Continue was refused at their plan's last pass they pressed Stop, then
 // archived the plan, and the chat still said "Deslop paused. You stopped it. Continue carries it on", with Continue,
-// for a pass of a plan that was gone. However the plan ends, the request waiting at its step ends too, with nothing
-// left to continue, so the next step shows nothing for it, and a Continue of one an older release left never revives
-// a step of a plan that is gone.
+// for a pass of a plan that was gone. However the plan ends, the request that ended at its step ends with it, with
+// nothing left of the step, so the next step shows nothing for it, and a Check delivery (reviewAction "retry") never
+// revives a step of a plan that is gone.
 
 const idle = async () => ({ turn: { active: false } });
 /** What the request's next step shows above the message box, read from the request alone, as with no plan. */
@@ -62,7 +62,7 @@ async function stopped(f) {
   assert.deepEqual([f.state().status, f.state().stopped, (await readPlanState(f.context)).state], ["complete", true, "stopped"]);
 }
 
-/** The plan is archived the way an older release left it: by the person, with the request still waiting at its step. */
+/** The plan is archived by the person, under the request that ended at its step. */
 async function archivedUnderTheRequest(f) {
   const plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "archive", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "user");
@@ -111,12 +111,12 @@ test("a request whose own turn archived its plan ends at that turn's end, with n
   assert.equal(noticeTexts(f).some((text) => text.includes("can't run")), false);
 });
 
-/** The owner's request, as saved: the plan's Review and Deslop, waiting for Continue, stopped or not. */
+/** The owner's request, as saved: ended at the plan's Review and Deslop with its step still held, stopped or not. */
 function savedRequest(plan, fields) {
   return {
     schemaVersion: 8, messageId: "request-1", input: { message: "Execute the plan" }, mode: "senior", resolvedMode: "senior",
     reason: "implementation", stage: "review", workflow: true, review: false, planReview: true, planInvolved: true,
-    steering: [{ messageId: "steer-1", text: "Why did the header change?" }], turnId: "turn-7", status: "waiting",
+    steering: [{ messageId: "steer-1", text: "Why did the header change?" }], turnId: "turn-7", status: "complete",
     delivery: "pending", workPlan: plan, reviewsPlan: true,
     followup: { messageId: "followup-1", planRevision: plan.revision, messages: [], lastUserMessageId: "steer-1",
       displayMessage: "Senior reviews and deslops the plan's changes.", message: "The plan's Review and Deslop." },
@@ -124,7 +124,7 @@ function savedRequest(plan, fields) {
   };
 }
 
-test("the person's Archive plan ends the request waiting at one of its steps, stopped or not; another request stays as it was", async (t) => {
+test("the person's Archive plan ends the request that ended at one of its steps, stopped or not; another request stays as it was", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-ends-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const store = createVibe64SessionStore({ projectContextRoot: root, projectRuntimeRoot: path.join(root, "runtime") });
@@ -140,14 +140,16 @@ test("the person's Archive plan ends the request waiting at one of its steps, st
   const request = async () => JSON.parse(await store.readMetadataValue(sessionId, "assistant_routing_request"));
   const cases = {
     "stopped at its Review and Deslop": { stopped: true },
-    "waiting at its Review and Deslop for Continue": { error: "The turn ended without a confirmed workflow outcome. Resume the retained stage to finish it." },
-    "waiting at its implementation": { stage: "implementation", planReview: undefined, error: "The implementation turn interrupted. Resume when ready." }
+    "ended at its Review and Deslop with an error": { error: "The work finished, but the plan could not be archived: disk full. Use Plan history recovery after inspecting the saved pair." },
+    "ended at its implementation with an error": { stage: "implementation", planReview: undefined, error: "The implementation turn interrupted." }
   };
   for (const [label, fields] of Object.entries(cases)) {
     await publishPlanFixture(context, planWith());
     const plan = await readWorkPlan(context);
     await store.writeMetadataValue(sessionId, "assistant_routing_request", JSON.stringify(savedRequest(plan, fields)));
-    assert.notEqual(nextStep(await request()), null, `${label}: it waits for Continue before the plan ends`);
+    const saved = await request();
+    assert.equal(saved.followup.messageId, "followup-1", `${label}: it still holds its step before the plan ends`);
+    assert.equal(nextStep(saved)?.primary ?? null, null, `${label}: nothing continues it`);
     const archived = await service.archiveSessionWorkPlan(sessionId, { expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" });
     assert.equal(archived.ok, true, archived.error);
     assertEnded(await request(), label);
@@ -156,8 +158,8 @@ test("the person's Archive plan ends the request waiting at one of its steps, st
   await publishPlanFixture(context, planWith());
   const plan = await readWorkPlan(context);
   const answer = { schemaVersion: 8, messageId: "question-1", input: { message: "What does this do?" }, mode: "senior", resolvedMode: "senior",
-    reason: "conversation", stage: null, workflow: false, status: "waiting", delivery: "accepted", steering: [], turnId: "turn-9",
-    error: "Waiting for your answer. Reply in chat to continue.", awaitingAnswer: true };
+    reason: "conversation", stage: null, workflow: false, status: "complete", delivery: "accepted", steering: [], turnId: "turn-9",
+    awaitingAnswer: true };
   await store.writeMetadataValue(sessionId, "assistant_routing_request", JSON.stringify(answer));
   const archived = await service.archiveSessionWorkPlan(sessionId, { expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" });
   assert.equal(archived.ok, true, archived.error);

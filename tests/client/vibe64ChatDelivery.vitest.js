@@ -35,7 +35,7 @@ describe("routed chat delivery presentation", () => {
 
   it("tracks a message shown only from its route so Cancel can wait for the server, and shows it until the route stops", () => {
     const delivery = createAssistantMessageDelivery();
-    const route = { ...request, status: "waiting", delivery: "failed", error: "Refused." };
+    const route = { ...request, status: "complete", delivery: "failed", error: "Refused." };
     const [shown] = chatTurnsWithRouting(delivery.turns([]), route);
     trackRoutedMessage(delivery, routedChatMessage(route), []);
     expect(delivery.find(request.messageId)).toMatchObject({ text: "Hello", status: "uncertain" });
@@ -66,28 +66,28 @@ describe("routed chat delivery presentation", () => {
   });
 
   it("shows one unconfirmed message with Retry and no failure/edit/cancel controls", async () => {
-    const [turn] = chatTurnsWithRouting([], { ...request, status: "waiting", delivery: "uncertain", error: "Connection closed." });
+    const [turn] = chatTurnsWithRouting([], { ...request, status: "complete", delivery: "uncertain", error: "Connection closed." });
     expect(turn.optimistic.status).toBe("uncertain");
     expect(turn.system.text).toContain("Delivery unconfirmed");
     const html = await renderToString(createSSRApp(ConversationStatus, { message: turn.system }));
     expect(html).toContain("Retry delivery check");
     expect(html).toContain("Connection closed.");
     expect(html).not.toMatch(/Failed:|Cancel|Edit/);
-    const [checking] = chatTurnsWithRouting([], { ...request, status: "waiting", delivery: "uncertain" }, true);
+    const [checking] = chatTurnsWithRouting([], { ...request, status: "complete", delivery: "uncertain" }, true);
     const pendingHtml = await renderToString(createSSRApp(ConversationStatus, { message: checking.system }));
     expect(pendingHtml).toContain("disabled");
     expect(pendingHtml).toContain("Checking…");
   });
 
   it("preserves an actual rejection and its reason", () => {
-    const [turn] = chatTurnsWithRouting([], { ...request, status: "waiting", delivery: "failed", error: "Access denied." });
+    const [turn] = chatTurnsWithRouting([], { ...request, status: "complete", delivery: "failed", error: "Access denied." });
     expect(turn.optimistic).toMatchObject({ status: "failed", error: "Access denied." });
     expect(turn.system.delivery).toBeUndefined();
   });
 
   it("keeps a restored provisional authored row unconfirmed without duplicating it", () => {
     const provisional = { turnId: "saved", user: { messageId: request.messageId, text: "Hello", receipt: false } };
-    const turns = chatTurnsWithRouting([provisional], { ...request, status: "waiting", delivery: "uncertain", error: "Native receipt unavailable." });
+    const turns = chatTurnsWithRouting([provisional], { ...request, status: "complete", delivery: "uncertain", error: "Native receipt unavailable." });
     expect(turns).toHaveLength(1);
     expect(turns[0].user).toEqual(provisional.user);
     expect(turns[0].optimistic.status).toBe("uncertain");
@@ -101,16 +101,16 @@ describe("routed chat delivery presentation", () => {
       { status: "working", delivery: "accepted" },
       { status: "working", delivery: "pending", followup: {} },
       { status: "working", delivery: "sending", followup: {} },
-      { status: "waiting", delivery: "uncertain", followup: {} }
+      { status: "complete", delivery: "uncertain", followup: {} }
     ]) {
       expect(chatTurnsWithRouting(delivery.turns([]), { ...request, ...routing })[0].optimistic)
         .toMatchObject({ status: "accepted", error: "" });
     }
     const receipt = { turnId: "turn-1", user: { messageId: request.messageId, text: "Hello" } };
-    const turns = chatTurnsWithRouting(delivery.turns([receipt]), { ...request, status: "waiting", delivery: "uncertain", error: "Lost response." });
+    const turns = chatTurnsWithRouting(delivery.turns([receipt]), { ...request, status: "complete", delivery: "uncertain", error: "Lost response." });
     expect(turns).toEqual([receipt]);
     await delivery.send({ message: "Hello" }, { messageId: request.messageId, deliver: async () => true });
-    const [accepted] = chatTurnsWithRouting(delivery.turns([]), { ...request, status: "waiting", delivery: "uncertain", error: "Stale error." });
+    const [accepted] = chatTurnsWithRouting(delivery.turns([]), { ...request, status: "complete", delivery: "uncertain", error: "Stale error." });
     expect(accepted.optimistic).toMatchObject({ status: "accepted", error: "" });
     expect(accepted.system).toBeUndefined();
   });
@@ -131,7 +131,7 @@ it("shows restored review explanations as one system chat message without rewrit
 
 it("puts continuation and waiting explanations in chat, preserving the next step and original message", () => {
   for (const decision of ["continue", "wait"]) {
-    const turns = chatTurnsWithRouting([], { ...request, status: "waiting", delivery: "accepted", outcome: {
+    const turns = chatTurnsWithRouting([], { ...request, status: "complete", delivery: "accepted", outcome: {
       turnId: "implementation-1", decision, explanation: `A required check remains.${decision === "continue" ? "\n\nNext step: Run the focused check." : ""}`
     } });
     expect(turns).toHaveLength(1);
@@ -197,7 +197,7 @@ describe("Pending while the assistant works", () => {
     expect(chatTurnsWithRouting(delivery.turns([]), request, false, { working: true })[0].optimistic.status).toBe("pending");
     expect(chatTurnsWithRouting(delivery.turns([]), started)[0].optimistic.status).toBe("pending");
     // A receipt that never comes makes it unconfirmed.
-    expect(chatTurnsWithRouting([], { ...started, status: "waiting", delivery: "uncertain" }, false,
+    expect(chatTurnsWithRouting([], { ...started, status: "complete", delivery: "uncertain" }, false,
       { working: true })[0].optimistic.status).toBe("uncertain");
     void sending;
   });

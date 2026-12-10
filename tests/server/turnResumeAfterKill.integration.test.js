@@ -3,15 +3,15 @@ import { spawn } from "node:child_process";
 import process from "node:process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
+import { assistantRoutingRequestForDisplay, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { sessionAssistantWorking } from "../../packages/vibe64-terminals/src/server/serviceSessionRecords.js";
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
 // The server-level proof of what an interrupted turn does: a real Vibe64 server process whose Main chat turn is
-// working is killed (SIGKILL, by its own pid), and the next server stops that turn with its reason, a red entry in the
-// chat's history, sending nothing; the person's Continue resumes it, once, in the same Claude conversation, with
-// Vibe64's note leading its message; and an orderly restart then keeps the state: the turn carries on, told in one
-// informational line. Claude is the goal harness's synthetic one (claudeGoalTestHelpers.js); the routing rules' other
+// working is killed (SIGKILL, by its own pid), and the next server ends that turn's request with its reason, a red
+// entry in the chat's history, sending nothing; the person's next message goes on as a new request in the same Claude
+// conversation; and an orderly restart then keeps the state: its turn carries on, with Vibe64's note leading its
+// message, told in one informational line. Claude is the goal harness's synthetic one (claudeGoalTestHelpers.js); the routing rules' other
 // cases are assistantRoutingTurnResume.unit.test.js.
 
 const SERVER = fileURLToPath(new URL("./fixtures/turnResumeServer.mjs", import.meta.url));
@@ -33,7 +33,7 @@ async function startKillableServer(t, root) {
   return { server, exited };
 }
 
-test("a Main chat turn whose server was killed mid-turn stops until the person's Continue, and then carries on through an orderly restart", { timeout: 60_000 }, async t => {
+test("a Main chat turn whose server was killed mid-turn ends its request until the person's next message, whose turn carries on through an orderly restart", { timeout: 60_000 }, async t => {
   // This harness's server only sets the session up; the server process it starts runs the turn and is killed.
   const h = await goalHarness(t);
   const { server, exited } = await startKillableServer(t, h.root);
@@ -56,21 +56,22 @@ test("a Main chat turn whose server was killed mid-turn stops until the person's
     assert.equal(recovery.ok, true, JSON.stringify({ recovery, warnings: h.warnings }));
     const [stopped] = await notices();
     assert.match(stopped.system.text,
-      /^Vibe64 restarted at \d\d:\d\d UTC \(the server stopped unexpectedly\)\.\nNot resumed: choose Continue to try again\.$/u);
+      /^Vibe64 restarted at \d\d:\d\d UTC \(the server stopped unexpectedly\)\.\nNot resumed\.$/u);
     assert.equal(stopped.metadata.vibe64TurnInterruption.outcome, "not-resumed");
     assert.deepEqual(await resumes(), [], "nothing is sent by itself");
     assert.equal(await h.turnActive(), false);
-    const waiting = await request();
-    assert.equal(waiting.status, "waiting");
-    assert.equal(waiting.error, "Vibe64 restarted (the server stopped unexpectedly). Choose Continue to try again.");
+    const ended = await request();
+    assert.equal(ended.status, "complete");
+    assert.equal(ended.error, "Vibe64 restarted (the server stopped unexpectedly). Send a message to go on.");
     assert.equal(sessionAssistantWorking(await h.store.readSession("test")), false, "the stopped turn is not the AI at work");
 
-    // The person's Continue resumes it.
-    const continued = await h.sendAsPerson({ messageId: waiting.messageId, message: "Continue", reviewAction: "retry" });
-    assert.notEqual(continued.ok, false, JSON.stringify(continued));
-    await h.waitFor(async () => (await resumes()).length === 1, async () => JSON.stringify({ trace: await h.trace(), warnings: h.warnings }));
-    await h.waitFor(() => h.turnActive(), "Claude works on the turn again");
-    // The same Claude conversation continues it.
+    // The person's next message goes on, as a new request.
+    const next = await h.sendAsPerson({ messageId: "go-on", message: "Go on with the report" });
+    assert.notEqual(next.ok, false, JSON.stringify(next));
+    await h.waitFor(async () => (await request())?.messageId === "go-on" && await h.turnActive(),
+      async () => JSON.stringify({ trace: await h.trace(), warnings: h.warnings }));
+    assert.deepEqual(await resumes(), [], "the person's own message, never a resume");
+    // The same Claude conversation continues with it.
     const resumedBy = (await starts()).at(-1);
     assert.ok(resumedBy.args.includes("--resume"), JSON.stringify(resumedBy));
     assert.equal(conversationOf(resumedBy.args), conversationOf(killed.args));
@@ -78,13 +79,13 @@ test("a Main chat turn whose server was killed mid-turn stops until the person's
     for (const event of ["vibe64.turn_resume.recovery_started", "vibe64.turn_resume.stopped", "vibe64.turn_resume.recovery_finished"]) {
       assert.ok(events.includes(event), JSON.stringify(h.warnings));
     }
-    assert.equal(sessionAssistantWorking(await h.store.readSession("test")), true, "the resumed turn is the AI at work");
+    assert.equal(sessionAssistantWorking(await h.store.readSession("test")), true, "the new request's turn is the AI at work");
 
     // Stopped and started again at once, in order, as a release or its rollback stops it: the state is kept, so the
     // turn carries on, told in one informational line, however soon after its resume.
     await h.restart();
     assert.equal((await h.service.recoverInterruptedTurns()).ok, true, JSON.stringify(h.warnings));
-    await h.waitFor(async () => (await resumes()).length === 2, async () => JSON.stringify({ notices: await notices(), warnings: h.warnings }));
+    await h.waitFor(async () => (await resumes()).length === 1, async () => JSON.stringify({ notices: await notices(), warnings: h.warnings }));
     const carried = await h.waitFor(async () => (await notices()).find(turn => turn.metadata?.vibe64TurnInterruption?.cause === "restart"),
       async () => JSON.stringify({ notices: await notices(), warnings: h.warnings }));
     assert.match(carried.system.text, /^Vibe64 was restarted at \d\d:\d\d UTC; this turn carried on\.$/u);
@@ -116,14 +117,14 @@ test("a Main chat turn no attempt after a restart could recover stops once, sayi
     assert.equal(recovery.ok, false, JSON.stringify(recovery));
     assert.equal(recovery.results.find(result => result.chat === "main")?.stopped, true, JSON.stringify({ recovery, warnings: h.warnings }));
     const stopped = await request();
-    assert.equal(stopped.status, "waiting", "it no longer reads as the AI at work");
+    assert.equal(stopped.status, "complete", "it no longer reads as the AI at work");
     assert.equal(stopped.error,
-      "Vibe64 could not resume this turn after the restart: goal-owner can no longer use this project. Choose Continue to try again.");
-    assert.ok(stopped.followup, "Continue resumes it");
+      "Vibe64 could not resume this turn after the restart: goal-owner can no longer use this project. Send a message to go on.");
+    assert.equal(assistantRoutingStatusLabel(stopped), "Stopped before it finished.");
     const entries = await notices();
     assert.equal(entries.length, 1, JSON.stringify(entries));
     assert.match(entries[0].system.text,
-      /^Vibe64 restarted at \d\d:\d\d UTC \(it was stopped and started again\)\.\nNot resumed: goal-owner can no longer use this project\. Choose Continue to try again\.$/u);
+      /^Vibe64 restarted at \d\d:\d\d UTC \(it was stopped and started again\)\.\nNot resumed: goal-owner can no longer use this project\.$/u);
     assert.equal(entries[0].metadata.vibe64TurnInterruption.outcome, "not-resumed");
     assert.equal(events("vibe64.turn_resume.recovery_stopped"), 1, JSON.stringify(h.warnings));
     const failures = events("vibe64.turn_resume.recovery_failed");

@@ -188,7 +188,7 @@ test("a sign-in refusal right after Vibe64 continued from one is refused again; 
   assert.equal(turnInterruptionAccountWait("sign-in"), "Sign in to the AI account again in AI Accounts, and Vibe64 continues this turn.");
   // The loop rule's stop names the sign-in.
   assert.equal(interruptionNotice(signIn, "loop").text, "The AI account needs signing in again at 05:32 UTC: Not logged in · Please run /login.\n" +
-    "Not resumed: stopped: the AI account was signed out three times in a row while it ran. Choose Continue to try again.");
+    "Not resumed: stopped: the AI account was signed out three times in a row while it ran.");
 });
 
 test("what ended a turn this server sent, and that a chat's turn resumes by itself only after an orderly restart", () => {
@@ -212,15 +212,17 @@ test("what ended a turn this server sent, and that a chat's turn resumes by itse
     [false, true, true, false, false, false, false, false, false]);
   // Every other end stops it: its red entry's outcome, its one plain message, and the words a stopped plan's bar shows.
   assert.deepEqual(interruptionStop({ cause: "connection", detail: "The connection to Codex was lost." }), { outcome: "not-resumed",
-    error: "The connection to the AI was lost: The connection to Codex was lost. Choose Continue to try again.",
+    error: "The connection to the AI was lost: The connection to Codex was lost. Send a message to go on.",
     summary: "the connection to the AI was lost" });
   assert.deepEqual(interruptionStop({ cause: "sign-in" }), { outcome: "sign-in",
-    error: "The AI account needs signing in again. Sign in to it again in AI Accounts, then choose Continue.",
+    error: "The AI account needs signing in again. Sign in to it again in AI Accounts, then send a message.",
     summary: "the AI account is signed out" });
   assert.deepEqual(interruptionStop({ cause: "usage-limit", detail: "You've hit your session limit" }), { outcome: "usage-limit",
-    error: "The AI account reached its usage limit: You've hit your session limit. Choose Continue once the limit resets.",
+    error: "The AI account reached its usage limit: You've hit your session limit. Once the limit resets, send a message.",
     summary: "the AI account reached its usage limit" });
-  assert.equal(interruptionStop({ cause: "crash" }).error, "Vibe64 restarted (the server stopped unexpectedly). Choose Continue to try again.");
+  assert.equal(interruptionStop({ cause: "crash" }).error, "Vibe64 restarted (the server stopped unexpectedly). Send a message to go on.");
+  // A stopped plan's stop names its Retry.
+  assert.equal(interruptionStop({ cause: "crash" }, { action: "Retry" }).error, "Vibe64 restarted (the server stopped unexpectedly). Choose Retry to try again.");
 });
 
 test("the red entry and the AI's note say what happened, with the time in UTC on the server and the viewer's own clock", () => {
@@ -233,11 +235,11 @@ test("the red entry and the AI's note say what happened, with the time in UTC on
   assert.deepEqual(turnInterruptionLines(notice.data.vibe64TurnInterruption, perth),
     ["Vibe64 crashed at 12:18: read ECONNRESET.", "Resumed after Vibe64 restarted at 12:18."]);
   assert.equal(interruptionNotice({ ...interruption, crashMessage: "" }, "loop").text,
-    "Vibe64 restarted at 04:18 UTC (the server stopped unexpectedly).\nNot resumed: stopped: Vibe64 stopped unexpectedly three times in a row while it ran. Choose Continue to try again.");
+    "Vibe64 restarted at 04:18 UTC (the server stopped unexpectedly).\nNot resumed: stopped: Vibe64 stopped unexpectedly three times in a row while it ran.");
   assert.equal(interruptionNotice({ key: "g", cause: "update", at: interruption.at }, "loop", { goal: true }).text,
     "Vibe64 was updated at 04:18 UTC, which stopped this turn.\nNot resumed: stopped: Vibe64 was stopped and started again 10 times in a row while it ran. Choose Continue to try again.");
   assert.equal(interruptionNotice({ key: "o", cause: "overloaded", at: interruption.at }, "loop").text,
-    "The AI service was overloaded at 04:18 UTC.\nNot resumed: stopped: the AI service was overloaded three times in a row while it ran. Choose Continue to try again.");
+    "The AI service was overloaded at 04:18 UTC.\nNot resumed: stopped: the AI service was overloaded three times in a row while it ran.");
   // A planned stop that what ran carried on through is one informational line, not a red entry.
   const update = interruptionNotice({ key: "u", cause: "update", at: interruption.at }, "resumed", { goal: true });
   assert.equal(update.text, "Vibe64 was updated at 04:18 UTC; the goal carried on.");
@@ -257,10 +259,10 @@ test("the red entry and the AI's note say what happened, with the time in UTC on
     { goal: true, error: "Sign in to Claude Code with your Claude account before continuing." }).text,
   "Vibe64 restarted at 04:18 UTC (it was stopped and started again).\nNot resumed: Sign in to Claude Code with your Claude account before continuing. Choose Continue to try again.");
   assert.equal(interruptionNotice({ key: "n", cause: "restart", at: interruption.at }, "not-resumed").text,
-    "Vibe64 restarted at 04:18 UTC (it was stopped and started again).\nNot resumed: choose Continue to try again.");
+    "Vibe64 restarted at 04:18 UTC (it was stopped and started again).\nNot resumed.");
   assert.equal(interruptionNotice({ key: "e", cause: "engine", at: interruption.at, detail: "Claude stopped unexpectedly (exit 137)." }, "failed",
     { error: "The AI account is unavailable." }).text,
-  "The AI engine stopped at 04:18 UTC: Claude stopped unexpectedly (exit 137).\nThe resume could not be sent: The AI account is unavailable. Choose Continue to try again.");
+  "The AI engine stopped at 04:18 UTC: Claude stopped unexpectedly (exit 137).\nThe resume could not be sent: The AI account is unavailable.");
   assert.equal(interruptionNotice({ key: "s", cause: "restart", at: interruption.at }, "stopped").text,
     "Vibe64 restarted at 04:18 UTC (it was stopped and started again).\nNot resumed: you stopped this turn.");
   assert.equal(resumeNoteForAi(interruption), "[Vibe64 note: your previous turn was interrupted. Vibe64 crashed at 04:18 UTC: " +
@@ -359,11 +361,11 @@ test("a usage limit's red entry says when the limit resets, on the viewer's cloc
     `The limit resets at ${perth("2026-12-04T08:00:00.000Z", { date: true })}; Vibe64 resumes it then.`);
   assert.equal(interruptionNotice(limit, "resumed").text.split("\n")[1], "Resumed after the usage limit reset.");
   assert.equal(interruptionNotice(limit, "loop").text.split("\n")[1],
-    "Not resumed: stopped: the AI account reached its usage limit three times in a row while it ran. Choose Continue to try again.");
-  // With no reset known, it waits for the person, as before.
+    "Not resumed: stopped: the AI account reached its usage limit three times in a row while it ran.");
+  // With no reset known, the request ends: the person's message goes on once the limit resets.
   const unknown = interruptionNotice({ key: "m:t", cause: "usage-limit", at: limit.at, detail: "You're out of usage credits" }, "usage-limit");
   assert.equal(unknown.text, "The AI account reached its usage limit at 14:39 UTC: You're out of usage credits.\n" +
-    "Not resumed: choose Continue, or send a message, once the limit resets.");
+    "Not resumed: the AI account reached its usage limit.");
   // The loop rule keeps each interruption's reset, which tells a later Prompt is too long from the AI's own error.
   assert.equal(nextTurnInterruptions([], { ...limit }, Date.parse(limit.at)).entry.resetAt, limit.resetAt);
 });

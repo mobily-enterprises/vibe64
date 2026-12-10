@@ -772,7 +772,7 @@ test("a message with attachments can't join the plan's next turn: it is refused 
   assert.equal((await readPlanState(f.context)).state, "building");
 });
 
-test("a message while the plan waits for Continue (a hand-over to Senior that couldn't start) is that Continue", async (t) => {
+test("a hand-over to Senior that couldn't start ends its request saying why; the next message is a request of its own", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(f.context);
@@ -786,14 +786,18 @@ test("a message while the plan waits for Continue (a hand-over to Senior that co
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   f.agent.sessionState = native;
   assert.deepEqual(fields(f.state(), ["status", "delivery", "stage", "resumeImplementation"]),
-    { status: "waiting", delivery: "pending", stage: "planning", resumeImplementation: true });
+    { status: "complete", delivery: "pending", stage: "planning", resumeImplementation: true });
+  assert.equal(f.state().error, "Wait for the current turn to finish before sending a new request.", "it says why it ended");
+  assert.equal(assistantNextStep({ request: f.state() }).primary, null, "nothing continues it");
   const sent = f.sends.length;
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
   await f.service.send("session-1", message("m-2", "Also keep the old label."), f.context);
-  assert.equal(f.sends.length, sent + 1, "the message sent the waiting turn");
-  assert.equal(f.sends.at(-1).input.displayMessage, "Senior changes the plan.");
-  assert.match(f.sends.at(-1).input.message, STEERED("m-2", "Also keep the old label."));
-  assert.deepEqual([f.state().messageId, f.state().status], ["request-1", "working"]);
-  assert.equal((await readPlanState(f.context)).state, "building");
+  assert.equal(f.sends.length, sent + 1, "the message reached the AI");
+  assert.notEqual(f.sends.at(-1).input.displayMessage, "Senior changes the plan.", "the hand-over that couldn't start never runs");
+  assert.match(f.sends.at(-1).input.message, /Also keep the old label\./u);
+  assert.deepEqual(fields(f.state(), ["messageId", "status", "planInvolved"]), { messageId: "m-2", status: "working", planInvolved: false });
+  // The plan the hand-over came from pauses at the message: its Retry goes on.
+  assert.equal((await readPlanState(f.context)).stopped.reason, "message");
 });
 
 test("the person's Stop stops the plan; the AI asking something, or two turns without progress, stop it too", async (t) => {
@@ -1195,7 +1199,7 @@ test("a message at a plan whose first turn never left (refused) is answered, nev
   f.rejectAdmission({ ok: false, delivered: false, code: "conversation_invalid_message", error: "Refused." });
   await assert.rejects(f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context));
   f.rejectAdmission(undefined);
-  assert.deepEqual(fields(f.state(), ["status", "delivery"]), { status: "waiting", delivery: "failed" });
+  assert.deepEqual(fields(f.state(), ["status", "delivery"]), { status: "complete", delivery: "failed" });
   const sent = f.sends.length;
   await f.service.send("session-1", message("m-2", "Is it running?"), f.context);
   assert.equal(f.sends.length, sent + 1, "the message reached the AI");
@@ -1203,7 +1207,9 @@ test("a message at a plan whose first turn never left (refused) is answered, nev
   assert.notEqual((await readPlanState(f.context)).state, "building", "no plan reads Building with nothing to build it");
 });
 
-test("an answer to Senior's question while it changes the plan carries that change on, no longer waiting for an answer", async (t) => {
+// Senior's change to a building plan carries the plan (planBound): its question stops the plan, which never reads
+// Building with nothing to build it (10 Dec 2026), and the person's answer carries the plan on (item 33).
+test("Senior's question while it changes a building plan stops the plan for the person's answer, which carries the plan on", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(f.context);
@@ -1219,13 +1225,21 @@ test("an answer to Senior's question while it changes the plan carries that chan
   f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: f.state().followup?.messageId || f.state().messageId,
     text: "Senior changes the plan." }, messages: [{ role: "assistant", text: ASKED }] }];
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(f.state().awaitingAnswer, true);
+  assert.deepEqual(fields(f.state(), ["status", "awaitingAnswer", "resumeImplementation"]), { status: "complete", awaitingAnswer: undefined,
+    resumeImplementation: undefined });
+  assert.equal((await readPlanState(f.context)).stopped.reason, "question", "the plan waits for the answer, never Building");
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  const sent = f.sends.length;
   await f.service.send("session-1", message("answer-1", "Yes"), f.context);
-  assert.deepEqual(fields(f.state(), ["status", "awaitingAnswer"]), { status: "working", awaitingAnswer: undefined });
-  assert.match(f.sends.at(-1).input.message, STEERED("answer-1", "Yes"));
+  assert.equal(f.sends.length, sent + 1, "the answer reached the AI");
+  assert.match(f.sends.at(-1).input.message, /Yes/u);
+  assert.equal(f.state().status, "working");
+  assert.equal((await readPlanState(f.context)).state, "building", "the answer carries the plan on");
 });
 
-test("a message joining a step that waits for Continue renames the step's own steering line, never one its request quotes", async (t) => {
+// A step is sent as it was prepared (10 Dec 2026: no Continue re-prepares it); a message that joined after it waits,
+// joined, for the person's own request once that turn ends (takeUnanswered).
+test("a message joining a step whose delivery is unconfirmed checks it, sending the step once as prepared; the message stays joined for after that turn", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(f.context);
@@ -1237,15 +1251,23 @@ test("a message joining a step that waits for Continue renames the step's own st
   const native = f.agent.sessionState;
   f.agent.sessionState = async () => ({ turn: { active: true, id: turnId } });
   await f.service.handPlanToSenior("session-1", { messageId: "answer-1", turnId, operation: "write" }, f.context);
-  f.agent.sessionState = async () => ({ turn: { active: true, id: "someone-elses-turn" } });
-  await f.service.afterTurn("session-1", end(f.state()), f.context);
   f.agent.sessionState = native;
-  assert.equal(f.state().status, "waiting");
+  // Senior's turn may have left: its admission's answer is lost.
+  f.failAdmission();
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  f.failAdmission(false);
+  assert.deepEqual(fields(f.state(), ["status", "delivery"]), { status: "complete", delivery: "uncertain" });
+  // The AI never received it: the message that joins it sends the step, once.
+  f.agent.inspectMessageAdmission = async () => ({ admission: "not-admitted" });
+  const sent = f.sends.length;
   await f.service.send("session-1", message("m-2", "Also keep the old label."), f.context);
+  assert.equal(f.sends.length, sent + 1, "Check delivery sent the step once");
   const lines = f.sends.at(-1).input.message.match(/^Accepted steering: .*$/gmu);
   assert.equal(lines.length, 2, "the request's quoted line, then the step's own");
   assert.doesNotMatch(lines[0], /m-2/u, "the quoted request stays as it was");
-  assert.match(lines[1], /answer-1.*m-2/u, "the step's own line names every accepted message");
+  assert.match(lines[1], /answer-1/u, "the step's own line, as it was prepared");
+  assert.doesNotMatch(lines[1], /m-2/u, "never re-prepared");
+  assert.equal(f.state().steering.find(({ messageId }) => messageId === "m-2")?.unanswered, true, "the message stays joined, for after that turn");
 });
 
 // Item 29, 8 Dec 2026: another session's "please run vibe64-helper session update" was routed in Auto as this chat's plan

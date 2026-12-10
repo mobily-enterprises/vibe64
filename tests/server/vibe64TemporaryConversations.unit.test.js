@@ -653,11 +653,11 @@ test("temporary Auto requests cannot retry or continue into planning or review",
     f.native.status = "completed";
     await f.service.afterTemporaryTurn("one", { conversationId: "native", temporaryRun: { state: "completed", providerTurnId: "turn-1" } });
     const finished = JSON.parse((await f.store.readSessionConversation("one", "chat")).routingMetadata.assistant_routing_request);
-    assert.equal(finished.status, "waiting");
+    assert.equal(finished.status, "complete");
     assert.match(finished.error, /Main chat only/);
     for (const delivery of ["failed", "pending", "uncertain"]) {
       await f.store.writeSessionConversation("one", "chat", { routingMetadata: { ...record.routingMetadata,
-        assistant_routing_request: JSON.stringify({ ...request, messageId: "pending", status: "waiting", delivery }) } });
+        assistant_routing_request: JSON.stringify({ ...request, messageId: "pending", status: "complete", delivery }) } });
       await assert.rejects(f.service.startTemporaryConversationTurn("one", {
         conversationId: "chat", messageId: "pending", message: "Explain this",
         ...(delivery === "pending" ? { reviewAction: "retry" } : {})
@@ -678,7 +678,7 @@ test("archive routing cleanup can finish a closing temporary chat without reopen
     const helper = { conversationId: "router", runId: "router-turn", selection: f.selection,
       scope: { id: "router_5a7ed000", runtimeRoot: path.join(helperRoot, "runtime"), workdir: path.join(helperRoot, "workdir") } };
     await f.store.writeSessionConversation("one", "chat", { state: "closing", routingMetadata: { ...record.routingMetadata,
-      assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "waiting", delivery: "failed", messageId: "owned-helper",
+      assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "complete", delivery: "failed", messageId: "owned-helper",
         input: { message: "Preserved request" }, mode: "auto", helper }) } });
     await assert.rejects(f.service.cancelTemporaryConversationRouting("one", { conversationId: "chat", messageId: "other" }), /routing request changed/);
     await assert.rejects(f.service.cancelTemporaryConversationRouting("one", { conversationId: "chat", messageId: "owned-helper" }), /helper could not be closed/);
@@ -709,7 +709,7 @@ test("Close retains a temporary chat when its saved helper cannot be cleaned up"
     const helper = { conversationId: "router", runId: "router-turn", selection: f.selection,
       scope: { id: "router_5a7ed000", runtimeRoot: path.join(helperRoot, "runtime"), workdir: path.join(helperRoot, "workdir") } };
     await f.store.writeSessionConversation("one", "chat", { routingMetadata: { ...record.routingMetadata,
-      assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "waiting", delivery: "failed", messageId: "owned-helper", input: { message: "Preserved request" }, mode: "auto", helper }) } });
+      assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "complete", delivery: "failed", messageId: "owned-helper", input: { message: "Preserved request" }, mode: "auto", helper }) } });
     await assert.rejects(f.service.deleteTemporaryConversation("one", { conversationId: "chat" }), /routing helper could not be closed/);
     const retained = await f.store.readSessionConversation("one", "chat");
     assert.equal(retained.state, "open");

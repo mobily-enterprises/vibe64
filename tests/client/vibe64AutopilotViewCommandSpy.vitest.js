@@ -198,9 +198,9 @@ function mountMainConversationLog({ render = false, speech = { voices: [{ id: "c
 }
 
 describe("Vibe64 direct session view", () => {
-  it("sends implementation as new human work and uses the workflow action for stage continuation", async () => {
+  it("sends implementation as new human work and uses the workflow action for Check delivery", async () => {
     const component = readAutopilotViewSource();
-    const owner = component.match(/async function sendRoutingAction\(kind\) \{[\s\S]*?\n\}/u)?.[0];
+    const owner = component.match(/async function sendRoutingAction\(action\) \{[\s\S]*?\n\}/u)?.[0];
     expect(owner).toBeTruthy();
     const routingRequest = vue.ref({ messageId: "planning-request", input: { message: "Make a plan" }, workPlan: { revision: "current-plan" } });
     const routingActionSending = vue.ref("");
@@ -228,30 +228,30 @@ describe("Vibe64 direct session view", () => {
     });
     finish({ ok: true }); await pending;
     expect(routingActionSending.value).toBe("");
-    await action("continue");
+    await action("check");
     expect(props.conversationRuntime.continueWorkflow).toHaveBeenCalledExactlyOnceWith(routingRequest.value);
     expect(props.sendAgentMessage).toHaveBeenCalledTimes(1);
     let finishContinue;
     props.conversationRuntime.continueWorkflow.mockImplementationOnce(() => new Promise(resolve => { finishContinue = resolve; }));
-    const continuing = action("continue");
-    expect(routingActionSending.value).toBe("continue");
-    await action("continue");
+    const continuing = action("check");
+    expect(routingActionSending.value).toBe("check");
+    await action("check");
     expect(props.conversationRuntime.continueWorkflow).toHaveBeenCalledTimes(2);
     finishContinue({ ok: true }); await continuing;
     props.conversationRuntime.continueWorkflow.mockRejectedValueOnce(new Error("Plan changed"));
-    expect(await action("continue")).toBe(false);
+    expect(await action("check")).toBe(false);
     expect(routingActionError.value).toBe("Plan changed");
     props.sendAgentMessage.mockResolvedValueOnce(false);
     expect(await action("implement")).toBe(false);
     expect(routingActionError.value).toContain("did not start");
     expect(routingActionSending.value).toBe("");
-    // Check delivery continues the waiting request, as its Continue does.
+    // Check delivery again, after the refused one.
     await action("check");
     expect(props.conversationRuntime.continueWorkflow).toHaveBeenCalledTimes(4);
     expect(props.conversationRuntime.continueWorkflow).toHaveBeenLastCalledWith(routingRequest.value);
-    // With nothing waiting, Continue sends nothing; a goal's Continue, a stopped plan's actions and lost progress need no request.
+    // With no request, Check delivery sends nothing; a goal's Continue, a stopped plan's actions and lost progress need no request.
     routingRequest.value = null;
-    expect(await action("continue")).toBe(undefined);
+    expect(await action("check")).toBe(undefined);
     expect(props.conversationRuntime.continueWorkflow).toHaveBeenCalledTimes(4);
     props.conversationRuntime.changeGoal = vi.fn(async () => ({ ok: true }));
     props.conversationRuntime.goalState = vue.ref({ error: "The goal's model is no longer available." });

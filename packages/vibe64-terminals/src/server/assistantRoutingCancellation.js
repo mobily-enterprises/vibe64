@@ -27,22 +27,20 @@ import { conversationStopFields } from "./conversationStop.js";
 const STOPPED_PLAN = Object.freeze({ reason: "stop", message: "Stopped at your request: Retry goes on with the plan." });
 
 /**
- * Stop's mark on the saved request: stopped and waiting for Continue, its outcome gone, and no longer waiting for the
- * person's answer, which Stop ends instead of answering it. True when no turn of its own is left to interrupt: it was
- * not yet sent, or its turn ended asking the person.
+ * Stop's mark on the saved request: it ends, stopped, its outcome gone, no longer waiting for the person's answer, which
+ * Stop ends instead of answering it; a message that may still be on its way keeps its delivery, so only Check delivery
+ * or a changed assistant replaces it. True when no turn of its own is left to interrupt: it was not yet sent, or its turn
+ * ended asking the person (the caller still interrupts a turn that runs, stopRequestAndTurn).
  * @param {object} state the saved routing request
- * @param {{ by: string, name?: string, at: string }} stoppedBy who or what stopped it, and when (conversationStopFields),
- *   which the next-step card words on the viewer's own clock
+ * @param {{ by: string, name?: string, at: string }} stoppedBy who or what stopped it, and when (conversationStopFields)
  */
 function markStopped(state, stoppedBy) {
   const unsent = ["routing", "pending", "failed"].includes(state.delivery) && !state.attemptedMessageId;
   const asked = state.awaitingAnswer === true;
-  state.stopped = true;
-  state.stoppedBy = stoppedBy;
-  state.status = "waiting";
+  Object.assign(state, { stopped: true, stoppedBy, status: "complete" });
   delete state.outcome;
   delete state.awaitingAnswer;
-  // Its error said it was unsent, or that it waits for the person's answer: neither is so now.
+  // Its error said it was unsent, or that it asked the person: neither is so now.
   if (unsent || asked) delete state.error;
   return unsent || asked;
 }
@@ -242,12 +240,14 @@ function createAssistantRoutingCancellation({
     let state = null;
     let pending = false;
     let checkOnly = false;
+    let bound = false;
     await store.mutateSession(sessionId, async () => {
       state = await read(store, sessionId);
       if (!state) return;
       checkOnly = onlyHostCheck(context, state);
+      bound = planBound(state);
       pending = markStopped(state, conversationStopFields(routingOptions));
-      if (planBound(state)) endWithPlan(state);
+      if (bound) endWithPlan(state);
       for (const messageId of assistantWorkflowMessageIds(state)) {
         routingState.stopping.add(records.cancelKey(sessionId, context, messageId));
       }
@@ -255,7 +255,7 @@ function createAssistantRoutingCancellation({
     });
     if (!state) return false;
     await records.announce(context, state);
-    const stoppedPlan = (planBound(state) || records.checkRunning(context)) && await records.stopPlan(context, STOPPED_PLAN);
+    const stoppedPlan = (bound || records.checkRunning(context)) && await records.stopPlan(context, STOPPED_PLAN);
     if (!task && state.helper) {
       const releasing = exclusive(sessionId, routingOptions, async current => {
         const latest = await read(current.runtime.store, sessionId);
@@ -292,7 +292,7 @@ function createAssistantRoutingCancellation({
       // Cancelled, unlike Stop, never returns the message to the draft.
       route.stopped = true;
       route.cancelled = true;
-      route.status = "waiting";
+      route.status = "complete";
       delete route.outcome;
       if (unsent) delete route.error;
       await store.writeMetadataValue(sessionId, STATE_KEY, JSON.stringify(route));

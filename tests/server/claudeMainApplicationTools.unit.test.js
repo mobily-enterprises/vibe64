@@ -4,7 +4,7 @@ import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
 // Claude in Main chat uses the application's actions (its application tools) in every turn it runs for a person: the
-// person's own turns and Continue, and the turns Vibe64 sends for them (a workflow's next step, a turn resumed after a
+// person's own turns, and the turns Vibe64 sends for them (a workflow's next step, a turn resumed after a
 // restart, a project message). Each acts as that person with their current access, so a person the assistant host
 // no longer resolves gets no action. Claude is the goal harness's stand-in (claudeGoalTestHelpers.js): a message naming
 // APP-TOOLS has it search the application's actions, and REPORT-CONTINUE has it report that more work remains, then,
@@ -30,10 +30,11 @@ function assertSucceeded(call, label) {
   assert.equal(call.result?.ok, true, `${label}: ${JSON.stringify(call)}`);
 }
 
-function waitingRequest(h) {
+/** The saved request `messageId`, once it has ended. */
+function endedRequest(h, messageId) {
   return h.waitFor(async () => {
     const request = await routing(h);
-    return request?.status === "waiting" ? request : null;
+    return request?.messageId === messageId && request.status === "complete" ? request : null;
   }, async () => JSON.stringify({ request: await routing(h), warnings: h.warnings.slice(-8) }));
 }
 
@@ -41,7 +42,7 @@ async function interruptionNotices(h) {
   return (await h.store.readConversationLog("test")).filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:"));
 }
 
-test("Claude's application tools work in the person's turn, in the Continue implementation turn Vibe64 sends after it, and after the person's Continue", { timeout: 60_000 }, async t => {
+test("Claude's application tools work in the person's turn, in the Continue implementation turn Vibe64 sends after it, and in the person's next message", { timeout: 60_000 }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.routeAsSenior();
@@ -57,15 +58,15 @@ test("Claude's application tools work in the person's turn, in the Continue impl
     assert.equal((await turnOf(own))?.user?.messageId, "person-request");
     const nextTurn = await turnOf(next);
     assert.ok(nextTurn?.user?.messageId && nextTurn.user.messageId !== "person-request", JSON.stringify(nextTurn?.user));
-    // That step waits for the person; their Continue sends the work on, and the step after it is Vibe64's once more.
-    const waiting = await waitingRequest(h);
-    assert.equal(waiting.messageId, "person-request");
-    const continued = await h.sendAsPerson({ messageId: "person-request", message, reviewAction: "retry" });
-    assert.notEqual(continued.ok, false, JSON.stringify(continued));
+    // That step's wait ends the request; the person's next message sends the work on, and the step after it is Vibe64's
+    // once more.
+    await endedRequest(h, "person-request");
+    const followed = await h.sendAsPerson({ messageId: "person-next", message });
+    assert.notEqual(followed.ok, false, JSON.stringify(followed));
     const calls = await settledCalls(h, 4);
-    assertSucceeded(calls[2], "the turn the person's Continue sent");
-    assertSucceeded(calls[3], "the step Vibe64 sent after the Continue");
-    await waitingRequest(h);
+    assertSucceeded(calls[2], "the turn the person's next message sent");
+    assertSucceeded(calls[3], "the step Vibe64 sent after that message");
+    await endedRequest(h, "person-next");
     assert.deepEqual(await interruptionNotices(h), [], "no turn was interrupted");
   });
 });

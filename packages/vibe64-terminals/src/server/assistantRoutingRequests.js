@@ -9,9 +9,7 @@ import {
   assistantWorkflowRole
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
-import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { ASSISTANT_FINISHING_DEFAULTS } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { workPlanStep } from "../shared/assistantWorkPlan.js";
 
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
 
@@ -64,9 +62,12 @@ function joinSteering(request, input, steeredTurnId, result, serverRunId) {
   delete request.outcome;
   const turnId = receiptTurnId(result);
   const undecided = request.status === "working" && request.delivery === "accepted";
-  const settled = request.status === "waiting" && ["accepted", "pending"].includes(request.delivery);
+  // Its turn ended unfinished (why in its error, or asking the person) as the steer started its own turn: a resume a
+  // restart refused because this message was starting (assistantRoutingInterruptions.js), a refused step.
+  const unfinished = request.status === "complete" && ["accepted", "pending"].includes(request.delivery) &&
+    Boolean(request.error || request.awaitingAnswer);
   if (result?.deliveryMode !== "new_turn" || !turnId || turnId === request.turnId || !steeredTurnId ||
-      request.turnId !== steeredTurnId || request.stopped || request.cancelled || !(undecided || settled)) return;
+      request.turnId !== steeredTurnId || request.stopped || request.cancelled || !(undecided || unfinished)) return;
   Object.assign(request, { turnId, status: "working", delivery: "accepted", serverRunId });
   // What the replaced turn's end prepared for Continue belongs to that turn.
   for (const field of ["error", "followup", "awaitingAnswer"]) delete request[field];
@@ -110,11 +111,14 @@ function assistantActHandsOn(request) {
 }
 const usesWorkPlan = state => state.planInvolved === true;
 /**
- * Whether the request's step belongs to the plan: its Review and Deslop, Senior's review of it, or an implementation
- * from it. Such a request can't outlive its plan (endWithPlan).
+ * Whether the request carries the plan: its Review and Deslop, Senior's review of it, an implementation from it, or
+ * Senior's change to it while it is built (resumeImplementation), which hands the implementation back. The person's
+ * message joins it while the plan builds; ended unfinished, it stops the plan, which only Retry or Fix it carries on;
+ * it can't outlive its plan (endWithPlan).
  * @param {object | null} request the saved routing request
  */
-const planBound = (request) => Boolean(request) && usesWorkPlan(request) && ["review", "implementation"].includes(request.stage);
+const planBound = (request) => Boolean(request) && (usesWorkPlan(request) && ["review", "implementation"].includes(request.stage) ||
+  request.resumeImplementation === true);
 // What a request keeps only while its step can go on: what Continue would send, the reported outcome it would act on,
 // and what it waits for.
 const STEP_FIELDS = Object.freeze(["followup", "outcome", "error", "awaitingAnswer"]);
@@ -132,7 +136,7 @@ const noticeKey = (request) => request.turnId || request.messageId;
  */
 function endWithPlan(request) {
   request.status = "complete";
-  for (const field of STEP_FIELDS) delete request[field];
+  for (const field of [...STEP_FIELDS, "resumeImplementation"]) delete request[field];
 }
 function failure(message, code) {
   return new AppError(409, message, { code });
@@ -232,8 +236,8 @@ function prepareCopiedAssistantRouting(metadata = {}) {
     if (request.status !== "complete") {
       Object.assign(request, {
         stopped: true,
-        status: "waiting",
-        error: "Copied workflow is stopped. Inspect retained delivery before continuing."
+        status: "complete",
+        error: "Copied workflow is stopped. Check delivery before sending its message again."
       });
     }
     if (request.helper) request.helper.executionId = "";
@@ -277,25 +281,6 @@ async function followupConversation(store, sessionId) {
   return { messages: visibleMessages(turns, FOLLOWUP_SNAPSHOT_MESSAGES) };
 }
 
-/**
- * Whether the request's prepared step still fits the plan, when it involves one: Senior's review fits any active plan
- * whose every item is proven, or the plan it was decided on (completed too); any other step needs that
- * plan active and unchanged, except that the person's Continue goes on with an implementation from the active plan as
- * it now is.
- * @param {object} state the saved routing request, with its prepared follow-up
- * @param {{ status: string, revision: string, text: string } | null} plan the current plan
- * @param {{ continued?: boolean }} [options] continued: the person's Continue asks for the step
- */
-function followupFitsPlan(state, plan, { continued = false } = {}) {
-  if (!usesWorkPlan(state)) return true;
-  const unchanged = Boolean(plan) && plan.revision === state.followup.planRevision;
-  if (state.stage === "review") {
-    return plan?.status === "active" && (unchanged || workPlanStep(plan)?.step === "review") || plan?.status === "completed" && unchanged;
-  }
-  // The AI's turn that runs the plan's final check checks the plan its Review and Deslop completed, as it was.
-  if (assistantRunsWholeChecks(state)) return unchanged;
-  return plan?.status === "active" && (unchanged || continued && state.stage === "implementation");
-}
 function withSelection(context, selection) {
   return {
     ...context,
@@ -327,7 +312,6 @@ export {
   fromAnotherSession,
   noticeKey,
   followupConversation,
-  followupFitsPlan,
   joinSteering,
   steeringLine,
   planBound,

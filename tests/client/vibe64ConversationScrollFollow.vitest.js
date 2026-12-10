@@ -591,7 +591,7 @@ describe("Vibe64 conversation scroll following", () => {
     expect(nodeText(container)).not.toContain("Failed:");
     expect(nodeText(container)).toContain("Pending");
     expect(delivery.find("message-1")).not.toBeNull();
-    route.value = { ...route.value, status: "waiting", delivery: "uncertain", error: "Lost confirmation." };
+    route.value = { ...route.value, status: "complete", delivery: "uncertain", error: "Lost confirmation." };
     response.resolve(false);
     await sending;
     await flushScrollWork();

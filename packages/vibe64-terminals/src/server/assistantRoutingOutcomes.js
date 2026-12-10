@@ -133,6 +133,26 @@ function refusePlanningOutcome(state, input) {
   throw failure("Planning alone does not authorise implementation.", "vibe64_assistant_workflow_planning_outcome_refused");
 }
 
+/**
+ * Why a turn ended without a report Vibe64 can act on, in its own words (10 Dec 2026: four causes read alike as "ended
+ * without reporting how far it got", and neither the person nor the AI could tell which): the turn didn't complete, it
+ * reported nothing, its report named another turn, or the plan or its Progress changed after the report.
+ * @returns {{ summary: string, message: string }} the stop's short words and its message
+ */
+function endedWithoutReport(state, run, outcome, plan) {
+  const turn = `The ${state.stage} turn`;
+  if (run.state !== "completed") return { summary: `the AI's turn ${run.state || "stopped"}`, message: `${turn} ${run.state || "stopped"}.` };
+  if (!outcome) return { summary: "the AI ended its turn without reporting", message: `${turn} ended without reporting how far it got.` };
+  if (outcome.turnId !== state.turnId) {
+    return { summary: "the AI's report named another turn", message: `${turn} ended, and its report named another turn.` };
+  }
+  const changed = (plan?.revision || null) !== outcome.planRevision ? "the plan" : "the plan's Progress";
+  return {
+    summary: `${changed} changed after the AI's report`,
+    message: `${turn} ended after ${changed} changed since its report, so the report no longer says where it got.`
+  };
+}
+
 /** Whether the plan's state record says Checking and was written before `since` (an ISO time; "" is never). */
 async function checkingBefore(context, since) {
   const planState = await readPlanState(context);
@@ -195,11 +215,11 @@ function createAssistantRoutingOutcomes({
   }
 
   /**
-   * A refused automatic step (the request's next turn): it waits for the person's Continue, its delivery uncertain
-   * when its message may have left. Nothing starts it by itself later.
+   * A refused automatic step (the request's next turn): the request ends with why, and nothing starts it by itself
+   * later; where its message may have left, its delivery stays uncertain for Check delivery, which never sends it twice.
    */
   async function settleRefusedStep(context, state, error) {
-    state.status = "waiting";
+    state.status = "complete";
     state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
     state.error = error.message;
     await records.save(context, state);
@@ -408,18 +428,17 @@ function createAssistantRoutingOutcomes({
       if (admission.isClosing() || routingState.running.has(key)) return;
       const state = await read(context.runtime.store, sessionId);
       joined = Boolean(state?.steering?.some((entry) => entry.unanswered));
-      // Nothing is decided again at a turn's end but that turn's own request: a step another turn came before waits for
-      // the person's Continue. A stopped turn is already paused: it waits for Continue.
+      // Nothing is decided again at a turn's end but that turn's own request: a request another turn came before, or
+      // one the person stopped, has already ended.
       if (!state || state.status !== "working" || state.delivery !== "accepted") return;
       if (!routingState.allowAuto && state.mode === "auto") {
-        state.status = "waiting";
+        state.status = "complete";
         state.error = "Auto is available in Main chat only. Choose Senior or Junior and send a fresh request.";
         await records.save(context, state);
         return;
       }
       if (!state.turnId) {
-        // An inspection that fails decides nothing; the request still settles
-        // as waiting, never stays working.
+        // An inspection that fails decides nothing; the request still ends, never stays working.
         const receipt = await agent.inspectMessageAdmission(sessionId, {
           messageId: activeMessage(state).messageId || state.messageId,
           threadId: state.threadId
@@ -427,8 +446,8 @@ function createAssistantRoutingOutcomes({
         if (receipt?.admission === "accepted") state.turnId = receiptTurnId(receipt);
       }
       if (!state.turnId) {
-        state.status = "waiting";
-        state.error = "The AI's turn for this request could not be confirmed. Resume to continue it, or Cancel this request.";
+        state.status = "complete";
+        state.error = "The AI's turn for this request could not be confirmed. Send a message to go on.";
         await records.save(context, state);
         return;
       }
@@ -441,20 +460,23 @@ function createAssistantRoutingOutcomes({
       const interruption = await interruptionOf(state, run);
       if (interruption && await afterInterruption(sessionId, context, state, interruption)) return;
       if (!state.workflow && state.stage !== "planning") {
-        state.status = run.state === "completed" ? "complete" : "waiting";
+        state.status = "complete";
         await records.save(context, state);
         return;
       }
-      // Questions the composer offers answer controls for wait for the person's
-      // answer, whatever outcome was reported, also when the AI added a short
-      // message after them. The tail holds every message since the person's latest
-      // one, as far as the lookback can read. A plan this turn worked waits ("the AI
-      // asked you something"), and the person's answer carries it on (item 33).
+      // A turn that ends asking the person something ends its request, whatever outcome was reported, also when the AI
+      // added a short message after its questions: their reply is the next request. The tail holds every message since
+      // the person's latest one, as far as the lookback can read. A plan this turn worked stops ("the AI asked you
+      // something"), and the person's answer carries it on (item 33, admission's planActionStep).
       if (!state.stopped && run.state === "completed" && assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(
         await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 })
       ))) {
-        Object.assign(state, { status: "waiting", awaitingAnswer: true, error: "Waiting for your answer. Reply in chat to continue." });
-        if (planBound(state)) await records.stopPlan(context, { reason: "question", message: "The AI asked you something: your answer in chat carries the plan on." });
+        if (planBound(state)) {
+          await planChecks.stopWithRequest(context, state, { reason: "question", message: "The AI asked you something: your answer in chat carries the plan on." });
+          return;
+        }
+        // Ended, its AI's question is the person's to answer: the session needs them (sessionWaitsForPerson).
+        Object.assign(state, { status: "complete", awaitingAnswer: true });
         await records.save(context, state);
         return;
       }
@@ -488,19 +510,16 @@ function createAssistantRoutingOutcomes({
       delete state.reportSteered;
       if (state.stopped || run.state !== "completed" || !outcome || outcome.turnId !== state.turnId ||
           (plan?.revision || null) !== outcome.planRevision || (plan?.progressRevision || null) !== outcome.progressRevision) {
-        // A turn of the plan that ended without finishing stops it: only the person's Fix it or Retry goes on.
+        // A turn of the plan that ended without finishing stops it, saying which way: only the person's Fix it or Retry
+        // goes on. Any other request ends with why: the person's next message goes on.
+        const ended = state.stopped ? null : endedWithoutReport(state, run, outcome, plan);
         if (planBound(state)) {
-          const how = run.state === "completed" ? "ended without reporting how far it got" : run.state || "stopped";
-          await planChecks.stopWithRequest(context, state, {
-            reason: state.stopped ? "stop" : "ended",
-            message: state.stopped ? "Stopped at your request." : `The ${state.stage} turn ${how}.`
-          });
+          await planChecks.stopWithRequest(context, state, ended ? { reason: "ended", ...ended } : { reason: "stop", message: "Stopped at your request." });
           return;
         }
-        state.status = "waiting";
-        state.error = state.stopped ? "Paused at your request." : run.state !== "completed" ? `The ${state.stage} turn ${run.state || "stopped"}. Resume when ready.`
-          : "The turn ended without a confirmed workflow outcome. Resume the retained stage to finish it.";
-        if (state.workflow && !state.stopped) await records.prepareFollowup(context, state, state.stage);
+        state.status = "complete";
+        if (ended) state.error = `${ended.message} Send a message to go on.`;
+        else delete state.error;
         await records.save(context, state);
         return;
       }
@@ -512,8 +531,8 @@ function createAssistantRoutingOutcomes({
         const other = entries.findIndex((turn, index) => index > own && turn.user && !steered.includes(turn.user.messageId));
         const hasFinal = own >= 0 && entries.slice(own, other < 0 ? undefined : other).some(turn => turn.assistant?.text?.trim());
         if (!hasFinal) {
-          state.status = "waiting";
-          state.error = "The work finished, but its final explanation was not confirmed. Check delivery before completing recovery.";
+          state.status = "complete";
+          state.error = "The work finished, but its final explanation was not confirmed.";
           await records.save(context, state);
           return;
         }
@@ -540,16 +559,17 @@ function createAssistantRoutingOutcomes({
         await planChecks.stopWithRequest(context, state, { reason: "ended", message: outcome.explanation });
         return;
       }
+      // The AI's "wait" ends its request: its reply says what it needs, and the person's next message goes on. Nothing
+      // waits for a Continue that would only bring the same answer (whs2, 10 Dec 2026: "Waits for you: changing the
+      // plan", Continue, the same reply, again).
       if (outcome.decision === "wait") {
-        state.status = "waiting";
-        state.error = outcome.explanation;
-        await records.prepareFollowup(context, state, state.stage);
+        state.status = "complete";
         await records.save(context, state);
         await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
         return;
       }
       state.stalledTurns = outcome.progress ? 0 : (state.stalledTurns || 0) + 1;
-      const stalled = state.stalledTurns >= 2 ? "Two turns reported no progress. Inspect the blocker before resuming." : "";
+      const stalled = state.stalledTurns >= 2 ? "Two turns reported no progress. Send a message to go on." : "";
       if (stalled && planBound(state)) {
         await planChecks.stopWithRequest(context, state, { reason: "stalled", message: `Two turns reported no progress: ${outcome.explanation}` });
         return;
@@ -563,9 +583,8 @@ function createAssistantRoutingOutcomes({
         return;
       }
       if (stalled) {
-        state.status = "waiting";
+        state.status = "complete";
         state.error = stalled;
-        await records.prepareFollowup(context, state, state.stage);
         await records.save(context, state);
         return;
       }
@@ -632,7 +651,7 @@ function createAssistantRoutingOutcomes({
           await records.cleanupHelper(context, state);
           state.helper = null;
         } catch (error) {
-          state.status = "waiting";
+          state.status = "complete";
           state.error = error.message;
           await records.save(context, state);
           return;
@@ -681,7 +700,7 @@ function createAssistantRoutingOutcomes({
       if (["sending", "uncertain"].includes(state.delivery) && state.attemptedMessageId &&
           await context.runtime.store.conversationMessageIdExists(sessionId, state.attemptedMessageId)) {
         state.delivery = "accepted";
-        state.status = state.stopped ? "waiting" : "working";
+        state.status = state.stopped ? "complete" : "working";
         if (!state.stopped) delete state.error;
         await records.save(context, state);
       }
@@ -692,10 +711,10 @@ function createAssistantRoutingOutcomes({
       const leftSending = state.status !== "complete" && ["routing", "sending"].includes(state.delivery);
       if (leftSending) {
         state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
-        state.status = "waiting";
+        state.status = "complete";
         state.error = state.attemptedMessageId
-          ? "Delivery was interrupted. Check its original receipt before continuing."
-          : "Preparation was interrupted. Resume when ready.";
+          ? "Delivery was interrupted. Check delivery before sending it again."
+          : "Preparation was interrupted. Send a message to go on.";
         await records.save(context, state);
       }
       const savedToSend = state.status === "working" && state.delivery === "pending" && state.followup && !state.attemptedMessageId;
@@ -721,7 +740,7 @@ function createAssistantRoutingOutcomes({
           // A turn an earlier run sent that nothing runs now ended with that run, without reporting its end.
           outcome = { active: false, state: "interrupted", providerTurnId: state.turnId };
         } else {
-          state.status = "waiting";
+          state.status = "complete";
           state.error = "The assistant stopped before this request finished. Send it again if it is unfinished.";
           await records.save(context, state);
         }

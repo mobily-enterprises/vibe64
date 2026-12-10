@@ -456,12 +456,12 @@ function workPlanStopped(step) {
 
 /**
  * Whether a session waits for the person, and on what, as every place that shows a session reads it (its tab,
- * sessions.inspect and the session list for Colleague's tools, its watches and the MCP list): its chat's request waits
- * for them (a question, a step they stopped), or its plan is Stopped, which only their Retry, Fix it, Resume or answer
- * carries on (shared/planState.js; 9 Dec 2026: a plan stopped at its final check read as finished, its request ended).
- * `waitsFor` is the stopped plan's line and why ("Plan stopped: 2 turns without progress. Two turns reported no
- * progress: …"; a final check's stop is its line alone, "Plan stopped: the final check couldn't run", planStopWhy), ""
- * for a waiting request, whose question the chat shows. An archived session waits for no one.
+ * sessions.inspect and the session list for Colleague's tools, its watches and the MCP list): its chat's request ended
+ * asking them something, or its step's delivery waits for Check delivery, or its plan is Stopped, which only their
+ * Retry, Fix it, Resume or answer carries on (shared/planState.js; 9 Dec 2026: a plan stopped at its final check read
+ * as finished, its request ended). `waitsFor` is the stopped plan's line and why ("Plan stopped: 2 turns without
+ * progress. Two turns reported no progress: …"; a final check's stop is its line alone, "Plan stopped: the final check
+ * couldn't run", planStopWhy), "" for a request, whose question the chat shows. An archived session waits for no one.
  * @param {{ status?: string, metadata?: object, planStopped?: { reason: string, summary?: string, message?: string } }
  *   | null} session a session as the session list and sessions.inspect give it: its metadata and, while its plan is
  *   Stopped, its Stopped record (`planStopped`)
@@ -471,12 +471,15 @@ function sessionWaitsForPerson(session) {
   if (!session || session.status === "archived") return { needsPerson: false, waitsFor: "" };
   const stopped = session.planStopped || null;
   const waitsFor = stopped ? [planStopLine(stopped), planStopWhy(stopped)].filter(Boolean).join(". ") : "";
-  return { needsPerson: Boolean(stopped) || assistantRoutingRequestForDisplay(session.metadata)?.status === "waiting", waitsFor };
+  // A request never waits (10 Dec 2026): it needs the person only where its AI asked them something, or its next step's
+  // delivery waits for Check delivery.
+  const request = assistantRoutingRequestForDisplay(session.metadata);
+  return { needsPerson: Boolean(stopped) || request?.awaitingAnswer === true || request?.delivery === "uncertain", waitsFor };
 }
 
 function workPlanStepLine(step, request, running = false) {
   if (!step) return "";
-  const current = workPlanState(step, request);
+  const current = workPlanState(step);
   if (current.state === "done") return PLAN_DONE;
   if (current.state === "stopped") return planStopLine(current.stopped);
   if (current.state === "checking") {

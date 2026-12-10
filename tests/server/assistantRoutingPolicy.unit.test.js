@@ -1079,9 +1079,12 @@ test("an unreadable pinned goal is refused with one coded error, and goal activi
 });
 
 test("workflow state, role, sent messages and selection identity each have one owner", () => {
-  assert.equal(assistantWorkflowStateIsSupported({ status: "waiting", delivery: "pending" }), true);
+  // A request runs or it ended: none waits (10 Dec 2026).
+  assert.equal(assistantWorkflowStateIsSupported({ status: "complete", delivery: "pending" }), true);
+  assert.equal(assistantWorkflowStateIsSupported({ status: "working", delivery: "pending" }), true);
+  assert.equal(assistantWorkflowStateIsSupported({ status: "waiting", delivery: "pending" }), false);
   assert.equal(assistantWorkflowStateIsSupported({ status: "reviewing", delivery: "pending" }), false);
-  assert.equal(assistantWorkflowStateIsSupported({ status: "waiting", delivery: "sent" }), false);
+  assert.equal(assistantWorkflowStateIsSupported({ status: "complete", delivery: "sent" }), false);
   // The upgrade refuses exactly the v5 states the coordinator refuses.
   assert.throws(() => assistantWorkflowUpgradeChanges({ metadata: { assistant_routing_request: JSON.stringify({ schemaVersion: 5, status: "waiting", delivery: "sent" }) } }),
     /unsupported state/u);
@@ -1110,10 +1113,10 @@ test("workflow state, role, sent messages and selection identity each have one o
 
 test("a request the next message would replace holds nothing; one being routed, sent or checked holds its chat", () => {
   const followup = { messageId: "followup-1", message: "Continue implementation." };
-  // A Senior chat's reply that waits for the person, and its turn that failed: each prepares a follow-up.
+  // A Senior chat's reply that ended asking the person, and its turn that failed: each ended with its follow-up unsent.
   for (const waiting of [
-    { mode: "senior", stage: "review", status: "waiting", delivery: "pending", followup, error: "Which colour should the button be?" },
-    { mode: "junior", stage: "implementation", status: "waiting", delivery: "pending", followup, error: "The implementation turn failed. Resume when ready." }
+    { mode: "senior", stage: "review", status: "complete", delivery: "pending", followup, error: "Which colour should the button be?" },
+    { mode: "junior", stage: "implementation", status: "complete", delivery: "pending", followup, error: "The implementation turn failed. Send a message to go on." }
   ]) {
     assert.equal(assistantRoutingRequestIsUnresolved(waiting), false, waiting.mode);
     // Once Resume has tried to send it, its delivery is unconfirmed and holds the chat.

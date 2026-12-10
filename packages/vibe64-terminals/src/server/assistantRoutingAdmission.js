@@ -110,13 +110,6 @@ const PLAN_ACTIONS = Object.freeze(["continue", "fix"]);
 const MESSAGE_STOP = Object.freeze({ reason: "message", message: "You sent a message while the plan was running: Retry goes on with it." });
 
 /**
- * Whether the saved request works the plan: a step of it, or Senior's change to it while it is built
- * (resumeImplementation), which hands the implementation back. The person's message joins it while the plan builds.
- * @param {object | null} request the saved routing request
- */
-const worksPlan = (request) => planBound(request) || request?.resumeImplementation === true;
-
-/**
  * What the person's Retry or Fix it starts (shared/planState.js). Retry (Resume after a message) continues the step the
  * plan was in: a plan its Review and Deslop completed goes to its final check, however it stopped; else its Review and
  * Deslop once every item is proven, else its implementation, which proves the items built but not yet proven (a plan an
@@ -137,7 +130,7 @@ async function planActionStep(context, action, mode, request, reviewsPlan) {
   let plan = await readWorkPlan(context);
   const step = plan ? workPlanStep(plan) : null;
   const planState = step ? await readPlanState(context) : null;
-  const current = workPlanState(step && (planState ? { ...step, planState } : step), request);
+  const current = workPlanState(step && (planState ? { ...step, planState } : step));
   if (!current || current.state === "done") throw refuse("There is no plan to go on with.", "vibe64_assistant_routing_plan_missing");
   if (current.state === "ready" && step.step === "implementation" && step.built === 0) {
     throw refuse("This plan hasn't started: Implement plan starts it.", "vibe64_assistant_routing_plan_not_approved");
@@ -267,9 +260,9 @@ function isStoppedTurn(request, native) {
 /**
  * The person's message between the plan's turns (item 32): it joins the plan's request as accepted steering, which
  * the plan's next turn carries (prepareFollowup), and the chat shows it at once; it stays `unanswered` until a turn
- * receives it (delivery), or answerJoined answers it. Where that turn waits for Continue (a refused or unsent step:
- * continuable), the message is that Continue (continueRequest); a refusal there leaves the step waiting, as Continue's
- * own does, and the message stays joined. Called under the session's lock.
+ * receives it (delivery), or answerJoined answers it. Where that step's delivery is unconfirmed (continuable), the message
+ * checks it (continueRequest), so the step goes on once; a refusal there leaves the message joined, for answerJoined.
+ * Called under the session's lock.
  * @param {{ records: AssistantRoutingRecords, continueRequest: Function }} routing
  * @returns {Promise<object>} the message's receipt
  */
@@ -287,7 +280,8 @@ async function joinPlan({ records, continueRequest }, sessionId, context, state,
 /**
  * The request's `unanswered` steering (joinPlan, or an answer that carried the plan on), taken once no turn of the plan
  * will receive it: its request ended, its host check runs, or the plan stopped. A plan's turn still takes it while one
- * runs, or while a step waits for Continue as the plan builds; a request the person stopped keeps it (Stop stops).
+ * runs, or while a step whose delivery is unconfirmed may still be that turn as the plan builds; a request the person
+ * stopped keeps it (Stop stops).
  * Called under the session's lock.
  * @returns {Promise<{ input: object, user: object | null } | null>} the request of the person's own that answers it
  */
@@ -297,7 +291,8 @@ async function takeUnanswered(records, context) {
   const waiting = (state?.steering || []).filter((entry) => entry.unanswered);
   if (!waiting.length || state.stopped) return null;
   const building = (await readPlanState(context).catch(() => null))?.state === "building";
-  if (!records.checkRunning(context) && (state.status === "working" || state.status === "waiting" && building)) return null;
+  // A plan's step whose message may have left (Check delivery) may still be the turn that takes it.
+  if (!records.checkRunning(context) && (state.status === "working" || state.delivery === "uncertain" && building)) return null;
   for (const entry of waiting) delete entry.unanswered;
   await records.save(context, state);
   const input = {
@@ -558,7 +553,6 @@ function createAssistantRoutingAdmission({
         if (state?.messageId !== input.messageId || !continuable(state)) {
           throw failure("There is no pending workflow to resume.", "vibe64_assistant_routing_nothing_to_resume");
         }
-        if (state.awaitingAnswer) throw failure("Answer the question in chat. Your reply starts the next step.", "vibe64_assistant_routing_answer_required");
         direct = await continueRequest(sessionId, context, state);
         return;
       }
@@ -642,7 +636,7 @@ function createAssistantRoutingAdmission({
       // check, it goes to the AI and the check runs on, its end the plan's (E81: "unless the user presses STOP, tests must
       // continue"); the request that worked the plan ends. Only Stop stops a plan. Another session's message never joins
       // or stops it, and between the plan's turns starts no turn of its own, which would leave the plan nothing to go on.
-      if (state?.messageId !== input.messageId && worksPlan(state)) {
+      if (state?.messageId !== input.messageId && planBound(state)) {
         const checkRuns = records.checkRunning(context);
         const anotherSession = fromAnotherSession(input);
         const planNow = (await readPlanState(context).catch(() => null))?.state;
@@ -650,7 +644,7 @@ function createAssistantRoutingAdmission({
           throw notSent("This chat's plan is between two of its turns, so another session's message can't start a turn now. " +
             "Send it again once the plan's next turn runs or the plan stops.", "vibe64_assistant_routing_project_message_plan_between_turns");
         }
-        // Only a request whose next turn will run (working, or waiting for Continue) takes it: a refused step has none.
+        // Only a request whose next turn will run (working, or its delivery unconfirmed) takes it: a refused step has none.
         if (!anotherSession && planNow === "building" && (state.status === "working" || continuable(state))) {
           // A follow-up turn carries no attachments: such a message waits for the plan's running turn (a steer) or its end.
           if (input.attachmentIds?.length) {
@@ -672,7 +666,7 @@ function createAssistantRoutingAdmission({
       if (state?.messageId !== input.messageId && assistantRoutingRequestCanBeReplaced(state)) {
         state.stopped = true;
         state.review = false;
-        state.status = "waiting";
+        state.status = "complete";
         delete state.error;
         await records.save(context, state);
       }
@@ -938,7 +932,7 @@ function createAssistantRoutingAdmission({
           return !latest.helper && !latest.attemptedMessageId;
         }
         state.delivery = state.attemptedMessageId ? "uncertain" : "failed";
-        state.status = "waiting";
+        state.status = "complete";
         state.error = error.message;
         await records.save(current, state);
       });

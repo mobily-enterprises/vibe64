@@ -1810,6 +1810,8 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/planReviewCoverage.js`
 - `packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261205-plan-review-only.js`
+- `packages/vibe64-terminals/src/server/requestsNeverWaitUpgrade.js`
+- `packages/vibe64-core/src/server/stateUpgrades/20261211-requests-never-wait.js`
 - `packages/vibe64-terminals/src/server/afterPlanBase.js`
 - `packages/vibe64-terminals/src/server/afterPlanPassesUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261114-after-plan-passes.js`
@@ -2378,7 +2380,9 @@ reviewed its plan becomes `reviewsPlan`, Senior's review of a plan the plan's
 Review and Deslop, `planReview`; a step that no longer exists is never sent: a
 pass ends and any other waits for the person's Continue), and strips the
 `## Passes` section from current active plans, leaving completed and archived
-plans as they are; schema seven is refused at runtime until it runs. The
+plans as they are; schema seven is refused at runtime until it runs. `20261211-requests-never-wait` (`requestsNeverWaitUpgrade.js`) ends every saved
+request still waiting, complete, everything else kept: a request never waits,
+and one left waiting is refused at runtime until it runs. The
 chat-mode menu shows Automatically save changes under Chat settings, then Work
 in parallel, then Run full test suite after plan, each a comfortable switch on a
 48px row its label toggles; turning save or the full test

@@ -13,7 +13,8 @@ import { completePlan, finish, implement, tickItems } from "../fixtures/assistan
 // An AI turn that ends without finishing, and without the person stopping it, is resumed by itself only after an
 // orderly restart, which keeps the state: once, in the same conversation, with Vibe64's note leading its message. Any
 // other end (a crash, the AI engine, a lost connection, an overloaded service, a sign-out, a usage limit, the AI's
-// error) stops it with its reason until the person's Retry. Its chat's history keeps an entry of what happened and what
+// error) ends its request with its reason, and the person's next message goes on (a plan's stops the plan, until its
+// Retry). Its chat's history keeps an entry of what happened and what
 // Vibe64 did: red for a stop, one informational line for a restart it carried on through. The server-level proof (a
 // real process killed mid-turn) is turnResumeAfterKill.integration.test.js.
 
@@ -119,7 +120,7 @@ test("a turn the person stopped is never resumed; a Stop the crash overtook says
   h.f.metadata.assistant_routing_request = JSON.stringify({ ...h.f.state(), stopped: true });
   await (await h.next()).routing.reconcile("session-1", h.f.context);
   assert.equal(h.f.sends.length, 1, "a stopped turn is not resumed");
-  assert.equal(h.f.state().status, "waiting");
+  assert.equal(h.f.state().status, "complete");
   assert.equal(h.entries()[0].outcome, "stopped");
   assert.match(h.notices()[0].text, /\nNot resumed: you stopped this turn\.$/u);
   // A turn the person stopped that ended as stopped gets no entry at all.
@@ -137,7 +138,7 @@ test("a finished turn is never resumed", async t => {
   assert.deepEqual(h.entries(), []);
 });
 
-test("a message the previous server never sent is sent once after an orderly restart, and waits for Retry after a crash; one it may have sent is checked, never repeated", async t => {
+test("a message the previous server never sent is sent once after an orderly restart, and after a crash ends its request saying why; one it may have sent is checked, never repeated", async t => {
   // The server stopped while preparing to send: no attempt was made.
   const unsent = async (h) => {
     const preparing = { ...h.f.state(), status: "working", delivery: "sending" };
@@ -155,13 +156,18 @@ test("a message the previous server never sent is sent once after an orderly res
   assert.equal(h.f.sends[1].input.message, h.f.sends[0].input.message);
   assert.equal(h.notices()[0].messageId, "vibe64-turn-interrupted:request-1:unsent:resumed");
 
-  // The server died instead: the message waits for the person's Retry, as it was left.
+  // The server died instead: the request ends with why, and the person's next message goes on.
   const crashed = await runningTurn(t);
   await unsent(crashed);
-  await (await crashed.next()).routing.reconcile("session-1", crashed.f.context);
+  const afterCrash = await crashed.next();
+  await afterCrash.routing.reconcile("session-1", crashed.f.context);
   assert.equal(crashed.f.sends.length, 1, "nothing is sent");
-  assert.deepEqual([crashed.f.state().status, crashed.f.state().delivery], ["waiting", "failed"]);
+  assert.deepEqual([crashed.f.state().status, crashed.f.state().delivery, crashed.f.state().error],
+    ["complete", "failed", "Vibe64 restarted (the server stopped unexpectedly). Send a message to go on."]);
   assert.equal(crashed.entries()[0].outcome, "not-resumed");
+  await afterCrash.routing.send("session-1", { ...request, messageId: "request-2" }, crashed.f.context);
+  assert.equal(crashed.f.sends.length, 2);
+  assert.deepEqual([crashed.f.state().messageId, crashed.f.state().status, crashed.f.state().error], ["request-2", "working", undefined]);
 
   const unsure = await runningTurn(t);
   unsure.f.metadata.assistant_routing_request = JSON.stringify({ ...unsure.f.state(), status: "working", delivery: "sending", turnId: "" });
@@ -218,9 +224,9 @@ test("a temporary chat's turn is resumed the same way after a restart unless its
   assert.deepEqual(goal.entries(), []);
 });
 
-// The simple machine (7 Dec 2026): an interruption stops the request with its reason and one plain message; nothing
-// resumes it by itself (no backoff, no usage-limit timer, no account-set resume, no loop rule) until the person's
-// Retry. A restart keeps the state: a working turn is resumed once, and a plan's check that was running runs whole
+// The simple machine (7 Dec 2026): an interruption ends the request with its reason and one plain message; nothing
+// resumes it by itself (no backoff, no usage-limit timer, no account-set resume, no loop rule), and the person's next
+// message goes on as a new request (10 Dec 2026). A restart keeps the state: a working turn is resumed once, and a plan's check that was running runs whole
 // again. The planned-restart notice is information only: it holds no step back.
 
 /** Every timer of a second or more that `run` sets: a resume waiting out a backoff or a limit sets one. */
@@ -247,17 +253,17 @@ const limitWords = () => {
 
 for (const [cause, run, outcome, error] of [
   ["connection", { error: "Codex stopped.", observationError: "The connection to Codex was lost." }, "not-resumed",
-    /^The connection to the AI was lost: The connection to Codex was lost\. Choose Continue to try again\.$/u],
-  ["overloaded", { error: "Overloaded (529)" }, "not-resumed", /^The AI service was overloaded: Overloaded \(529\)\. Choose Continue to try again\.$/u],
+    /^The connection to the AI was lost: The connection to Codex was lost\. Send a message to go on\.$/u],
+  ["overloaded", { error: "Overloaded (529)" }, "not-resumed", /^The AI service was overloaded: Overloaded \(529\)\. Send a message to go on\.$/u],
   ["usage-limit", { error: limitWords() }, "usage-limit",
-    /^The AI account reached its usage limit: You've hit your session limit\. Choose Continue once the limit resets\.$/u],
+    /^The AI account reached its usage limit: You've hit your session limit\. Once the limit resets, send a message\.$/u],
   ["sign-in", { error: "Not logged in · Please run /login" }, "sign-in",
-    /^The AI account needs signing in again: Not logged in · Please run \/login\. Sign in to it again in AI Accounts, then choose Continue\.$/u],
+    /^The AI account needs signing in again: Not logged in · Please run \/login\. Sign in to it again in AI Accounts, then send a message\.$/u],
   ["engine", { error: "Claude stopped unexpectedly (exit 1). The conversation so far is saved; send a message to continue." }, "not-resumed",
-    /^The AI engine stopped: Claude stopped unexpectedly \(exit 1\)\. Choose Continue to try again\.$/u],
-  ["failed", { error: "Model refused the request." }, "not-resumed", /^The AI stopped with an error: Model refused the request\. Choose Continue to try again\.$/u]
+    /^The AI engine stopped: Claude stopped unexpectedly \(exit 1\)\. Send a message to go on\.$/u],
+  ["failed", { error: "Model refused the request." }, "not-resumed", /^The AI stopped with an error: Model refused the request\. Send a message to go on\.$/u]
 ]) {
-  test(`a turn the ${cause} interrupted stops with its reason and no timer: nothing runs until the person's Retry`, async t => {
+  test(`a turn the ${cause} interrupted ends its request with its reason and no timer: nothing runs until the person's next message`, async t => {
     const h = await runningTurn(t);
     const { engineId, modelProviderId } = h.f.assignments.senior;
     if (cause === "sign-in") h.f.connections.set(`${engineId}:${modelProviderId}`, { available: false, connectionIdentity: "" });
@@ -266,19 +272,19 @@ for (const [cause, run, outcome, error] of [
     assert.deepEqual(timers, [], "nothing waits to resume it");
     assert.equal(h.f.sends.length, 1, "nothing is sent");
     const stopped = h.f.state();
-    assert.deepEqual([stopped.status, stopped.delivery, stopped.resumeAt], ["waiting", "pending", undefined]);
+    assert.deepEqual([stopped.status, stopped.delivery, stopped.resumeAt], ["complete", "accepted", undefined]);
     assert.match(stopped.error, error);
-    assert.ok(stopped.followup?.messageId, "Retry has the turn's resume to send");
+    assert.equal(stopped.followup, undefined, "nothing is prepared to resume");
     assert.deepEqual(h.entries().map(entry => [entry.cause, entry.outcome]), [[cause, outcome]]);
     // Reconciling, as the page and the next server do, starts nothing either.
     await h.f.service.reconcile("session-1", h.f.context);
     assert.equal(h.f.sends.length, 1);
-    // The person's Retry sends the resume once, its note saying what interrupted the turn.
+    // The person's next message starts a new request, sent as they wrote it.
     h.f.connections.clear();
-    await h.f.service.send("session-1", { ...request, reviewAction: "retry" }, h.f.context);
+    await h.f.service.send("session-1", { ...request, messageId: "request-2" }, h.f.context);
     assert.equal(h.f.sends.length, 2);
-    assert.match(h.f.sends[1].input.message, NOTE);
-    assert.deepEqual([h.f.state().status, h.f.state().error], ["working", undefined]);
+    assert.doesNotMatch(h.f.sends[1].input.message, NOTE);
+    assert.deepEqual([h.f.state().messageId, h.f.state().status, h.f.state().error], ["request-2", "working", undefined]);
   });
 }
 
@@ -304,25 +310,26 @@ test("a plan's turn an interruption ends stops the plan with its reason: nothing
   assert.equal((await readPlanState(f.context))?.state, "building");
 });
 
-test("a turn the previous server was running when it crashed stops with its reason: the next server sends nothing until Retry", async t => {
+test("a turn the previous server was running when it crashed ends its request with its reason: the next server sends nothing until the person's next message", async t => {
   const h = await runningTurn(t);
   const { routing } = await h.next();
   await routing.reconcile("session-1", h.f.context);
   assert.equal(h.f.sends.length, 1, "nothing is sent");
   const stopped = h.f.state();
-  assert.equal(stopped.status, "waiting");
-  assert.equal(stopped.error, "Vibe64 restarted (the server stopped unexpectedly). Choose Continue to try again.");
+  assert.equal(stopped.status, "complete");
+  assert.equal(stopped.error, "Vibe64 restarted (the server stopped unexpectedly). Send a message to go on.");
   assert.deepEqual(h.entries().map(entry => [entry.cause, entry.outcome]), [["crash", "not-resumed"]]);
-  assert.match(h.notices()[0].text, /^Vibe64 restarted at \d\d:\d\d UTC \(the server stopped unexpectedly\)\.\nNot resumed: choose Continue to try again\.$/u);
+  assert.match(h.notices()[0].text, /^Vibe64 restarted at \d\d:\d\d UTC \(the server stopped unexpectedly\)\.\nNot resumed\.$/u);
   await routing.reconcile("session-1", h.f.context);
   assert.equal(h.f.sends.length, 1);
   assert.equal(h.notices().length, 1, "its entry is written once");
-  await routing.send("session-1", { ...request, reviewAction: "retry" }, h.f.context);
+  await routing.send("session-1", { ...request, messageId: "request-2" }, h.f.context);
   assert.equal(h.f.sends.length, 2);
-  assert.match(h.f.sends[1].input.message, NOTE);
+  assert.doesNotMatch(h.f.sends[1].input.message, NOTE);
+  assert.deepEqual([h.f.state().messageId, h.f.state().status], ["request-2", "working"]);
 });
 
-test("a restart resumes a working turn once; a resume that can't be sent stops with the reason", async t => {
+test("a restart resumes a working turn once; a resume that can't be sent ends its request with the reason", async t => {
   const h = await runningTurn(t);
   await h.first.recordPlannedStop("server-shutdown");
   const { routing } = await h.next();
@@ -341,13 +348,16 @@ test("a restart resumes a working turn once; a resume that can't be sent stops w
   assert.deepEqual(timers, []);
   assert.equal(refused.f.sends.length, 1, "nothing is sent");
   const stopped = refused.f.state();
-  assert.deepEqual([stopped.status, stopped.delivery], ["waiting", "pending"]);
-  assert.match(stopped.error, /^Vibe64 could not resume this turn after the restart: .+\. Choose Continue to try again\.$/u);
+  assert.equal(stopped.status, "complete");
+  assert.match(stopped.error, /^Vibe64 could not resume this turn after the restart: .+\. Send a message to go on\.$/u);
   assert.equal(refused.entries().at(-1).outcome, "failed");
-  // An AI account set now starts nothing: only Retry does.
+  // An AI account set now starts nothing: only the person's next message does.
   refused.f.connections.clear();
   await next.routing.reconcile("session-1", refused.f.context);
   assert.equal(refused.f.sends.length, 1);
+  await next.routing.send("session-1", { ...request, messageId: "request-2" }, refused.f.context);
+  assert.equal(refused.f.sends.length, 2);
+  assert.deepEqual([refused.f.state().messageId, refused.f.state().status], ["request-2", "working"]);
 });
 
 /** A native turn's end, as its engine reports it. */
@@ -387,7 +397,7 @@ async function steeredAfterRestart(t) {
   await routing.reconcile("session-1", f.context);
   assert.equal(f.sends.length, 1, "nothing is sent");
   assert.equal((await readPlanState(f.context))?.state, "building", "the plan does not stop");
-  assert.deepEqual([f.state().status, f.state().delivery], ["waiting", "pending"], f.state().error);
+  assert.deepEqual([f.state().status, f.state().delivery], ["complete", "pending"], f.state().error);
   // The message's own admission: it steered the turn it saw running, and the engine started it as a turn of its own.
   f.rejectAdmission(null);
   f.agent.sessionState = turnRunning("turn-1");

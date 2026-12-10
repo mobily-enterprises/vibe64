@@ -3284,7 +3284,8 @@ test("archiving retains main and temporary routing cleanup records", async () =>
 test("archive cancels exact pending routing outside its lock and retains delivery evidence", async () => {
   for (const temporary of [false, true]) for (const delivery of ["pending", "sending", "uncertain"]) {
     const lock = agentWriteLockHarness();
-    const route = { messageId: "original", delivery, status: "waiting", input: { message: "Keep my history" },
+    // In flight (pending, sending) its turn works; unconfirmed, it may have ended (a request never waits, 10 Dec 2026).
+    const route = { messageId: "original", delivery, status: delivery === "uncertain" ? "complete" : "working", input: { message: "Keep my history" },
       attemptedMessageId: delivery === "pending" ? "" : "native-attempt" };
     const metadata = { assistant_routing_request: JSON.stringify(route) };
     const session = { sessionId: "session-1", status: "active", sourceReady: true, metadata: temporary ? {} : metadata };
@@ -3317,7 +3318,7 @@ test("archive cancels exact pending routing outside its lock and retains deliver
 
 test("archive cancellation failures retain the session and a reload retries cleanup", async () => {
   const lock = agentWriteLockHarness();
-  const route = { messageId: "original", delivery: "pending", status: "waiting", helper: { conversationId: "owned-helper" } };
+  const route = { messageId: "original", delivery: "pending", status: "working", helper: { conversationId: "owned-helper" } };
   const session = { sessionId: "session-1", status: "active", sourceReady: true,
     metadata: { assistant_routing_request: JSON.stringify(route) } };
   let cleanupFailed = true;
@@ -3345,7 +3346,7 @@ test("archive preserves pin and renewal guards before cancelling routing and rej
   for (const guard of ["pinned", "renewal", "replacement", "stopped-replacement", "preparation"]) {
     const lock = agentWriteLockHarness();
     const session = { sessionId: "session-1", status: "active", sourceReady: true,
-      metadata: { assistant_routing_request: JSON.stringify({ messageId: "original", delivery: "pending", status: "waiting" }) } };
+      metadata: { assistant_routing_request: JSON.stringify({ messageId: "original", delivery: "pending", status: "working" }) } };
     let cancelled = 0;
     let preparing = false;
     if (guard === "pinned") lock.store.assertSessionNotPinned = async () => { throw new Error("Unpin this session first."); };
@@ -3354,7 +3355,7 @@ test("archive preserves pin and renewal guards before cancelling routing and rej
       markSessionClosing: async () => { assert.fail("must not close"); } }), createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
       terminals: { async cancelAssistantRoutingForSelection() {
         cancelled++;
-        session.metadata.assistant_routing_request = JSON.stringify({ messageId: "replacement", delivery: "pending", status: "waiting",
+        session.metadata.assistant_routing_request = JSON.stringify({ messageId: "replacement", delivery: "pending", status: "working",
           stopped: guard === "stopped-replacement" });
         preparing = guard === "preparation";
       } }, setupRunner: { isRunning: () => preparing, wait: () => null } });

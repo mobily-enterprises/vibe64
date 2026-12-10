@@ -149,6 +149,8 @@ function turnInterruptionOutcomeLine(entry, clock) {
   const at = entry.at ? clock(entry.at) : "";
   // The AI's error and the limit's reset have no time of the stop's: the turn stopped when it hit them.
   const untimed = [TURN_INTERRUPTION_CAUSES.FAILED, TURN_INTERRUPTION_CAUSES.USAGE_LIMIT].includes(entry.cause);
+  // A goal waits for its Continue; a request ended, and the person's next message goes on, so its entry names no control.
+  const again = entry.goal ? " Choose Continue to try again." : "";
   switch (entry.outcome) {
     case "resumed": return `Resumed after ${causePhrase(entry.cause)}${at && !untimed ? ` at ${at}` : ""}` +
       `${entry.newConnection ? ", with the AI account connected now" : ""}.`;
@@ -160,10 +162,10 @@ function turnInterruptionOutcomeLine(entry, clock) {
       const later = entry.resumeAt ? clock(entry.resumeAt) : "";
       return `Vibe64 resumes it${later ? ` at ${later}` : " shortly"}.`;
     }
-    case "loop": return `Not resumed: stopped: ${causeRepeatedPhrase(entry.cause)}. Choose Continue to try again.`;
+    case "loop": return `Not resumed: stopped: ${causeRepeatedPhrase(entry.cause)}.${again}`;
     case "stopped": return "Not resumed: you stopped this turn.";
     // An entry written before Vibe64 continued such a turn by itself once an account is set ("account").
-    case "sign-in": return "Not resumed: sign in to the AI account again in AI Accounts, then choose Continue.";
+    case "sign-in": return `Not resumed: sign in to the AI account again in AI Accounts${entry.goal ? ", then choose Continue" : ""}.`;
     // Signed out, or refused by its AI account (error): Vibe64 continues it once an account its person can use is set.
     // Refused the sign-in again right after Vibe64 continued it, while AI Accounts shows the account connected: the same.
     case "account":
@@ -173,13 +175,12 @@ function turnInterruptionOutcomeLine(entry, clock) {
         : "Not resumed yet: sign in to the AI account again in AI Accounts, and Vibe64 continues it.";
     case "usage-limit": return entry.goal
       ? "Not resumed now: Vibe64 continues the goal when the limit resets."
-      : "Not resumed: choose Continue, or send a message, once the limit resets.";
+      : "Not resumed: the AI account reached its usage limit.";
     // With an error: why, such as a goal no attempt after a restart could continue.
-    case "not-resumed": return entry.error ? `Not resumed: ${trimEnd(entry.error)}. Choose Continue to try again.`
-      : "Not resumed: choose Continue to try again.";
+    case "not-resumed": return entry.error ? `Not resumed: ${trimEnd(entry.error)}.${again}` : entry.goal ? "Not resumed: choose Continue to try again." : "Not resumed.";
     case "uncertain": return "Not resumed: Vibe64 could not confirm whether the AI received the message. Choose Retry to check; it never sends a duplicate.";
     // After "Resumed after …": the resume itself could not be sent.
-    default: return `The resume could not be sent${entry.error ? `: ${trimEnd(entry.error)}` : ""}. Choose Continue to try again.`;
+    default: return `The resume could not be sent${entry.error ? `: ${trimEnd(entry.error)}` : ""}.${again}`;
   }
 }
 
@@ -235,7 +236,7 @@ function turnInterruptionAccountWait(cause, error = "", { goal = false, connecte
     : `${trimEnd(error)}. Vibe64 continues ${work} once an AI account you can use is set in AI Accounts.`;
 }
 
-/** A Stopped request's error after the loop rule stopped resuming it, which its Continue control shows. */
+/** An AI task's error after the loop rule stopped resuming it (aiTaskRunner.js), which its Continue control shows. */
 function turnInterruptionLoopError(cause) {
   return `Stopped: ${causeRepeatedPhrase(cause)}. Choose Continue to try again.`;
 }

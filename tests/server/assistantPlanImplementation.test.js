@@ -56,7 +56,7 @@ test("Junior hands a plan change to Senior while implementing; once Senior saves
     if (ending === "wait") {
       // Needs you pauses it: nothing starts until the person answers.
       assert.equal(f.sends.length, 2);
-      assert.deepEqual([f.state().status, f.state().stage], ["waiting", "planning"]);
+      assert.deepEqual([f.state().status, f.state().stage], ["complete", "planning"]);
       continue;
     }
     assert.equal(f.sends.length, 3, "the implementation goes on without the person asking");

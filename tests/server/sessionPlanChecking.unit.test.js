@@ -101,10 +101,14 @@ test("the session list and detail carry a Stopped plan's record, and a Stopped p
   assert.deepEqual(sessionWaitsForPerson(byId.stopped), waits);
   assert.deepEqual(sessionWaitsForPerson(inspected), waits);
   assert.deepEqual(sessionWaitsForPerson(byId.building), { needsPerson: false, waitsFor: "" });
-  // A request waiting for the person's reply needs them too; an archived session never does.
-  const asking = { status: "active", metadata: { assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "waiting",
-    delivery: "accepted", stage: "implementation" }) } };
-  assert.deepEqual(sessionWaitsForPerson(asking), { needsPerson: true, waitsFor: "" });
+  // A request that ended asking the person something needs them too, as does one whose step waits for Check delivery;
+  // a request that just ended doesn't (a request never waits, 10 Dec 2026); an archived session never does.
+  const ended = (fields) => ({ status: "active", metadata: { assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "complete",
+    delivery: "accepted", stage: "implementation", ...fields }) } });
+  assert.deepEqual(sessionWaitsForPerson(ended({ awaitingAnswer: true })), { needsPerson: true, waitsFor: "" });
+  assert.deepEqual(sessionWaitsForPerson(ended({ delivery: "uncertain" })), { needsPerson: true, waitsFor: "" });
+  assert.deepEqual(sessionWaitsForPerson(ended({ error: "The implementation turn ended without reporting how far it got." })),
+    { needsPerson: false, waitsFor: "" });
   assert.deepEqual(sessionWaitsForPerson({ ...inspected, status: "archived" }), { needsPerson: false, waitsFor: "" });
   // Colleague's AI reads it through the inspect and list tools, which declare both fields.
   const tool = sessionTool("inspect");

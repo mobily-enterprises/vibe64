@@ -11,7 +11,6 @@ const plan = (items, status = "active") => ({
   text: `# Contact threads\nStatus: ${status}\n\n${items.join("\n")}\n\n## Technical details\nGroup by contact.\n`
 });
 const work = ["- [x] One thread per contact", "- [ ] Replies join their thread", "- [ ] Old messages move over"];
-const fields = (stopped) => ({ reason: stopped?.reason, stoppedIn: stopped?.stoppedIn });
 
 test("a plan's step is read from the plan: its items not built or not proven, its Review and Deslop once every item is proven, or completed", () => {
   // A plan written without Depends on lines keeps its order: each item depends on every earlier one.
@@ -134,25 +133,18 @@ test("a plan not running is ready: it waits for Implement plan", () => {
   const unstarted = workPlanStep(plan(["- [ ] One thread per contact", "- [ ] Replies join their thread"]));
   assert.equal(workPlanStatusLine(unstarted), "Plan ready: approve it to start One thread per contact");
   assert.equal(workPlanStatusLine(unstarted, { request: { status: "complete", stopped: true } }), "Plan ready: approve it to start One thread per contact");
-  assert.deepEqual(workPlanState(unstarted, null), { state: "ready" });
+  assert.deepEqual(workPlanState(unstarted), { state: "ready" });
 });
 
-test("an earlier editor's request loads as the new states", () => {
+// A plan's state is its record's alone (10 Dec 2026: no reading of what an earlier editor's request said): a request,
+// waiting or stopped, says nothing of it.
+test("a plan's state is its record's alone: without one it is ready, and a request changes nothing", () => {
   const step = workPlanStep(plan(work));
-  const request = (fields) => ({ stage: "implementation", planInvolved: true, ...fields });
-  assert.equal(workPlanState(step, request({ status: "working" })).state, "building");
-  for (const status of ["running", "pending", "ai"]) {
-    assert.equal(workPlanState({ step: "review", items: 3 }, request({ status: "working", planVerification: { status } })).state, "checking", status);
-  }
-  // Waiting at a step of the plan: stopped, with the reason it waited for.
-  assert.deepEqual(fields(workPlanState(step, request({ status: "waiting", stopped: true })).stopped), { reason: "stop", stoppedIn: "building" });
-  assert.deepEqual(fields(workPlanState(step, request({ status: "waiting", awaitingAnswer: true })).stopped), { reason: "question", stoppedIn: "building" });
-  assert.deepEqual(fields(workPlanState(step, request({ status: "waiting", error: "Eight automatic workflow steps completed." })).stopped),
-    { reason: "ended", stoppedIn: "building" });
-  assert.deepEqual(fields(workPlanState(step, { status: "complete", planPaused: { stage: "review" } }).stopped), { reason: "stop", stoppedIn: "building" });
-  // A record, when there is one, is what counts.
-  assert.equal(workPlanState({ ...step, planState: { state: "building" } }, request({ status: "waiting", stopped: true })).state, "building");
-  assert.equal(workPlanStatusLine(step, { request: request({ status: "waiting", stopped: true }) }), "Plan stopped: you pressed Stop");
+  assert.deepEqual(workPlanState(step), { state: "ready" });
+  assert.equal(workPlanState({ ...step, planState: { state: "building" } }).state, "building");
+  assert.equal(workPlanState({ step: "review", items: 3, planState: { state: "checking" } }).state, "checking");
+  assert.equal(workPlanStatusLine(step, { request: { stage: "implementation", planInvolved: true, status: "complete", stopped: true } }),
+    workPlanStatusLine(step));
 });
 
 test("a title its author ended with a full stop keeps one stop where words follow it", () => {

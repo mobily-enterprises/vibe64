@@ -46,14 +46,17 @@ const feedback = { report: vi.fn(() => ({})), dismiss: vi.fn() };
 // A plan with 2 of 6 items built and item 3 next, and the same plan built, as an older editor saved it.
 const BUILDING = { step: "implementation", items: 6, built: 2, tested: 0, working: [], ready: [{ item: 3, title: "Threads report" }], blocked: [], waiting: [] };
 const BUILT = { step: "review" };
-// The owner's request: item 3 stopped when Claude signed out, and waits for Continue now Claude is back.
-const OWNER = { messageId: "plan-request", status: "waiting", stage: "implementation", workflow: true, delivery: "pending",
+// The owner's request: item 3 stopped when Claude signed out. A request runs or ends (10 Dec 2026): it ended, and the
+// plan stopped in its own record, which only Retry carries on.
+const OWNER = { messageId: "plan-request", status: "complete", stage: "implementation", workflow: true, delivery: "pending",
   resolvedMode: "junior", planInvolved: true, input: { message: "Implement the plan." },
   followup: { messageId: "item-resume", message: "Continue the plan.", displayMessage: "Continue" },
   interruptions: [{ at: "2026-11-29T13:32:00.000Z", cause: "account", awaitsAccount: "item-resume" }],
   error: "The AI account needs signing in again: Claude isn't connected." };
-// The plan's Review and Deslop as an older editor saved it, owed once a planned restart's window ends.
-const OWED = { messageId: "plan-request", status: "waiting", stage: "review", workflow: true, delivery: "pending",
+const SIGNED_OUT = { ...BUILDING, planState: { state: "stopped", at: "2026-11-29T13:32:00.000Z", stopped: { reason: "interrupted",
+  summary: "the AI account is signed out", message: "Sign in to it again in AI Accounts, then choose Retry.", stoppedIn: "building" } } };
+// The plan's Review and Deslop owed once a planned restart's window ends.
+const OWED = { messageId: "plan-request", status: "complete", stage: "review", workflow: true, delivery: "pending",
   resolvedMode: "senior", planReview: true, planInvolved: true, input: { message: "Implement the plan." },
   followup: { messageId: "plan-review", message: "Review and Deslop the plan.", displayMessage: "Review and Deslop", owed: true } };
 const ROUTING = { mode: "senior", autoSave: false };
@@ -97,10 +100,10 @@ async function renderChat({ request = null, step = BUILDING, running = false, go
 
 const continues = (buttons) => buttons.filter((label) => /^Continue\b/u.test(label));
 
-it("shows the owner's plan item an older editor left waiting as the stopped plan, with one Retry, and the hints wait", async () => {
-  // Seen on 29 Nov 2026: two Continues, on the strip and on the bar under it, for the same waiting step. An older
-  // editor's waiting plan request reads as the plan stopped now (planState.js earlierPlanState): one Retry, no Continue.
-  const { html, buttons } = await renderChat({ request: OWNER });
+it("shows the owner's plan item that stopped when its AI account signed out as the stopped plan, with one Retry, and the hints wait", async () => {
+  // Seen on 29 Nov 2026: two Continues, on the strip and on the bar under it, for the same waiting step. The plan's own
+  // record says it stopped: one Retry, no Continue.
+  const { html, buttons } = await renderChat({ request: OWNER, step: SIGNED_OUT });
   expect(continues(buttons)).toEqual([]);
   expect(buttons.filter((label) => label === "Retry")).toHaveLength(1);
   expect(html).toContain("Plan stopped:");
@@ -110,14 +113,12 @@ it("shows the owner's plan item an older editor left waiting as the stopped plan
   expect(mocks.hints.held?.value).toBe(true);
 });
 
-it("continues a waiting request outside a plan with its Continue, and offers none while nothing waits", async () => {
-  const { props, chat, passes } = await renderChat({ request: { ...OWNER, planInvolved: false } });
-  expect(chat.nextStep.primary.kind).toBe("continue");
-  await chat.sendRoutingAction(chat.nextStep.primary.kind);
-  expect(props.conversationRuntime.continueWorkflow).toHaveBeenCalledOnce();
-  expect(props.conversationRuntime.continueWorkflow.mock.calls[0][0].messageId).toBe("plan-request");
-  expect(passes.planRetry).not.toHaveBeenCalled();
-  expect(props.sendAgentMessage).not.toHaveBeenCalled();
+// whs2, 10 Dec 2026: a request outside a plan waited for a Continue that only brought the same answer. It ends now, saying
+// why, and the person's next message goes on.
+it("offers no Continue for a request outside a plan that ended early, and none while nothing waits", async () => {
+  const { buttons, chat } = await renderChat({ request: { ...OWNER, planInvolved: false } });
+  expect(continues(buttons)).toEqual([]);
+  expect(chat.nextStep?.primary ?? null).toBe(null);
   // A plan with nothing waiting offers no Continue: nothing starts at a turn's end, and nothing here.
   expect(continues((await renderChat()).buttons)).toEqual([]);
   expect(continues((await renderChat({ step: BUILT })).buttons)).toEqual([]);
@@ -258,13 +259,13 @@ it("the plan bar says Building, waiting on background commands with the part run
   }
 });
 
-it("shows none of the plan states the simple machine removed, whatever an older editor saved", async () => {
+it("shows none of the plan states the simple machine removed, whatever a request holds", async () => {
   const removed = /After the restart|Don't start it|Waits for an AI account|Vibe64 continues it at|Waits for the usage limit|Paused:|Plan built: ready for|fixing what its Verification found|preparing its next step|Plan finished/u;
   const usageLimit = { ...OWNER, followup: { messageId: "item-resume", message: "Continue the plan." },
     interruptions: [{ at: "2026-11-29T13:32:00.000Z", cause: "usage-limit" }], resumeAt: "2026-11-29T18:00:00.000Z" };
   const pausedPlan = { messageId: "answer", status: "complete", stage: "implementation", workflow: true, delivery: "accepted",
     planPaused: { stage: "implementation", stoppedBy: null } };
-  const stoppedReview = { messageId: "plan-request", status: "waiting", stage: "review", workflow: true, delivery: "accepted",
+  const stoppedReview = { messageId: "plan-request", status: "complete", stage: "review", workflow: true, delivery: "accepted",
     resolvedMode: "senior", planReview: true, planInvolved: true, stopped: true, error: "Paused at your request.", followup: null,
     input: { message: "Implement the plan." } };
   for (const [name, input] of [["owed step", { request: OWED, running: true, step: BUILT }], ["account wait", { request: OWNER }],

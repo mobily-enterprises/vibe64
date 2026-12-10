@@ -1,4 +1,7 @@
-import { assistantWorkflowStateIsSupported } from "./assistantRouting.js";
+// Frozen for this published upgrade: schema 5's states, which today's requests no longer all have (a request never
+// waits since 10 Dec 2026; 20261211-requests-never-wait ends any it left waiting).
+const SCHEMA_5_STATUSES = new Set(["working", "waiting", "complete"]);
+const SCHEMA_5_DELIVERIES = new Set(["routing", "pending", "sending", "uncertain", "accepted", "failed"]);
 
 /**
  * The offline upgrade of a saved routing request from schema 3 or 4 to the
@@ -19,7 +22,9 @@ function assistantWorkflowUpgradeChanges({ metadata = {}, conversations = [] }) 
     }
     if (!previous || typeof previous !== "object" || Array.isArray(previous)) throw new Error("Saved routing request must be an object.");
     if (previous.schemaVersion === 5) {
-      if (!assistantWorkflowStateIsSupported(previous)) throw new Error("Saved workflow has an unsupported state.");
+      if (!SCHEMA_5_STATUSES.has(previous.status) || !SCHEMA_5_DELIVERIES.has(previous.delivery)) {
+        throw new Error("Saved workflow has an unsupported state.");
+      }
       return raw;
     }
     const statuses = [

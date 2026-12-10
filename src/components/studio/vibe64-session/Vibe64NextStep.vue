@@ -175,6 +175,7 @@ import { useShellWebErrorRuntime } from "@jskit-ai/shell-web/client/error";
 import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import { useProblemReport } from "@/composables/useProblemReport.js";
 import { useTruncatedTooltip } from "@/composables/useTruncatedTooltip.js";
+import { turnStopSentence } from "@local/vibe64-terminals/shared/turnStopText";
 
 // The one next step above Main chat's message box (assistantNextStep): what waits or runs, and the one action that
 // continues it, with the action that stops it starting by itself beside it. A tonal card that is one row however it
@@ -284,8 +285,9 @@ const {
   activatorProps: whyProps, truncated: whyCut, open: whyOpen, request: requestWhy, on: whyEvents
 } = useTruncatedTooltip(() => (props.step?.stopped ? props.step.supporting : ""));
 watch(() => [props.request?.messageId, props.request?.status], ([id, status], [previousId, previousStatus]) => {
-  if (!props.active || !id || id !== previousId || status !== "waiting" || previousStatus === "waiting" || !props.request.stopped) return;
-  feedback.report({ source: "vibe64.chat.review", message: "Paused at your request.", intent: "action-feedback",
+  if (!props.active || !id || id !== previousId || status !== "complete" || previousStatus === "complete" || !props.request.stopped) return;
+  // Who stopped it, as its chat's stop entry says, never "you": a teammate may be the one reading.
+  feedback.report({ source: "vibe64.chat.review", message: turnStopSentence(props.request.stoppedBy) || "Stopped.", intent: "action-feedback",
     severity: "info", channel: "snackbar", dedupeKey: `vibe64.chat.review:${id}` });
 });
 </script>

@@ -2368,7 +2368,7 @@ test("source read retains original active turn and native goal guards without st
 
 test("source read and renewal admit a direct chat's waiting reply, which the next message would replace", async t => {
   const f = await exclusiveSourceReadFixture(t);
-  f.session.metadata.assistant_routing_request = JSON.stringify({ schemaVersion: 8, mode: "senior", stage: "review", status: "waiting",
+  f.session.metadata.assistant_routing_request = JSON.stringify({ schemaVersion: 8, mode: "senior", stage: "review", status: "complete",
     delivery: "pending", followup: { messageId: "followup-1" }, error: "Which colour should the button be?" });
   assert.equal(await f.service.runSessionSourceReadExclusive(f.session.sessionId, () => "admitted"), "admitted");
 });

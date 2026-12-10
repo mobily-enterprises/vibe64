@@ -3175,6 +3175,34 @@ proves it may record Review and Deslop in Genesis; cleared once both are) is
 new and optional: without it nothing is recorded, so no upgrade writes one. Focused
 evidence: `planReviewOnlyUpgrade.unit.test.js` and `stateUpgrades.unit.test.js`.
 
+## A request never waits (`20261211-requests-never-wait`)
+
+A chat has one status: its request runs or it ended, and only a plan waits,
+in its own record (`plans/state.json`: building, checking or stopped, with
+Retry and Fix it above the message box). A request no longer waits for the
+person's Continue: a non-plan request that stops (the AI's wait or question,
+an interruption, a turn ended without reporting, the person's Stop) ends with
+its reason in its error, and the person's next message goes on; a plan's
+request ends with the plan stopped. The owner is Terminals'
+`requestsNeverWaitUpgrade.js`, supplied by the candidate CLI; the script
+refuses to run without it.
+
+Through the stopped session store and the same verified backup publisher as
+`20261205-plan-review-only`, every saved routing request
+(`assistant_routing_request`, main chat's and each temporary chat's) still at
+`status: "waiting"` becomes `status: "complete"`, everything else kept: its
+error says why it stopped, a question it asked stays `awaitingAnswer` (the
+"Needs you" card), and an uncertain delivery keeps its follow-up for Check
+delivery. Nothing is sent or replayed. A working or complete request is left
+byte for byte, so a retry changes nothing; a request at another schema
+version, or unreadable, stops the upgrade before anything is written. Without
+the upgrade, a waiting request refuses at runtime with
+`vibe64_assistant_workflow_invalid`; there is no lazy backfill. Earlier
+upgrades that wrote `waiting` (`20261010-assistant-workflow`,
+`20261114-after-plan-passes`, `20261205-plan-review-only`) stay as published;
+this one ends what they left. Focused evidence:
+`requestsNeverWaitUpgrade.unit.test.js` and `stateUpgrades.unit.test.js`.
+
 ## Auto plan handoff (no upgrade)
 
 The saved Auto request (`assistant_routing_request`, schema version 8) may hold

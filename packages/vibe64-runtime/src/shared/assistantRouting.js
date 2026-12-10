@@ -216,8 +216,9 @@ function assistantRoutingRequestForDisplay(metadata = {}) {
 const goalStatusIsComplete = (status) => status === "complete" || status === "completed";
 const assistantGoalIsActive = (goal) => Boolean(goal) && !goalStatusIsComplete(goal.status);
 
-// The saved workflow request's own states (schema version 8).
-const ASSISTANT_WORKFLOW_STATUSES = Object.freeze(["working", "waiting", "complete"]);
+// The saved workflow request's own states (schema version 8): it runs or it ended. A request never waits for the person
+// (10 Dec 2026): a plan waits in its own record (shared/planState.js).
+const ASSISTANT_WORKFLOW_STATUSES = Object.freeze(["working", "complete"]);
 const ASSISTANT_WORKFLOW_DELIVERIES = Object.freeze(["routing", "pending", "sending", "uncertain", "accepted", "failed"]);
 const assistantWorkflowStateIsSupported = (request) =>
   ASSISTANT_WORKFLOW_STATUSES.includes(request?.status) && ASSISTANT_WORKFLOW_DELIVERIES.includes(request?.delivery);
@@ -297,8 +298,11 @@ function assistantMainAiChanged(previousOwner, nextOwner) {
   });
 }
 
+// A request whose message is on its way to the AI: its turn is being routed or sent, or its message may have reached the
+// AI unconfirmed (an uncertain delivery, or a send attempted), whether its turn runs or ended.
 function assistantRoutingStatusIsPending(request) {
-  return request?.status !== "complete" && ["routing", "pending", "sending", "uncertain"].includes(request?.delivery);
+  if (!["routing", "pending", "sending", "uncertain"].includes(request?.delivery)) return false;
+  return request.status === "working" || request.delivery === "uncertain" || Boolean(request.attemptedMessageId);
 }
 
 // Delivery belongs to the original message and assistant, independently of stage. A cancelled message is
@@ -308,7 +312,7 @@ function assistantRoutingRequestCanBeReplaced(request, selection) {
   if (request?.cancelled) return true;
   const previous = request?.deliverySelection || request?.observedSelection;
   if (request?.stopped && previous && selection && !sameVibe64AssistantSelection(previous, selection)) return true;
-  return request?.delivery === "pending" && (request.status === "waiting" || Boolean(request.error)) && !request.attemptedMessageId;
+  return request?.delivery === "pending" && (request.status !== "working" || Boolean(request.error)) && !request.attemptedMessageId;
 }
 
 /**
@@ -602,7 +606,8 @@ function assistantRoutingOutcomeNotice(request) {
   const headings = {
     continue: "Continuing work.",
     handoff,
-    wait: "Waiting to continue.",
+    // The AI's wait ends its request: the person's next message goes on (10 Dec 2026).
+    wait: "Over to you.",
     complete: request.stage === "review" ? "Review complete." : "Finished."
   };
   return {
@@ -622,8 +627,10 @@ function assistantRoutingStatusLabel(request) {
     review: request.planReview ? "Review and Deslop" : "Reviewing"
   }[request.stage] || assistantModeLabel(request.resolvedMode);
   if (request.delivery === "uncertain") return `Delivery unconfirmed · ${recipient}`;
-  if (request.status === "waiting") return request.stopped ? "Paused at your request." : `${stage} waiting · ${recipient}`;
   if (request.status === "complete") {
+    // Said to everyone who reads the chat: its stop entry names who stopped it (turnStopText.js), never "you".
+    if (request.stopped) return "Stopped.";
+    if (request.error) return "Stopped before it finished.";
     if (!request.workflow) return "Reply finished.";
     if (request.stage === "review") return "Review complete — read the findings above.";
     return request.outcome?.decision === "handoff" ? "Work finished." : "Reply finished.";

@@ -1,73 +1,48 @@
 import { readWorkPlan } from "./assistantWorkPlan.js";
-import { endWithPlan, failure, followupFitsPlan, planBound, usesWorkPlan } from "./assistantRoutingRequests.js";
+import { endWithPlan, planBound } from "./assistantRoutingRequests.js";
 
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
 /** @typedef {import("./types.js").AssistantRoutingDecisions} AssistantRoutingDecisions */
 /** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
 
-/** The answer to the person's Continue when it sends nothing: the request ended with its plan. */
+/** The answer to Check delivery when it sends nothing: the request ended with its plan. */
 const settled = (state) => ({ ok: true, delivered: false, messageId: state.messageId, status: state.status });
 
-/** Continue's refusal of a step whose plan changed so that it no longer fits. */
-const retainedPlanChanged = () => failure(
-  "The retained plan changed. Inspect it and send a fresh request.",
-  "vibe64_assistant_routing_retained_plan_changed"
-);
-
 /**
- * Whether the saved request waits for the person's Continue: its next step prepared, its delivery unconfirmed, or its
- * sent turn ended with its workflow (or its planning) to go on.
+ * Whether the saved request waits for Check delivery: its next step's message may have left, unconfirmed. Nothing
+ * else of a request waits for the person (10 Dec 2026, one status per chat): a request runs or ends; a plan waits in its
+ * own record (shared/planState.js).
  */
-const continuable = (state) => state?.status === "waiting" && (Boolean(state.followup) || state.delivery === "uncertain" ||
-  state.delivery === "accepted" && (Boolean(state.workflow) || state.stage === "planning"));
+const continuable = (state) => state?.status !== "working" && state?.delivery === "uncertain" && Boolean(state.followup || state.attemptedMessageId);
 
 /**
- * The person's Continue of a waiting request, which its own Continue (`reviewAction: "retry"`) and the plan's Continue
- * (`passAction: "continue"`, while the plan's Review and Deslop waits) both take (assistantRoutingAdmission.js).
+ * Check delivery of a request's step whose message may have left (`reviewAction: "retry"`, assistantRoutingAdmission.js):
+ * the AI's receipt decides, so the step is never sent twice.
  * @param {{ records: AssistantRoutingRecords, decisions: AssistantRoutingDecisions, delivery: AssistantRoutingDelivery }} collaborators
  */
 function createAssistantRoutingContinue({ records, decisions, delivery }) {
-  /** Sends the request's step as the person's, under their request; refused, it waits again with the reason. */
-  async function sendAsPerson(sessionId, context, state) {
-    try {
-      await decisions.admitMigratedRequest(context, state);
-      // The person's Continue sends the follow-up: it is theirs, under their request.
-      return await delivery.deliver(sessionId, { ...context, continuedByPerson: true }, state, Boolean(state.followup));
-    } catch (error) {
-      state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
-      state.status = "waiting";
-      state.error = error.message;
-      await records.save(context, state);
-      throw error;
-    }
-  }
-
   /**
-   * The person's Continue of the saved request that waits for it (continuable): a delivery left unconfirmed is checked
-   * without sending it twice. A step of a plan that has ended ends with it, sending nothing. Any other step is prepared
-   * again and sent as theirs. Called under the session's lock.
-   * @returns {Promise<object>} Continue's answer
+   * Checks the step's delivery under the person's request, and sends it as theirs only where the AI never received it;
+   * refused, the request ends with the reason. A step of a plan that has ended ends with it, sending nothing. Called under
+   * the session's lock.
+   * @returns {Promise<object>} Check delivery's answer
    */
   async function continueRequest(sessionId, context, state) {
-    if (state.delivery === "uncertain") return sendAsPerson(sessionId, context, state);
-    const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
-    if (planBound(state) && !plan) {
+    if (planBound(state) && !await readWorkPlan(context)) {
       endWithPlan(state);
       await records.save(context, state);
       return settled(state);
     }
-    if (state.delivery === "accepted" || state.followup && !Array.isArray(state.followup.messages)) {
-      // Continue resumes an implementation from the plan as it now is; another stage needs the plan it left.
-      if (usesWorkPlan(state) && plan?.revision !== (state.followup?.planRevision || state.workPlan?.revision) &&
-          !(state.stage === "implementation" && plan?.status === "active")) throw retainedPlanChanged();
-      await records.prepareFollowup(context, state, state.stage);
-    } else if (state.followup) {
-      // The person's Continue is newer than the conversation: the step goes on from it as it is, if the plan fits.
-      if (!followupFitsPlan(state, plan, { continued: true })) throw retainedPlanChanged();
-      await records.refreshFollowup(context, state, plan);
+    try {
+      await decisions.admitMigratedRequest(context, state);
+      return await delivery.deliver(sessionId, { ...context, continuedByPerson: true }, state, Boolean(state.followup));
+    } catch (error) {
+      state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
+      state.status = "complete";
+      state.error = error.message;
+      await records.save(context, state);
+      throw error;
     }
-    Object.assign(state, { stopped: false, status: "working", delivery: "pending", steps: 0, stalledTurns: 0 });
-    return sendAsPerson(sessionId, context, state);
   }
 
   return Object.freeze({ continueRequest });
