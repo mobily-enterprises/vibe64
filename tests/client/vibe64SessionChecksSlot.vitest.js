@@ -95,7 +95,7 @@ it("tells the host where its icon goes: the plan line's place with a next step, 
   expect(nextStepHosts).toEqual(["plan-checks", "plan-checks", ""]);
 });
 
-// 10 Dec 2026: on mercmobily the checks icon vanished after the owner pressed Retry on a stopped plan, and came back
+// 10 Dec 2026: on a workspace the checks icon vanished after the owner pressed Retry on a stopped plan, and came back
 // only with a reload ("THIS HAS HAPPENED BEFORE"). The plan line draws the icon's place in its stopped row and in a
 // running plan's actions; with one id for both, Retry made the new place under the same id, the host's Teleport (keyed
 // by its target) stayed in the removed place, and the icon was nowhere in the page. Each layout's place has its own id.
