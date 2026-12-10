@@ -101,18 +101,6 @@
           "measuredMs": 17700,
           "reason": "saves a CLI integration's configuration and checks its drafts survive; 13.0 to 17.7 s in six green Vibe64 Nightly Browser runs on GitHub's runners, 8 and 9 Dec 2026"
         }
-      },
-      "tests/e2e/temporary-ai-presence.spec.ts": {
-        "codex temporary typing stays in its conversation across browser tabs": {
-          "ms": 50000,
-          "measuredMs": 22600,
-          "reason": "drives two browser tabs through a temporary conversation; 21.4 to 22.6 s in six green Vibe64 Nightly Browser runs on GitHub's runners, 8 and 9 Dec 2026"
-        },
-        "opencode temporary typing stays in its conversation across browser tabs": {
-          "ms": 50000,
-          "measuredMs": 22800,
-          "reason": "drives two browser tabs through a temporary conversation; 21.3 to 22.8 s in six green Vibe64 Nightly Browser runs on GitHub's runners, 8 and 9 Dec 2026"
-        }
       }
     }
   }

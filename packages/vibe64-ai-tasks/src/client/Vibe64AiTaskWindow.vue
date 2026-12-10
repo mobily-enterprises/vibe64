@@ -8,7 +8,7 @@
     persistent
     :width="fit.width"
     :transition="reducedMotion ? false : undefined"
-    @after-enter="focusTitle"
+    @after-enter="focusOpenedTitle"
     @after-leave="returnFocus"
     @keydown.esc.stop.prevent="escape"
   >
@@ -234,7 +234,7 @@ onMounted(() => {
   }, 1_000);
 });
 onBeforeUnmount(() => clearInterval(clock));
-const { focusTitle, moveBetweenViews, reducedMotion, returnFocus, setTab } = useAiTaskFocus({
+const { focusOpenedTitle, focusTitle, moveBetweenViews, reducedMotion, returnFocus, setTab } = useAiTaskFocus({
   title,
   views: tabs.map(tab => tab.id),
   selectedView: () => props.source.view,

@@ -82,6 +82,8 @@ for (const engineId of ["codex", "opencode"]) {
         await composer(writer).fill(text);
         await context.clock.runFor(VIBE64_SESSION_PRESENCE_DEBOUNCE_MS / 2);
         expect(presence).toHaveLength(sent);
+        // Nothing the moved clock ran took the writer out of the composer, which would drop the typing.
+        await expect(composer(writer)).toBeFocused();
         await context.clock.runFor(VIBE64_SESSION_PRESENCE_DEBOUNCE_MS / 2);
         await expect.poll(() => presence.length).toBe(sent + 1);
         // Page loads and the rest of each tab's work run on the clock again.

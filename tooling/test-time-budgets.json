@@ -113,13 +113,11 @@
       "tests/e2e/assistant-status.spec.ts": 900000,
       "tests/e2e/database-erd-sharing.spec.ts": 1320000,
       "tests/e2e/direct-chat.spec.ts": 1620000,
-      "tests/e2e/github-issues.spec.ts": 450000,
       "tests/e2e/integrations-chat.spec.ts": 340000,
       "tests/e2e/integrations.spec.ts": 14300000,
       "tests/e2e/launch-preview-terminal.spec.ts": 2540000,
       "tests/e2e/pages.spec.ts": 340000,
-      "tests/e2e/source-files.spec.ts": 350000,
-      "tests/e2e/temporary-ai-presence.spec.ts": 160000
+      "tests/e2e/source-files.spec.ts": 350000
     }
   }
 }

@@ -39,6 +39,9 @@ for (const engineId of ["codex", "opencode"]) {
       await server.aiTasks.settled();
       const openChat = async (page: Page) => {
         await page.goto(`${server.url}${DASHBOARD_PATH}/repository?aiTask=${encodeURIComponent(task.id)}`);
+        // The window gives its title focus once it has opened, two frames after it shows. A composer typed into before
+        // then loses focus to the title, and leaving the composer drops the typing not yet sent.
+        await expect(taskWindow(page).locator(".ai-task__heading h2")).toBeFocused();
         await taskWindow(page).getByRole("tab", { name: "Chat" }).click();
         await expect(composer(page)).toBeVisible();
       };
@@ -76,6 +79,8 @@ for (const engineId of ["codex", "opencode"]) {
         await composer(writer).fill(text);
         await context.clock.runFor(VIBE64_SESSION_PRESENCE_DEBOUNCE_MS / 2);
         expect(presence).toHaveLength(sent);
+        // Nothing the moved clock ran took the writer out of the composer, which would drop the typing.
+        await expect(composer(writer)).toBeFocused();
         await context.clock.runFor(VIBE64_SESSION_PRESENCE_DEBOUNCE_MS / 2);
         await expect.poll(() => presence.length).toBe(sent + 1);
         // Page loads and the rest of each tab's work run on the clock again.
