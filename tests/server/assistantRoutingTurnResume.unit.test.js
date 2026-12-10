@@ -480,6 +480,12 @@ test("a restart while the plan's check runs runs the whole check again, and send
   const next = createServerRun({ systemRoot: root });
   await next.started;
   await f.restart({ serverRun: next }).reconcile("session-1", f.context);
+  // Reconcile never waits for the check it started: the check's run and end come on their own.
+  const ended = Date.now() + 5_000;
+  while (runs.length < 2 || f.state().planVerification?.status === "running") {
+    assert.ok(Date.now() < ended, "the check runs again and ends");
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
   assert.equal(runs.length, 2, "the whole check runs again");
   assert.equal(f.sends.length > sent ? f.sends.at(-1).input.message.includes("[Vibe64 note: your previous turn was interrupted") : false, false,
     "the AI's turn is not resumed");

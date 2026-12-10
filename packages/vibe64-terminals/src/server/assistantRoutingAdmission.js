@@ -373,8 +373,8 @@ async function withSessionSelection(resolveSessionStart, sessionId, context) {
  * @param {(timing: object) => void} dependencies.onTiming
  * @param {Parameters<typeof withSessionSelection>[0]} dependencies.resolveSessionStart the sessions owner's choice of a
  *   new session's AI, which the first message of a session with none records
- * @param {{ begin: Function, run: Function }} dependencies.planChecker the plan's final check (outcomes'
- *   beginPlanCheck and runPlanCheck), which the person's Retry runs again at a plan stopped in it
+ * @param {{ begin: Function, start: Function }} dependencies.planChecker the plan's final check (outcomes'
+ *   beginPlanCheck and startPlanCheck), which the person's Retry runs again at a plan stopped in it
  * @param {import("./types.js").ServerRun} dependencies.serverRun This editor process's run, which a steer's own turn
  *   names once its request takes it (joinSteering)
  */
@@ -927,17 +927,9 @@ function createAssistantRoutingAdmission({
       task.finished.resolve();
       // The final check a Retry started runs on after its answer, as a turn's end runs it, never inside this request's
       // preparation: that held the chat for the whole check, refusing every message, and the Retry's own answer waited
-      // as long (7 Dec 2026). Routing's close waits for it.
+      // as long (7 Dec 2026). Routing's close waits for it (planChecker.start).
       if (checking) {
-        const run = planChecker.run(sessionId, checking).catch((error) => logOperationalEvent(logger, "warn", {
-          component: "vibe64.assistant_routing",
-          event: "vibe64.assistant_routing.plan_check_failed",
-          sessionId,
-          code: error?.code,
-          error: error?.message
-        }, "The plan's final check, started by Retry, could not end."));
-        routingState.settling.add(run);
-        void run.then(() => routingState.settling.delete(run));
+        planChecker.start(sessionId, checking);
         // An answer that carried the plan on to its check, which no turn takes, is answered as a request of its own.
         if (state.steering.length) {
           const answer = answerJoinedMessages(sessionId, options);

@@ -343,6 +343,28 @@ function createAssistantRoutingPlanChecks({
   }
 
   /**
+   * Starts the final check beginPlanCheck or checkAgain began (runPlanCheck), after the lock, and never waits for it to
+   * end: a whole Verification runs for as long as it takes (about 40 minutes for a large project), and nothing that
+   * starts it waits that long. The person's Retry answers at once (7 Dec 2026: it held the chat for the whole check),
+   * and restart recovery goes on to the next session's resume (10 Dec 2026: every session after it would have waited).
+   * Routing's close waits for it, so it writes nothing once routing has closed.
+   * @param {string} sessionId
+   * @param {Parameters<typeof runPlanCheck>[1]} pending what beginPlanCheck or checkAgain answered
+   */
+  function startPlanCheck(sessionId, pending) {
+    if (!pending) return;
+    const run = runPlanCheck(sessionId, pending).catch((error) => logOperationalEvent(logger, "warn", {
+      component: "vibe64.assistant_routing",
+      event: "vibe64.assistant_routing.plan_check_failed",
+      sessionId,
+      code: error?.code,
+      error: error?.message
+    }, "The plan's final check could not end."));
+    routingState.settling.add(run);
+    void run.then(() => routingState.settling.delete(run));
+  }
+
+  /**
    * What follows a final check's end after the lock: the plan's one automatic fix (checkEnded), sent as the person's
    * Fix it is, through the same admission, words and turn; or the finished plan's save (planFinish.saveFinished). A Fix
    * it refused (the person pressed Retry meanwhile, say) is logged, and the plan stays as that left it.
@@ -566,6 +588,7 @@ function createAssistantRoutingPlanChecks({
     beginPlanCheck,
     checkAgain,
     runPlanCheck,
+    startPlanCheck,
     afterCheck,
     owedAtTurnEnd,
     checkTurnEnded,

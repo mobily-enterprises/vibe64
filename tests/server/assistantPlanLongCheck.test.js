@@ -142,6 +142,8 @@ test("a slow final check that fails at lint: one check at a time, a message is a
   // its log, as the person's Fix it is. No other part ran.
   next.answer(0, failAtLint("c-31"));
   await reconciling;
+  // Reconcile never waits for the check it started: the check's end, and the fix that follows it, come on their own.
+  await until(() => f.sends.at(-1).input.displayMessage === "Fix what stopped the plan.", "the automatic fix");
   assert.equal((await readPlanState(f.context)).state, "building");
   const fix = f.sends.at(-1).input;
   assert.equal(fix.displayMessage, "Fix what stopped the plan.");
@@ -170,21 +172,28 @@ test("a slow final check that fails at lint: one check at a time, a message is a
   assert.equal(f.sends.length, aiTurns + 2, "only the person's message and the automatic fix went to the AI");
 });
 
-/** Startup recovery of the open projects' chats (serviceTurnRecovery.js), as the restarted editor runs it for the one session. */
-async function recovery(f, restarted, recovered) {
+/**
+ * Startup recovery of the open projects' chats (serviceTurnRecovery.js), as the restarted editor runs it: it visits the
+ * sessions in the order given, one after another, each a fixture's chat and that chat's routing in the restarted editor.
+ * @param {Record<string, { f: object, routing: object }>} sessions by the id recovery knows each session by
+ * @param {string[]} recovered the sessions whose assistant recovery prepared (and so reconciled), in order
+ */
+async function recovery(sessions, recovered) {
   const { createServiceTurnRecovery } = await import("../../packages/vibe64-terminals/src/server/serviceTurnRecovery.js");
   const { silentLogger } = await import("@jskit-ai/kernel/server/runtime/logger");
-  f.context.runtime.store.listSessionConversations = async () => [];
+  for (const { f } of Object.values(sessions)) f.context.runtime.store.listSessionConversations = async () => [];
   return createServiceTurnRecovery({
     state: { lifecycle: { closing: false }, shutdownSignal: new AbortController(),
       assistantRuntime: { authorizeProjectMessage: async (sender) => sender } },
     logger: silentLogger,
     project: { listProjects: async () => ({ projects: [{ slug: "shop", runtime: { open: true } }] }), runInProjectContext: async (_slug, operation) => operation() },
-    sessionAccess: { listOpenProjectRuntimeSessions: async () => [{ sessionId: "session-1" }], projectRuntimeContext: () => ({ projectSlug: "shop" }) },
-    assistantContext: { assistantSessionOptions: async () => f.context },
+    sessionAccess: { listOpenProjectRuntimeSessions: async () => Object.keys(sessions).map((sessionId) => ({ sessionId })),
+      projectRuntimeContext: () => ({ projectSlug: "shop" }) },
+    assistantContext: { assistantSessionOptions: async (sessionId) => sessions[sessionId].f.context },
     ensureAgentSession: async (sessionId) => {
       recovered.push(sessionId);
-      await restarted.reconcile(sessionId, f.context);
+      // Each fixture's chat is its own session-1.
+      await sessions[sessionId].routing.reconcile("session-1", sessions[sessionId].f.context);
       return { ok: true };
     },
     mainChatRouting: { stopUnrecovered: async () => false },
@@ -230,9 +239,8 @@ test("an orderly restart after a message during the final check runs the check a
   // again from the start, on the restarted editor's runner, leaving the message's request as it was.
   const next = slowRunner();
   t.after(() => next.release());
-  const restarted = f.restart({ checkRunner: next, serverRun: nextRun("restart") });
   const recovered = [];
-  const recovering = (await recovery(f, restarted, recovered))();
+  const recovering = (await recovery({ "session-1": { f, routing: f.restart({ checkRunner: next, serverRun: nextRun("restart") }) } }, recovered))();
   await until(() => next.runs.length === 1, "the check to run again");
   assert.deepEqual(recovered, ["session-1"], "recovery visited the Checking session");
   assert.equal((await readPlanState(f.context)).state, "checking");
@@ -241,6 +249,8 @@ test("an orderly restart after a message during the final check runs the check a
   // It passes: the plan is Done and archived, and the message's request stays as it was.
   next.answer(0, PASSED);
   assert.equal((await recovering).ok, true);
+  // Recovery never waits for the check it started: the check's end comes on its own.
+  await until(async () => await readPlanState(f.context) === null, "the check's end");
   assert.equal(await readPlanState(f.context), null, "the plan is Done");
   assert.equal(await readWorkPlan(f.context), null);
   assert.deepEqual(f.state(), request);
@@ -281,6 +291,8 @@ test("an orderly restart during the answer to a message sent while the final che
   const sent = f.sends.length;
   next.answer(0, failAtLint("c-41"));
   await reconciling;
+  // Reconcile never waits for the check it started: the check's end comes on its own.
+  await until(async () => (await readPlanState(f.context)).state === "stopped", "the check's end");
   const { state, stopped } = await readPlanState(f.context);
   assert.deepEqual([state, stopped?.reason, stopped?.owed], ["stopped", "check-failed", "fix"]);
   assert.equal(f.sends.length, sent, "nothing starts beside the answer");
@@ -291,6 +303,49 @@ test("an orderly restart during the answer to a message sent while the final che
   runner.answer(0, { command: "npm run lint", counts: null, exit: 0, runId: "c-0", parts: [] });
   await checking;
   assert.equal((await readPlanState(f.context)).state, "building");
+});
+
+// 10 Dec 2026: restart recovery visits the sessions one after another, and a final check run again after a hot patch
+// restart runs for as long as the whole check takes (about 40 minutes for a large project). Recovery starts it and goes
+// on: the next session's resume never waits for it.
+test("restart recovery resumes the next session at once while an earlier session's final check runs again", async (t) => {
+  // The first session: a message replaced its final check's request, and the editor then restarted in order.
+  const runner = slowRunner();
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
+  t.after(() => runner.release());
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const checking = finish(f, "complete");
+  await runner.started(0);
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("m-1", "Where are the tests running now?"), f.context);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  // The second session: its Senior chat's turn was running when the editor restarted.
+  const other = await fixture(t, { mode: "senior" }, { serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
+  await other.service.send("session-1", message("request-2", "Add the agreed required-field rule."), other.context);
+  assert.deepEqual([other.state().status, other.sends.length], ["working", 1]);
+
+  const next = slowRunner();
+  t.after(() => next.release());
+  const recovered = [];
+  const pass = (await recovery({
+    "session-1": { f, routing: f.restart({ checkRunner: next, serverRun: nextRun("restart") }) },
+    "session-2": { f: other, routing: other.restart({ serverRun: nextRun("restart") }) }
+  }, recovered))();
+  await until(() => other.sends.length === 2, "the second session's resume");
+  assert.equal(other.sends.at(-1).input.displayMessage, "Continue after the interruption.");
+  assert.deepEqual([next.runs.length, next.running], [1, 1], "the first session's check runs again meanwhile");
+  assert.equal((await pass).ok, true, "the pass ends while that check still runs");
+  assert.deepEqual(recovered, ["session-1", "session-2"]);
+  assert.equal((await readPlanState(f.context)).state, "checking");
+
+  // The check run again still decides the plan: it passes, and the plan is Done.
+  next.answer(0, PASSED);
+  await until(async () => await readPlanState(f.context) === null, "the plan to be Done");
+  runner.answer(0, { command: "npm run lint", counts: null, exit: 0, runId: "c-0", parts: [] });
+  await checking;
+  assert.equal(await readPlanState(f.context), null);
 });
 
 // After a crash the same left-over Checking record stops the plan with a clear reason, and nothing reruns the check by

@@ -703,9 +703,14 @@ function createAssistantRoutingOutcomes({
         }
       }
     });
-    // The turn's end first: a check run again beside a message's request runs for as long as the whole check takes.
-    if (outcome) await afterTurn(sessionId, { payload: { agentRun: outcome } }, options);
-    await planChecks.runPlanCheck(sessionId, checking);
+    // The interrupted turn's end first, which resumes it at once; then the final check run again starts, whatever that
+    // end did, as the person's Retry starts its check (planChecks.startPlanCheck), and reconcile never waits for it to
+    // end: restart recovery goes on to the next session at once.
+    try {
+      if (outcome) await afterTurn(sessionId, { payload: { agentRun: outcome } }, options);
+    } finally {
+      planChecks.startPlanCheck(sessionId, checking);
+    }
   }
 
   return Object.freeze({
@@ -716,7 +721,7 @@ function createAssistantRoutingOutcomes({
     reconcile,
     stopUnrecovered,
     beginPlanCheck: planChecks.beginPlanCheck,
-    runPlanCheck: planChecks.runPlanCheck
+    startPlanCheck: planChecks.startPlanCheck
   });
 }
 

@@ -174,7 +174,7 @@ function createAssistantRouting({
     // The outcomes, made next, own the plan's final check; the person's Retry reaches it when it is sent.
     planChecker: {
       begin: (...args) => outcomes.beginPlanCheck(...args),
-      run: (...args) => outcomes.runPlanCheck(...args)
+      start: (...args) => outcomes.startPlanCheck(...args)
     },
     serverRun
   });

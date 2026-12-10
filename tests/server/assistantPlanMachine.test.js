@@ -930,6 +930,8 @@ for (const [cause, reruns] of [["restart", true], ["update", true], ["crash", fa
     const next = f.restart({ serverRun: { ...NO_SERVER_RUN, id: "run-2", endOf: async (id) => id === "run-1" ? { cause, at: "2026-12-07T09:00:00.000Z" } : null } });
     await next.reconcile("session-1", f.context);
     if (reruns) {
+      // Reconcile never waits for the check it started: the check's end comes on its own.
+      await waitFor(async () => await readWorkPlan(f.context) === null);
       assert.equal(runner.calls.whole, 2);
       assert.equal(await readWorkPlan(f.context), null, "the check that ran again passed: Done");
     } else {
