@@ -17,7 +17,9 @@
 import { link, lstat, mkdir, readFile, readdir, readlink, stat, symlink } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { inspectGenesisVerification, inspectVibe64TestFiles, namedFilesPlan } from "@local/vibe64-genesis/server";
+import {
+  inspectGenesisVerification, inspectVibe64BrowserSuites, inspectVibe64TestFiles, namedFilesPlan, runnerOf
+} from "@local/vibe64-genesis/server";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { sessionCheckCopiesPath, sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
@@ -48,18 +50,56 @@ function assertCheckRunner(runner) {
 
 const checkError = (message, code) => vibe64Error(message, code);
 
+/** package.json's scripts in `folder`, none without one. */
+const scriptsIn = (folder) => readFile(path.join(folder, "package.json"), "utf8").then((text) => JSON.parse(text).scripts || {}).catch(() => ({}));
+
 /**
- * The Stack's checks, as a check of named files reads them: its Verification commands, its `## Test files` entries
- * and package.json's scripts.
+ * The Stack's checks, as a check of named files reads them: its Verification commands, its `## Test files` entries,
+ * package.json's scripts and its `## Browser suites`, each with the scripts of its Workdir.
  * @param {string} sourceRoot
  */
 async function readStackChecks(sourceRoot) {
-  const [verification, testFiles, scripts] = await Promise.all([
+  const [verification, testFiles, scripts, suites] = await Promise.all([
     inspectGenesisVerification({ projectRoot: sourceRoot }).then((inspection) => inspection.commands),
     inspectVibe64TestFiles({ projectRoot: sourceRoot }).then((inspection) => inspection.entries),
-    readFile(path.join(sourceRoot, "package.json"), "utf8").then((text) => JSON.parse(text).scripts || {}).catch(() => ({}))
+    scriptsIn(sourceRoot),
+    inspectVibe64BrowserSuites({ projectRoot: sourceRoot }).then((inspection) => inspection.suites)
   ]);
-  return { verification, testFiles, scripts };
+  const browserSuites = await Promise.all(suites.map(async (suite) => ({
+    ...suite, scripts: await scriptsIn(path.join(sourceRoot, suite.workdir || "."))
+  })));
+  return { verification, testFiles, scripts, browserSuites };
+}
+
+/**
+ * The item's files a Browser suite of the Stack runs, and why an item check can't run them, saying how to prove them
+ * instead: a file under a path the suite's command gives its runner, from its Workdir (10 Dec 2026: mobilynet's
+ * `playwright test tests/e2e` specs went to the Verification's Node runner, which failed them all). An item check runs
+ * the Verification's runners on the host's check runner, which has no browser or test target. Null when none is.
+ * @param {{ browserSuites?: object[] }} stack
+ * @param {string[]} files
+ */
+function browserSuiteRefusal(stack, files) {
+  for (const suite of stack.browserSuites || []) {
+    const runner = runnerOf({ argv: suite.argv, scripts: suite.scripts });
+    const roots = (runner?.operands || []).map((operand) => path.posix.join(suite.workdir || ".", operand));
+    const owned = files.filter((file) => roots.some((root) => file === root || file.startsWith(`${root}/`)));
+    if (!owned.length) continue;
+    const command = suite.target && runner.name === "playwright test"
+      ? `vibe64-helper playwright --target ${suite.target} test ${owned.join(" ")}`
+      : `vibe64-helper playwright suite ${suite.id}`;
+    const others = files.filter((file) => !owned.includes(file));
+    return {
+      browserSuite: suite.id,
+      reason: `${owned.join(", ")} ${owned.length === 1 ? "is a test" : "are tests"} of the browser suite \`${suite.id}\``
+        + `${suite.target ? ` (test target \`${suite.target}\`)` : ""}, which an item check can't run: it runs the Verification's `
+        + "runners on the host's check runner, with no browser or test target.",
+      fix: `run \`${command}\` on the session's tree and see it fail without the item's change`
+        + `${others.length ? `, and ${others.join(", ")} with \`vibe64-helper check\`` : ""}; then full-tick the item with a line `
+        + `under it saying how you proved it: "  ${MANUAL_PROOF_FORM}"`
+    };
+  }
+  return null;
 }
 
 /**
@@ -348,6 +388,8 @@ async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, s
   } catch (error) {
     return save({ passed: false, reason: `The Stack's checks can't be read: ${error?.message || error}`, fix: "make genesis/stack.md read again (genesis check)" });
   }
+  const browser = browserSuiteRefusal(declared, files);
+  if (browser) return save({ passed: false, ...browser });
   const { runs, refusal } = plannedRuns(declared, files);
   if (!runs.length) return save({ passed: false, ...refusal });
   if (!runner) {

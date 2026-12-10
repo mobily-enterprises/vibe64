@@ -393,6 +393,24 @@ test("items checked together each keep their record: the records file is written
   assert.deepEqual((await readItemChecks(f.context)).map((record) => record.item).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
+test("a browser suite's files are refused by the Stack's suite, never run with a Verification runner, saying how to prove them by hand", async (t) => {
+  // mobilynet's Stack, 10 Dec 2026: its specs went to `npm run verify`'s Node runner, which failed them all.
+  const scripts = { verify: "jskit test", "test:e2e": "playwright test tests/e2e" };
+  const stack = {
+    verification: [{ label: "application", argv: ["npm", "run", "verify"] }], testFiles: [], scripts,
+    browserSuites: [{ id: "e2e", workdir: ".", argv: ["npm", "run", "test:e2e"], target: "test-app", scripts }]
+  };
+  const { check, runner } = await world(t, "`tests/e2e/form.spec.ts`, `tests/form.test.js`", { stack });
+  const { check: refused } = await check(1);
+  assert.equal(refused.passed, false);
+  assert.equal(refused.browserSuite, "e2e");
+  assert.match(refused.reason, /^tests\/e2e\/form\.spec\.ts is a test of the browser suite `e2e` \(test target `test-app`\)/u);
+  assert.match(refused.fix, /`vibe64-helper playwright --target test-app test tests\/e2e\/form\.spec\.ts`/u);
+  assert.match(refused.fix, /tests\/form\.test\.js with `vibe64-helper check`/u);
+  assert.match(refused.fix, /Checked: by hand/u);
+  assert.equal(runner.runs.length, 0, "nothing ran with the Verification's runner");
+});
+
 test("a runner Vibe64 doesn't know leaves the item Built with the reason and the fix, and runs nothing", async (t) => {
   const make = { verification: [{ label: "unit", argv: ["make", "test"] }], testFiles: [], scripts: {} };
   const { f, check, runner } = await world(t, "`tests/form.test.js`", { stack: make });

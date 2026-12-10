@@ -2867,7 +2867,12 @@ summary's `step.tested`, the read's `itemChecks`); a red run that passes, a run
 that ran nothing (its host's reason, a red one prefixed "Its run before the
 change (on <commit>) ran nothing"), an unreadable Stack, a run that threw, an
 unknown runner or no host runner leaves it Built with the reason and fix, and a
-check that passed on the same tree returns its record. Records are written one
+check that passed on the same tree returns its record. Files a Stack `## Browser
+suites` suite runs (under a path its command gives its runner, from its Workdir:
+`runnerOf`'s operands) run nothing: the host's check runner has no browser or
+test target, so the record names the suite (`browserSuite`) and says to run
+`vibe64-helper playwright --target <target> test <files>` (a Playwright suite on
+a target, else `vibe64-helper playwright suite <id>`) and full-tick by hand. Records are written one
 check at a time, so items checked together each keep theirs. The item's check is
 Vibe64's own task, never its caller's (`planCheckRuns.js`, 7 Dec 2026: checks
 that waited past an agent command's 30-minute limit were stopped with nothing to
