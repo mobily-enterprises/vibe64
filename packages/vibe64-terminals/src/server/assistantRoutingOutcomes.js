@@ -252,6 +252,15 @@ function createAssistantRoutingOutcomes({
       // A request while the plan is stopped is its own, whatever its report names: only the person's Fix it or Retry
       // goes on with the plan, so the report neither moves it on nor is refused for leaving it unfinished.
       const planState = await readPlanState(context).catch(() => null);
+      // A report of the plan's own (its revisions) while the plan is stopped is refused, saying so: answered ok, it moved
+      // nothing, and the AI told the person the plan went on (10 Dec 2026, whs2: three reports were answered ok while
+      // Plan A stayed stopped, and the AI said Vibe64's Review and Deslop was running).
+      if (planState?.state === "stopped" && input.expectedRevision !== undefined && !resumes) {
+        const since = planState.at ? `, since ${planState.at}` : "";
+        throw failure(`This chat's plan is stopped (${planState.stopped?.summary || "stopped"}${since}): no report moves it on, and ` +
+          "nothing of it runs until the person chooses Retry or Fix it above the message box. Report this request's outcome " +
+          "without the plan's revisions, and tell the person so: never say the plan's next step runs.", "vibe64_assistant_workflow_plan_stopped");
+      }
       const involvesPlan = planState?.state !== "stopped" && (resumes || input.expectedRevision !== undefined || state.planInvolved);
       // The AI's turn that runs the plan's final check, without a host runner: complete is its pass, any other its failure.
       const checks = assistantRunsWholeChecks(state);

@@ -196,6 +196,26 @@ test("a request that finishes while the plan is Stopped saves nothing automatica
   assert.equal((await readPlanState(f.context)).stopped.reason, "check-not-run", "the plan stays Stopped");
 });
 
+// whs2, 10 Dec 2026: Plan A stopped at 14:29 (a turn ended unreported); the AI's later reports of the plan were answered
+// ok and moved nothing, and it told the person Vibe64's Review and Deslop was running. Only Retry or Fix it goes on.
+test("a report of the plan's own while the plan is stopped is refused, saying only Retry or Fix it goes on; the request's own report isn't", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+  await publishPlanFixture(f.context, planWith());
+  await writePlanState(f.context, { state: "stopped", at: "2026-12-10T14:29:59.855Z", stopped: planStopRecord({ reason: "ended",
+    summary: "the AI ended its turn without finishing", message: "The implementation turn ended without reporting how far it got." }) });
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("m-1", "Aren't you supposed to continue on with plan B?"), f.context);
+  await assert.rejects(reportOutcome(f, "handoff", { involved: true }), (error) => {
+    assert.equal(error.code, "vibe64_assistant_workflow_plan_stopped");
+    assert.match(error.message, /plan is stopped \(the AI ended its turn without finishing, since 2026-12-10T14:29:59\.855Z\)/u);
+    assert.match(error.message, /until the person chooses Retry or Fix it/u);
+    return true;
+  });
+  await finish(f, "handoff", { involved: false });
+  assert.equal(f.state().status, "complete", "the request's own report finishes it");
+  assert.equal((await readPlanState(f.context)).state, "stopped", "the plan stays stopped");
+});
+
 test("a request that finishes while the plan's final check runs saves nothing then; the check's pass makes the plan Done and saves it once", async (t) => {
   const runner = hostRunner(PASSED);
   const f = await saving(t, runner);
@@ -966,8 +986,10 @@ test("after the person's Stop, a message is answered as its own request: the pla
   assert.equal(sent.match(/Retry or Fix it/gu).length, 1, "Retry and Fix it are named once, for a person who asks to go on");
   assert.doesNotMatch(sent, /The plan's final check is running in the background/u, "a stopped plan's note only");
   assert.match(sent, /Why did the header change\?/u);
-  // Its report names the plan's revisions, but it moves nothing of the stopped plan.
-  await finish(f, "handoff");
+  // Its report naming the plan's revisions is refused, saying the plan is stopped (whs2, 10 Dec 2026: answered ok, it
+  // moved nothing and the AI said the plan went on); its report of its own request finishes it.
+  await assert.rejects(reportOutcome(f, "handoff", { involved: true }), { code: "vibe64_assistant_workflow_plan_stopped" });
+  await finish(f, "handoff", { involved: false });
   assert.equal(f.state().planInvolved, false);
   assert.equal((await readPlanState(f.context)).stopped.reason, "stop");
   assert.equal(f.sends.filter(({ input }) => input.displayMessage === "Senior reviews and deslops the plan's changes.").length, 1,
