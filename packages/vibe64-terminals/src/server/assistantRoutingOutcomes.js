@@ -121,14 +121,16 @@ async function refuseWholeSuiteRun(context, state, { involvesPlan, planReview, p
 }
 
 /**
- * Refuses an outcome planning may not report: planning alone authorises neither implementation nor a plan's
- * completion.
+ * Refuses the outcome planning may not report: planning alone never authorises implementation (handoff). It may end
+ * its request (complete): only a plan's Review and Deslop completes a plan, whatever a request reports (whs2, 10 Dec
+ * 2026: asked to archive a plan already archived, planning could only report wait, and the chat looped on "Waits for
+ * you: changing the plan" and Continue).
  * @param {object} state the saved routing request
  * @param {{ decision: string }} input the reported outcome
  */
 function refusePlanningOutcome(state, input) {
-  if (state.stage !== "planning" || ["continue", "wait"].includes(input.decision)) return;
-  throw failure("Planning alone does not authorise implementation or plan completion.", "vibe64_assistant_workflow_planning_outcome_refused");
+  if (state.stage !== "planning" || input.decision !== "handoff") return;
+  throw failure("Planning alone does not authorise implementation.", "vibe64_assistant_workflow_planning_outcome_refused");
 }
 
 /** Whether the plan's state record says Checking and was written before `since` (an ISO time; "" is never). */

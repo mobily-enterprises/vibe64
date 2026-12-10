@@ -241,11 +241,24 @@ for (const mode of ["senior", "junior", "custom"]) test(`direct ${mode} work end
   assert.deepEqual(started(f), [AUTO_SAVE_STARTED]); assert.deepEqual(f.saves, [0]);
 });
 
-test("planning cannot authorise execution or completion", async t => {
+test("planning cannot authorise execution", async t => {
   const f = await fixture(t); f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"planning"}' });
   await f.service.send("session-1", { ...request, message: "Make the plan" }, f.context);
-  await assert.rejects(report(f, "handoff"), /Planning alone/); await assert.rejects(report(f, "complete"), /Planning alone/);
+  await assert.rejects(report(f, "handoff"), /Planning alone does not authorise implementation/);
   await finish(f, "wait", { explanation: "The plan is ready; execution has not been authorised." }); assert.equal(f.sends.length, 1);
+});
+
+// whs2, 10 Dec 2026: asked to stop a check and archive a plan already archived, planning could only report wait, and the
+// chat looped on "Waits for you: changing the plan", Continue, and the same answer. Planning ends its request.
+test("a planning request that finds nothing to change ends with complete; the plan stays as it was", async t => {
+  const f = await fixture(t); f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"planning"}' });
+  const before = await readWorkPlan(f.context);
+  await f.service.send("session-1", { ...request, message: "Stop the running tests and archive the plan" }, f.context);
+  assert.equal(f.state().stage, "planning");
+  await finish(f, "complete", { explanation: "Nothing to change: no test runs and the plan is as it was." });
+  assert.equal(f.state().status, "complete", "no Continue loop");
+  assert.equal(f.sends.length, 1);
+  assert.equal((await readWorkPlan(f.context))?.status, before?.status, "the plan's status is untouched: only its Review and Deslop completes it");
 });
 
 test("explicit Implement plan replaces repeated planning continuations with a new human implementation request", async t => {
