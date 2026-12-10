@@ -1,6 +1,17 @@
 # Vibe64 E2E Tests
 
-`npm run test:e2e` runs the self-contained smoke, direct-chat, and managed-preview specs. The specs
+`npm run test:e2e` runs the whole browser suite: every spec under `tests/e2e`, `base-shell.spec.ts`
+included. It is a part of `npm run verify`, so every whole run (and every plan's final check) runs it.
+The scripts name no spec file or folder: the folder is only `playwright.config.mjs`'s `testDir`, so
+`npm run test:e2e -- tests/e2e/pages.spec.ts` runs exactly the files given, and a narrower run picks
+its tests by tag:
+
+- `npm run test:e2e:smoke`: a quick local run, the tests tagged `@smoke` (the self-contained smoke,
+  direct-chat and session-renewal specs) and `@preview-lifecycle`.
+- `npm run test:e2e:preview`: the managed-preview lifecycle tests, tagged `@preview-lifecycle`.
+- `npm run test:e2e:shell`: the Studio shell tests of `base-shell.spec.ts`, tagged `@base-shell`.
+
+A test joins a run with Playwright's `{ tag: "@name" }` on its `test` or `test.describe`. The specs
 mock Studio API responses before loading the app.
 
 Playwright only transpiles the specs and their support files, so `npm run lint` is their one check:
@@ -35,25 +46,27 @@ own Vibe64 state. Playwright stops the servers with SIGTERM, and each directory 
 server exits. JSKIT's launcher also stops them when Playwright is killed, and refuses a run whose
 port already answers, so a server left by another run is never taken for this run's.
 
-The large `base-shell.spec.ts` file covers the Studio shell and is not part of the default E2E command.
-Run it explicitly with `npm run test:e2e:shell` when changing the shell behaviors it covers.
+`base-shell.spec.ts` covers the Studio shell through the modules in `base-shell/`; it runs with the
+rest of the suite, and `npm run test:e2e:shell` runs it alone when changing the shell behaviors it covers.
 
-## Nightly record
+## In CI and the final check
 
-`.github/workflows/nightly-browser.yml` runs the whole suite every night, and on demand with **Run
-workflow** on the Actions page. It splits the suite into 12 shards that run at once on separate
-GitHub runners, each with the config's workers and a server for each. It is the one browser run that does not
-stop at 2 failures, because it exists to record every result.
-
-A failed night shows as a failed `Vibe64 Nightly Browser` run. Its `playwright-report` artifact
-holds the merged HTML report with traces for 14 days:
+The whole suite is a part of `npm run verify`. GitHub's `Vibe64 Verify` workflow runs it on every
+push and pull request in 12 shards (`npm run test:e2e -- --shard=I/12 --forbid-only`) beside the
+server shards and the other checks, so a broken browser test shows on the commit that broke it. The
+config is `fullyParallel`, so shards split by test and together run every test once. A failed shard
+keeps its `test-results` folder (traces of the failed tests) as the `browser-test-results-I` artifact
+for 14 days:
 
 ```sh
-gh run list --workflow=nightly-browser.yml
+gh run list --workflow=jskit-verify.yml
 gh run view RUN_ID --log-failed
-gh run download RUN_ID --name playwright-report --dir playwright-report
-npx playwright show-report playwright-report
+gh run download RUN_ID --name browser-test-results-I --dir browser-test-results
 ```
 
-The run needs no secrets and deploys nothing. Tests that need a local overview fixture or a composed
+In a session, the Stack declares the suite as the `browser` part of Verification, so a plan's final
+check runs it on the test machines beside the other parts. A whole run's host sets
+`V64_TEST_MAX_FAILURES`, and the suite then stops at that many failed tests.
+
+The CI job needs no secrets and deploys nothing. Tests that need a local overview fixture or a composed
 Colleague host skip there, as they do in any run without those.

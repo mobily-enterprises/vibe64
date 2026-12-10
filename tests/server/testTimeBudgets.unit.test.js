@@ -153,8 +153,7 @@ test("each suite's own command checks its budgets", async () => {
   assert.match(await read("tooling/run-server-tests.mjs"), /"--test-reporter=\.\/tooling\/test-time-budget-reporter\.mjs"/u);
   assert.match(await read("vite.config.mjs"), /reporters: \["default", "\.\/tooling\/vitest-time-budget-reporter\.mjs"\]/u);
   assert.match(await read("playwright.config.mjs"), /\["\.\/tests\/e2e\/support\/time-budget-reporter\.mjs"\]/u);
-  // A --reporter on the command line replaces the config's reporters, so the nightly names JSKIT's browser test time
-  // reporter too, which holds each test to its budget in test-time-bounds.json.
-  assert.match(await read(".github/workflows/nightly-browser.yml"),
-    /--reporter=list,blob,\.\/tests\/e2e\/support\/time-budget-reporter\.mjs,@jskit-ai\/jskit-catalog\/browser-test-times\n/u);
+  // CI's browser shards keep the config's reporters (the suite's time budget reporter, and JSKIT's browser test time
+  // reporter, which holds each test to its budget in test-time-bounds.json): a --reporter would replace them all.
+  assert.doesNotMatch(await read(".github/workflows/jskit-verify.yml"), /--reporter/u);
 });

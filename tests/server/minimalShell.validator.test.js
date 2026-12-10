@@ -184,24 +184,17 @@ test("docs deployment follows successful Vibe64 verification on main", async () 
   assert.match(workflowSource, /ref: \$\{\{ github\.event\.workflow_run\.head_sha \}\}/u);
 });
 
-test("the nightly browser run records every test and stays away from deployment", async () => {
-  const workflowSource = await readFile(
-    path.join(APP_ROOT, ".github", "workflows", "nightly-browser.yml"),
-    "utf8"
-  );
-
-  assert.match(workflowSource, /Vibe64-owned nightly record/);
-  assert.match(workflowSource, /name: Vibe64 Nightly Browser/);
-  assert.match(workflowSource, /schedule:\s*\n(\s*#.*\n)*\s*- cron:/u);
-  assert.match(workflowSource, /workflow_dispatch:/u);
-  assert.match(workflowSource, /npm_config_engine_strict: "true"/);
-  assert.match(workflowSource, /npm_config_strict_allow_scripts: "true"/);
-  assert.match(workflowSource, /node-version: 26/);
-  assert.match(workflowSource, /fail-fast: false/);
-  assert.match(workflowSource, /--shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}/u);
-  assert.match(workflowSource, /--max-failures=0/);
-  assert.match(workflowSource, /merge-reports --reporter=html/);
+// Every push and pull request runs the whole browser suite, split by test across shards that each run to their end, so
+// a broken browser test is found before the work it breaks lands, never the next night. No nightly run repeats it.
+test("CI runs the whole browser suite in shards on every push, and no nightly run repeats it", async () => {
+  const workflowSource = await readFile(path.join(APP_ROOT, ".github", "workflows", "jskit-verify.yml"), "utf8");
+  const browserJob = workflowSource.slice(workflowSource.search(/^ {2}browser-tests:$/mu));
+  assert.ok(browserJob.startsWith("  browser-tests:"), "Vibe64 Verify has a browser-tests job");
+  assert.match(browserJob, /fail-fast: false/u);
+  assert.match(browserJob, /run: npx --no-install playwright install --with-deps chromium/u);
+  assert.match(browserJob, /^ +run: npm run test:e2e -- --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\} --forbid-only$/mu);
   assert.doesNotMatch(workflowSource, /secrets\.|deploy-pages|pages: write|id-token: write|npm run deploy/u);
+  await assert.rejects(access(path.join(APP_ROOT, ".github", "workflows", "nightly-browser.yml")), /ENOENT/);
 });
 
 test("application foundation does not include the retired app.manifest contract", async () => {

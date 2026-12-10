@@ -161,7 +161,7 @@ type Width = ReturnType<typeof widthOf>;
 // The selected session's chat: its header, conversation and composer.
 const CHAT_PANEL = ".studio-autopilot__chat-panel";
 
-test.describe("direct chat", () => {
+test.describe("direct chat", { tag: "@smoke" }, () => {
   for (const engineId of ["codex", "claude", "opencode"]) {
     hintTest(`@provider-usage shows compact balances and follows provider handoffs with ${engineId}`, async ({ page, hintRealtime }) => {
       await mockDirectChat(page);
@@ -3643,7 +3643,7 @@ for (const width of [390, 820, 1280]) {
   });
 }
 
-test("@helper-hydration delayed history opens at the failed request and reports its error once", async ({ page }, info) => {
+test("@helper-hydration delayed history opens at the failed request and reports its error once", { tag: "@smoke" }, async ({ page }, info) => {
   // History comes from the conversation owner, serving the page's session.
   const server = await assistantStatusServer({ session: directSession() });
   const errors: string[] = [];
@@ -3898,7 +3898,7 @@ for (const width of [390, 1280]) {
   });
 }
 
-test("@plan-freshness a question while the plan's last item is still open shows the plan as needing the person, never as implementing", async ({ page }) => {
+test("@plan-freshness a question while the plan's last item is still open shows the plan as needing the person, never as implementing", { tag: "@smoke" }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const server = await assistantStatusServer();
   try {

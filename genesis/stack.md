@@ -15,11 +15,17 @@
 
 ## Verification
 
-- Verify `application`: `npm` `run` `verify`
+- Verify `lint`: `npm` `run` `lint`
+- Verify `genesis`: `npm` `run` `verify:genesis`
+- Verify `server`: `npm` `run` `test:full`
+- Verify `client`: `npm` `run` `test:client`
+- Verify `browser`: `npm` `run` `test:e2e`
+- Verify `build`: `npm` `run` `build`
+- Verify `packages`: `npm` `run` `verify:packages`
 
 ## Test files
 
-- Files of `application`, listed with `--list`: `npm` `run` `test:full`
+- Files of `server`, listed with `--list`: `npm` `run` `test:full`
 
 ## Deployment
 

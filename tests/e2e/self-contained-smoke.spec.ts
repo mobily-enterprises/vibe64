@@ -11,7 +11,7 @@ import { suppressAiOnboarding } from "./support/suppressAiOnboarding";
 
 const targetRoot = "/workspace/example-target-app";
 
-test("home loads through a self-contained mocked Studio shell", async ({ page }) => {
+test("home loads through a self-contained mocked Studio shell", { tag: "@smoke" }, async ({ page }) => {
   await mockReadyStudioShell(page);
 
   await page.goto(DEVELOPMENT_PATH);
@@ -55,7 +55,7 @@ test("home loads through a self-contained mocked Studio shell", async ({ page })
   await expect(accountMenuButton).toBeFocused();
 });
 
-test("an editor that does not answer shows Updating…, and after about a minute JSKIT's shell recovery with Retry", async ({ page }) => {
+test("an editor that does not answer shows Updating…, and after about a minute JSKIT's shell recovery with Retry", { tag: "@smoke" }, async ({ page }) => {
   // The project read and the page's health check get no answer, and keep getting none.
   let unanswered = true;
   await mockReadyStudioShell(page, {
@@ -98,7 +98,7 @@ test("an editor that does not answer shows Updating…, and after about a minute
   await expect(updating).toHaveCount(0);
 });
 
-test("a tab still running the build before an update offers Reload when it opens a page the update removed", async ({ page }) => {
+test("a tab still running the build before an update offers Reload when it opens a page the update removed", { tag: "@smoke" }, async ({ page }) => {
   await mockReadyStudioShell(page);
   await page.goto(DEVELOPMENT_PATH);
   await expect(page.getByRole("button", { name: "New Session" })).toBeVisible();
@@ -140,7 +140,7 @@ const UPDATED_SENTENCE = "Reload to get the latest version.";
 // The build the server serves after the update, which no page here runs.
 const UPDATED_BUILD = "0000000000000000";
 
-test("after a restart for an update the page shows one notice, with Reload and Dismiss that read as enabled", async ({ page }) => {
+test("after a restart for an update the page shows one notice, with Reload and Dismiss that read as enabled", { tag: "@smoke" }, async ({ page }) => {
   const realtime = await mockRealtime(page, UPDATED_BUILD);
   const restarted = { id: "restart-a", restartedAt: new Date().toISOString(), reason: "An update", sessions: 0, stopped: [] };
   await mockReadyStudioShell(page, { plannedRestart: () => ({ ok: true, active: null, restarted }) });
@@ -171,7 +171,7 @@ test("after a restart for an update the page shows one notice, with Reload and D
   await expect(updateNotices(page)).toHaveCount(0);
 });
 
-test("an update without a planned restart shows JSKIT's offer to reload as the one notice, which Dismiss closes", async ({ page }) => {
+test("an update without a planned restart shows JSKIT's offer to reload as the one notice, which Dismiss closes", { tag: "@smoke" }, async ({ page }) => {
   const realtime = await mockRealtime(page, UPDATED_BUILD);
   await mockReadyStudioShell(page);
   await page.goto(DEVELOPMENT_PATH);
@@ -188,7 +188,7 @@ test("an update without a planned restart shows JSKIT's offer to reload as the o
   await expect(updateNotices(page)).toHaveCount(0);
 });
 
-test("while the editor restarts for its planned restart the page says Updating… alone, and the countdown again once it answers", async ({ page }) => {
+test("while the editor restarts for its planned restart the page says Updating… alone, and the countdown again once it answers", { tag: "@smoke" }, async ({ page }) => {
   let unanswered = false;
   const notice = { id: "restart-b", restartAt: new Date(Date.now() + 120_000).toISOString(), expiresAt: new Date(Date.now() + 300_000).toISOString(), reason: "An update" };
   await mockReadyStudioShell(page, {

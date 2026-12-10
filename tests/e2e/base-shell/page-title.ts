@@ -6,7 +6,7 @@ import { suppressAiOnboarding } from "../support/suppressAiOnboarding";
 // A page outside the project workspace (ShellLayout, such as Crashes) names itself in the bar as Material 3's small
 // top app bar does: its title's text starts 16dp after what leads the bar, the L plate where a host shows one, else
 // the bar's own edge.
-test.describe("studio page title", () => {
+test.describe("studio page title", { tag: "@base-shell" }, () => {
   for (const width of [390, 1280]) {
     test(`Crashes' title starts 16dp after the bar's leading edge at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });

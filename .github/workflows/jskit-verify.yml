@@ -1,6 +1,8 @@
 # Vibe64-owned application verification.
-# Every check of `npm run verify` runs here, in parallel jobs: the server suite,
-# the slowest part, in shards, and the other checks in one job beside them.
+# Every check of `npm run verify` runs here, in parallel jobs: the server and
+# browser suites, the slowest parts, in shards, and the other checks in one job
+# beside them. The whole browser suite runs on every push and pull request, so
+# no nightly run repeats it a day later.
 name: Vibe64 Verify
 on:
   pull_request: null
@@ -97,3 +99,44 @@ jobs:
       - id: server-tests
         name: Server tests
         run: npm run test:full -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+  browser-tests:
+    name: Browser tests ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    # Above the browser suite's wall-clock bound (tooling/test-time-budgets.json),
+    # so a hang ends here instead of at GitHub's six hours.
+    timeout-minutes: 65
+    strategy:
+      # Every shard runs to its end, so one failing shard never hides another's failures.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - id: checkout
+        name: Checkout
+        uses: actions/checkout@v7
+      - id: setup-node
+        name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - id: install-dependencies
+        name: Install dependencies
+        run: npm ci
+      - id: install-browser
+        name: Install test browser
+        run: npx --no-install playwright install --with-deps chromium
+      # Playwright's --shard splits by test (the config is fullyParallel), so the
+      # shards together run every browser test once. --forbid-only: a stray
+      # test.only would otherwise shrink the run and pass.
+      - id: browser-tests
+        name: Browser tests
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --forbid-only
+      - id: upload-failure-evidence
+        name: Upload failure evidence
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-test-results-${{ matrix.shard }}
+          path: test-results
+          retention-days: 14

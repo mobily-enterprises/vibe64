@@ -265,7 +265,7 @@ for (const width of [390, 960, 1600]) {
   });
 }
 
-test("keeps long session tabs and renewal actions usable in the fixed desktop chat pane", async ({ page }) => {
+test("keeps long session tabs and renewal actions usable in the fixed desktop chat pane", { tag: "@smoke" }, async ({ page }) => {
   await page.setViewportSize({ height: 900, width: 1600 });
   const renewal = await mockRenewal(page);
   const predecessor = renewal.state.sessions[0];
@@ -330,7 +330,7 @@ test("keeps long session tabs and renewal actions usable in the fixed desktop ch
   await expect(page.getByText("Review handover", { exact: true })).toBeVisible();
 });
 
-test("preserves review edits, exposes conflicts, and keeps server validation in context", async ({ page }) => {
+test("preserves review edits, exposes conflicts, and keeps server validation in context", { tag: "@smoke" }, async ({ page }) => {
   await page.setViewportSize({ height: 900, width: 960 });
   const renewal = await mockRenewal(page);
   await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
@@ -367,7 +367,7 @@ test("preserves review edits, exposes conflicts, and keeps server validation in 
   await expect(dialog.getByText(renewal.state.confirmValidationError, { exact: true })).toHaveCount(0);
 });
 
-test("recovers a persisted source failure through a manual handover on a phone", async ({ page }, testInfo) => {
+test("recovers a persisted source failure through a manual handover on a phone", { tag: "@smoke" }, async ({ page }, testInfo) => {
   await page.setViewportSize({ height: 844, width: 390 });
   const sourceFailure = reviewRenewal({
     basis: null,
@@ -429,7 +429,7 @@ test("recovers a persisted source failure through a manual handover on a phone",
   await expect(dialog).not.toBeVisible();
 });
 
-test("keeps a failed predecessor visible, retries, and opens the completed successor", async ({ page }) => {
+test("keeps a failed predecessor visible, retries, and opens the completed successor", { tag: "@smoke" }, async ({ page }) => {
   await page.setViewportSize({ height: 900, width: 960 });
   const renewal = await mockRenewal(page, {
     initialRenewal: reviewRenewal({

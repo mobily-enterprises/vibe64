@@ -280,10 +280,65 @@ test("a server run past its deadline is stopped with every process it started", 
   assert.equal(await childStopped(), true);
 });
 
+// A suite's script names no test file or folder: the folder lives only in its runner's config (playwright.config.mjs's
+// testDir, vite.config's test.include), so files given to the script (`npm run test:e2e -- <spec>`) are the only ones it
+// runs, and a failed final check reruns just its failed files. A subset is picked by tag (--grep) or project, never by
+// naming files. tooling/run-targeted-tests.mjs is exempt by design: it runs exactly the one file it is given.
+test("a test suite's script names no test file or folder, only its runner's config does", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../../package.json", import.meta.url)));
+  const suiteRunner = /\b(?:playwright\s+test|vitest|jskit\s+test|run-server-tests\.mjs|node\s+--test)\b/u;
+  const testPath = /^(?:\.\/)?tests(?:\/|$)|\.(?:spec|test|vitest)\.[cm]?[jt]s$/u;
+  const named = Object.entries(manifest.scripts)
+    .filter(([, command]) => suiteRunner.test(command))
+    .flatMap(([script, command]) => command.split(/\s+/u).filter((word) => testPath.test(word.replace(/^["']|["']$/gu, "")))
+      .map((word) => `${script}: ${word}`));
+  assert.deepEqual(named, [], "name the folder only in the runner's config (playwright.config.mjs testDir, vite.config " +
+    "test.include) and pick a subset with a tag (--grep) or a Playwright project");
+  // The browser suite is the whole suite; its narrower runs pick their tests by tag.
+  assert.equal(manifest.scripts["test:e2e"], "playwright test");
+  assert.equal(manifest.scripts["test:e2e:preview"], "playwright test --grep @preview-lifecycle");
+  assert.equal(manifest.scripts["test:e2e:shell"], "playwright test --grep @base-shell");
+  assert.equal(manifest.scripts["test:e2e:smoke"], "playwright test --grep \"@smoke|@preview-lifecycle\"");
+});
+
+// The Stack declares each part of npm run verify as its own Verification entry, so a host runs them side by side (on
+// its test machines, where it has them) and a whole run, the plan's final check among them, runs every part once, the
+// browser suite included. A part in one and not the other is a part one kind of whole run misses.
+test("the Stack's Verification declares exactly npm run verify's parts, each its own entry", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../../package.json", import.meta.url)));
+  const stack = await readFile(new URL("../../genesis/stack.md", import.meta.url), "utf8");
+  const section = (name) => stack.split(/^## /mu).find((part) => part.startsWith(`${name}\n`)) || "";
+  const words = (line) => [...line.matchAll(/`([^`]+)`/gu)].map((match) => match[1]);
+  const verification = section("Verification").split("\n").filter((line) => line.startsWith("- Verify "))
+    .map((line) => ({ label: words(line)[0], command: words(line).slice(1).join(" ") }));
+  assert.deepEqual(verification.map(({ command }) => command), manifest.jskitVerify.parts.map((part) => `npm run ${part}`),
+    "declare one `- Verify` entry per jskitVerify part, in its order, each `npm run <part>`");
+  const labels = new Set(verification.map(({ label }) => label));
+  for (const line of section("Test files").split("\n").filter((each) => each.startsWith("- Files of "))) {
+    assert.ok(labels.has(words(line)[0]), `${line} names a Verification entry`);
+  }
+});
+
+// A whole run's host sets V64_TEST_MAX_FAILURES on every part, so the browser part stops itself there as the server and
+// client parts do; without it Playwright's own default (no limit) holds.
+test("the browser suite stops at the whole run's failure limit when the host sets one", async () => {
+  const previous = process.env.V64_TEST_MAX_FAILURES;
+  const configUrl = new URL("../../playwright.config.mjs", import.meta.url);
+  try {
+    process.env.V64_TEST_MAX_FAILURES = "20";
+    assert.equal((await import(`${configUrl.href}?limit`)).default.maxFailures, 20);
+    delete process.env.V64_TEST_MAX_FAILURES;
+    assert.equal((await import(`${configUrl.href}?none`)).default.maxFailures, undefined);
+  } finally {
+    if (previous === undefined) delete process.env.V64_TEST_MAX_FAILURES;
+    else process.env.V64_TEST_MAX_FAILURES = previous;
+  }
+});
+
 test("the full suites run under the machine's test budget", async () => {
   const manifest = JSON.parse(await readFile(new URL("../../package.json", import.meta.url)));
   assert.equal(manifest.scripts["test:full"], "node tooling/run-server-tests.mjs");
-  assert.equal(manifest.scripts["test:client"], "vitest run tests/client");
+  assert.equal(manifest.scripts["test:client"], "vitest run");
   for (const [scriptName, command] of Object.entries(manifest.scripts)) {
     assert.doesNotMatch(command, /node --test /u, `${scriptName} must run Node tests through a budgeted runner`);
     assert.doesNotMatch(command, /--test-concurrency|--maxWorkers|--no-file-parallelism|--workers|\s-j\s*\d/u, `${scriptName} must not fix its own concurrency`);
@@ -291,7 +346,7 @@ test("the full suites run under the machine's test budget", async () => {
   // npm run verify is jskit verify, which runs these parts in order and never again on a tree and inputs they passed on.
   assert.equal(manifest.scripts.verify, "jskit verify");
   assert.deepEqual(manifest.jskitVerify, {
-    parts: ["lint", "verify:genesis", "test:full", "test:client", "build", "verify:packages"],
+    parts: ["lint", "verify:genesis", "test:full", "test:client", "test:e2e", "build", "verify:packages"],
     settings: ["VIBE64_*"]
   });
   for (const part of manifest.jskitVerify.parts) {

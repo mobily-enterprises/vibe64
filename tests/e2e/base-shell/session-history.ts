@@ -8,7 +8,7 @@ import {
 } from "../support/base-shell-assertions";
 import { mockSessionHistoryArchives } from "../support/base-shell-mocks";
 
-test.describe("session history navigation", () => {
+test.describe("session history navigation", { tag: "@base-shell" }, () => {
   for (const viewport of viewports) {
     test(`${viewport.name} session history shows archived direct chats`, async ({ page }) => {
       const archiveRequests = [];

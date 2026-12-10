@@ -64,8 +64,8 @@ already ended.
 `npm run verify` is `jskit verify` (JSKIT's guide,
 [A check runs once per tree](https://mobily-enterprises.github.io/jskit-ai/guide/framework/typed-features#a-check-runs-once-per-tree)):
 it runs the parts package.json's `jskitVerify` declares (lint, the Genesis
-check, the server suite, the client suite, the build and the package
-boundaries) in order, stopping at the first that fails. A whole run that passes
+check, the server suite, the client suite, the browser suite, the build and the
+package boundaries) in order, stopping at the first that fails. A whole run that passes
 records exactly what it checked: the tree of `HEAD` with no working change, the
 installed dependencies, the `VIBE64_*` settings (one that names a checkout, such
 as a selected JSKIT or Genesis source, by that checkout's tree), Node's version
@@ -77,9 +77,19 @@ record nothing. Remove the record to run the check again.
 
 ## CI
 
-CI runs every check of `npm run verify` in parallel jobs, the server suite in
-shards: `npm run test:full -- --shard=I/N` runs every Nth server test file from
-the Ith (Node's `--test-shard`), so the N shards together run every file once.
+CI runs every check of `npm run verify` in parallel jobs, the server and browser
+suites in shards: `npm run test:full -- --shard=I/N` runs every Nth server test
+file from the Ith (Node's `--test-shard`), so the N shards together run every
+file once, and `npm run test:e2e -- --shard=I/N` runs its share of the browser
+tests (Playwright splits by test, since the config is `fullyParallel`). No
+nightly run repeats the browser suite: every push runs it.
+
+In a session, the Stack's `## Verification` declares each of these parts as its
+own entry (`lint`, `genesis`, `server`, `client`, `browser`, `build`,
+`packages`), so a whole run, a plan's final check among them, runs them side by
+side on the test machines. A test script names no test file or folder (the
+folder is only in its runner's config), so a check of named files runs exactly
+the files given (`tests/server/testCommand.unit.test.js` refuses one that does).
 
 ## What every test process loads
 

@@ -15,6 +15,10 @@ if (process.env.VIBE64_E2E_EXISTING_SERVER === "1" && !String(process.env.PLAYWR
   process.env.PLAYWRIGHT_BASE_URL = `http://127.0.0.1:${String(process.env.PLAYWRIGHT_PORT || "").trim() || 4173}`;
 }
 
+// A whole run's host sets the failure limit on every part (V64_TEST_MAX_FAILURES): that many failing tests means
+// something systemic, so the run stops there instead of running every test to its timeout.
+const maxFailures = Number.parseInt(process.env.V64_TEST_MAX_FAILURES || "", 10);
+
 const harness = browserTestConfig({
   server: "node ./tests/e2e/support/start-web-server.mjs",
   // The whole suite needs longer than the harness's 20 minutes: its measured
@@ -27,6 +31,7 @@ export default defineConfig({
   // Every test sets up its own page, mocks and folders; none depends on
   // another, so a file's tests spread across the workers too.
   fullyParallel: true,
+  ...(maxFailures > 0 ? { maxFailures } : {}),
   // The time budget reporter fails a run that went over tooling/test-time-budgets.json.
   reporter: [...harness.reporter, ["./tests/e2e/support/time-budget-reporter.mjs"]],
   use: {

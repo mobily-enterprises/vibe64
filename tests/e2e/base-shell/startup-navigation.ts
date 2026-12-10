@@ -9,7 +9,7 @@ import {
 } from "../support/base-shell-mocks";
 import { fulfillJson, routeApiEndpoint } from "../support/base-shell/http";
 
-test.describe("studio startup navigation", () => {
+test.describe("studio startup navigation", { tag: "@base-shell" }, () => {
   test("root opens the started project on a single-target server", async ({ page }) => {
     // A local Vibe64 serves the one project it started with and has no Projects page, so "/" opens that
     // project. The browser-test server starts like the harness does: on this checkout.
