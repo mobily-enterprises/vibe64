@@ -173,6 +173,10 @@ folder covers every file below it), checked by the same `isProjectGlob` rule as
 Deployment's Recreate on restore paths, or a connected repository's, named
 where the session keeps its copy beside the source: `../connected/<name>/` and
 such a glob (`connectedSetupInput`).
+An entry written `Prepare database` prepares development's database (its
+migrations or seed data) and normalizes with `database: true`: a session runs
+it with the other steps, and Staging never runs it, since Staging's database
+belongs to `## Staging data` and the Deployment's Migrate.
 Vibe64 parses that opaque Stack section mechanically and runs the normalized
 argv with the project's resolved environment. It runs once for a fresh recipe,
 records progress and exact recipe identity, waits before dependent work, and

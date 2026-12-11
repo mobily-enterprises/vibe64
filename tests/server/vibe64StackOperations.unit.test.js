@@ -137,6 +137,45 @@ test("Workspace setup names the files a step reads after from: paths, folders an
   }
 });
 
+test("Workspace setup marks only a Prepare database step as the database's, which Staging leaves out", () => {
+  assert.deepEqual(parseVibe64WorkspaceSetupLines([
+    "- Prepare `Install dependencies` with `nodejs`: `npm` `ci`",
+    "- Prepare database `Prepare development database` with `nodejs` if `scripts/prepare.js` exists: `npm` `run` `db:prepare`",
+    "- Prepare database `Migrate database` from `database/migrations` with `php`: `php` `artisan` `migrate`"
+  ]), [{
+    label: "Install dependencies",
+    argv: ["npm", "ci"],
+    runtimeRequirements: ["nodejs"],
+    workdir: "."
+  }, {
+    label: "Prepare development database",
+    database: true,
+    argv: ["npm", "run", "db:prepare"],
+    runtimeRequirements: ["nodejs"],
+    workdir: ".",
+    condition: { pathExists: "scripts/prepare.js", onMissing: "skip" }
+  }, {
+    label: "Migrate database",
+    database: true,
+    inputs: ["database/migrations"],
+    argv: ["php", "artisan", "migrate"],
+    runtimeRequirements: ["php"],
+    workdir: "."
+  }]);
+  for (const entry of [
+    "- Prepare Database `Migrate` with `nodejs`: `npm` `run` `db:migrate`",
+    "- Prepare databases `Migrate` with `nodejs`: `npm` `run` `db:migrate`",
+    "- Prepare database: `npm` `run` `db:migrate`",
+    "- Prepare `Migrate` database with `nodejs`: `npm` `run` `db:migrate`"
+  ]) {
+    assert.throws(
+      () => parseVibe64WorkspaceSetupLines([entry]),
+      (error) => error?.code === "VIBE64_WORKSPACE_SETUP_INVALID",
+      entry
+    );
+  }
+});
+
 test("Workspace setup rejects shell strings, traversal, and malformed runtimes", () => {
   const invalid = [
     "- Prepare `Install` with `nodejs`: `npm install`",

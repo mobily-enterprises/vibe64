@@ -126,6 +126,16 @@ operation ends; nothing has changed. Colleague can explain these messages and
 the current preparation result; starting preparation again needs the person's
 request.
 
+## A step that prepares the database
+
+Write a step that prepares the development database (its migrations or seed
+data) as `Prepare database`, for example
+``- Prepare database `Prepare development database` with `nodejs`: `npm` `run` `db:prepare` ``.
+A session's preparation runs it with the other steps. Staging never runs it:
+Staging's database comes from your Stack's `## Staging data` and the
+Deployment's Migrate, so development's migrations and seed data never reach
+it, and Staging's build check, which has no database, never needs one.
+
 ## A setup cache that lasts
 
 Every Workspace setup step gets `VIBE64_SETUP_CACHE_DIR`, a folder of this

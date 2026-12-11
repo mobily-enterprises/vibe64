@@ -76,7 +76,7 @@ by its path from the project's root:
 | --- | --- |
 | Production on mobilynet | Each build runs the script once on its own setup layer, before Prepare. Services built from one source share one build, so the script runs once for them; a build whose packages change gets a new layer. |
 | Production on a container provider | The image's build runs it as root, after its packages and before the app's release. The image's system is Nix's, so `apt-get` isn't there. |
-| A host's staging | It never runs, and neither are the Deployment's Packages installed. A host's staging runs the app on the workspace's development profile, as Preview does: it runs the Stack's Workspace setup steps first, as the app's own account, and the publish log says "Machine setup (…) and Packages: Production installs these; Staging uses this workspace's development profile." |
+| A host's staging | It never runs, and neither are the Deployment's Packages installed. A host's staging runs the app on the workspace's development profile, as Preview does: it runs the Stack's Workspace setup steps first, as the app's own account, except each `Prepare database` step, since Staging's database is its Staging data's and Migrate's, and the publish log says "Machine setup (…) and Packages: Production installs these; Staging uses this workspace's development profile." |
 | Development and Preview | It never runs. Workspace setup or Prepare provides the same tools in development, in the session's own folder. |
 
 ## Which machine the app runs on

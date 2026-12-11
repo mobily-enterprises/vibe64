@@ -200,6 +200,7 @@ const VIBE64_GENESIS_AGENT_SPECS = Object.freeze([
 Each entry:
 ${list([WORKSPACE_SETUP_ENTRY_FORM])}
 
+- \`Prepare database\` marks a step that prepares the development database (its migrations or seed data). A session's preparation runs it with the other steps; Staging never runs it, since Staging's database belongs to \`## Staging data\` and the Deployment's Migrate.
 - \`\` in \`workdir\` \`\` runs the command in that project directory (default \`.\`).
 - \`\` when \`path\` exists \`\` waits: setup stays waiting until the path exists (for example a manifest the agent has not created yet).
 - \`\` if \`path\` exists \`\` skips the step while the path is missing.
@@ -216,7 +217,7 @@ Steps run without a shell, so a script of the project's that a step runs sets ea
 `,
     example: `
 - Prepare \`Install dependencies\` from \`package.json\` \`package-lock.json\` with \`nodejs\`: \`npm\` \`ci\`
-- Prepare \`Migrate database\` with \`nodejs\` if \`migrations\` exists: \`npm\` \`run\` \`db:migrate\`
+- Prepare database \`Migrate database\` with \`nodejs\` if \`migrations\` exists: \`npm\` \`run\` \`db:migrate\`
 - Prepare \`Install client\` with \`nodejs\` in \`client\` when \`client/package.json\` exists: \`npm\` \`ci\`
 `
   }),
