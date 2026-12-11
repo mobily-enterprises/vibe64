@@ -114,6 +114,7 @@ that turn without dropping either half. No saved history is rewritten.
 - `src/components/studio/vibe64-session/Vibe64SessionSaveTarget.vue`
 - `tests/client/vibe64SessionSaveTarget.vitest.js`
 - `src/lib/vibe64SessionTooltip.js`
+- `src/lib/vibe64SessionFocus.js`
 - `src/components/studio/vibe64-session/Vibe64AutopilotView.vue`
 - `src/components/studio/vibe64-session/Vibe64AutopilotSessionHeader.vue`
 - `src/composables/useArchivedVibe64Sessions.js`
@@ -999,7 +1000,13 @@ opening until the pointer leaves and enters that tab again from outside. The
 panel shares click suppression across its retained session toolbars; revealing
 a toolbar under a stationary pointer does not reset it. Hidden toolbars dismiss
 their details and cannot open pending tooltips. A new keyboard-visible focus also
-reenables the tooltip, while mouse-induced focus does not; the explicit info
+reenables the tooltip, while mouse-induced focus does not, nor does the focus
+`focusCreatedVibe64SessionTab` places on a new session's tab (it marks the tab
+while it focuses it, and `vibe64SessionTooltip.js` holds that tab's details
+closed, apart from hover suppression, until the pointer moves onto that tab or
+the person moves keyboard focus to a tab, so a session created with Enter never
+opens them over the chat's controls, even when the pointer leaves the panel
+during the tooltip's delay); the explicit info
 button still works. Closing the details with that button suppresses them the
 same way, so the hover delay that began when the pointer (or a tap's emulated
 mouse) reached the tab cannot reopen them a second later.

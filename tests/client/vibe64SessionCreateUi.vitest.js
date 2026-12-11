@@ -332,6 +332,46 @@ describe("session creation controls", () => {
     }
   });
 
+  it("keeps a new session's details closed when the pointer moves off the panel before the placed focus's delay ends", async () => {
+    const { app, tabs, requestOpen, visible, movePointer, leavePanel } = mountSessionToolbars();
+    const attributes = new Map([["data-vibe64-session-id", "session-1"]]);
+    const tab = {
+      getAttribute: (name) => attributes.get(name) ?? null,
+      hasAttribute: (name) => attributes.has(name),
+      setAttribute: (name, value) => attributes.set(name, value),
+      removeAttribute: (name) => attributes.delete(name),
+      getClientRects: () => [{}],
+      matches: (selector) => selector === ":focus-visible",
+      focus() {
+        globalThis.document.activeElement = tab;
+        tabs[0].props.onFocusin({ target: tab });
+      }
+    };
+    vi.stubGlobal("document", {
+      activeElement: null,
+      querySelectorAll: (selector) => selector === "[data-vibe64-session-id]" ? [tab] : []
+    });
+    try {
+      // 11 Dec 2026: created from the keyboard, the tooltip's one-second focus delay began with the placed focus; the
+      // pointer then moved to New session, outside the panel, and the delay ended with the tab still focused, so its
+      // details opened over Reload chat and stayed.
+      expect(await focusCreatedVibe64SessionTab("session-1")).toBe(true);
+      movePointer();
+      leavePanel();
+      requestOpen(0); // The placed focus's delay ends.
+      await VueRuntime.nextTick();
+      expect(visible(0)).toBe(false);
+
+      movePointer("session-1"); // The pointer moves onto the tab: its hover opens them.
+      requestOpen(0);
+      await VueRuntime.nextTick();
+      expect(visible(0)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      app.unmount();
+    }
+  });
+
   it("keeps details closed with their button closed while the pointer stays on that tab", async () => {
     const { app, nodes, requestOpen, visible, movePointer } = mountSessionToolbars();
     try {

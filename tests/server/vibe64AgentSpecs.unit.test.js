@@ -160,6 +160,12 @@ test("printed entry forms are the parsers' own tables, and unknown entries list 
   assert.match(identities, /an invalid one is refused, naming it and the reason/u);
 });
 
+test("the Staging data spec has an assistant read the project's own Staging data first and finish an imported copy its scripts chose", async () => {
+  const spec = (await cli(["staging-data"])).stdout;
+  assert.match(spec, /Before proposing or changing a Staging data mode, read what the project already has: its `## Staging data` section, its own export or import scripts, and the files in the Project Dropzone's `staging-data` folder\./u);
+  assert.match(spec, /A project with its own export and import scripts has chosen an imported copy: finish that one \(its `- Import:` line\) and propose no other mode unless the person asks\./u);
+});
+
 test("the Workspace setup spec gives every step a lasting setup cache, Stack-neutral, with its rules and one example per ecosystem", async () => {
   const spec = (await cli(["workspace-setup"])).stdout;
   assert.match(spec, /Every step gets `VIBE64_SETUP_CACHE_DIR`, a folder of this project's own that outlives the working copy and every Staging release, on a filesystem where programs may run\./u);

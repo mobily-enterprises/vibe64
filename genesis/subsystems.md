@@ -968,7 +968,9 @@ Provides browser-side support for editor presentation and exact source navigatio
 Owns the shared compact runtime builder, npm artifact preparation, isolated
 installation proof, and the complete development preview with its bundled
 example project. It also owns development source selection and disposable dependency
-composition shared with composing applications; production package pins stay separate. Core owns the numbered persisted-state upgrade runner and its completion ledger. Composing applications supply their own runtime requirements and coordinate stopped-service upgrades before activation.
+composition shared with composing applications; production package pins stay separate.
+CI's own runner preparation lives here too (`tooling/ci`): the step that gives apt the
+Ubuntu archive before the browser's system packages install. Core owns the numbered persisted-state upgrade runner and its completion ledger. Composing applications supply their own runtime requirements and coordinate stopped-service upgrades before activation.
 
 ### Source
 - Directory `tooling`

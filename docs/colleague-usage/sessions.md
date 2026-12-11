@@ -105,7 +105,9 @@ Hover or keyboard-focus a session tab for one second to read its details, or
 click or tap the work icon after the tab's name, such as the green tick of
 **All work is saved**: every device shows it, and it opens the same details
 without selecting the session; another click or tap closes them. With the
-keyboard, Tab to the icon and press Enter or Space. The details
+keyboard, Tab to the icon and press Enter or Space. A session you just created
+gets the keyboard focus on its tab without opening its details, until you point at
+that tab or move the focus to a tab yourself. The details
 list **Status**, **Assistant**, **Model**, **Work**, **Saves to**, **Session**,
 **Session branch** and **Created**, with **Rename session**. When the session's
 AI needs something it can't fix itself, it raises a problem and tells you in its

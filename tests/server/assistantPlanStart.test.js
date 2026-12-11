@@ -97,7 +97,7 @@ test("a turn that is not the running request's starts no plan", async t => {
   assert.equal(await readPlanState(f.context), null);
 });
 
-// 11 Dec 2026, daniela on mercmobily: in a Senior chat (every request an implementation workflow), "Make a small plan
+// 11 Dec 2026, a person on a workspace: in a Senior chat (every request an implementation workflow), "Make a small plan
 // with one item ... Don't build it yet: wait for me to approve it." The Senior saved the plan and reported wait with its
 // revisions; the report was taken for work on the plan, which went Building and stopped as the turn ended ("the AI ended
 // its turn without finishing", Retry). Its first report was also refused for an npm test an earlier turn ran.

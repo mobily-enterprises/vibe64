@@ -220,7 +220,9 @@ repository in short form and its branch, and mark a branch other than the
 project's main branch, so a session saving elsewhere is obvious; the Save
 review and the Save button's hint say it the same way.
 Selecting a session keeps those details closed until the pointer leaves and
-enters its tab again. Deliberate keyboard focus and its saved-work icon still
+enters its tab again; the focus the editor moves to a new session's tab after
+creating it keeps them closed until the pointer moves onto that tab or the person
+moves the focus to a tab themselves. Deliberate keyboard focus and its saved-work icon still
 make the details available on demand.
 Files separates the repository, a per-session Session Dropzone, and the session's
 read-only runtime tree with distinct area icons. The workspace owner can browse

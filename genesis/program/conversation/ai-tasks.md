@@ -256,7 +256,8 @@ announced and the ticking time is not. The host passes the step output's last li
 which Progress shows under the steps.
 
 Esc hides an active task and closes an ended one. Clicking outside does nothing. Focus
-goes to the title on open, never the composer, then to the outcome heading when the
+goes to the title on open (unless the person already moved it inside the window
+while it opened, which keeps it where they put it), never the composer, then to the outcome heading when the
 task ends, and back to the opener or the tray on leaving. `?aiTask=<id>` names the
 open window, so a reload, a copied link and phone Back all behave as a person expects.
 

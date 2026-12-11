@@ -99,7 +99,7 @@
           color="surface-variant"
           location="bottom"
           :max-width="320"
-          @update:model-value="(!$event || sessionTooltip.suppressedSessionId.value !== sessionItem.sessionId) && setSessionInfo(sessionItem.sessionId, $event)"
+          @update:model-value="(!$event || sessionTooltip.opensBySelf(sessionItem.sessionId)) && setSessionInfo(sessionItem.sessionId, $event)"
         >
           <div class="studio-ai-sessions__info">
             <strong>{{ sessionTabLabel(sessionItem) }}</strong>
@@ -284,12 +284,13 @@ function toggleSessionInfo(sessionId) {
 // The person's own keyboard focus on a tab opens its details after the tooltip's delay. The focus Vibe64 places on a
 // new session's tab keeps them closed, like details closed with their button: they would open a second after the
 // session is created, over the chat's controls, and stay while the tab keeps its focus, though nobody asked for them
-// (10 Dec 2026: created from the keyboard, the new tab's details covered Reload chat).
+// (10 Dec 2026: created from the keyboard, the new tab's details covered Reload chat). They stay closed for that focus
+// even when the pointer leaves the panel before the tooltip's delay ends (createVibe64SessionTooltipState).
 function tabFocused(sessionId, event) {
   if (placedVibe64SessionFocus(event.target)) {
-    sessionTooltip.suppressedSessionId.value = sessionId;
+    sessionTooltip.placeFocus(sessionId);
   } else if (props.active && event.target.matches(":focus-visible")) {
-    sessionTooltip.resumeHover();
+    sessionTooltip.personFocus();
   }
 }
 

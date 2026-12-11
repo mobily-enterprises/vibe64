@@ -20,6 +20,12 @@ production's data, data the project imports, or uses production's database
 itself. The agent drafts a recipe for you to review, but never chooses a copy
 or a shared mode on its own.
 
+Before it proposes or changes a mode, the agent reads what the project already
+has: its `## Staging data` section, its own export or import scripts, and the
+files in **Project Dropzone** › `staging-data`. A project with its own export
+and import scripts has chosen an imported copy, so the agent finishes that one
+(its `- Import:` line) and proposes no other mode unless you ask for one.
+
 Colleague can explain the modes and the recipe and help you choose; the
 section itself is written in a session.
 

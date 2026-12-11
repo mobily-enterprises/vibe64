@@ -311,15 +311,26 @@ test("managed Save publishes its named checkpoint and preserves work added durin
       session
     });
     await writeFile(path.join(session.sourcePath, "shared.txt"), "later work\n", "utf8");
+    let maintained = false;
+    let finishMaintenance;
+    const maintenance = new Promise(resolve => { finishMaintenance = resolve; });
 
     const result = await saveManagedSessionWorkImplementation({
       checkpoint: saveMessageInput.checkpoint,
       message: "Save the named work",
+      onCacheMaintenance: (outcome) => {
+        maintained = true;
+        finishMaintenance(outcome);
+      },
       operationId: "save-naming-race",
       project,
       runCommand: childCommandRunner,
       session
     });
+    // Save refreshes the GitHub mirror's cache after it answers, writing below this test's folder: the folder is
+    // removed only once that has ended, or the removal races its write (ENOTEMPTY).
+    await maintenance;
+    assert.equal(maintained, true, "Save's cache maintenance ended before the test removes its folder");
     assert.equal(result.status, "saved");
     assert.equal(result.reconciled, true);
     assert.equal(await git(fixture.remote, ["rev-parse", "refs/heads/main"]), result.saveCommit);
