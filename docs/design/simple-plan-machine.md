@@ -47,9 +47,12 @@ progress); Retry for every reason.
   next report moves the plan on. Between turns it joins the plan's next turn as
   accepted steering (where the plan waits for Continue, it is that Continue);
   one no turn received is answered as the person's own request ("Answer my
-  message above.") once the plan ends, stops or starts its host check. A
-  question stop (`question`) waits ("Plan waiting: the AI asked you
-  something", no buttons) and the answer carries the plan on as Retry does. To
+  message above.") once the plan ends, stops or starts its host check. Where
+  the AI needs the person (its question, or its `wait` report) the plan stops
+  (`question`: "Plan stopped: the AI needs your answer: reply, then press
+  Retry", with Retry); the reply is a request of its own, told to say Retry,
+  and Retry carries the plan on (11 Dec 2026, retiring item 33's answer that
+  carried it on by itself: one way on for every stop). To
   change the plan mid-build, the running turn runs `vibe64-helper plan
   handoff`, Senior changes the plan and implementation resumes by itself.
   Between turns, a message with attachments or a named pass is refused unsent.

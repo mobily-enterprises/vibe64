@@ -30,6 +30,8 @@ import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinis
 
 // A turn's end waits this long between tries for a lock another operation holds, so the tries never spin.
 const TURN_END_RETRY_MS = 250;
+// What a plan's stop records where its AI needs the person: their reply, then Retry, carries it on.
+const NEEDS_ANSWER = "The AI needs your answer: reply in chat, then press Retry to carry the plan on.";
 
 /**
  * Whether a request's turn may report the plan finished, which the server refuses while an item is open: an
@@ -476,13 +478,13 @@ function createAssistantRoutingOutcomes({
       }
       // A turn that ends asking the person something ends its request, whatever outcome was reported, also when the AI
       // added a short message after its questions: their reply is the next request. The tail holds every message since
-      // the person's latest one, as far as the lookback can read. A plan this turn worked stops ("the AI asked you
-      // something"), and the person's answer carries it on (item 33, admission's planActionStep).
+      // the person's latest one, as far as the lookback can read. A plan this turn worked stops: the AI needs the
+      // person's answer, then their Retry (as after a "wait" report, below).
       if (!state.stopped && run.state === "completed" && assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(
         await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 })
       ))) {
         if (planBound(state)) {
-          await planChecks.stopWithRequest(context, state, { reason: "question", message: "The AI asked you something: your answer in chat carries the plan on." });
+          await planChecks.stopWithRequest(context, state, { reason: "question", message: NEEDS_ANSWER });
           return;
         }
         // Ended, its AI's question is the person's to answer: the session needs them (sessionWaitsForPerson).
@@ -565,8 +567,11 @@ function createAssistantRoutingOutcomes({
         if (state.stage === "review") completed = await saveAfter(context, state);
         return;
       }
+      // The AI reported it waits for the person: the plan stops as at a question, however the AI worded what it needs
+      // (11 Dec 2026, sas geoff: a "wait" for the person's OK on AWS changes stopped the plan as "ended", and the reply to
+      // it neither went on nor said to press Retry).
       if (outcome.decision === "wait" && planBound(state)) {
-        await planChecks.stopWithRequest(context, state, { reason: "ended", message: outcome.explanation });
+        await planChecks.stopWithRequest(context, state, { reason: "question", message: `${NEEDS_ANSWER} ${outcome.explanation}` });
         return;
       }
       // The AI's "wait" ends its request: its reply says what it needs, and the person's next message goes on. Nothing

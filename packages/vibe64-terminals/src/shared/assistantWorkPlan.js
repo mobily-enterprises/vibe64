@@ -326,7 +326,7 @@ function workPlanFreshness(current, now = Date.now()) {
 /**
  * One line saying where an open plan is, from its state (shared/planState.js): "Plan ready: …" until it runs, then
  * "Plan: building · N of M built", "Plan: waiting on background commands · the full test suite" (with the part the host
- * runs, when it says), "Plan done", or "Plan stopped: <why>" ("Plan waiting: …" for a question, planStopLine). It
+ * runs, when it says), "Plan done", or "Plan stopped: <why>" (planStopLine). It
  * never names an action: the chat's next step (assistantNextStep) shows the one that goes on. A plan behind its work
  * says so: how many files changed since its last update. The chat's next step and the problem report read it.
  * @param {ReturnType<typeof workPlanStep> & { planState?: object }} step the plan's step, with its state record

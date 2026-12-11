@@ -2562,8 +2562,11 @@ check ids and log command stay in the plan's record for the AI (`assistantNextSt
 action says why as its tooltip and accessible description, never as a line.
 A message that is only a stopped plan's button's words (Resume, Fix it, Retry,
 any case, quoted or with a full stop) presses that button instead of going to the AI
-(`typedNextStepAction`; E68, 8 Dec 2026). A plan the AI's question stopped (reason `question`) shows "Plan waiting: the AI
-asked you something" (`planStopLine`) with no button: the person's answer carries it on (8 Dec 2026). A plan a message paused (reason
+(`typedNextStepAction`; E68, 8 Dec 2026). A plan stopped where the AI needs the person (reason `question`: its question, or its `wait` report, alike) shows "Plan
+stopped: the AI needs your answer: reply, then press Retry" (`planStopLine`) with Retry, as every stop that only waits for
+the person: the reply is a request of its own (`PLAN_ANSWER_NOTE` tells its turn to say Retry), and Retry carries the plan
+on (the owner, 11 Dec 2026: "if keeping the structure simple means answering and then clicking a button, be it. But it
+should say 'retry'"; this retires item 33's answer that carried the plan on by itself, 8 Dec 2026). A plan a message paused (reason
 `message`: only a plan Checking in an AI check turn, between its turns; a building plan never stops for a message) shows one line instead, "Plan is paused. A
 message was received. Press 'Resume'.", with Resume alone (the `retry` kind, sent
 through `planRetry`), disabled while the answer runs with no line under it (the

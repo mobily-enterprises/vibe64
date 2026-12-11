@@ -506,11 +506,11 @@ const WITH_WHY = ["stalled", "stop", "ended", "interrupted"];
 const REAL_FAILURES = ["check-failed", "check-not-run", "stalled"];
 const STOP_REASONS = {
   "check-failed": "unit tests failed", "check-not-run": "the final check couldn't run", stalled: "2 turns without progress",
-  question: "the AI asked you something", stop: "you pressed Stop", ended: "the AI's turn ended", interrupted: "the AI's turn was interrupted",
+  question: "the AI needs your answer: reply, then press Retry", stop: "you pressed Stop", ended: "the AI's turn ended", interrupted: "the AI's turn was interrupted",
   message: "you sent a message"
 };
 const stoppedPlan = (reason, summary = STOP_REASONS[reason]) => ({ step: "review", items: 3, planState: { state: "stopped",
-  stopped: { reason, summary, message: reason === "question" ? "The AI asked you something: your answer in chat carries the plan on." : `Stopped: ${summary}.` } } });
+  stopped: { reason, summary, message: reason === "question" ? "The AI needs your answer: reply in chat, then press Retry to carry the plan on." : `Stopped: ${summary}.` } } });
 const rows = (html) => html.match(/class="[^"]*\bvibe64-next-step__row\b/gu) || [];
 // What is inside the one row: from its opening to the end of the card.
 const inRow = (html) => html.slice(html.search(/<div[^>]*class="[^"]*\bvibe64-next-step__row\b/u));
@@ -548,15 +548,15 @@ it("shows every stopped plan as one compact row: its headline and actions, why i
   }
 });
 
-// Item 33, 8 Dec 2026: the person's answer carries a plan the AI's question stopped on, so its card offers no Retry.
-it("a plan the AI's question stopped says it waits for the answer, with no Retry", async () => {
-  for (const busy of ["", "turn"]) {
-    const step = assistantNextStep({ step: stoppedPlan("question"), planContinues: true, busy, running: Boolean(busy) });
-    expect([step.headline, step.primary, step.secondary]).toEqual(["Plan waiting: the AI asked you something", null, null]);
-    const html = await renderStopped(step);
-    expect(text(html)).toContain("Plan waiting: the AI asked you something");
-    expect(html).not.toMatch(/<button\b/u);
-  }
+// The owner, 11 Dec 2026 ("if keeping the structure simple means answering and then clicking a button, be it. But it
+// should say 'retry'"): where the AI needs the person, its card says to reply, then press Retry, and offers Retry, as
+// every stop that only waits for the person does (item 33's card, "Plan waiting" with no Retry, is retired).
+it("a plan the AI stopped needing the person's answer says to reply, then press Retry, and offers Retry", async () => {
+  const step = assistantNextStep({ step: stoppedPlan("question"), planContinues: true });
+  expect([step.headline, step.primary?.label, step.secondary]).toEqual(["Plan stopped: the AI needs your answer: reply, then press Retry", "Retry", null]);
+  const html = await renderStopped(step);
+  expect(text(html)).toContain("Plan stopped: the AI needs your answer: reply, then press Retry");
+  expect(html).toMatch(/<button\b[^>]*>[\s\S]*?Retry/u);
 });
 
 // A held Retry, at a plan the person's Stop stopped (a question's plan offers none, item 33).

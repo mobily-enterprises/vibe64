@@ -111,9 +111,9 @@ the plan in a turn of its own, and once the change is saved Vibe64 continues the
 implementation in a new turn without you asking (**Plan changed. Implementation
 continues.**). If your request replaces the plan with a new one instead, the
 new plan waits for your go-ahead. Your messages never stop or pause the plan:
-they join the running turn, or the plan's next one. A question for you makes
-the plan wait, Senior's while it changes the plan included, and your answer
-carries it on. Only **Stop** stops it, and
+they join the running turn, or the plan's next one. A question for you, or the
+AI saying it waits for you, stops the plan, Senior's while it changes the plan
+included: reply, then press **Retry**. Otherwise only **Stop** stops it, and
 **Retry**, above the message box, resumes it from the plan as it now is,
 including items ticked or changed meanwhile. A turn that builds another
 item starts a fresh allowance of automatic steps. The next step above the
@@ -141,9 +141,9 @@ step above the message box says what needs you, such as **Needs you: 1 of 6 buil
 reply goes back to it.**, with no button: the request has ended, and reopening
 the session or recovery after a restart sends nothing. Your reply is a new request that Router routes as usual, so answering
 "Yes, fix them" starts implementation, which, for a plan, ends in its Review
-and Deslop. A reply to the plan's Review and Deslop that asked you questions or
-waited for you goes straight back to it instead, on Senior, without Router: the
-review goes on with your answer. At Planning with an active saved plan,
+and Deslop. Where the plan's Review and Deslop asked you questions or waited
+for you, the plan stopped: your reply is answered on its own, and **Retry**
+carries the review on with it. At Planning with an active saved plan,
 **Implement plan** remains available.
 
 The agent's concrete explanation appears as an ordinary **Status** message in

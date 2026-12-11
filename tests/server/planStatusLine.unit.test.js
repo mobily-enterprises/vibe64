@@ -97,8 +97,8 @@ test("the plan bar gives four texts: building, waiting on background commands, d
   assert.equal(workPlanStatusLine(stopped({ reason: "check-not-run" })), "Plan stopped: the final check couldn't run");
   assert.equal(workPlanStatusLine(stopped({ reason: "message" })), "Plan stopped: you sent a message");
   assert.equal(workPlanStatusLine(stopped({ reason: "stop" })), "Plan stopped: you pressed Stop");
-  // Item 33: a question's plan waits for the answer, which carries it on.
-  assert.equal(workPlanStatusLine(stopped({ reason: "question" })), "Plan waiting: the AI asked you something");
+  // Where the AI needs the person: their reply, then Retry (11 Dec 2026, retiring item 33's "Plan waiting").
+  assert.equal(workPlanStatusLine(stopped({ reason: "question" })), "Plan stopped: the AI needs your answer: reply, then press Retry");
   assert.equal(workPlanStatusLine(stopped({ reason: "ended" })), "Plan stopped: the AI ended its turn without finishing");
   assert.equal(workPlanStatusLine(stopped({ reason: "stalled" })), "Plan stopped: 2 turns without progress");
   assert.equal(workPlanStatusLine(stopped({ reason: "interrupted", summary: "the connection was lost" })), "Plan stopped: the connection was lost");

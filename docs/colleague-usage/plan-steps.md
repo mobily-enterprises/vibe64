@@ -66,7 +66,7 @@ runs after it: run passes from [Passes](passes.md) when you want them.
   [Talking to the AI while a plan is built](plans.md#talking-to-the-ai-while-a-plan-is-built)).
   While the plan is Checking or Stopped, nothing saves its work by itself (see
   [What the chat shows](chat-settings.md#what-the-chat-shows)).
-  When the AI asked you something, your answer carries the plan on. Otherwise
+  When the AI needs your answer, reply in chat, then press **Retry**.
   **Retry** goes back to where it stopped: the final check runs
   again, or Building's next turn. Where something failed, **Fix it** goes back
   to Building with the AI told what failed. The first failure of a final check
@@ -106,7 +106,7 @@ one line, and **More** shows the whole of it.
 | **Plan: building · Review and Deslop** | **Stop**, while the AI's turn runs | Every item is proven: the plan's Review and Deslop runs |
 | **Plan: waiting on background commands · the full test suite, part 2 of 4 (unit tests)** (or **Plan: waiting on background commands · the full test suite**, when the host doesn't say which part runs) ▶ and **Stop**, with or without an AI turn | Vibe64 runs the project's whole Verification, one part after another, every part, and reports every part that fails; **Stop** stops it and reports no failure. See [The plan's final check](full-test-suite.md) |
 | **Plan stopped: tests still failing after one fix** (or **Plan stopped: the final check couldn't run**), the AI's explanation in the chat | **Fix it**, **Retry** | Something stopped the plan; see [When the plan stops](#when-the-plan-stops) |
-| **Plan waiting: the AI asked you something** | none | The AI asked you something and the plan waits: your answer in chat carries it on, with no **Retry** |
+| **Plan stopped: the AI needs your answer: reply, then press Retry** | **Retry** | The AI asked you something, or said it waits for you (an OK, a choice): reply in chat, then press **Retry**; your reply alone doesn't carry the plan on |
 | **Plan is paused. A message was received. Press 'Resume'.** | **Resume** | Your message arrived while the final check ran in an AI turn rather than on the host's check runner, between that check's turns: it went to the AI at once, and the plan paused. **Resume** carries the plan on from where it paused, as **Retry** does for other stops; while the AI's answer runs it is greyed out, with no line under it. A plan being built never pauses for a message |
 | **Needs you: 1 of 6 built, 0 tested · Replies join their thread** and **It asked 2 questions. Answer below; your reply goes back to it.** | **Stop**, while the work waits for your reply | The AI asked you something; your reply goes back to it |
 | **Did the AI get …?** | **Check delivery** | Vibe64 couldn't confirm the AI got the step; **Check delivery** asks again without sending it twice |
@@ -147,9 +147,10 @@ What stops a plan, each with its own words after **Plan stopped:**: the final
 check failed again after its one automatic fix; the check couldn't run; you
 pressed **Stop**; the AI ended its turn without
 finishing; 2 turns went by without progress; or the AI's turn was interrupted
-(a lost connection, a usage limit, a sign-out). When the AI asked you
-something, the card is **Plan waiting: the AI asked you something** with no
-buttons: answer in chat and the plan carries on. A message of yours never
+(a lost connection, a usage limit, a sign-out). When the AI needs your answer
+(it asked you something, or said it waits for you), the card is **Plan
+stopped: the AI needs your answer: reply, then press Retry**: reply in chat,
+then press **Retry**. A message of yours never
 stops or pauses a plan that is being built. Only while the final check runs in
 an AI turn (not on the host's check runner) does a message sent between that
 check's turns pause it, and its card is the one line **Plan is paused. A
@@ -177,8 +178,9 @@ answer is running or your message is sent, the buttons stay greyed out, and
 pointing at one (or reaching it with Tab) shows why, such as **Fix it is
 available when this answer ends.**; screen readers read it too. A stopped plan
 never stops you talking: the message box stays in view, and whatever you send
-is answered as a conversation of its own, without moving the plan, except your
-answer to a question the AI asked, which carries the plan on.
+is answered as a conversation of its own, without moving the plan; where the
+plan stopped for your answer, the AI takes it and reminds you to press
+**Retry**.
 
 A message you send while the plan is built never stops or pauses it: it joins
 the AI's running turn, or, between turns, the plan's next turn (where that

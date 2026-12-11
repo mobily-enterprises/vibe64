@@ -145,12 +145,13 @@ for (const stage of ["implementation", "review"]) test(`continue retains ${stage
   assert.equal(f.state().status, "working"); assert.equal(f.helperCalls(), 1);
 });
 
-// The simple plan machine (7 Dec 2026): a plan step that waits stops the plan; only the person's Retry goes on.
+// The simple plan machine (7 Dec 2026): a plan step that waits stops the plan; only the person's Retry goes on. It stops
+// as the AI's question does, needing the person's answer (11 Dec 2026, sas geoff: it stopped as "ended").
 for (const stage of ["implementation", "review"]) test(`wait at ${stage} stops the plan, and only Retry goes on`, async t => {
   const f = await fixture(t); if (stage === "review") await review(f); else await execute(f);
   const count = f.sends.length;
   await finish(f, "wait", { explanation: "A required resource is unavailable." });
-  assert.equal(f.state().status, "complete"); assert.equal(await stopReason(f), "ended"); assert.equal(f.sends.length, count);
+  assert.equal(f.state().status, "complete"); assert.equal(await stopReason(f), "question"); assert.equal(f.sends.length, count);
   await f.restart().reconcile("session-1", f.context); assert.equal(f.sends.length, count);
   await f.service.send("session-1", retry(), f.context);
   // Every item is proven: Retry goes on with its Review and Deslop.

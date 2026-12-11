@@ -15,11 +15,10 @@ const UNCHECKED = "Automatic save waits: the plan's final check hasn't passed.";
 
 /**
  * What carries Main chat's stopped plan on, as its card offers it (shared/assistantNextStep.js): Resume after a message
- * paused it, the person's answer at a question, Retry otherwise.
+ * paused it, Retry otherwise.
  * @param {{ reason?: string } | undefined} stopped the plan's Stopped record
  */
 function stoppedNotice(stopped) {
-  if (stopped?.reason === "question") return `${UNCHECKED} Answer the AI's question to carry the plan on.`;
   return `${UNCHECKED} ${stopped?.reason === "message" ? "Resume" : "Retry"} the plan to check and save its work.`;
 }
 

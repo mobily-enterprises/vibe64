@@ -16,7 +16,7 @@ const PLAN_STOP_SUMMARIES = Object.freeze({
   "check-not-run": "the final check couldn't run",
   message: "you sent a message",
   stop: "you pressed Stop",
-  question: "the AI asked you something",
+  question: "the AI needs your answer: reply, then press Retry",
   ended: "the AI ended its turn without finishing",
   stalled: "2 turns without progress",
   interrupted: "the AI's turn was interrupted"
@@ -76,17 +76,17 @@ function workPlanState(step) {
 }
 
 /**
- * A stopped plan's one line: "Plan stopped: <why>", or "Plan waiting: the AI asked you something" where the AI's question
- * stopped it, since the person's answer carries it on (item 33, 8 Dec 2026).
+ * A stopped plan's one line: "Plan stopped: <why>". Every stop goes on the same way, by the person's Retry (or Fix it):
+ * where the AI needs their answer, they reply, then press Retry (the owner, 11 Dec 2026: "if keeping the structure simple
+ * means answering and then clicking a button, be it. But it should say 'retry'").
  * @param {{ reason?: string, summary?: string } | null | undefined} stopped the plan's Stopped record
  */
-const planStopLine = (stopped) =>
-  `${stopped?.reason === "question" ? "Plan waiting" : "Plan stopped"}: ${stopped?.summary || PLAN_STOP_SUMMARIES.ended}`;
+const planStopLine = (stopped) => `Plan stopped: ${stopped?.summary || PLAN_STOP_SUMMARIES.ended}`;
 
 // The stops whose message the person doesn't read under the plan's line: a final check's, failed or not run, is the
 // AI's to explain in its report turn's reply (the owner, 8 and 9 Dec 2026: "written in the ai message, not in a ...
-// banner"), its message being the AI's facts (commands, check ids, file lists, error lines); a question's and a
-// message's cards say what waits instead.
+// banner"), its message being the AI's facts (commands, check ids, file lists, error lines); where the AI needs the
+// person, its reply in chat says what, and a message's card says what waits instead.
 const STOPS_WITHOUT_WHY = Object.freeze(["check-failed", "check-not-run", "question", "message"]);
 
 /**

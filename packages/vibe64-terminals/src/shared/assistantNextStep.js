@@ -197,8 +197,6 @@ function assistantNextStep({
         stopped: { part: "" }
       };
     }
-    // The AI asked the person something: the answer carries the plan on, so the card only says it waits (item 33).
-    if (reason === "question") return { ...facts("stopped", "$pending", planStopLine(planNow.stopped), "", behindLine(freshness)), stopped: { part } };
     // Where something failed for the AI to fix (planStopFailed): Fix it first, with Retry beside it, and the stop circle;
     // for every other reason (the person's Stop, a turn that ended or was interrupted) Retry alone, and the clock: it
     // only waits for them.

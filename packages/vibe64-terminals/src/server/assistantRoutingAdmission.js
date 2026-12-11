@@ -29,8 +29,7 @@ import {
   planBound,
   read,
   readCancelled,
-  runsFullTestSuite,
-  steeringLine
+  runsFullTestSuite
 } from "./assistantRoutingRequests.js";
 import { continuable, createAssistantRoutingContinue } from "./assistantRoutingContinue.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
@@ -220,31 +219,20 @@ function requestInput(input) {
 }
 
 /**
- * What the AI hears first of the person's answer to its question, which carries the plan on (item 33): the answer, as
- * accepted steering, before the step's own words.
- * @param {{ messageId: string, text: string }[]} steering the answer, as the request's accepted steering
- */
-const answered = (steering) => "The person answered the question you asked, and their answer carries the plan on where it " +
-  `stopped; nothing failed.\n\n${steeringLine(steering)}`;
-
-/**
  * What the request the person's Retry sends at a plan's unfinished implementation asks: the plan's own
- * implementation, at its revision in Auto as Implement plan sends it, while the chat shows the person's Retry (or their
- * answer, which carries the plan on as Retry does, item 33).
+ * implementation, at its revision in Auto as Implement plan sends it, while the chat shows the person's Retry.
  * @param {import("./types.js").WorkPlanStep} step the plan's implementation: its progress and the items it is on
  * @param {string} mode the chat's mode
  * @param {{ revision: string }} plan the current plan
- * @param {{ messageId: string, text: string }[]} steering the person's answer, when it carries the plan on
  */
-function implementationContinued(step, mode, plan, steering) {
-  // Retry reaches building only after a stop that is no failure (a message, Stop, an ended turn): a failed check reruns
-  // on Retry and Fix it says what failed. The AI read a resume as a failure's fix (E75).
-  const why = steering.length ? answered(steering) : "The person resumed the plan where it stopped; nothing failed.";
+function implementationContinued(step, mode, plan) {
+  // Retry reaches building only after a stop that is no failure (a message, Stop, an ended turn, the AI's question): a
+  // failed check reruns on Retry and Fix it says what failed. The AI read a resume as a failure's fix (E75).
   return {
-    message: `${why}${steering.length ? "\n\n" : " "}` +
+    message: "The person resumed the plan where it stopped; nothing failed. " +
       `Continue implementing the plan${step?.step === "implementation" ? ` (${workPlanWork(step)})` : ""}: read Plan and ` +
       `Progress again and work its remaining items. ${PLAN_ITEMS_TOGETHER} Preserve completed work and do not reduce scope.`,
-    displayMessage: steering[0]?.text || "Continue implementing the plan.",
+    displayMessage: "Continue implementing the plan.",
     ...(mode === "auto" ? { planRevision: plan.revision } : {})
   };
 }
@@ -726,21 +714,12 @@ function createAssistantRoutingAdmission({
           !passesRun && !suiteRun && !options.purpose && !assistantGoalIsActive(goal) && !fromAnotherSession(input);
         // The person's Retry or Fix it: the plan's step it starts (planActionStep), by one rule in every Main chat request,
         // a lesson's and Fix it with AI's too, whose stopped plan had no other way on (7 Dec 2026). Where a request can't
-        // work a plan (a goal, a task, generated work) the words go as an ordinary message. The person's answer to the
-        // question that stopped the plan carries it on as Retry does, joined as accepted steering (item 33, 8 Dec 2026);
-        // where Retry can't go on (a Custom chat, say) the answer is a request of its own.
-        const planNow = input.passAction ? null : await readPlanState(context).catch(() => null);
-        // An answer with attachments is a request of its own: a turn that carries the plan on may be the host's check.
-        const answers = planNow?.state === "stopped" && planNow.stopped?.reason === "question" && !fromAnotherSession(input) &&
-          !input.attachmentIds?.length;
-        const action = input.passAction || (answers ? "continue" : "");
+        // work a plan (a goal, a task, generated work) the words go as an ordinary message. Every other message while the
+        // plan is stopped, an answer to the AI's question too, is a request of its own: Retry carries the plan on (the
+        // owner, 11 Dec 2026, retiring item 33's answer that carried it on by itself).
+        const action = input.passAction || "";
         const planStep = routingState.allowAuto && action && !explicitTask && !passesRun && !suiteRun && !options.purpose &&
-          !assistantGoalIsActive(goal) ? await planActionStep(context, action, mode, state, finishes).catch((error) => {
-            if (!answers) throw error;
-            return null;
-          }) : null;
-        const steering = planStep && answers
-          ? [{ messageId: input.messageId, text: input.displayMessage || input.message, unanswered: true }] : [];
+          !assistantGoalIsActive(goal) ? await planActionStep(context, action, mode, state, finishes) : null;
         // The plan as this request found it. Auto works from its plan; a direct
         // chat only notes it, and an unreadable one is none there.
         const plan = mode === "auto" ? await readWorkPlan(context)
@@ -787,7 +766,7 @@ function createAssistantRoutingAdmission({
           workflow: directWork || reviewing || checks,
           stage: reviewing ? "review" : directWork || checks ? "implementation" : null,
           stalledTurns: 0,
-          steering,
+          steering: [],
           planInvolved: hasPlanRevision || Boolean(planStep),
           // A failed final check's one automatic fix, sent as the person's Fix it (assistantRoutingPlanChecks.js): its
           // request says so through its Review and Deslop to the check, so the check's next failure stops the plan.
@@ -798,11 +777,9 @@ function createAssistantRoutingAdmission({
         };
         if (implementing) {
           const words = planStep.fix ? fixRequest(planStep.fix, mode, plan, runsFullTestSuite(context.session.metadata))
-            : implementationContinued(planStep.step, mode, plan, steering);
+            : implementationContinued(planStep.step, mode, plan);
           Object.assign(state.input, words);
         }
-        // An answer that carries on the plan's Review and Deslop: delivery puts it before that review's own message.
-        if (reviewing && steering.length) Object.assign(state.input, { message: answered(steering), displayMessage: steering[0].text });
         // Ticked passes run as Genesis's requests for each, while the chat shows the person's own words.
         if (passesRun) Object.assign(state.input, { message: passesRun, displayMessage: input.displayMessage || input.message });
         // Run the full test suite asks its own words, and the request keeps what it is.
@@ -908,8 +885,6 @@ function createAssistantRoutingAdmission({
         // The plan's final check: the host's runner runs it after the lock, or an AI turn now, the request's follow-up,
         // delivered with the selection this request was admitted with.
         state.deliverySelection ??= state.observedSelection;
-        // An answer that carries the plan on to its final check is in the chat, though no turn takes it.
-        if (state.steering.length) await records.writeMessage(current, state, input);
         checking = await planChecker.begin(current, state);
         return { ok: true, delivered: !checking, messageId: state.messageId, verification: checking?.skipped ? "skipped" : checking ? "running" : "ai" };
       });
@@ -946,12 +921,6 @@ function createAssistantRoutingAdmission({
       // as long (7 Dec 2026). Routing's close waits for it (planChecker.start).
       if (checking) {
         planChecker.start(sessionId, checking);
-        // An answer that carried the plan on to its check, which no turn takes, is answered as a request of its own.
-        if (state.steering.length) {
-          const answer = answerJoinedMessages(sessionId, options);
-          routingState.settling.add(answer);
-          void answer.then(() => routingState.settling.delete(answer));
-        }
       }
     }
   }

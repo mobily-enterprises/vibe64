@@ -324,13 +324,13 @@ test("a stopped plan offers Fix it and Retry under its headline, and why it stop
     const card = next({ step: { ...built, planState: { state: "stopped", stopped: { reason, summary: reason, message: "" } } }, planContinues: true });
     assert.deepEqual([card.primary.kind, card.primary.label, card.secondary], ["retry", "Retry", null], reason);
   }
-  // Item 33, 8 Dec 2026: a plan the AI's question stopped waits for the person's answer, which carries it on: the card
-  // says it waits, with no second line and no Retry (until then it said "Plan stopped" with Retry).
-  const question = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "question", summary: "the AI asked you something",
-    message: "The AI asked you something: your answer in chat carries the plan on." } } }, planContinues: true });
-  assert.deepEqual([question.headline, question.supporting, question.next], ["Plan waiting: the AI asked you something", "", ""]);
-  assert.deepEqual([question.primary, question.secondary], [null, null]);
-  assert.doesNotMatch(JSON.stringify(question), /answer in chat|Retry/u);
+  // Where the AI needs the person, the card says to reply, then press Retry, with Retry, and no second line (the owner,
+  // 11 Dec 2026, retiring item 33's "Plan waiting" with no Retry): their reply, then Retry, carries the plan on.
+  const question = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "question",
+    summary: "the AI needs your answer: reply, then press Retry",
+    message: "The AI needs your answer: reply in chat, then press Retry to carry the plan on." } } }, planContinues: true });
+  assert.deepEqual([question.headline, question.supporting], ["Plan stopped: the AI needs your answer: reply, then press Retry", ""]);
+  assert.deepEqual([question.primary.kind, question.primary.label, question.secondary], ["retry", "Retry", null]);
   for (const reason of ["check-not-run", "stalled"]) {
     const card = next({ step: { ...built, planState: { state: "stopped", stopped: { reason, summary: reason, message: "" } } }, planContinues: true });
     assert.deepEqual([card.primary.kind, card.secondary.kind], ["fix", "retry"], reason);

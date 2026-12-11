@@ -77,8 +77,8 @@ desktop and mobile.
   is off; no other step runs it. If the review
   can't start then (a goal, a lesson), **Retry** above the message box starts
   it again. Your messages never stop a plan that is being built: they join the
-  AI's turn, or the plan's next one, and when the AI asked you something your
-  answer carries the plan on; only **Stop** stops a plan (see [Talking to the
+  AI's turn, or the plan's next one; when the AI needs your answer, the plan
+  stops: reply, then press **Retry**; only **Stop** stops a plan (see [Talking to the
   AI while a plan is built](plans.md#talking-to-the-ai-while-a-plan-is-built)). Junior and
   Custom never complete a plan themselves. Once the final check passes (or
   straight away, with the full test suite off), Vibe64 archives the plan and
@@ -171,9 +171,8 @@ save saves nothing, whatever finished, a request of yours without a plan
 included, and starts no Save. The chat notes instead **Automatic save waits:
 the plan's final check is running. Its work is saved once the check passes.**,
 or **Automatic save waits: the plan's final check hasn't passed. Retry the plan
-to check and save its work.** (**Resume the plan** where a message paused it;
-**Answer the AI's question to carry the plan on.** where the AI asked you
-something). Once the plan goes on and its final check passes, the plan is
+to check and save its work.** (**Resume the plan** where a message paused
+it). Once the plan goes on and its final check passes, the plan is
 **Done** and automatic save saves the session, everything since included. An
 open temporary chat's plan holds automatic save the same way, since its work is
 in the same session: the notice names the chat, such as **Automatic save waits:

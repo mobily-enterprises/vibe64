@@ -43,11 +43,10 @@ test("automatic saves wait while the plan is Checking or Stopped, saying what ca
     ["its check couldn't run", stopped("check-not-run", "The plan's final check couldn't run (jskit check): refused."), retry],
     ["its check failed", stopped("check-failed", "The plan's final check failed in one part."), retry],
     ["the person's Stop", stopped("stop", "Stopped at your request."), retry],
-    // The card offers Resume after a message paused the plan, and no button at a question: the answer carries it on.
+    // The card offers Resume after a message paused the plan, and Retry where the AI needed the person (11 Dec 2026).
     ["a message paused it", stopped("message", "The code changed while the plan's final check ran."),
       "Automatic save waits: the plan's final check hasn't passed. Resume the plan to check and save its work."],
-    ["the AI asked something", stopped("question", "The AI asked you something."),
-      "Automatic save waits: the plan's final check hasn't passed. Answer the AI's question to carry the plan on."]
+    ["the AI needed the person", stopped("question", "The AI needs your answer: reply in chat, then press Retry to carry the plan on."), retry]
   ]) {
     const context = await session(t);
     await writePlanState(context, planState);

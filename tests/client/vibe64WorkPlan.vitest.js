@@ -129,10 +129,10 @@ it("shows a Stopped plan's line under its chip, and why where no AI says it", as
   expect(f.state().planStopped).toEqual({ line: "Plan stopped: tests still failing after one fix", why: "" });
   // Its banner is an error, as its chip is; a plan that waits on the person's answer is information, not an error.
   expect(f.state().planStoppedWaits).toBe(false);
-  mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "question", summary: "the AI asked you something",
-    message: "", stoppedIn: "building" }) } };
+  mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "question",
+    summary: "the AI needs your answer: reply, then press Retry", message: "", stoppedIn: "building" }) } };
   await nextTick();
-  expect(f.state().planStopped.line).toBe("Plan waiting: the AI asked you something");
+  expect(f.state().planStopped.line).toBe("Plan stopped: the AI needs your answer: reply, then press Retry");
   expect(f.state().planStoppedWaits).toBe(true);
   // The person's Stop failed nothing: it waits for them, blue with the clock, as the card above the message box shows it.
   mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "stop", summary: "you pressed Stop",

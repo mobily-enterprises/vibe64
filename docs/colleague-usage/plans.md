@@ -251,8 +251,8 @@ An item whose last proof can't run in the session (a real phone, a suite only
 CI runs) is proven by hand, its Checked line saying so, and the review asks you
 about what stays unproven: **Needs you**, a numbered question with a
 recommended answer, also written in Progress. While
-an item is still open, a question from the AI waits for your answer as usual,
-and your answer carries the plan on.
+an item is still open, a question from the AI stops the plan: reply, then press
+**Retry**.
 
 ### Talking to the AI while a plan is built
 
@@ -267,8 +267,9 @@ time:
   final check before a turn
   received your message, the AI answers it as a request of your own (the chat
   shows **Answer my message above.**).
-- When the AI asks you something, the plan waits (**Plan waiting: the AI asked
-  you something**, with no buttons): your answer in chat carries the plan on.
+- When the AI asks you something, or says it waits for you, the plan stops
+  (**Plan stopped: the AI needs your answer: reply, then press Retry**): reply
+  in chat, then press **Retry**. Your reply alone doesn't carry the plan on.
 - To change the plan mid-build, just ask (**also add X**): the running turn hands
   over to Senior, Senior changes the plan, and the build carries on by itself.
 

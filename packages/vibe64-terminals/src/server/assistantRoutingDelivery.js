@@ -48,6 +48,13 @@ const PLAN_STOPPED_NOTE = "This chat's plan is stopped, and your reply doesn't c
   "its own: don't continue the plan's items or its Review and Deslop, and report your outcome without the plan's revisions. " +
   "Don't steer your reply back to the plan: only if the person asks to go on with it, tell them to choose Retry or Fix it above the message box. " +
   "Nothing is saved automatically while the plan is stopped, and vibe64-helper session save refuses: never say this work will be saved automatically.";
+// The same, where the plan stopped because the AI needed the person's answer: this message is likely it, and Retry
+// carries the plan on with it (the owner, 11 Dec 2026: answering, then a button, "But it should say 'retry'").
+const PLAN_ANSWER_NOTE = "This chat's plan stopped because you needed the person's answer, and the message below is likely " +
+  "it. Take it in and say briefly what you will do with it, then tell them to press Retry above the message box to carry the " +
+  "plan on with it. Don't continue the plan's items or its Review and Deslop in this turn, and report your outcome without " +
+  "the plan's revisions. Nothing is saved automatically while the plan is stopped, and vibe64-helper session save refuses: " +
+  "never say this work will be saved automatically.";
 // What a turn that starts while the plan's final check runs on the host hears before its message: the check goes on, and
 // a code change makes it run again (assistantRoutingPlanChecks.js); automatic save waits for it. Where an AI turn runs
 // the check, admission stops the plan first, and PLAN_STOPPED_NOTE applies.
@@ -257,11 +264,12 @@ function createAssistantRoutingDelivery({
     // A message the person sent while the plan is stopped is a request of its own, and one while its final check runs
     // leaves the check running: its turn hears so. Another session's message hears it is a request of its own.
     if (!followup && !planBound(state)) {
-      const planState = (await readPlanState(context).catch(() => null))?.state;
+      const planNow = await readPlanState(context).catch(() => null);
+      const planState = planNow?.state;
       const anotherSession = fromAnotherSession(state.input);
       const notes = [
         anotherSession && (planState || (await readWorkPlan(context).catch(() => null))?.status === "active") ? PROJECT_MESSAGE_NOTE : "",
-        planState === "stopped" && !anotherSession ? PLAN_STOPPED_NOTE : "",
+        planState === "stopped" && !anotherSession ? (planNow.stopped?.reason === "question" ? PLAN_ANSWER_NOTE : PLAN_STOPPED_NOTE) : "",
         planState === "checking" ? PLAN_CHECKING_NOTE : ""
       ].filter(Boolean);
       request = [...notes.map((note) => `[Vibe64: ${note}]`), request].join("\n\n");

@@ -486,9 +486,11 @@ test("a person's Save while the session's turn runs, through the real Save, is n
   session.agentRuns = [];
   await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: f.state().turnId } } },
     f.context);
-  // The simple plan machine (7 Dec 2026): the turn that waited stops the plan in Building with its words, and its
-  // request ends; nothing else runs, so the Save's commit started no plan check and no Senior's review.
+  // The simple plan machine (7 Dec 2026): the turn that waited stops the plan in Building, needing the person's answer
+  // (11 Dec 2026), with its words, and its request ends; nothing else runs, so the Save's commit started no plan check
+  // and no Senior's review.
   assert.equal(f.sends.length, 1, "the Save's commit is not the turn's change");
   const { state, stopped } = await readPlanState(f.context);
-  assert.deepEqual([state, stopped.reason, stopped.stoppedIn, stopped.message], ["stopped", "ended", "building", "Which store should the threads use?"]);
+  assert.deepEqual([state, stopped.reason, stopped.stoppedIn, stopped.message], ["stopped", "question", "building",
+    "The AI needs your answer: reply in chat, then press Retry to carry the plan on. Which store should the threads use?"]);
 });
