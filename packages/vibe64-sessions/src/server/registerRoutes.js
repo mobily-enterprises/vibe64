@@ -12,6 +12,7 @@ import {
   sessionRenewalDraftRequestInputValidator,
   sessionRenewalDraftUpdateInputValidator,
   sessionRenewalRetryInputValidator,
+  sessionConversationZapInputValidator,
   sessionPresenceInputValidator
 } from "./inputSchemas.js";
 import {
@@ -55,7 +56,8 @@ import {
   ACTION_UPDATE_CURRENT_SESSION,
   ACTION_UPDATE_SESSION_PRESENCE,
   ACTION_UPDATE_SESSION_RENEWAL_DRAFT,
-  ACTION_WITHDRAW_MAIN_CHAT_APPROVAL
+  ACTION_WITHDRAW_MAIN_CHAT_APPROVAL,
+  ACTION_ZAP_SESSION_CONVERSATION
 } from "./sessionActions.js";
 import { createActionRouteScope } from "@jskit-ai/kernel/server/http";
 import {
@@ -227,6 +229,14 @@ function registerRoutes(http, { localhostCheckBypassed, projectContext }) {
     bodyLimit: 32 * 1024,
     buildInput: sessionBodyWithoutUserInput,
     summary: "Resume a failed or interrupted Vibe64 session renewal."
+  });
+
+  routes.actionRoute("POST", "/sessions/:sessionId/conversation/zap", {
+    actionId: ACTION_ZAP_SESSION_CONVERSATION,
+    body: sessionConversationZapInputValidator,
+    bodyLimit: 32 * 1024,
+    buildInput: sessionBodyWithoutUserInput,
+    summary: "Start a fresh AI conversation in this session, keeping its chat and source."
   });
 
   routes.actionRoute("GET", "/sessions/:sessionId/work", {

@@ -6,7 +6,8 @@ import test from "node:test";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { serializeVibe64AssistantSelection } from "@local/vibe64-runtime/shared";
 import { discardAssistantChangeoverMessage, sessionConversationKey, rememberAssistantBeforeChangeover, replaceNativeConversation, requireCompletedConversationRewind, requireCompletedNativeConversationReplacement, sendWithAssistantChangeover } from "../../packages/vibe64-terminals/src/server/assistantChangeover.js";
-import { readMainConversationHistory } from "../../packages/vibe64-terminals/src/server/mainConversationBinding.js";
+import { createSessionConversationBinding, readMainConversationHistory } from "../../packages/vibe64-terminals/src/server/mainConversationBinding.js";
+import { zapHandover } from "../../packages/vibe64-terminals/src/shared/conversationZap.js";
 
 function selection(engineId, providerId = "") {
   return { engineId, agentId: engineId === "codex" ? "codex" : "build",
@@ -526,4 +527,26 @@ test("replacement refuses to deliver its briefing to the predecessor and blocks 
   await assert.rejects(h.send("Continue"), /fresh successor before sending/u);
   assert.equal(h.calls.length, 0);
   assert.equal((await h.history()).length, 0);
+});
+
+test("an AI without context usage gets a history budget only while a zap awaits its first message", async (t) => {
+  const h = await harness(t);
+  const runtime = { store: h.store, getSessionWithoutSource: id => h.store.readSession(id) };
+  // OpenCode's host shape: no readContextUsage.
+  const provider = { id: "opencode", async prepareConversationHost() {
+    return { namespace: "opencode", native: {}, state: {}, context: { runtime, session: await h.store.readSession("changeover") } };
+  } };
+  const open = () => createSessionConversationBinding(provider, "changeover");
+  const replaced = handover => h.store.writeMetadataValue("changeover", "assistant_changeover", JSON.stringify({
+    lastEngine: "", engines: { opencode: { seen: {} } }, replacement: { engineId: "opencode", status: "ready", handover } }));
+  assert.equal((await open()).maximumHistoryBytes, undefined, "JSKIT's 30-message window, untrimmed");
+  await replaced("Continue the original work.");
+  assert.equal((await open()).maximumHistoryBytes, undefined, "an ordinary replacement brings recent messages as before");
+  const handover = zapHandover();
+  await replaced(handover);
+  const binding = await open();
+  assert.equal(typeof binding.maximumHistoryBytes, "function");
+  assert.equal(await binding.maximumHistoryBytes({ input: { message: "Hi" }, handover }),
+    Buffer.byteLength(JSON.stringify({ messages: [], removedMessageIds: [] })));
+  assert.equal(await binding.maximumHistoryBytes({ input: { message: "Hi" }, handover: "" }), Number.MAX_SAFE_INTEGER);
 });

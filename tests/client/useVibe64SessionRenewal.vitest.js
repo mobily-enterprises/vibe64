@@ -5,6 +5,7 @@ const renewalHarness = vi.hoisted(() => ({
   commandOptions: null,
   endpoint: null,
   feedbackErrors: null,
+  feedbackSuccess: null,
   patchRun: null,
   postRun: null,
   projectSlug: null
@@ -39,6 +40,10 @@ vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
       }
     };
   }
+}));
+
+vi.mock("@jskit-ai/http-web/client/composables/useUiFeedback", () => ({
+  useUiFeedback: () => ({ error: vi.fn(), success: renewalHarness.feedbackSuccess })
 }));
 
 vi.mock("@/composables/useVibe64ProjectScope.js", () => ({
@@ -137,6 +142,7 @@ function mountRenewal(overrides = {}) {
 beforeEach(() => {
   renewalHarness.commandOptions = [];
   renewalHarness.feedbackErrors = [];
+  renewalHarness.feedbackSuccess = vi.fn();
   renewalHarness.projectSlug = ref("example");
   renewalHarness.endpoint = {
     data: ref({ ok: true, renewal: null, viewerScope: VIEWER_SCOPE }),
@@ -391,6 +397,49 @@ describe("useVibe64SessionRenewal", () => {
       /^renewal:session-1:/u
     );
     expect(controller.phase.value).toBe("progress");
+
+    scope.stop();
+  });
+
+  it("zaps context with one operation per opening, reused on retry, and closes with what happened", async () => {
+    const refusal = new Error("Wait for the AI to finish its turn.");
+    renewalHarness.postRun
+      .mockRejectedValueOnce(refusal)
+      .mockResolvedValueOnce({ ok: true, zapped: true })
+      .mockResolvedValueOnce({ ok: true, zapped: false });
+    const { controller, scope } = mountRenewal();
+    const zapPath = "/api/app/project/example/vibe64/sessions/session-1/conversation/zap";
+
+    controller.request();
+    const refused = controller.zap();
+    expect(controller.pendingAction.value).toBe("zap");
+    expect(controller.busy.value).toBe(true);
+    await expect(refused).rejects.toBe(refusal);
+    expect(controller.open.value).toBe(true);
+    expect(controller.busy.value).toBe(false);
+    expect(renewalHarness.feedbackErrors).toEqual([refusal]);
+    expect(renewalHarness.feedbackSuccess).not.toHaveBeenCalled();
+
+    await controller.zap();
+    const [first, retried] = renewalHarness.postRun.mock.calls.map(([context]) => context);
+    expect(first.path).toBe(zapPath);
+    expect(first.body.operationId).toEqual(expect.any(String));
+    expect(first.body.operationId).not.toBe("");
+    expect(retried).toEqual({ body: { operationId: first.body.operationId }, path: zapPath });
+    expect(controller.open.value).toBe(false);
+    expect(renewalHarness.feedbackSuccess).toHaveBeenLastCalledWith(
+      "Context reset. Your next message starts a fresh conversation."
+    );
+
+    controller.request();
+    await controller.zap();
+    const reopened = renewalHarness.postRun.mock.calls[2][0];
+    expect(reopened.path).toBe(zapPath);
+    expect(reopened.body.operationId).not.toBe(first.body.operationId);
+    expect(controller.open.value).toBe(false);
+    expect(renewalHarness.feedbackSuccess).toHaveBeenLastCalledWith(
+      "This session's AI hasn't started a conversation yet."
+    );
 
     scope.stop();
   });

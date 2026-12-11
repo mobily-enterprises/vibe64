@@ -13,6 +13,7 @@ import {
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import { replaceNativeConversation, requireCompletedConversationRewind } from "./assistantChangeover.js";
+import { isZapHandover, zapHandover } from "../shared/conversationZap.js";
 import path from "node:path";
 import { vibe64Result } from "./terminalShared.js";
 import { assertProjectEffectAdmission } from "@local/vibe64-core/server/projectRequestContext";
@@ -210,44 +211,82 @@ function createServiceAgentConversations({
     );
   }
 
+  // Replaces the native conversation inside the agent-write lock the caller holds; the lock is not reentrant, so
+  // replace and zap each take it once and share this.
+  async function replaceConversationInLock(sessionId, input, context) {
+    const fail = (message) => {
+      throw new AppError(409, message, { code: "vibe64_conversation_replacement_unavailable" });
+    };
+    if (context.session.status !== VIBE64_SESSION_STATUS.ACTIVE || sessionIsClosing(context.session) ||
+        sessionHasActiveAgentRun(context.session) || workspaceSetup.isRunning(sessionId)) {
+      fail("Native context can be replaced only in an idle, open session.");
+    }
+    await sessionAgent.requireAssistantAccess(sessionId, context);
+    const conversations = await context.runtime.store.listSessionConversations(sessionId);
+    for (const metadata of [context.session.metadata, ...conversations.map((record) => record.routingMetadata || {})]) {
+      const routing = assistantRoutingRequestFromMetadata(metadata);
+      if (unresolvedRouting(routing, metadata) || routing?.helper) fail("Finish pending routing and helper cleanup first.");
+    }
+    const saved = JSON.parse(context.session.metadata.assistant_changeover || "null");
+    if (saved?.replacement?.status !== "preparing") {
+      requireCompletedConversationRewind(context.session);
+      const goal = await sessionAgent.readGoal(sessionId, context);
+      if (!["available", "unsupported"].includes(goal?.status) ||
+          goal?.goal && !["complete", "completed", "cancelled"].includes(goal.goal.status)) {
+        fail("Finish the native goal before replacing its conversation.");
+      }
+      const pinnedGoal = assistantRoutingGoalFromMetadata(context.session.metadata);
+      if (pinnedGoal && !["complete", "completed", "cancelled"].includes(pinnedGoal.status)) fail("Finish the routed goal first.");
+      const native = await sessionAgent.sessionState(sessionId, context);
+      if (native?.ok === false || native?.turn?.active || native?.terminal?.status === "running") {
+        fail("Stop native work and close its terminal before replacing context.");
+      }
+      const temporary = await sessionAgent.hasActiveTemporaryConversation(sessionId, {}, context);
+      if (temporary?.ok === false || temporary?.active || await sessionHasActiveAiTask(context.runtime.store, sessionId)) {
+        fail("Finish temporary assistant work before replacing native context.");
+      }
+    }
+    const conversation = await mainConversations.open({ id: sessionId, context: { ...context, sessionId }, representation: "native" });
+    const result = await replaceNativeConversation(sessionId, input, context, sessionAgent, conversation);
+    await publishAgentSessionChanged(sessionId, { reason: "native-conversation-replaced" });
+    return result;
+  }
+
   function replaceAgentConversation(sessionId, input = {}, options = {}) {
+    return sessionAccess.runMainAgentWrite(sessionId, options, (context) => (
+      replaceConversationInLock(sessionId, input, context)
+    ), { operation: "replace-agent-conversation" });
+  }
+
+  /**
+   * Zap context: the next message starts a fresh native conversation whose handover is one line, and the chat stays.
+   * A retry with the same operation id finishes or returns that zap; a session with no native conversation has
+   * nothing to zap.
+   * @param {string} sessionId
+   * @param {{ operationId: string }} input
+   */
+  async function zapAgentConversation(sessionId, input = {}, options = {}) {
+    const operationId = input.operationId;
+    if (typeof operationId !== "string" || !operationId || operationId.length > 200) {
+      throw new AppError(400, "Zap requires an operation id of at most 200 characters.", { code: "vibe64_conversation_zap_invalid" });
+    }
+    // The replacement's operation name, so the lock lets a zap's preparing replacement finish.
     return sessionAccess.runMainAgentWrite(sessionId, options, async (context) => {
-      const fail = (message) => {
-        throw new AppError(409, message, { code: "vibe64_conversation_replacement_unavailable" });
-      };
-      if (context.session.status !== VIBE64_SESSION_STATUS.ACTIVE || sessionIsClosing(context.session) ||
-          sessionHasActiveAgentRun(context.session) || workspaceSetup.isRunning(sessionId)) {
-        fail("Native context can be replaced only in an idle, open session.");
-      }
-      await sessionAgent.requireAssistantAccess(sessionId, context);
-      const conversations = await context.runtime.store.listSessionConversations(sessionId);
-      for (const metadata of [context.session.metadata, ...conversations.map((record) => record.routingMetadata || {})]) {
-        const routing = assistantRoutingRequestFromMetadata(metadata);
-        if (unresolvedRouting(routing, metadata) || routing?.helper) fail("Finish pending routing and helper cleanup first.");
-      }
-      const saved = JSON.parse(context.session.metadata.assistant_changeover || "null");
-      if (saved?.replacement?.status !== "preparing") {
-        requireCompletedConversationRewind(context.session);
-        const goal = await sessionAgent.readGoal(sessionId, context);
-        if (!["available", "unsupported"].includes(goal?.status) ||
-            goal?.goal && !["complete", "completed", "cancelled"].includes(goal.goal.status)) {
-          fail("Finish the native goal before replacing its conversation.");
-        }
-        const pinnedGoal = assistantRoutingGoalFromMetadata(context.session.metadata);
-        if (pinnedGoal && !["complete", "completed", "cancelled"].includes(pinnedGoal.status)) fail("Finish the routed goal first.");
-        const native = await sessionAgent.sessionState(sessionId, context);
-        if (native?.ok === false || native?.turn?.active || native?.terminal?.status === "running") {
-          fail("Stop native work and close its terminal before replacing context.");
-        }
-        const temporary = await sessionAgent.hasActiveTemporaryConversation(sessionId, {}, context);
-        if (temporary?.ok === false || temporary?.active || await sessionHasActiveAiTask(context.runtime.store, sessionId)) {
-          fail("Finish temporary assistant work before replacing native context.");
-        }
-      }
-      const conversation = await mainConversations.open({ id: sessionId, context: { ...context, sessionId }, representation: "native" });
-      const result = await replaceNativeConversation(sessionId, input, context, sessionAgent, conversation);
-      await publishAgentSessionChanged(sessionId, { reason: "native-conversation-replaced" });
-      return result;
+      const { metadata } = context.session;
+      const saved = JSON.parse(metadata.assistant_changeover || "null")?.replacement;
+      const retry = saved?.operationId === operationId;
+      if (retry && saved.status !== "preparing") return { ok: true, zapped: true, replacement: saved };
+      // A zap whose next message hasn't gone yet already reset the context: zapping again changes nothing.
+      if (saved?.status === "ready" && isZapHandover(saved.handover)) return { ok: true, zapped: true, replacement: saved };
+      // A preparing retry passes its saved predecessor and handover, so it matches the operation exactly.
+      const conversationId = retry ? saved.previous.conversationId : metadata.agent_identity_conversation_id || "";
+      if (!conversationId) return { ok: true, zapped: false };
+      const result = await replaceConversationInLock(sessionId, {
+        operationId,
+        expectedConversationId: conversationId,
+        handover: retry ? saved.handover : zapHandover()
+      }, context);
+      return { ...result, zapped: true };
     }, { operation: "replace-agent-conversation" });
   }
 
@@ -539,7 +578,8 @@ function createServiceAgentConversations({
     streamDetachedAgentChatTurn,
     uploadAgentAttachment,
     validateSessionRenewalHandover,
-    waitForEphemeralAgentConversationTurn
+    waitForEphemeralAgentConversationTurn,
+    zapAgentConversation
   });
 }
 

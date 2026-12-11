@@ -1,3 +1,4 @@
+import os from "node:os";
 import { createProjectServices } from "../../packages/vibe64-terminals/src/server/projectServices.js";
 import { NO_STAGING_ENVIRONMENT } from "../../packages/vibe64-terminals/src/server/stagingEnvironment.js";
 import { NO_SAVED_ENV_VALUE_LINKS } from "../../packages/vibe64-terminals/src/server/savedEnvValueLinks.js";
@@ -48,6 +49,12 @@ function completedProjectDouble(project) {
  */
 function terminalsServiceCollaborators({ publishSessionChanged = {}, projectServices = null, ...dependencies }) {
   completedProjectDouble(dependencies.project);
+  // The Codex runtime context reads Git's identity in its tool home, the machine's HOME unless given: on a test
+  // machine that is a system location the path guard refuses ("test ran a command inside a system location:
+  // /var/cache/vibe64/home (spawnSync cwd)"), so a test that gives none reads it in its temporary folder.
+  if (dependencies.codexTerminalController && !dependencies.codexTerminalController.codexToolHomeSource) {
+    dependencies.codexTerminalController = { ...dependencies.codexTerminalController, codexToolHomeSource: os.tmpdir() };
+  }
   return {
     env: process.env,
     fetchProviderUsage: PROVIDER_USAGE_UNAVAILABLE,

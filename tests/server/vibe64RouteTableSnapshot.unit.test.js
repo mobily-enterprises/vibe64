@@ -274,6 +274,7 @@ POST /api/app/:slug/vibe64/sessions/:sessionId/ai-tasks/:taskId/check public app
 POST /api/app/:slug/vibe64/sessions/:sessionId/ai-tasks/:taskId/continue public app - vibe64.ai-tasks.continue
 POST /api/app/:slug/vibe64/sessions/:sessionId/ai-tasks/:taskId/finish public app - vibe64.ai-tasks.finish
 POST /api/app/:slug/vibe64/sessions/:sessionId/archive public app - vibe64.sessions.archive.start
+POST /api/app/:slug/vibe64/sessions/:sessionId/conversation/zap public app 32768 vibe64.sessions.conversation.zap
 POST /api/app/:slug/vibe64/sessions/:sessionId/files/:area/conflicts public app 2097152 vibe64.source-editor.file-area.conflicts
 POST /api/app/:slug/vibe64/sessions/:sessionId/files/:area/directory public app 2097152 vibe64.source-editor.file-area.mkdir
 POST /api/app/:slug/vibe64/sessions/:sessionId/files/:area/file public app 2097152 vibe64.source-editor.file-area.create

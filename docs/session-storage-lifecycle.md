@@ -315,6 +315,14 @@ binding to `retiredConversations`; it does not delete it. Explicit successful
 retirement removes that ownership record. This is summarized continuity, not
 exact native resumption. Timing and user-facing notice belong to the host.
 
+Zap context is the editor's own use of it (`terminals.zapAgentConversation`,
+action `vibe64.sessions.conversation.zap`): its briefing is one fixed line,
+"Context was reset at <time>; the chat above is history you can't see.", and
+its first message carries no earlier chat. A zap while an earlier zap still
+waits for that message returns the waiting one. It replaces only the conversation the
+session's current AI uses; other engines' and other Codex providers' earlier
+conversations stay bound and resume when switched to.
+
 ## Expire archived attachment payloads
 
 `runtime.store.pruneArchivedSessionAttachments(sessionId, { beforePrune })`

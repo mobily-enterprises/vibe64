@@ -298,6 +298,7 @@ test("project and sessions register routes and captured actions during setup", a
     "vibe64.sessions.changes.inspect",
     "vibe64.sessions.conversation-log.read",
     "vibe64.sessions.conversation.context.read",
+    "vibe64.sessions.conversation.zap",
     "vibe64.sessions.create",
     "vibe64.sessions.create.start",
     "vibe64.sessions.current.update",

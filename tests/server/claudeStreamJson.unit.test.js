@@ -3,6 +3,7 @@ import { assistantGoalManagementMessage } from "@local/vibe64-runtime/shared/ass
 import { WORK_IN_PARALLEL_LINE } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { prepareSessionDetachedConversationRun, prepareSessionDetachedConversationCleanup, createSessionConversationBinding, prepareSessionConversationActivity, prepareSessionConversationRenewal, prepareSessionConversationCreation, prepareSessionConversationReadiness, prepareSessionConversationSettings, prepareSessionConversationDisposal, prepareProjectConversationCleanup, prepareConversationRuntimeInvalidation, prepareConversationReconciliation, prepareSessionConversationRenewalProof } from "../../packages/vibe64-terminals/src/server/mainConversationBinding.js";
 import { closeAssistantForChangeover } from "../../packages/vibe64-terminals/src/server/assistantChangeover.js";
+import { zapHandover } from "../../packages/vibe64-terminals/src/shared/conversationZap.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -2617,6 +2618,26 @@ test("main Claude common close retains unconfirmed ownership and replacement use
     .filter(message => message.role === "user").map(message => message.messageId), ["before-replace", "after-replace"]);
 });
 
+for (const zap of [true, false]) test(`after ${zap ? "a zap" : "an ordinary replacement"} Claude's first message carries the handover ${zap ? "and none" : "and the recent messages"} of the earlier chat`, { timeout: 15000 }, async t => {
+  const f = await boundMainFixture(t);
+  await f.store.writeConversationUserMessage("test", { messageId: "earlier-user", text: "Earlier question" });
+  await f.store.writeConversationAssistantMessage("test", { messageId: "earlier-answer", text: "Earlier answer" });
+  const sent = await f.provider.sendMessage(f.context, { message: "Work", messageId: "before-replace" });
+  await f.provider.interruptTurn(f.context);
+  const handover = zap ? zapHandover() : "Continue the original work.";
+  await (await f.open("native")).replace({ operationId: "replace-claude", expectedSegmentId: `claude:${sent.thread.id}`,
+    reason: "renewal", briefing: handover });
+  f.context.session = await f.store.readSession("test");
+  assert.equal((await (await f.open()).read()).status, "ready", "the composer can send the message that carries the handover");
+  await f.provider.sendMessage(f.context, { message: "Continue", messageId: "after-replace" });
+  const prompt = f.processes.at(-1).lastInput.message;
+  assert.ok(prompt.includes(JSON.stringify({ handover })));
+  const history = JSON.parse(prompt.split("\n").find(line => line.startsWith('{"messages":[')));
+  const texts = history.messages.map(message => message.text);
+  assert.deepEqual(zap ? texts : texts.slice(0, 3), zap ? [] : ["Earlier question", "Earlier answer", "Work"]);
+  for (const text of ["Earlier question", "Earlier answer"]) assert.equal(prompt.includes(text), !zap);
+});
+
 test("main Claude Stop remains available while the original goal acknowledgement is pending", { timeout: 15000 }, async t => {
   const sent = Promise.withResolvers();
   const inputs = [];
@@ -2733,10 +2754,18 @@ test("main Claude canonical goal acknowledgement leaves Stop available and canno
 for (const busyGoal of [false, true]) test(`main Claude terminal service uses actual owners for an ${busyGoal ? "active" : "idle"} goal`, { timeout: 60000 }, async t => {
   let removeFixture;
   const f = await fixture({ after(callback) { removeFixture = callback; } });
+  // The service's Claude credential home is the process's HOME (serviceAssistant.js, appCredentialContext), where its
+  // account check runs: on a test machine that is a system location the path guard refuses ("test ran a command inside
+  // a system location: /var/cache/vibe64/home"), so this test's HOME is its own folder while it runs.
+  const home = process.env.HOME;
+  process.env.HOME = f.root;
   let service;
   t.after(async () => {
     try { await service?.close(); }
-    finally { await removeFixture(); }
+    finally {
+      process.env.HOME = home;
+      await removeFixture();
+    }
   });
   let recoveryLockContended;
   const store = createVibe64SessionStore({ projectContextRoot: f.root, projectRuntimeRoot: path.join(f.root, "runtime"),

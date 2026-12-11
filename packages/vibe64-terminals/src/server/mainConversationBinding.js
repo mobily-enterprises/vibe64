@@ -11,6 +11,7 @@ import {
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { requireCompletedNativeConversationReplacement, STATE_KEY } from "./mainConversationContext.js";
 import { createCodexMainMessagePreparation } from "./mainConversationMessages.js";
+import { isZapHandover } from "../shared/conversationZap.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -21,6 +22,9 @@ import { createCodexMainMessagePreparation } from "./mainConversationMessages.js
 /** @typedef {import("./types.js").PublishNativeConversation} PublishNativeConversation */
 /** @typedef {import("@local/vibe64-runtime/server/runtime").Vibe64SessionRuntime} Vibe64SessionRuntime */
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
+
+// A history budget of exactly JSKIT's empty catch-up envelope sends none of the chat.
+const ZAP_HISTORY_BYTES = Buffer.byteLength(JSON.stringify({ messages: [], removedMessageIds: [] }));
 
 const MAIN_CONVERSATION_PRESENTATION = Object.freeze({
   label: "Vibe64 conversation changeover",
@@ -222,6 +226,9 @@ async function createSessionConversationBinding(provider, sessionId, options = {
     readSession: () => runtime.getSessionWithoutSource(sessionId)
   });
   const conversation = original.conversation({ engine, publish: host.publish, checkpoint: host.checkpoint });
+  // A budget lifts JSKIT's 30-message window, so a host without context usage
+  // gets one only while a zap awaits its first message; every replacement rebinds.
+  const zapPending = !host.readContextUsage && isZapHandover((await conversation.state.read())?.replacement?.handover);
   const binding = {
     ...conversation,
     namespace: host.namespace,
@@ -230,8 +237,11 @@ async function createSessionConversationBinding(provider, sessionId, options = {
       const prepared = await prepareInput(input, current);
       return { ...prepared, actorContext: prepared.vibe64User || null };
     } : prepareInput,
-    ...(host.readContextUsage ? {
+    ...(host.readContextUsage || zapPending ? {
       async maximumHistoryBytes({ context, signal, input, handover, setPhase }) {
+        // A zap's fresh conversation sees its handover line and none of the chat.
+        if (isZapHandover(handover)) return ZAP_HISTORY_BYTES;
+        if (!host.readContextUsage) return Number.MAX_SAFE_INTEGER;
         /**
          * Count UTF-8 bytes conservatively instead of assuming English text's
          * usual characters/token ratio. Keep normal model settings unchanged.
@@ -294,12 +304,17 @@ async function createSessionConversationBinding(provider, sessionId, options = {
       const value = await host.state.read(current, representation, nativeResult);
       if (!Object.hasOwn(value, "session")) return value;
       const configuration = vibe64AssistantSelectionFromMetadata(value.session.metadata);
+      // JSKIT reads a ready replacement as pending, and its composer then refuses the
+      // very message that delivers the briefing (the send reads the saved state, not
+      // this). Only a replacement still being prepared holds Send.
+      const delivery = await original.state.read();
+      if (delivery?.replacement?.status === "ready") delete delivery.replacement;
       return {
         threadId: value.threadId,
         configuration,
         ...(Object.hasOwn(value, "run") ? { run: value.run } : {}),
         ...(Object.hasOwn(value, "turn") ? { turn: value.turn } : {}),
-        delivery: await original.state.read(),
+        delivery,
         nativeResult: value.nativeResult
       };
     },

@@ -70,6 +70,10 @@ vi.mock("vuetify/components/VTextarea", () => ({
   VTextarea: passthroughComponent("div")
 }));
 
+// v-pending acts on the DOM after mount; here it shows its binding in the rendered button, so a test can read it.
+vi.mock("@jskit-ai/shell-web/client/directives/vPending", () => ({
+  vPending: { getSSRProps: (binding) => ({ "data-pending": String(Boolean(binding.value)) }) }
+}));
 vi.mock("@/components/studio/StudioErrorNotice.vue", () => ({
   default: passthroughComponent("section")
 }));
@@ -194,6 +198,7 @@ function renewalModel(overrides = {}) {
     steps: [],
     successorSelectionError: "",
     successorSelectionPending: false,
+    zap: vi.fn(),
     ...overrides
   };
 }
@@ -242,6 +247,24 @@ describe("session renewal dialog", () => {
     expect(html).toContain("autofocus");
     expect(html).not.toMatch(/\s(?:min-)?height="/u);
     expect(renewalUiHarness.dialogAttrs.persistent).toBe(false);
+  });
+
+  it("offers Zap context beside Prepare handover on the first screen", async () => {
+    const renewal = renewalModel();
+    const html = await renderRenewal(renewal);
+    const zapButton = renewalUiHarness.buttons.find((attrs) => "data-vibe64-session-zap" in attrs);
+
+    expect(html).toContain("the AI writes a handover, you review it, and Vibe64 creates a fresh session.");
+    expect(html).toContain("keep this session and its chat; the AI’s next message starts a fresh conversation with no memory of this one.");
+    expect(html.match(/<button[^>]*data-vibe64-session-zap[\s\S]*?<\/button>/u)?.[0]).toContain("Zap context");
+    expect(html.match(/<button[^>]*data-vibe64-session-zap[^>]*>/u)?.[0]).toContain('data-pending="false"');
+    expect(zapButton).toMatchObject({ disabled: false, variant: "text" });
+    zapButton.onClick();
+    expect(renewal.zap).toHaveBeenCalledOnce();
+
+    const zapping = await renderRenewal(renewalModel({ busy: true, pendingAction: "zap" }));
+    expect(zapping.match(/<button[^>]*data-vibe64-session-zap[^>]*>/u)?.[0]).toContain('data-pending="true"');
+    expect(zapping).toContain("Prepare handover");
   });
 
   it("cannot dismiss the dialog through its model while an operation is busy", async () => {

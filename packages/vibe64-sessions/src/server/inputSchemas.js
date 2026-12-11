@@ -498,6 +498,14 @@ const sessionRenewalConfirmationActionInputValidator = actionInput(withSessionId
 const sessionRenewalRetryInputValidator = requiredInputSchema(renewalOperationFields);
 const sessionRenewalRetryActionInputValidator = actionInput(withSessionId(renewalOperationFields));
 
+// Zap context names its operation, so a retry finishes or returns the same zap (vibe64-terminals checks it again).
+const conversationZapFields = {
+  ...optionalOrigin,
+  operationId: { type: "string", noTrim: false, minLength: 1, maxLength: 200, required: true }
+};
+const sessionConversationZapInputValidator = requiredInputSchema(conversationZapFields);
+const sessionConversationZapActionInputValidator = actionInput(withSessionId(conversationZapFields));
+
 const sessionChangesInputValidator = actionInput({
   limit: {
     type: "string",
@@ -595,6 +603,8 @@ export {
   repositoryVersionFileDiffInputValidator,
   repositoryVersionFilesInputValidator,
   sessionConversationLogInputValidator,
+  sessionConversationZapActionInputValidator,
+  sessionConversationZapInputValidator,
   sessionChangeDiffInputValidator,
   sessionChangesInputValidator,
   sessionCreateInputValidator,

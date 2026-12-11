@@ -28,6 +28,7 @@ import {
 import { useVibe64SessionRenewalDraft } from "@/composables/useVibe64SessionRenewalDraft.js";
 import { useVibe64SessionRenewalPolling } from "@/composables/useVibe64SessionRenewalPolling.js";
 import { useVibe64SessionRenewalSuccessor } from "@/composables/useVibe64SessionRenewalSuccessor.js";
+import { useVibe64SessionRenewalZap } from "@/composables/useVibe64SessionRenewalZap.js";
 
 function renewalRevision(value = null) {
   const revision = Number(value?.revision);
@@ -328,28 +329,31 @@ function useVibe64SessionRenewal({
   }
 
   let nextActionId = 0;
-  async function runAction(name, label, operation) {
+  // Runs one of this session's dialog actions at a time; a failure after the selection moved on is dropped.
+  async function withPendingAction(name, label, operation) {
     const actionSessionId = sessionId.value;
     if (!actionSessionId || busy.value) {
       return null;
     }
     const actionId = ++nextActionId;
-    pendingActionState.value = {
-      actionId,
-      label,
-      name,
-      sessionId: actionSessionId
-    };
+    pendingActionState.value = { actionId, label, name, sessionId: actionSessionId };
     try {
-      let response;
-      try {
-        response = await operation();
-      } catch (error) {
-        if (sessionId.value !== actionSessionId) {
-          return null;
-        }
-        throw error;
+      return await operation(actionSessionId);
+    } catch (error) {
+      if (sessionId.value !== actionSessionId) {
+        return null;
       }
+      throw error;
+    } finally {
+      if (pendingActionState.value?.actionId === actionId) {
+        pendingActionState.value = null;
+      }
+    }
+  }
+
+  function runAction(name, label, operation) {
+    return withPendingAction(name, label, async (actionSessionId) => {
+      const response = await operation();
       if (sessionId.value !== actionSessionId) {
         return null;
       }
@@ -363,12 +367,10 @@ function useVibe64SessionRenewal({
       }
       void reload().catch(() => null);
       return response.renewal || null;
-    } finally {
-      if (pendingActionState.value?.actionId === actionId) {
-        pendingActionState.value = null;
-      }
-    }
+    });
   }
+
+  const { resetZap, zap } = useVibe64SessionRenewalZap({ apiPath, open, phase, sessionId, withPendingAction });
 
   async function requestDraft() {
     if (busy.value) {
@@ -473,6 +475,7 @@ function useVibe64SessionRenewal({
       return;
     }
     triggerFocusTarget.value = returnFocusTarget;
+    resetZap();
     open.value = true;
     void reload().catch(() => null);
   }
@@ -499,6 +502,7 @@ function useVibe64SessionRenewal({
     leaveDraftContext();
     snapshot.value = null;
     localOperationKey.value = "";
+    resetZap();
     triggerFocusTarget.value = null;
     open.value = false;
   }, { immediate: true });
@@ -638,7 +642,8 @@ function useVibe64SessionRenewal({
     steps,
     successorSelectionError,
     successorSelectionPending,
-    visible
+    visible,
+    zap
   };
 }
 

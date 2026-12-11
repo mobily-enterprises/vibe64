@@ -272,6 +272,7 @@ function createService({
     sendMainChatMessage: messages.sendMainChatMessage,
     skipIntegrationSetupRequest: messages.skipIntegrationSetupRequest,
     withdrawMainChatApproval: messages.withdrawMainChatApproval,
+    zapSessionConversation: messages.zapSessionConversation,
 
     inspectRepositoryHistory: repositoryReads.inspectRepositoryHistory,
     inspectRepositoryVersionFileDiff: repositoryReads.inspectRepositoryVersionFileDiff,

@@ -618,6 +618,15 @@ while all other in-turn text stays folded as progress. The steered message shows
 "Waiting for a reply" until the reply, or a final message after it, answers it,
 so a missed answer is visible. Vibe64's own notes and slash commands ask for none.
 
+The Renew dialog also offers Zap context: the session keeps its source, chat,
+settings and attachments, and its AI's next message starts a fresh conversation
+that sees one line ("Context was reset at <time>; the chat above is history you
+can't see") and none of the earlier chat, whichever AI the session uses. It
+needs no handover, no new session and no AI call, is refused while the session
+is busy, and a retried request never zaps twice. It resets the AI the session
+uses now; switching to an AI the session used before resumes that AI's own
+earlier conversation, as switching always does.
+
 Renewing a session keeps its current AI by default, while letting the person
 choose any other connected assistant application, provider, model, and thinking
 option for the fresh session. Vibe64 validates that choice when renewal starts

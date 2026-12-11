@@ -373,6 +373,60 @@ test("native replacement rejects active work and pending routing before changing
   assert.equal(f.session.metadata.assistant_changeover, undefined);
 });
 
+test("zap replaces the native conversation with a one-line handover, once per operation", async (t) => {
+  const lock = agentWriteLockHarness();
+  const selection = { engineId: "opencode", agentId: "build", modelProviderId: "deepseek", modelId: "deepseek-chat",
+    variantId: "", catalogRevision: `sha256:${"a".repeat(64)}` };
+  const f = await terminalServiceFixture(t, lock, { assistantSelection: selection,
+    opencodeTerminalController: { createServerProcess() { throw new Error("Zap must not start inference."); } } });
+  const remove = f.runtime.store.deleteMetadataValue;
+  f.runtime.store.deleteMetadataValue = async (id, key) => { await remove(id, key); delete f.session.metadata[key]; };
+  f.service.configureAssistantRuntime({ readAssistantAccess: async () => ({ available: true, ownerOnly: false }) });
+  // No native conversation yet: nothing to zap, nothing written.
+  const before = { ...f.session.metadata };
+  assert.deepEqual(await f.service.zapAgentConversation("session-1", { operationId: "zap-empty" }, { runtime: f.runtime }),
+    { ok: true, zapped: false });
+  assert.deepEqual(f.session.metadata, before);
+  for (const [key, value] of Object.entries({ opencode_conversation_id: "ses_predecessor", agent_identity_provider: "opencode",
+    agent_identity_conversation_id: "ses_predecessor", agent_identity_workdir: f.session.metadata.source_path })) {
+    await f.runtime.store.writeMetadataValue("session-1", key, value);
+  }
+  const zapped = await f.service.zapAgentConversation("session-1", { operationId: "zap-one" }, { runtime: f.runtime });
+  assert.equal(zapped.zapped, true);
+  assert.equal(zapped.replacement.status, "ready");
+  assert.equal(zapped.replacement.previous.conversationId, "ses_predecessor");
+  const saved = JSON.parse(f.session.metadata.assistant_changeover).replacement;
+  assert.match(saved.handover, /^Context was reset at \d{4}-\d\d-\d\dT.*; the chat above is history you can't see\.$/u);
+  // The retry returns the same replacement and writes nothing.
+  const changeover = f.session.metadata.assistant_changeover;
+  const write = f.runtime.store.writeMetadataValue;
+  let writes = 0;
+  f.runtime.store.writeMetadataValue = async (...args) => { writes += 1; return write(...args); };
+  const retried = await f.service.zapAgentConversation("session-1", { operationId: "zap-one" }, { runtime: f.runtime });
+  assert.deepEqual(retried, { ok: true, zapped: true, replacement: saved });
+  assert.equal(writes, 0);
+  assert.equal(f.session.metadata.assistant_changeover, changeover);
+  // Zapping again before the next message (the dialog reopened, a new operation) finds the context already reset.
+  const again = await f.service.zapAgentConversation("session-1", { operationId: "zap-two" }, { runtime: f.runtime });
+  assert.deepEqual(again, { ok: true, zapped: true, replacement: saved });
+  assert.equal(writes, 0);
+  assert.equal(lock.held, false);
+});
+
+test("zap keeps the replacement's refusals and requires an operation id", async (t) => {
+  const lock = agentWriteLockHarness();
+  const f = await terminalServiceFixture(t, lock, { assistantSelection: CODEX_SELECTION });
+  for (const input of [{}, { operationId: "" }, { operationId: "x".repeat(201) }]) {
+    await assert.rejects(f.service.zapAgentConversation("session-1", input, { runtime: f.runtime }),
+      (error) => error.status === 400 && /operation id/u.test(error.message));
+  }
+  f.session.agentRuns = [{ id: "run", state: "active" }];
+  await assert.rejects(f.service.zapAgentConversation("session-1", { operationId: "zap" }, { runtime: f.runtime }),
+    /idle, open session/);
+  assert.equal(f.session.metadata.agent_identity_conversation_id, "pre-existing-thread");
+  assert.equal(f.session.metadata.assistant_changeover, undefined);
+});
+
 test("native retirement refuses a current open binding and requires the preservation callback", async (t) => {
   const lock = agentWriteLockHarness();
   const f = await terminalServiceFixture(t, lock, { assistantSelection: CODEX_SELECTION });

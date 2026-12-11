@@ -84,9 +84,16 @@
         </template>
 
         <template v-else-if="renewal.phase === 'intro'">
-          <p class="studio-session-renewal__lead text-body-large">
-            Vibe64 will ask this session to write a detailed handover, let you review it, and create a fresh session from the current saved version.
-          </p>
+          <ul class="studio-session-renewal__choices text-body-large" data-vibe64-session-renewal-choices>
+            <li>
+              <strong class="font-weight-medium">Prepare handover:</strong>
+              the AI writes a handover, you review it, and Vibe64 creates a fresh session.
+            </li>
+            <li>
+              <strong class="font-weight-medium">Zap context:</strong>
+              keep this session and its chat; the AI’s next message starts a fresh conversation with no memory of this one.
+            </li>
+          </ul>
           <v-alert
             v-if="renewal.advisoryPresentation?.attention"
             class="studio-session-renewal__notice"
@@ -103,7 +110,7 @@
           <v-sheet class="studio-session-renewal__assurance text-body-medium" color="surface-variant" rounded="lg">
             <v-icon color="primary" icon="$inventory" size="22" />
             <span>
-              <strong class="font-weight-medium">Your old session is kept until the handover is delivered.</strong>
+              <strong class="font-weight-medium">With a handover, your old session is kept until the handover is delivered.</strong>
               Once it reaches the fresh assistant conversation, renewal completes even if the model cannot answer.
             </span>
           </v-sheet>
@@ -322,20 +329,33 @@
         >
           {{ renewal.refreshing ? "Checking…" : "Try again" }}
         </v-btn>
-        <v-btn
-          v-else-if="renewal.phase === 'intro'"
-          :aria-busy="renewal.pendingAction === 'draft' ? 'true' : undefined"
-          autofocus
-          class="studio-session-renewal__action studio-session-renewal__action--primary"
-          color="primary"
-          :disabled="renewal.busy"
-          prepend-icon="$editDocument"
-          type="button"
-          variant="flat"
-          @click="renewal.requestDraft"
-        >
-          {{ renewal.actionLabel || "Prepare handover" }}
-        </v-btn>
+        <template v-else-if="renewal.phase === 'intro'">
+          <v-btn
+            v-pending="renewal.pendingAction === 'zap'"
+            class="studio-session-renewal__action"
+            data-vibe64-session-zap
+            :disabled="renewal.busy"
+            prepend-icon="$restartAlt"
+            type="button"
+            variant="text"
+            @click="renewal.zap"
+          >
+            Zap context
+          </v-btn>
+          <v-btn
+            :aria-busy="renewal.pendingAction === 'draft' ? 'true' : undefined"
+            autofocus
+            class="studio-session-renewal__action studio-session-renewal__action--primary"
+            color="primary"
+            :disabled="renewal.busy"
+            prepend-icon="$editDocument"
+            type="button"
+            variant="flat"
+            @click="renewal.requestDraft"
+          >
+            {{ renewal.actionLabel || "Prepare handover" }}
+          </v-btn>
+        </template>
         <template v-else-if="renewal.phase === 'review'">
           <v-btn
             :aria-busy="renewal.pendingAction === 'save' ? 'true' : undefined"
@@ -408,6 +428,7 @@
 <script setup>
 import { computed, ref, useId } from "vue";
 import { useDisplay } from "vuetify";
+import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import StudioErrorNotice from "@/components/studio/StudioErrorNotice.vue";
 import Vibe64RenewalAssistantSelector from "@/components/studio/vibe64-session/Vibe64RenewalAssistantSelector.vue";
 import Vibe64SessionRenewalProgress from "@/components/studio/vibe64-session/Vibe64SessionRenewalProgress.vue";
@@ -537,13 +558,21 @@ function confirmRenewal() {
 }
 
 .studio-session-renewal__lead,
+.studio-session-renewal__choices,
 .studio-session-renewal__supporting {
   margin: 0;
   overflow-wrap: anywhere;
 }
 
-.studio-session-renewal__lead {
+.studio-session-renewal__lead,
+.studio-session-renewal__choices {
   color: rgb(var(--v-theme-on-surface));
+}
+
+.studio-session-renewal__choices {
+  display: grid;
+  gap: 0.5rem;
+  padding-inline-start: 1.25rem;
 }
 
 .studio-session-renewal__supporting {

@@ -224,6 +224,19 @@ function createSessionMessages({
   }
 
   /**
+   * Zap context: the next message starts a fresh AI conversation, and the session keeps its chat and source.
+   * vibe64-terminals checks the session is idle and the person's AI access, and announces the replacement.
+   * @param {string} sessionId
+   * @param {{ operationId: string, vibe64User?: object | null }} input
+   */
+  async function zapSessionConversation(sessionId, input) {
+    return sessionResult(async () => terminals.zapAgentConversation(sessionId, { operationId: input.operationId }, {
+      runtime: await project.createRuntimeWithoutSource(),
+      vibe64User: trustedAssistantUser(input)
+    }), "Vibe64 could not start a fresh AI conversation.");
+  }
+
+  /**
    * Continue in chat after an integration setup (`POST .../integration-setup/resume`) waits for the session's
    * workspace setup and then sends the continuation, which can outlast the hosted edge's minute: it answers with its
    * outcome within two seconds, or `{ ok: true, resuming: true, sessionId, turnId, waitingFor }` while it goes on. A
@@ -342,7 +355,8 @@ function createSessionMessages({
     sendAgentMessage,
     sendMainChatMessage,
     skipIntegrationSetupRequest,
-    withdrawMainChatApproval
+    withdrawMainChatApproval,
+    zapSessionConversation
   });
 }
 

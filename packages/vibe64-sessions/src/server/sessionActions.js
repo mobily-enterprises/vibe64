@@ -49,6 +49,7 @@ import {
   sessionRenewalDraftUpdateActionInputValidator,
   sessionRenewalInspectActionInputValidator,
   sessionRenewalRetryActionInputValidator,
+  sessionConversationZapActionInputValidator,
   sessionSaveInputValidator,
   sessionUpdateInputValidator
 } from "./inputSchemas.js";
@@ -84,6 +85,7 @@ const ACTION_UPDATE_SESSION_RENEWAL_DRAFT = "vibe64.sessions.renewal.draft.updat
 const ACTION_CANCEL_SESSION_RENEWAL = "vibe64.sessions.renewal.cancel";
 const ACTION_CONFIRM_SESSION_RENEWAL = "vibe64.sessions.renewal.confirm";
 const ACTION_RETRY_SESSION_RENEWAL = "vibe64.sessions.renewal.retry";
+const ACTION_ZAP_SESSION_CONVERSATION = "vibe64.sessions.conversation.zap";
 const ACTION_INSPECT_SESSION_CHANGES = "vibe64.sessions.changes.inspect";
 const ACTION_INSPECT_SESSION_CHANGE_DIFF = "vibe64.sessions.changes.diff.inspect";
 const ACTION_READ_SESSION_CONVERSATION_LOG = "vibe64.sessions.conversation-log.read";
@@ -325,6 +327,14 @@ function createSessionActions({ sessions }) {
         vibe64: PROJECT_OPERATION
       },
       execute: (input) => sessions.retrySessionRenewal(input.sessionId, input)
+    }),
+    // A repeated zap with the same operationId finishes or returns that zap. People start it; no assistant tool does.
+    Object.freeze({
+      ...VIBE64_COMMAND,
+      id: ACTION_ZAP_SESSION_CONVERSATION,
+      input: { ...sessionConversationZapActionInputValidator, mode: "create" },
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
+      execute: (input) => sessions.zapSessionConversation(input.sessionId, input)
     }),
     Object.freeze({
       ...VIBE64_QUERY,
@@ -596,6 +606,7 @@ export {
   ACTION_UPDATE_SESSION_RENEWAL_DRAFT,
   ACTION_UPDATE_SESSION_PRESENCE,
   ACTION_UPDATE_SESSION_WORK,
+  ACTION_ZAP_SESSION_CONVERSATION,
   createProjectWatchActions,
   createSessionActions
 };

@@ -6,6 +6,24 @@ handover, confirm, and Vibe64 creates and briefs a fresh session before it
 archives the old one. Renewal keeps the old session until the fresh one has
 taken over.
 
+## Zap context
+
+The same dialog's first screen also offers **Zap context**, for when you only
+want the AI to forget: the session, its source, chat, settings and attachments
+stay as they are, and the AI's next message starts a brand-new conversation. It
+sees only "Context was reset at <time>; the chat above is history you can't
+see." and none of the earlier chat. There is no handover, no new session and no
+AI call, so it takes seconds. It works the same with Claude, Codex and
+OpenCode.
+
+Zapping again before sending a message changes nothing and shows the same
+confirmation. Zap waits until the session is idle: stop a running reply, close the native
+terminal, finish a goal or temporary AI work first, or it says which. It resets
+the AI the session uses now; switching to an AI the session used before resumes
+that AI's own earlier conversation. Typing `/new` or `/clear` in the native
+terminal does not do this: the chat keeps resuming the conversation Vibe64
+recorded. Colleague can explain zap but does not start it.
+
 When you confirm, a chat or AI task whose **Close** did not finish (it shows as
 closing) finishes closing first, with its AI conversations, so none is left in
 the old session's archive. If that still fails, confirmation stops with **A chat

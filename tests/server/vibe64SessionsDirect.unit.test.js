@@ -47,8 +47,10 @@ import {
   ACTION_SEND_AGENT_MESSAGE,
   ACTION_INTERRUPT_AGENT_TURN,
   ACTION_BROADCAST_SESSION_PREVIEW_STATE,
+  ACTION_ZAP_SESSION_CONVERSATION,
   createSessionActions
 } from "../../packages/vibe64-sessions/src/server/sessionActions.js";
+import { sessionConversationZapInputValidator } from "../../packages/vibe64-sessions/src/server/inputSchemas.js";
 import {
   VIBE64_CODEX_DEFAULT_MODEL,
   VIBE64_CODEX_DEFAULT_THINKING,
@@ -92,6 +94,8 @@ import {
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { sessionWorkProblem } from "../../packages/vibe64-terminals/src/shared/sessionWorkProblem.js";
+import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
+import { createVibe64ActionPolicy, registerVibe64ActionContext } from "@local/vibe64-core/server/actionContext";
 
 // No Main chat send is held by these conversations' sessions.
 const noHeldMessage = () => null;
@@ -283,6 +287,7 @@ test("sessions expose only direct chat and source actions", () => {
     ACTION_CANCEL_SESSION_RENEWAL,
     ACTION_CONFIRM_SESSION_RENEWAL,
     ACTION_RETRY_SESSION_RENEWAL,
+    ACTION_ZAP_SESSION_CONVERSATION,
     ACTION_INSPECT_SESSION_CHANGES,
     ACTION_INSPECT_SESSION_CHANGE_DIFF,
     ACTION_INSPECT_SESSION_WORK,
@@ -5035,6 +5040,54 @@ test("an integration continuation answers within two seconds while the workspace
     assert.equal(resumed.integrationSetup.continuation.status, "accepted");
     assert.deepEqual(calls, [["session-1", input]], "the repeat joined the running continuation");
   }));
+
+test("zap context reaches terminals' zap with the session, its operation id and the caller's runtime and user", async () => runWithProjectRequestContext({ slug: "unit_project" }, async () => {
+  const runtime = {};
+  const calls = [];
+  const sessions = createService({
+    project: { async createRuntime() { return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
+    terminals: { async zapAgentConversation(...args) { calls.push(args); return { ok: true, zapped: false }; } }
+  });
+  const action = createSessionActions({ sessions: withMainChatOperations(sessions) }).map(underActionPolicy)
+    .find((entry) => entry.id === ACTION_ZAP_SESSION_CONVERSATION);
+  assert.equal(action.extensions.assistant.exclude, true, "people zap; no assistant tool does");
+  const actor = { username: "member" };
+  const result = await action.execute({ sessionId: "session-1", operationId: "zap-1", vibe64User: { username: "owner" } },
+    { requestMeta: { request: { params: { slug: "unit_project" }, vibe64User: actor } } });
+  assert.deepEqual(result, { ok: true, zapped: false });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(0, 2), ["session-1", { operationId: "zap-1" }]);
+  assert.equal(calls[0][2].runtime, runtime);
+  assert.equal(calls[0][2].vibe64User, actor);
+  for (const input of [{ sessionId: "session-1" }, { sessionId: "session-1", operationId: "" }, { sessionId: "session-1", operationId: "z".repeat(201) }]) {
+    assert.ok(action.input.schema.create(input).errors.operationId, JSON.stringify(input));
+  }
+}));
+
+// The dialog posts its operation id with the browser tab's origin, as every session command does
+// (vibe64RealtimeOriginPayload): the route takes that body, and the action the origin with it.
+test("the zap route accepts the dialog's body: its operation id and the tab's origin", () => {
+  const body = { operationId: "zap-1", originId: "tab-7" };
+  assert.deepEqual(sessionConversationZapInputValidator.schema.create(body).errors, {});
+  const action = createSessionActions({ sessions: withMainChatOperations({}) }).find((definition) => definition.id === ACTION_ZAP_SESSION_CONVERSATION);
+  assert.deepEqual(action.input.schema.create({ ...body, sessionId: "session-1" }).errors, {});
+});
+
+test("zap context refuses a caller without project access before zapping", async () => {
+  let zaps = 0;
+  const sessions = createService({
+    project: { async createRuntimeWithoutSource() { return {}; } },
+    terminals: { async zapAgentConversation() { zaps += 1; return { ok: true, zapped: true }; } }
+  });
+  const actions = createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) });
+  actions.register({ contributorId: "sessions", domain: "sessions", actions: createSessionActions({ sessions: withMainChatOperations(sessions) })
+    .filter((entry) => entry.id === ACTION_ZAP_SESSION_CONVERSATION) });
+  registerVibe64ActionContext(actions, { resolveUser: async () => ({ username: "outsider", role: "member" }),
+    async authorizeProject() { throw Object.assign(new Error("No access to this project."), { statusCode: 403 }); } });
+  await assert.rejects(actions.execute({ actionId: ACTION_ZAP_SESSION_CONVERSATION, input: { sessionId: "session-1", operationId: "zap-1" },
+    context: { channel: "api", surface: "app", requestMeta: { request: { params: { slug: "unit_project" } } } } }), { statusCode: 403 });
+  assert.equal(zaps, 0);
+});
 
 test("integration setup skip needs no AI access and still validates the saved request", async () => runWithProjectRequestContext({ slug: "unit_project" }, async () => {
   await withTemporaryRoot(async (targetRoot) => {

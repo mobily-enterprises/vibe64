@@ -683,6 +683,7 @@ function createService({
     scanAgentConversationStorage: agentConversations.scanAgentConversationStorage,
     retireAgentConversationHistory: agentConversations.retireAgentConversationHistory,
     replaceAgentConversation: agentConversations.replaceAgentConversation,
+    zapAgentConversation: agentConversations.zapAgentConversation,
     createEphemeralAgentConversation: agentConversations.createEphemeralAgentConversation,
     resolveEphemeralAgentExecutionProfile: agentConversations.resolveEphemeralAgentExecutionProfile,
     runEphemeralAgentChatTurn: agentConversations.runEphemeralAgentChatTurn,
