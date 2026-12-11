@@ -28,15 +28,16 @@ test("installed host guidance reaches native instructions and stays absent on ot
   const resolved = await vibe64DriverInputFromRegistry({ data: { registryPath: registry.registryPath }, providerSessionId: "hosted", scope: "session" });
   assert.equal(vibe64Driver(resolved).includes(guidance), true);
   assert.equal(vibe64Driver(context("main")).includes("vibe64-local"), false);
-  // A host keeps one guidance text, its own commands' lines among them, of at most 3584 bytes: 1280 until 30 Nov 2026,
+  // A host keeps one guidance text, its own commands' lines among them, of at most 4096 bytes: 1280 until 30 Nov 2026,
   // when the only host's guidance had been squeezed to 1,274 bytes to fit; the owner chose richer guidance over
   // squeezing it, and its rules back took 1,538 of 1700. 1700 until 1 Dec 2026, when held mn keys' rules (a wait for
   // the owner's approval, its refusals, the keys a session refuses) took it to 1,692: the owner's standing rule is to
   // raise the bound rather than trim a host's detail. 2400 until 3 Dec 2026, when a session's log reader and the owner's
   // temporary root took the only host's past it. 2800 until 10 Dec 2026, when the owner lifted it for the rules of
-  // reaching a test machine, as far as the room under Genesis's bound below allows.
-  assert.equal(vibe64Driver({ ...hosted, hostGuidance: "x".repeat(3584) }).includes("x".repeat(3584)), true);
-  assert.throws(() => vibe64Driver({ ...hosted, hostGuidance: "x".repeat(3585) }), /bounded text/);
+  // reaching a test machine, as far as the room under Genesis's bound below allows. 3584 until 11 Dec 2026, when the
+  // owner asked every hosted session to be told what it can reach.
+  assert.equal(vibe64Driver({ ...hosted, hostGuidance: "x".repeat(4096) }).includes("x".repeat(4096)), true);
+  assert.throws(() => vibe64Driver({ ...hosted, hostGuidance: "x".repeat(4097) }), /bounded text/);
 });
 
 test("a chat agent answers a message sent while it works in visible text, not only in its thinking", () => {
@@ -68,7 +69,7 @@ test("every session capability combination stays 2 KiB under Genesis's host cont
   const bound = GENESIS_SESSION_BOUND;
   const SPARE = 2 * 1024;
   const ROOM = 4 * 1024;
-  const hostGuidance = "é".repeat(1792); // 3584 UTF-8 bytes, not characters: the largest a host may give.
+  const hostGuidance = "é".repeat(2048); // 4096 UTF-8 bytes, not characters: the largest a host may give.
   const capabilities = [...VIBE64_SESSION_CAPABILITIES, ...VIBE64_OPTIONAL_SESSION_CAPABILITIES];
   for (const conversationKind of ["main", "temporary"]) {
     for (let mask = 0; mask < 2 ** capabilities.length; mask++) {

@@ -158,8 +158,9 @@ function exactFields(value, fields, label) {
 // 2400 until 3 Dec 2026, when a session's log reader and the owner's temporary root took the only host's guidance past it.
 // 2800 until 10 Dec 2026, when the owner lifted it ("LIFT CAP") for the rules of reaching a test machine: as far as
 // keeps every session 2 KiB plus 4 KiB of room under Genesis's 40 KiB bound (4096 would leave 282 bytes too few, and
-// the next lift raises Genesis's bound first).
-const VIBE64_HOST_GUIDANCE_MAX_BYTES = 3584;
+// the next lift raises Genesis's bound first). 3584 until 11 Dec 2026, when the owner asked every hosted session to be
+// told what it can reach (Root, mn) and to raise the bound rather than shorten anything, within Genesis's 48 KiB bound.
+const VIBE64_HOST_GUIDANCE_MAX_BYTES = 4096;
 
 function normalizedSessionInput(input) {
   exactFields(input, ["conversationKind", "scope", "session", "hostGuidance"], "Vibe64 session context");
