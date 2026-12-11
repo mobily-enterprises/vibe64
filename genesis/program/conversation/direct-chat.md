@@ -1217,6 +1217,27 @@ the plan's full test suite runs with no AI turn, Main chat's working line shows
 “Still working · waiting on background commands (the full test suite, part 2 of
 9)…” (the view's `backgroundWork` input; an AI turn's own label keeps priority).
 
+What each engine says of the background work its AI starts, as JSKIT's
+assistant-core 0.2.145 drives it (11 Dec 2026, for vibe64#64's list with a Stop for
+each item):
+
+- **Claude:** its `system` frames name every task (`background_tasks_changed`,
+  `task_started`, `task_notification`: `task_id`, `task_type`, `description`), and
+  the `stop_task` control stops one. JSKIT's native turn keeps only the ids today.
+- **Codex:** background shell commands are unified exec sessions. `item/started` and
+  `item/completed` of a `commandExecution` with a `processId` and `source:
+  "unifiedExecStartup"` give each one's id, command and end, but no start time
+  (Vibe64 counts from when it sees the start). `thread/backgroundTerminals/terminate`
+  (`{ threadId, processId }`) stops one, though JSKIT calls it only while
+  interrupting the whole turn. Subagents are switched off (`multi_agent` and
+  `multi_agent_v2` are disabled in `codexIsolation.js`), so there are none to list.
+- **OpenCode:** nothing to list or stop one by one. A shell command is an ordinary
+  `bash` tool part, and a subagent is a `task` part whose child session's events
+  JSKIT's client drops (it keeps only the parent session's). The only stop is
+  `POST /session/{id}/abort`, which ends the whole turn. Aborting a child session
+  could stop one subagent, but nothing reads its id today. So OpenCode shows the
+  count alone, with the words "this AI doesn't say what it's running".
+
 Main chat shows “Compacting conversation context…” for native compaction in all
 three orchestrators: Codex's tracked compaction item, OpenCode's current unfinished
 summary message, or Claude's streamed compaction status. Completion, terminal
