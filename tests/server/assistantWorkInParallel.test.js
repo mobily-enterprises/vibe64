@@ -45,9 +45,11 @@ test("the line splits everything into the smallest pieces, one subagent each, wi
   assert.match(WORK_IN_PARALLEL_LINE, /^Work in parallel without compromising quality\. Before starting, split everything there is to do into its smallest independent pieces: reading and research by area, each part of the change, each test file or suite, each review lens, each proof\./u);
   assert.match(WORK_IN_PARALLEL_LINE, / Give each piece its own helper or subagent, as many as there are pieces, all at once; you only split, join and check\./u);
   const sharedState = "Pieces that share files, a database or test database, or a Preview or browser target, or that need another piece's result, still run one after another, or each in its own worktree where the source allows.";
-  assert.ok(WORK_IN_PARALLEL_LINE.endsWith(` ${sharedState} Every required check still runs, and each test keeps its own data. Read and check each helper's work before it counts.`));
+  // A helper still running when the turn ends is no longer the request's (whs2, 11 Dec 2026).
+  const withinTurn = "Wait for every helper inside this turn: end your turn only once each one you started has finished and you have checked its work, since work still running when your turn ends is no longer this request's.";
+  assert.ok(WORK_IN_PARALLEL_LINE.endsWith(` ${sharedState} Every required check still runs, and each test keeps its own data. Read and check each helper's work before it counts. ${withinTurn}`));
   assert.equal(PLAN_ITEMS_TOGETHER, "Split the plan finely: its items are small and name their real dependencies, so as many as possible are ready together. " +
-    `Work every ready item at the same time, each with its own helper or subagent, and inside each item split again into subagents. ${sharedState}`);
+    `Work every ready item at the same time, each with its own helper or subagent, and inside each item split again into subagents. ${sharedState} ${withinTurn}`);
 });
 
 test("a plain message with no plan, a question or a fix, goes out with the split line too", async (t) => {
