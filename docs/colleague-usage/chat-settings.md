@@ -80,9 +80,10 @@ desktop and mobile.
   AI's turn, or the plan's next one; when the AI needs your answer, the plan
   stops: reply, then press **Retry**; only **Stop** stops a plan (see [Talking to the
   AI while a plan is built](plans.md#talking-to-the-ai-while-a-plan-is-built)). Junior and
-  Custom never complete a plan themselves. Once the final check passes (or
-  straight away, with the full test suite off), Vibe64 archives the plan and
-  **Save** runs last; when it fails, the AI fixes it once by itself and the
+  Custom never complete a plan themselves. Once the final check passes (with the full
+  test suite off, the project's quick check instead, such as `jskit check`;
+  none for a project without one), Vibe64 archives the plan and **Save** runs
+  last; when it fails, the AI fixes it once by itself and the
   check runs again, and a second failure stops the plan, the AI explaining why
   in the chat, until you choose **Fix it** or **Retry**. See [A plan's steps](plan-steps.md#a-plans-steps).
 - **Once the plan is finished**: nothing more runs and nothing asks you; the

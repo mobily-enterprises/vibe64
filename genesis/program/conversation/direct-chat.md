@@ -3410,7 +3410,11 @@ so its answer and the person's next message never wait for it. A pass is Done:
 notice, the archive) stops the plan with `check-not-run` and that error. A failure, or a check that
 couldn't run, stops the plan with one message (`checkStop`): the failing part,
 its first error lines (`firstLines`) and `vibe64-helper check follow <runId>` for
-the full log. Nothing reruns a part or blames an item. A failure (`check-failed`)
+the full log. A check the host answers `stopped` (the AI's `check stop` at the
+person's word; the person's own Stop stops the plan first) stops it with
+`check-stopped`, "the final check was stopped", and no AI turn explains it:
+nothing failed, and Retry runs it again (11 Dec 2026: public's "general" was told
+its stopped check "couldn't run", and the AI asked why). Nothing reruns a part or blames an item. A failure (`check-failed`)
 gets one automatic fix (the owner, 9 Dec 2026: "AI fixes it, re-checks once,
 AND if it STILL fails, Stop, but always explained clearly why ... written in the
 ai message, not in a ... banner"): the plan stops as for the person's Fix it, the

@@ -56,6 +56,12 @@ const joined = (labels) => (labels.length < 2 ? labels.join("") : `${labels.slic
  * @returns {{ reason: string, message: string, summary?: string, part?: string, firstLines?: string[], checkId?: string } | null}
  */
 function checkStop(answer) {
+  // A check stopped from outside while the plan was Checking (the AI's `check stop` at the person's word; the person's
+  // own Stop stops the plan first): nothing failed, and Retry runs it again (11 Dec 2026, public's "general", told the
+  // check "couldn't run" and asked the AI why).
+  if (answer?.refusal?.reason === "stopped") {
+    return { reason: "check-stopped", message: "The plan's final check was stopped before it finished: Retry runs it again." };
+  }
   if (answer?.refusal) {
     const { reason, part = "", runId = "" } = answer.refusal;
     return { reason: "check-not-run", part, checkId: runId, message: `The plan's final check couldn't run${part ? ` (${part})` : ""}: ${reason}.` };
@@ -497,7 +503,9 @@ function createAssistantRoutingPlanChecks({
       const when = await ownTurnWhen(context, saves ? state : null);
       // A failure the automatic fix hasn't met gets it (not in a Custom chat, as Fix it refuses there); a host's run
       // that stops the plan gets the report turn; the AI's own check turn is its own report.
-      const explains = stop.reason === "check-failed" && !fixed && !["custom", "fix"].includes(state.mode) ? "fix" : run ? "report" : "";
+      // A stopped check has nothing to explain: its stop says so, and Retry runs it again.
+      const explains = stop.reason === "check-failed" && !fixed && !["custom", "fix"].includes(state.mode) ? "fix"
+        : run && stop.reason !== "check-stopped" ? "report" : "";
       const afterFix = stop.reason === "check-failed" && fixed ? { summary: PLAN_STOP_AFTER_FIX } : {};
       const owed = when === "after-answer" && explains ? { owed: explains } : {};
       const record = { ...afterFix, ...stop, ...owed, stoppedIn: "checking" };

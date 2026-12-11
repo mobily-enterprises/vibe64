@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { __testables, manageWorkPlan, readPlanState, readWorkPlan, readWorkPlanPage, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { planStopFailed, planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { createCheckRecords } from "../../packages/vibe64-terminals/src/server/checkRecords.js";
 import { createRecordedCheckRunner } from "../../packages/vibe64-terminals/src/server/checkRunnerRecords.js";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
@@ -402,6 +402,20 @@ test("the person's own Retry or Fix it gives the next failure its one automatic 
   assert.equal(g.sends.at(-1).input.displayMessage, FIX_IT);
   assert.equal(g.state().automaticFix, true);
   assert.equal((await readPlanState(g.context)).state, "building");
+});
+
+// 11 Dec 2026, public's "general": the person asked the AI to skip the full test suite, the AI stopped the check's parts,
+// and the plan stopped as "the final check couldn't run", with a turn asking the AI why. A stopped check failed nothing.
+test("a check the host answers stopped stops the plan as stopped, with no fix and no report turn: Retry runs it again", async (t) => {
+  const runner = hostRunner({ refusal: { reason: "stopped", fix: "" } });
+  const f = await checked(t, runner);
+  const { state, stopped } = await readPlanState(f.context);
+  assert.deepEqual([state, ...Object.values(fields(stopped, ["reason", "summary", "stoppedIn"]))],
+    ["stopped", "check-stopped", "the final check was stopped", "checking"]);
+  assert.equal(stopped.message, "The plan's final check was stopped before it finished: Retry runs it again.");
+  assert.equal(planStopFailed(stopped), false, "nothing failed: the calm look, Retry alone");
+  assert.equal(f.sends.length, 2, "the plan's two turns: no fix, no report turn");
+  assert.ok(!noticeTexts(f).includes(AUTOMATIC_FIX));
 });
 
 test("a check that couldn't run gets no automatic fix: the plan stops, and a report turn says in its reply why and what to do", async (t) => {

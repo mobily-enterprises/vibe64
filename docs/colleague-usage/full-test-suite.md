@@ -106,6 +106,9 @@ is the runner's ordinary command.
     **Plan stopped: the final check couldn't run**, and the AI's next message
     in the chat says which check couldn't run, why and what to do. The plan
     view shows the same headline in its banner.
+  - When the check is stopped before it ends (say you asked the AI to stop
+    it), nothing failed: the plan stops with **Plan stopped: the final check
+    was stopped**, no AI message follows, and **Retry** runs it again.
 - **Where the host runs no checks**, one AI turn on Senior (**Run the plan's
   final check.**, labelled **The plan's final check**) runs each entry of the
   project's Verification once, in order, every entry even after one fails,

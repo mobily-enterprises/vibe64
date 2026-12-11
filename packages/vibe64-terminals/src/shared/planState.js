@@ -14,6 +14,7 @@ const PLAN_STATES = Object.freeze(["building", "checking", "stopped"]);
 const PLAN_STOP_SUMMARIES = Object.freeze({
   "check-failed": "the final check failed",
   "check-not-run": "the final check couldn't run",
+  "check-stopped": "the final check was stopped",
   message: "you sent a message",
   stop: "you pressed Stop",
   question: "the AI needs your answer: reply, then press Retry",
