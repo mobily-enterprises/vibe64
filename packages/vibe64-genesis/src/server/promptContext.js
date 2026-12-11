@@ -160,7 +160,9 @@ function exactFields(value, fields, label) {
 // keeps every session 2 KiB plus 4 KiB of room under Genesis's 40 KiB bound (4096 would leave 282 bytes too few, and
 // the next lift raises Genesis's bound first). 3584 until 11 Dec 2026, when the owner asked every hosted session to be
 // told what it can reach (Root, mn) and to raise the bound rather than shorten anything, within Genesis's 48 KiB bound.
-const VIBE64_HOST_GUIDANCE_MAX_BYTES = 4096;
+// 4096 until 12 Dec 2026, when telling sessions that `mn` reaches only Vibe64's own Production, not a project's
+// deployment elsewhere (compas-next on AWS was sent to mn), took Online's guidance past it.
+const VIBE64_HOST_GUIDANCE_MAX_BYTES = 6144;
 
 function normalizedSessionInput(input) {
   exactFields(input, ["conversationKind", "scope", "session", "hostGuidance"], "Vibe64 session context");
