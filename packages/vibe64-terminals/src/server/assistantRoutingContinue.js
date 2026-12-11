@@ -1,5 +1,5 @@
 import { readWorkPlan } from "./assistantWorkPlan.js";
-import { endWithPlan, planBound } from "./assistantRoutingRequests.js";
+import { endWithPlan, wasPlanStep } from "./assistantRoutingRequests.js";
 
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
 /** @typedef {import("./types.js").AssistantRoutingDecisions} AssistantRoutingDecisions */
@@ -28,7 +28,7 @@ function createAssistantRoutingContinue({ records, decisions, delivery }) {
    * @returns {Promise<object>} Check delivery's answer
    */
   async function continueRequest(sessionId, context, state) {
-    if (planBound(state) && !await readWorkPlan(context)) {
+    if (wasPlanStep(state) && !await readWorkPlan(context)) {
       endWithPlan(state);
       await records.save(context, state);
       return settled(state);

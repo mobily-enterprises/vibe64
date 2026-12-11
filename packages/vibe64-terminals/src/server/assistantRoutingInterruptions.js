@@ -2,7 +2,7 @@ import { assistantGoalIsActive } from "@local/vibe64-runtime/shared/assistantRou
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { trimSentenceEnd as trimEnd } from "../shared/turnInterruptionText.js";
-import { read, activeMessage, endWithPlan, planBound } from "./assistantRoutingRequests.js";
+import { read, activeMessage, endWithPlan, worksPlan } from "./assistantRoutingRequests.js";
 import {
   INTERRUPTION_CAUSE,
   interruptionNotice,
@@ -46,13 +46,13 @@ const CONVERSATION_BUSY = Object.freeze(["conversation_busy", "vibe64_assistant_
  */
 function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger }) {
   /**
-   * The plan side of a stop: a request that works the plan (planBound) stops the plan with the reason
+   * The plan side of a stop: a request that works the plan (worksPlan) stops the plan with the reason
    * (records.stopPlan, shared/planState.js) and ends, with nothing prepared: the plan's Retry re-enters the state it
    * stopped in. Returns whether it did; a request not on a running plan is stopped as a chat request.
    * @param {{ summary: string, message: string }} stop
    */
   async function stopPlanOf(context, state, { summary, message }) {
-    if (!planBound(state) || !await records.stopPlan(context, { reason: "interrupted", summary, message })) return false;
+    if (!await worksPlan(context, state) || !await records.stopPlan(context, { reason: "interrupted", summary, message })) return false;
     endWithPlan(state);
     return true;
   }

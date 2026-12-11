@@ -6,7 +6,7 @@ import {
   activeMessage,
   endWithPlan,
   failure,
-  planBound,
+  worksPlan,
   readCancelled,
   CANCELLED_KEY,
   MAX_CANCELLED_MESSAGES,
@@ -140,8 +140,9 @@ function createAssistantRoutingCancellation({
         // The person's Stop of a request working the plan stops the plan (shared/planState.js), its final check too,
         // and ends the request: only the plan's Retry or Fix it goes on. A final check the host runs beside a message's
         // answer (E81) is the plan's: Stop stops it too, as only Stop does.
-        const stoppedPlan = (planBound(state) || records.checkRunning(context)) && await records.stopPlan(context, STOPPED_PLAN);
-        if (planBound(state)) endWithPlan(state);
+        const works = await worksPlan(context, state);
+        const stoppedPlan = (works || records.checkRunning(context)) && await records.stopPlan(context, STOPPED_PLAN);
+        if (works) endWithPlan(state);
         await records.save(context, state);
         if (!task && state.helper) {
           await records.releaseHelper(context, state);
@@ -245,7 +246,7 @@ function createAssistantRoutingCancellation({
       state = await read(store, sessionId);
       if (!state) return;
       checkOnly = onlyHostCheck(context, state);
-      bound = planBound(state);
+      bound = await worksPlan(context, state);
       pending = markStopped(state, conversationStopFields(routingOptions));
       if (bound) endWithPlan(state);
       for (const messageId of assistantWorkflowMessageIds(state)) {

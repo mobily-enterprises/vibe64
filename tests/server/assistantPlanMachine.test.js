@@ -1055,12 +1055,14 @@ test("an earlier editor's Verification of a plan its Review and Deslop never com
   assert.equal(f.sends.at(-1).input.displayMessage, "Senior reviews and deslops the plan's changes.");
   assert.equal((await readPlanState(f.context)).state, "building");
 
-  // An AI turn ran it (a host without a runner): its pass goes to the review too.
+  // An AI turn ran it (a host without a runner): its pass goes to the review too. The plan's state says Checking, as
+  // every editor since 8 Dec 2026 writes it: whether the turn works the plan is the plan's state's to say (worksPlan,
+  // 11 Dec 2026), and no reader is kept for data from before it (the owner, 10 Dec 2026: no shims, no past).
   const g = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: null });
   await publishPlanFixture(g.context, planWith());
   await g.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: (await readWorkPlan(g.context)).revision }), g.context);
   g.metadata.assistant_routing_request = JSON.stringify({ ...g.state(), wholeChecks: { status: "run" } });
-  await rm(path.join(path.dirname(__testables.workPlanPath(g.context)), "state.json"), { force: true });
+  await writePlanState(g.context, { state: "checking", at: "2026-12-07T09:00:00.000Z" });
   await finish(g, "complete", { explanation: "lint and unit tests passed." });
   assert.equal((await readWorkPlan(g.context))?.status, "active", "the plan is not archived");
   assert.deepEqual([g.state().stage, g.state().planReview, g.state().wholeChecks], ["review", true, undefined]);
@@ -1215,7 +1217,7 @@ test("a message at a plan whose first turn never left (refused) is answered, nev
   assert.notEqual((await readPlanState(f.context)).state, "building", "no plan reads Building with nothing to build it");
 });
 
-// Senior's change to a building plan carries the plan (planBound): its question stops the plan, which never reads
+// Senior's change to a building plan works the plan (worksPlan: it is Building): its question stops the plan, which never reads
 // Building with nothing to build it (10 Dec 2026); the person's reply, then Retry, carries the plan on (11 Dec 2026).
 test("Senior's question while it changes a building plan stops the plan: the reply is a request of its own, and Retry carries it on", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });

@@ -30,7 +30,7 @@ import {
   activeMessage,
   withSelection,
   usesWorkPlan,
-  planBound,
+  worksPlan,
   receiptTurnId,
   recentVisibleMessages,
   fromAnotherSession,
@@ -263,7 +263,7 @@ function createAssistantRoutingDelivery({
     }
     // A message the person sent while the plan is stopped is a request of its own, and one while its final check runs
     // leaves the check running: its turn hears so. Another session's message hears it is a request of its own.
-    if (!followup && !planBound(state)) {
+    if (!followup && !await worksPlan(context, state)) {
       const planNow = await readPlanState(context).catch(() => null);
       const planState = planNow?.state;
       const anotherSession = fromAnotherSession(state.input);

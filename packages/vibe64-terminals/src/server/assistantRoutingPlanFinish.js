@@ -5,7 +5,7 @@ import { PLAN_REVIEW_PASSES, assistantAutoSaveNotice } from "@local/vibe64-runti
 import { COVERAGE_METADATA, recordCoveredPasses, rememberCleanHead, rememberCoverage } from "./planReviewCoverage.js";
 import { listSessionPasses } from "./planPasses.js";
 import { automaticSaveWait } from "./automaticSaveWait.js";
-import { endWithPlan, noticeKey, planBound, read, savesAutomatically } from "./assistantRoutingRequests.js";
+import { endWithPlan, noticeKey, read, savesAutomatically, wasPlanStep } from "./assistantRoutingRequests.js";
 
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
@@ -135,7 +135,7 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, l
    * @returns {Promise<boolean>} whether the request ended
    */
   async function endedWithPlan(context, state) {
-    if (!planBound(state) || await readWorkPlan(context).catch(() => undefined) !== null) return false;
+    if (!wasPlanStep(state) || await readWorkPlan(context).catch(() => undefined) !== null) return false;
     endWithPlan(state);
     await records.save(context, state);
     return true;
@@ -149,7 +149,7 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, l
    */
   async function planEnded(context) {
     const state = await read(context.runtime.store, context.session.sessionId);
-    if (!planBound(state) || state.status === "working") return;
+    if (!wasPlanStep(state) || state.status === "working") return;
     endWithPlan(state);
     await records.save(context, state);
   }

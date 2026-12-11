@@ -170,8 +170,9 @@ test("an amendment while the plan is Building goes Junior, Senior, Junior, and t
 
 // 11 Dec 2026, daniela: "Make a plan with two items ... and build it straight away"; the AI saved the plan and started
 // it, the bar said "Plan: building · 0 of 2 built", and the person's Stop ended the request but left the plan Building,
-// with nothing running and no Retry.
-test("a plan the AI started is the request's own: Stop stops it with Retry, and a turn that ends unfinished stops it too", async t => {
+// with nothing running and no Retry: the request's own fields said it wasn't the plan's. The plan's state alone decides
+// (worksPlan): Building, the chat's request is the plan's, whatever its fields say.
+test("a plan the AI started is the chat's request's, as its state says: Stop stops it with Retry, and a turn that ends unfinished stops it too", async t => {
   for (const ending of ["stop", "ended"]) {
     const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
     await f.service.send("session-1", { messageId: "request-1", submissionKind: "send",
@@ -179,7 +180,8 @@ test("a plan the AI started is the request's own: Stop stops it with Retry, and 
     const { plan } = await planCommands(f);
     await plan({ operation: "new", text: notBuilt });
     await plan({ operation: "start" });
-    assert.equal(f.state().planInvolved, true, ending);
+    assert.equal((await readPlanState(f.context)).state, "building", ending);
+    assert.equal(f.state().planInvolved, false, "the request's own fields don't say it's the plan's: the plan's state does");
     if (ending === "stop") await f.service.stop("session-1", f.context);
     await f.service.afterTurn("session-1", end(f.state(), ending === "stop" ? "interrupted" : "completed"), f.context);
     const { state, stopped } = await readPlanState(f.context);

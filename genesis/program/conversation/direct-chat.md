@@ -3111,10 +3111,11 @@ changes the plan.** with `ASSISTANT_PLAN_CHANGE_MESSAGE`, and sets
 `resumeImplementation`: that planning turn may report handoff once the change is
 saved (with the plan's revisions), and routing then continues the same request's
 implementation in a new turn, Junior's in Auto, with **Plan changed.
-Implementation continues.**. A request with `resumeImplementation` carries the
-plan (`planBound`): its question stops the plan for the answer, and a wait,
-refusal, stall, interruption, Stop or unreported end stops the plan with why,
-for Retry, so a plan never reads Building with nothing to build it.
+Implementation continues.**. While the plan is Building its chat's request works
+it (`worksPlan`), Senior's change to it included: its question or wait stops the
+plan for the person's answer, and a refusal, stall, interruption, Stop or
+unreported end stops the plan with why, each for Retry, so a plan never reads
+Building with nothing to build it.
 A stopped or failed turn never uses the handoff. Junior's own `write` that
 changes Plan content (`vibe64_work_plan_content_senior_only`) is often a slip
 while ticking marks, so it hands nothing on: Junior hears the refusal with how to
@@ -3296,9 +3297,20 @@ RUN scope, which its checklist follows; an older Genesis ignores them
 (`sessionPassListings.unit.test.js` refuses a listing or prompt made anywhere
 else).
 
-A request that carries a plan (`planBound`: `planInvolved` at the plan's Review
-and Deslop or an implementation from it, or Senior's change to a building plan,
-`resumeImplementation`) can't outlive that plan, however it ends: `endWithPlan`
+Whether the chat's request works its plan is the plan's own state's to say
+(`worksPlan`, 11 Dec 2026), never the request's fields: Building, the chat's one
+request is the plan's, however the plan started (Implement plan, Retry, Fix it,
+the AI's `plan start` or first built tick); Checking, the request that runs the
+check is (an AI check turn's, or the one the host's check started under), and a
+message beside the host's check is a request of its own. That one reading decides
+whether a message joins the plan, whether Stop, an interruption or a turn's
+unfinished end stops it, and whether a turn's end moves it on (11 Dec 2026,
+daniela: Stop ended a request whose AI had started the plan, and the plan stayed
+Building with nothing running, as the request's fields said it wasn't the plan's).
+Once the plan is gone (archived), no state is left to say so: a request that was
+one of its steps (`wasPlanStep`: `planInvolved` at its Review and Deslop or an
+implementation from it, or Senior's change to it, `resumeImplementation`) can't
+outlive that plan, however it ends: `endWithPlan`
 completes it and clears its follow-up, outcome, error, answer wait and
 `resumeImplementation`, so nothing of a plan that is gone is offered. `finishPlan`
 ends it so, as does a plan completed during a goal and archived at once. The
@@ -3337,11 +3349,9 @@ never a pass or a task, and one that may act (a turn that may only answer or
 only plan is told to run `plan act`), with an active plan: a plan not running
 becomes Building, one already Building or Checking stays as it is, and a stopped
 plan is refused (`vibe64_assistant_plan_start_stopped`): only the person's Retry
-or Fix it starts it again. Started, the request is the plan's own
-(`planInvolved`), as Implement plan makes it, so Stop, a turn that ends unfinished
-and Retry act on the plan however it started (11 Dec 2026, daniela: Stop ended a
-request whose AI had started the plan, and the plan stayed Building with nothing
-running). The AI's first tick of an item as built (a plan write
+or Fix it starts it again. Building, the chat's request works the plan
+(`worksPlan`), so Stop, a turn that ends unfinished and Retry act on it however it
+started. The AI's first tick of an item as built (a plan write
 that builds more items than the plan had) starts a plan not running the same way,
 for a turn that did not run `plan start`; a turn that may not start it, or a
 stopped plan, keeps the tick and leaves the plan as it is. A report never starts a
@@ -3474,8 +3484,7 @@ plan (items 31-34, 8 Dec 2026, the owner: "A plan continues when a person
 speaks"). Steered into the plan's running turn, it joins that turn
 (`joinSteering`, which makes the turn's report stale) and the plan goes on: the
 turn's next report moves it as any report does. Sent between the plan's turns
-(`planBound`: the request carries it, Senior's `resumeImplementation` plan change
-too) while the plan is Building, it joins the plan's request as accepted
+(`worksPlan`: the plan is Building, Senior's change to it too), it joins the plan's request as accepted
 steering (`joinPlan`): the chat shows the bubble at once (`writeMessage`), no
 request of its own is dispatched, and the plan's next turn carries it in its
 "Accepted steering" line (`steeringLine`, `prepareFollowup`); where that turn's
@@ -6458,7 +6467,7 @@ retry is up to the user") decides the rest, with one automatic step:
   then "Send a message to go on.", "Sign in to it again in AI Accounts, then
   send a message." after a sign-out, "Once the limit resets, send a message."
   at a usage limit), and its red entry (`not-resumed`, `sign-in` or
-  `usage-limit`) is written once. A request that carries the plan (`planBound`)
+  `usage-limit`) is written once. A request that works the plan (`worksPlan`)
   stops the plan instead (`records.stopPlan`, reason `interrupted` with a few
   words such as "the connection to the AI was lost") and ends, its Retry the
   plan's: its one message names Retry (`interruptionStop`'s `action`; a resume

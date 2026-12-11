@@ -10,6 +10,8 @@ import {
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { ASSISTANT_FINISHING_DEFAULTS } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
+import { readPlanState } from "./assistantWorkPlan.js";
 
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
 
@@ -111,13 +113,29 @@ function assistantActHandsOn(request) {
 }
 const usesWorkPlan = state => state.planInvolved === true;
 /**
- * Whether the request carries the plan: its Review and Deslop, Senior's review of it, an implementation from it, or
- * Senior's change to it while it is built (resumeImplementation), which hands the implementation back. The person's
- * message joins it while the plan builds; ended unfinished, it stops the plan, which only Retry or Fix it carries on;
- * it can't outlive its plan (endWithPlan).
+ * Whether the chat's request works the chat's plan now, as the plan's own state says (plans/state.json), never the
+ * request's fields (11 Dec 2026: Stop left a plan the AI had started Building with nothing running, the request's fields
+ * saying it wasn't the plan's). Building, the chat's one request is the plan's, however the plan started: the person's
+ * message joins it, Stop stops it, and a turn that ends unfinished, asks or waits stops it, which only Retry or Fix it
+ * carries on. Checking, the request that runs the check is (an AI turn's, or the one the host's check started under);
+ * a message beside the host's check is a request of its own, and Stop stops the check (records.checkRunning).
+ * @param {object} context the chat's context: its plan is the chat's
  * @param {object | null} request the saved routing request
  */
-const planBound = (request) => Boolean(request) && (usesWorkPlan(request) && ["review", "implementation"].includes(request.stage) ||
+async function worksPlan(context, request) {
+  if (!request) return false;
+  const state = (await readPlanState(context).catch(() => null))?.state;
+  return state === "building" ||
+    state === "checking" && (assistantRunsWholeChecks(request) || request.planVerification?.status === "running");
+}
+/**
+ * Whether the request was a step of a plan: its Review and Deslop, Senior's review of it, an implementation from it, or
+ * Senior's change to it while it is built. Read only once the plan is gone (archived, by the person, a turn or Vibe64),
+ * when no plan state is left to say so: such a request ends with its plan (endWithPlan). While a plan exists its state
+ * decides (worksPlan).
+ * @param {object | null} request the saved routing request
+ */
+const wasPlanStep = (request) => Boolean(request) && (usesWorkPlan(request) && ["review", "implementation"].includes(request.stage) ||
   request.resumeImplementation === true);
 // What a request keeps only while its step can go on: what Continue would send, the reported outcome it would act on,
 // and what it waits for.
@@ -314,7 +332,8 @@ export {
   followupConversation,
   joinSteering,
   steeringLine,
-  planBound,
+  wasPlanStep,
+  worksPlan,
   prepareCopiedAssistantRouting,
   read,
   readCancelled,

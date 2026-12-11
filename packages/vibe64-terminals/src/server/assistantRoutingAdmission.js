@@ -26,7 +26,7 @@ import {
   failure,
   fromAnotherSession,
   joinSteering,
-  planBound,
+  worksPlan,
   read,
   readCancelled,
   runsFullTestSuite
@@ -624,7 +624,7 @@ function createAssistantRoutingAdmission({
       // check, it goes to the AI and the check runs on, its end the plan's (E81: "unless the user presses STOP, tests must
       // continue"); the request that worked the plan ends. Only Stop stops a plan. Another session's message never joins
       // or stops it, and between the plan's turns starts no turn of its own, which would leave the plan nothing to go on.
-      if (state?.messageId !== input.messageId && planBound(state)) {
+      if (state?.messageId !== input.messageId && await worksPlan(context, state)) {
         const checkRuns = records.checkRunning(context);
         const anotherSession = fromAnotherSession(input);
         const planNow = (await readPlanState(context).catch(() => null))?.state;
