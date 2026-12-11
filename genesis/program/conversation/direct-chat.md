@@ -1215,7 +1215,7 @@ remain distinct intents.
 A Claude turn whose reply is written stays open while commands it started in the
 background run (JSKIT's native turn phase `background`): it can continue when they
 finish, and Stop still ends it. Main chat says “Still working · waiting on N
-background commands…”, so the turn never looks finished. The count is the native
+background tasks…”, so the turn never looks finished. The count is the native
 turn's `backgroundTasks`, which `publishRun` in `claudeConversationEvents.js` adds to
 the published turn, again whenever the background tasks change during that phase; a
 turn read without it says “waiting on background commands…”. Temporary chats and AI
@@ -1243,8 +1243,9 @@ each item):
   `bash` tool part, and a subagent is a `task` part whose child session's events
   JSKIT's client drops (it keeps only the parent session's). The only stop is
   `POST /session/{id}/abort`, which ends the whole turn. Aborting a child session
-  could stop one subagent, but nothing reads its id today. So OpenCode shows the
-  count alone, with the words "this AI doesn't say what it's running".
+  could stop one subagent, but nothing reads its id today. OpenCode's turn also has
+  no background phase (JSKIT's monitor knows only working, retrying and
+  compacting), so it never waits on background work and never shows the list.
 
 With assistant-core 0.2.146, Main's working turn carries each open item as
 `agentSession.turn.backgroundItems` (`{ id, kind, label, startedAt, status }`, at most
@@ -1252,7 +1253,11 @@ With assistant-core 0.2.146, Main's working turn carries each open item as
 `backgroundItems.js`): Claude's on every `claude-stream-turn-active` publication when
 the count, ids or statuses change; Codex's on its turn snapshot, republished as
 `codex-background-items` under a new session revision when the list changes. The
-chat lists them under the working line (`Vibe64BackgroundItems.vue`,
+chat lists them under the working line whenever that line speaks for the turn
+(`backgroundItemsOnWorkingLine`: an active turn with no reconnection,
+unconfirmed-stop, compaction, restriction or error words in its place),
+so Codex's commands, whose turn has no background phase, show while it works
+(`Vibe64BackgroundItems.vue`,
 `useVibe64BackgroundItems.js`: one shared one-second clock, more than three collapsed,
 each Stop a polite live-region result) and **Stop** on one posts
 `/sessions/:sessionId/agent-turn/background-items/stop` with `{ itemId }`

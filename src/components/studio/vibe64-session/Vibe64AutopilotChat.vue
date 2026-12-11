@@ -304,8 +304,7 @@ import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY, planChecksPlace } from "@
 import { chatTurnsWithPlanState } from "@/lib/vibe64ChatDelivery.js";
 import { useVibe64MainChatPromptHints } from "@/composables/useVibe64MainChatPromptHints.js";
 import { useVibe64Passes } from "@/composables/useVibe64Passes.js";
-import { useVibe64BackgroundItems } from "@/composables/useVibe64BackgroundItems.js";
-import { backgroundWorkLabel } from "@/lib/vibe64BackgroundWorkLabel.js";
+import { backgroundItemsOnWorkingLine, useVibe64BackgroundItems } from "@/composables/useVibe64BackgroundItems.js";
 import {
   useVibe64SessionTypingPresence
 } from "@/composables/useVibe64SessionTypingPresence.js";
@@ -437,15 +436,15 @@ const composerAssistantLabel = computed(() => {
 // The label pulses only while work is in progress; waiting, approval, restriction, typing and status labels stay still.
 const composerActivityAnimated = computed(() => testApproval.value?.state !== "waiting" && thinkingVisible.value &&
   !props.conversationLog?.error && !assistantRestrictionMessage.value && thinkingAnimated.value);
-// What the turn waits on in the background (public #64), listed under the working line while the line says so (no
-// connection, restriction or error label in its place), each item with its own Stop beside the turn's.
+// What the turn runs in the background (public #64), listed under the working line while the line speaks for the turn
+// (no restriction, approval or error label in its place), each item with its own Stop beside the turn's.
 const agentTurn = computed(() => props.session?.agentSession?.turn || {});
 const backgroundItems = useVibe64BackgroundItems({
-  active: () => agentActive.value && agentTurn.value.phase === "background" &&
-    composerAssistantLabel.value === backgroundWorkLabel(Number(agentTurn.value.backgroundTasks) || 0),
+  active: () => backgroundItemsOnWorkingLine({ active: agentActive.value, observationLost: agentObservationLost.value,
+    reconnecting: connectionRecoveryVisible.value, phase: agentTurn.value.phase }) &&
+    composerAssistantLabel.value === thinkingLabel.value,
   items: () => agentTurn.value.backgroundItems,
   unknown: () => agentTurn.value.backgroundItemsUnknown === true,
-  count: () => agentTurn.value.backgroundTasks,
   stop: (itemId) => props.conversationRuntime.stopBackgroundItem(itemId)
 });
 function showApprovedMessage(entry) {

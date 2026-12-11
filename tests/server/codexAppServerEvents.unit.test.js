@@ -332,10 +332,8 @@ test("a Codex Main turn snapshot carries its background commands, and a changed 
     backgroundTasks: tasks.length, tasks });
   const watch = { id: "watch", kind: "command", description: "npm run watch", startedAt: "2026-12-11T10:00:00.000Z", status: "running" };
 
-  const published = await codex.applicationEvent("s1", turnState);
-  assert.deepEqual(published.payload.agentSession.turn, { active: true, id: "turn-1", state: "active", backgroundItems: [] });
-  assert.equal(published.payload.agentRun.active, true);
-  assert.equal(published.reason, "codex-app-server-turn-state");
+  // With nothing listed, the turn snapshot goes on exactly as Codex's publisher made it.
+  assert.equal(await codex.applicationEvent("s1", turnState), turnState);
 
   const started = await codex.applicationEvent("s1", listed(watch));
   assert.deepEqual(started, { reason: "codex-background-items", session: { sessionId: "s1", revision: 8 }, payload: { agentSession: {

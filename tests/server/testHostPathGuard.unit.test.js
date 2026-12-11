@@ -92,6 +92,28 @@ catch (error) { console.log(error.message.includes("system location") ? "refused
   assert.equal(root.stdout.trim(), "refused", root.stderr);
 });
 
+// A host's test machine keeps its check account's home and XDG folders below /var/cache (11 Dec 2026: Git's identity
+// read in the home was refused 207 times). They are the account's own wherever they are kept, as on a person's computer;
+// a sibling of them, or a system root given as one, stays refused.
+test("the test host path guard lets tests use the account's own home and XDG folders wherever the host keeps them", () => {
+  const probe = `
+import fs from "node:fs";
+const outcome = (file) => { try { fs.writeFileSync(file, ""); return "ran"; } catch (error) { return error.message.includes("system location") ? "refused" : "allowed"; } };
+console.log(JSON.stringify({
+  home: outcome(process.env.HOME + "/vibe64-guard-proof-missing/file"),
+  xdgCache: outcome(process.env.XDG_CACHE_HOME + "/vibe64-guard-proof-missing/file"),
+  sibling: outcome("/var/cache/guard-proof-other/vibe64-guard-proof-missing/file")
+}));
+`;
+  const run = (env) => spawnSync(process.execPath, [`--import=${GUARD}`, "--input-type=module", "--eval", probe], {
+    encoding: "utf8", env: { ...process.env, ...env }
+  });
+  const kept = run({ HOME: "/var/cache/guard-proof/home", XDG_CACHE_HOME: "/var/cache/guard-proof/xdg" });
+  assert.deepEqual(JSON.parse(kept.stdout), { home: "allowed", xdgCache: "allowed", sibling: "refused" }, kept.stderr);
+  const root = run({ HOME: "/var/cache", XDG_CACHE_HOME: "/var/cache" });
+  assert.deepEqual(JSON.parse(root.stdout), { home: "refused", xdgCache: "refused", sibling: "refused" }, root.stderr);
+});
+
 // The checkout the guard belongs to, and what a guarded process says when it starts a program: the program's start
 // error code, or the guard's refusal.
 const CHECKOUT = path.dirname(path.dirname(new URL(GUARD).pathname));

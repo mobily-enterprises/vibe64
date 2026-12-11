@@ -142,7 +142,8 @@ async function shoot(page: Page, state: string, width: number, theme: string) {
     const items = box(".vibe64-background-items");
     const composer = box("[data-vibe64-guide=\"chat\"]");
     const line = [...document.querySelectorAll("span, p, div")]
-      .find((element) => element.children.length === 0 && /^Still working/u.test(element.textContent || ""))?.getBoundingClientRect();
+      .find((element) => element.children.length === 0 && /^(?:Still|Assistant is) working/u.test(element.textContent || ""))
+      ?.getBoundingClientRect();
     const tops = [line?.top, items?.top, composer?.top].filter((value): value is number => typeof value === "number");
     const bottoms = [items?.bottom, composer?.bottom].filter((value): value is number => typeof value === "number");
     const x = Math.max(0, column?.left ?? 0);
@@ -201,6 +202,24 @@ test("lists a background command with its ticking time and Stop, stops it, and t
   await expect(page.getByText(assistantRoutingStatusLabel({ status: "complete", mode: "senior", error: "x" }), { exact: true }))
     .toHaveCount(0);
   expect(server.state.interrupts).toBe(0);
+});
+
+test("a turn that still works, as Codex's always does, lists its background commands under its working line", async ({ page }) => {
+  // Codex runs background commands while its turn works and never enters a background phase.
+  const label = "npm run watch";
+  waitOn([item("bg-working", label, { kind: "command" })], { publish: false });
+  server.state.session.agentSession.turn.phase = "";
+  server.state.stopBackgroundItem = async (response) => json(response, { ok: true, stopped: true });
+  await openChat(page);
+  await expect(page.getByText(/^Still working/u)).toHaveCount(0);
+  await expect(row(page, label)).toBeVisible();
+  await stop(page, label).click();
+  await expect.poll(() => server.state.backgroundItemStops).toEqual(["bg-working"]);
+  // Compaction speaks in the line's place, and the list gives way to it.
+  server.state.session.agentSession.turn.phase = "compacting";
+  server.publishTurn();
+  await expect(page.getByText("Compacting conversation context…", { exact: true }).first()).toBeVisible();
+  await expect(region(page)).toHaveCount(0);
 });
 
 test("a refused stop says why under its item, and Stop can be pressed again", async ({ page }) => {
@@ -486,6 +505,16 @@ for (const theme of THEMES) {
         await expectFits(page, width);
         await expectEdges(page, edge);
         await shoot(page, "cant-list", width, theme);
+
+        // A turn that still works (Codex's always does) lists its items under its own working words.
+        waitOn([item("working", "npm run watch", { kind: "command" })], { publish: false });
+        server.state.session.agentSession.turn.phase = "";
+        server.publishTurn();
+        await expect(stop(page, "npm run watch")).toBeVisible();
+        await expect(page.getByText(/^Still working/u)).toHaveCount(0);
+        await expectFits(page, width);
+        await expectEdges(page, edge);
+        await shoot(page, "while-working", width, theme);
       });
     });
   }

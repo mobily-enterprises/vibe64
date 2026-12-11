@@ -8,7 +8,7 @@ import { failure } from "./colleagueFailure.js";
 const topicPattern = /^[a-z][a-z0-9-]{0,63}$/u;
 // Colleague reads a guide whole, never truncated. The owner raised the limit from 24,000 characters on 30 Nov 2026 so
 // that guides keep their detail: a guide that outgrows it means raising it again, with room to grow, never trimming
-// the guide or moving its detail behind links to fit. Raised from 32,000 on 11 Dec 2026, when Online's test machines
+// the guide or moving its detail behind links to fit. Raised from 32,000 on 11 Dec 2026, when a host's test machines
 // guide reached 32,903.
 const maxGuideCharacters = 48000;
 // A guard taken before the file is read: UTF-8 spends at most 4 bytes on a character, so it never refuses a guide the

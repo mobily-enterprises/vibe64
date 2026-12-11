@@ -76,7 +76,7 @@ test("missing releases and malformed or oversized guides give actionable failure
 });
 
 // The owner raised Colleague's complete guide read from 24,000 characters on 30 Nov 2026, so that guides keep their
-// detail instead of being trimmed or split to fit it, and it rose again to 48,000 on 11 Dec 2026, when Online's test
+// detail instead of being trimmed or split to fit it, and it rose again to 48,000 on 11 Dec 2026, when a host's test
 // machines guide passed 32,000. A guide of 48,000 characters is read whole, even one written in three-byte characters,
 // and one character more is refused.
 test("a guide of up to 48,000 characters is read whole, whatever its bytes, and a longer one is refused", async t => {

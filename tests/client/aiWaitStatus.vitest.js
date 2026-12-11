@@ -26,8 +26,8 @@ vi.mock("/src/composables/useVibe64Terminal.js", async () => {
 import AiWaitStatus from "../../packages/vibe64-accounts/src/client/studio/AiWaitStatus.vue";
 import { useProviderAccountsSetup } from "../../packages/vibe64-accounts/src/client/composables/useProviderAccountsSetup.js";
 import BackgroundItems from "../../src/components/studio/vibe64-session/Vibe64BackgroundItems.vue";
-import { ANNOUNCE_GAP_MS, STOP_UNCONFIRMED, STOP_UNCONFIRMED_MS, backgroundItemClock, backgroundItemSpokenTime, useVibe64BackgroundItems }
-  from "../../src/composables/useVibe64BackgroundItems.js";
+import { ANNOUNCE_GAP_MS, STOP_UNCONFIRMED, STOP_UNCONFIRMED_MS, backgroundItemClock, backgroundItemSpokenTime,
+  backgroundItemsOnWorkingLine, useVibe64BackgroundItems } from "../../src/composables/useVibe64BackgroundItems.js";
 
 let app;
 afterEach(() => {
@@ -420,6 +420,17 @@ it("shows nothing, and ticks nothing, while the working line says something else
   await nextTick();
   expect(await renderBackground(items)).toContain("Background tasks");
   expect(vi.getTimerCount()).toBe(1);
+});
+
+it("lists a turn's background items whenever the working line speaks for the turn, not only in Claude's background phase", () => {
+  // Codex runs its background commands while its turn works and never enters a background phase (public #64).
+  const line = (fields) => backgroundItemsOnWorkingLine({ active: true, observationLost: false, reconnecting: false, phase: "", ...fields });
+  expect(line({})).toBe(true);
+  expect(line({ phase: "background" })).toBe(true);
+  expect(line({ phase: "compacting" })).toBe(false);
+  expect(line({ observationLost: true })).toBe(false);
+  expect(line({ reconnecting: true })).toBe(false);
+  expect(line({ active: false })).toBe(false);
 });
 
 it("ticks every item's time each second from one interval, only while there are items, and stops it when unmounted", async () => {

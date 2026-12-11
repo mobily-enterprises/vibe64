@@ -23,6 +23,11 @@ const OWN_TEMP_ROOT = path.resolve(os.tmpdir());
 // Its tests start the tools its own node_modules holds (esbuild) and change files below it, as they may wherever a
 // checkout lives; everything else in a system location stays refused.
 const OWN_CHECKOUT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
+// And the account's own home and cache folders, wherever the host keeps them: a host's test machine keeps its check
+// account's home and XDG folders below /var/cache (11 Dec 2026: Git's identity read in the home was refused 207 times).
+// On a person's computer they are their own folders, which no system root holds, so nothing more is allowed there.
+const OWN_ACCOUNT_ROOTS = [os.homedir(), process.env.XDG_CACHE_HOME, process.env.XDG_CONFIG_HOME, process.env.XDG_DATA_HOME,
+  process.env.XDG_STATE_HOME].filter(Boolean).map((root) => path.resolve(root));
 // The Node running the tests, and the npm and npx beside it, are the tests'
 // own runtime wherever it is installed: CI keeps it under /opt.
 const OWN_NODE_FOLDER = path.dirname(process.execPath);
@@ -48,7 +53,8 @@ function systemPathOf(value) {
   const resolved = path.resolve(text);
   const inside = (root) => resolved === root || resolved.startsWith(`${root}/`);
   const own = root => !SYSTEM_ROOTS.includes(root) && root !== "/" && inside(root);
-  return SYSTEM_ROOTS.some(inside) && !inside(OWN_RUNTIME_ROOT) && !own(OWN_TEMP_ROOT) && !own(OWN_CHECKOUT) ? resolved : "";
+  return SYSTEM_ROOTS.some(inside) && !inside(OWN_RUNTIME_ROOT) && !own(OWN_TEMP_ROOT) && !own(OWN_CHECKOUT) &&
+    !OWN_ACCOUNT_ROOTS.some(own) ? resolved : "";
 }
 
 // Each refusal says what the test did in the system location and where tests may do it instead.

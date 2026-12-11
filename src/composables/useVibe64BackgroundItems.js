@@ -53,6 +53,16 @@ function backgroundItemKind(kind) {
 }
 
 /**
+ * Whether the working line lists the turn's background items: while it speaks for the AI's own active turn, whatever the
+ * turn's phase (Claude's items while it works or waits on them; Codex's, whose turn has no background phase, while it
+ * works), never in place of a reconnection, an unconfirmed stop or compaction.
+ * @param {{ active: boolean, observationLost: boolean, reconnecting: boolean, phase?: string }} turn
+ */
+function backgroundItemsOnWorkingLine({ active, observationLost, reconnecting, phase }) {
+  return Boolean(active) && !observationLost && !reconnecting && phase !== "compacting";
+}
+
+/**
  * The background items the Main chat's turn waits on (public #64), as its working line lists them: what each is, how
  * long it has run, and its own Stop, with the stop's result for a polite live region. The turn reports
  * `backgroundItems: [{ id, kind, label, startedAt, status }]`, or `null` with `backgroundItemsUnknown` for an engine
@@ -278,5 +288,6 @@ export {
   STOP_UNCONFIRMED_MS,
   backgroundItemClock,
   backgroundItemSpokenTime,
+  backgroundItemsOnWorkingLine,
   useVibe64BackgroundItems
 };

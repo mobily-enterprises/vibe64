@@ -42,7 +42,7 @@ function backgroundItemsKey(items) {
 const CODEX_BACKGROUND_ITEMS_REASON = "codex-background-items";
 
 /**
- * Codex's Main turn snapshot with its background items. JSKIT publishes Codex's turn snapshot and, apart from it, a
+ * Codex's Main turn snapshot with its background items, while it has any. JSKIT publishes Codex's turn snapshot and, apart from it, a
  * `background_tasks` diagnostic whenever its list of background commands changes. This keeps the last list for each
  * session and adds it to every turn snapshot published after it; a diagnostic that changes the list's ids or statuses
  * republishes the session's last turn snapshot with the new list, under a new session revision, as the page applies a
@@ -92,6 +92,9 @@ function createCodexBackgroundItems({ createStore }) {
     const items = shown?.items || [];
     if (!agentSession.turn.active && !items.length) sessions.delete(sessionId);
     else sessions.set(sessionId, { agentSession, items, key: shown?.key ?? backgroundItemsKey(items) });
+    // With nothing listed the snapshot goes as Codex's publisher made it, the same event the conversation gets; a list
+    // that emptied was already published empty by its diagnostic.
+    if (!items.length) return event;
     return { ...event, payload: { ...event.payload, agentSession: withItems(agentSession, items) } };
   }
 

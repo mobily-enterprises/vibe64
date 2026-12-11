@@ -100,10 +100,11 @@ The turn stays active until that command finishes or times out, and Claude may
 then add a short follow-up reply after the answer; earlier replies stay visible.
 Temporary chats and an AI task's Chat show the same text without the number.
 
-In Main, under that line, **Background tasks** lists what the AI waits on: a
-terminal icon for a command, a robot icon for a helper agent, the AI's one-line
-reason for it (hover, long-press or focus a cut one to read all of it), how long
-it has run, and its own **Stop**. More than three stay closed behind **Show
+In Main, under the working line, **Background tasks** lists what the AI runs in
+the background, whether its answer is written or it still works: a terminal icon
+for a command, a robot icon for a helper agent, the AI's one-line reason for it
+(hover, long-press or focus a cut one to read all of it), how long it has run,
+and its own **Stop**. More than three stay closed behind **Show
 tasks** (then **Hide tasks**) when the list first appears; one that grows past
 three while you look at it stays open. **Stop** on an item ends only that item:
 it reads **Stopping…** until the item goes, and the turn and the other items run
@@ -113,11 +114,11 @@ on. If the AI refuses, the reason shows under the item in red, and you can press
 stop it. Try again or stop the whole turn.** Screen readers hear **Stopping**
 with the item's name when the stop is accepted, **Stopped** when the item goes,
 or the reason it did not stop. Claude lists its commands and helpers, and Codex
-its commands (by the command itself). An AI that reports a count but no list
-says **This AI doesn't say what it's running.** (the working line keeps the
-count), and no item Stops;
-OpenCode runs nothing in the background, so it never shows the list. Colleague can explain the list; stopping an item is the person's own
-action.
+its commands (by the command itself) while its turn works. An AI that reports a
+count but no list says **This AI doesn't say what it's running.** (the working
+line keeps the count), with no Stop for an item. OpenCode runs nothing in the
+background, so it never shows the list. Colleague can explain the list; stopping
+an item is the person's own action.
 
 In Main, the turn's **Stop** ends Claude's turn as Esc does in Claude Code and keeps Claude
 running, so its background commands and agents run on: the chat stops showing

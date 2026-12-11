@@ -20,7 +20,8 @@ import { scopedDevelopmentApiUrl } from "@/lib/studioUrls.js";
 import { followHeldMessage, messageAnswerHeld, messageAnswerLost, recoverRestoredMessages } from "@/lib/vibe64HeldMessage.js";
 
 // The session action that stops one background item of the Main chat's turn (public #64), beside the turn's own Stop
-// ("/agent-turn/interrupt"): POST { itemId }, answered { ok, stopped, message? }. The server route is
+// ("/agent-turn/interrupt"): POST { itemId }, answered { ok, stopped }, or { ok: false, code, error } when the AI did
+// not confirm the stop. The server route is
 // /sessions/:sessionId/agent-turn/background-items/stop (vibe64-sessions registerRoutes).
 const BACKGROUND_ITEM_STOP_PATH = "/agent-turn/background-items/stop";
 
@@ -129,7 +130,7 @@ function createConversationApplication(conversation, { identity, viewer, summary
   }
   /**
    * Stops one background item the turn waits on (a command or a helper it started), leaving the turn and the others
-   * running. Resolves the server's { ok, stopped, message? }; a refused request rejects with its plain sentence.
+   * running. Resolves the server's { ok, stopped }; a refused or unconfirmed stop rejects with its plain sentence.
    * @param {string} itemId
    */
   async function stopBackgroundItem(itemId) {
