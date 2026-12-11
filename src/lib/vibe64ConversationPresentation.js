@@ -68,9 +68,11 @@ function conversationTurnPresentation(turn) {
     } : {}),
     ...turnInterruptionPresentation(turn),
     ...turnStopPresentation(turn),
-    // A note Vibe64 steered into a working turn, after Save or Update changed the session, and the plan check it sends
-    // after a turn that changed the source but not the plan, are Vibe64's own.
-    ...(turn.metadata?.vibe64Note === true && turn.user ? { user: null, system: { ...turn.user, role: "system" } } : {}),
+    // A note Vibe64 steered into a working turn, after Save or Update changed the session, the plan check it sends after
+    // a turn that changed the source but not the plan, and every message it sends the AI by itself (a plan's next step,
+    // its Review and Deslop, "Why couldn't the final check run?"), are Vibe64's own, never the person's bubble.
+    ...((turn.metadata?.vibe64Note === true || turn.metadata?.actorId === "app") && turn.user
+      ? { user: null, system: { ...turn.user, role: "system" } } : {}),
     // A Learning watch wake is application-origin: show its short status, not the teacher prompt.
     ...(learningGuidancePresentation(turn.user) ? {
       user: null,

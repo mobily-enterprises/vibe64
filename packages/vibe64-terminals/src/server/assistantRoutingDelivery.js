@@ -12,7 +12,6 @@ import {
   vibe64AssistantSelectionFromMetadata
 } from "@local/vibe64-runtime/shared";
 import {
-  assistantModeLabel,
   assistantModePrompt,
   assistantWorkflowInstructions,
   assistantGoalIsActive,
@@ -21,7 +20,6 @@ import {
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantTaskPurpose, uiPassRequest } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import {
-  WHOLE_CHECKS_LABEL,
   assistantRunsWholeChecks,
   assistantWholeChecksInstructions
 } from "@local/vibe64-runtime/shared/assistantWholeChecks";
@@ -135,9 +133,10 @@ function createAssistantRoutingDelivery({
     const planReview = assistantRunsPlanReview(state);
     // The plan's Verification, when no host runner runs it: Senior runs it once, in its own turn.
     const checks = assistantRunsWholeChecks(state);
-    let followupLabel = state.stage === "planning" ? "Continue planning" : "Continue implementation";
-    if (state.stage === "review") followupLabel = planReview ? "Review and Deslop" : `${assistantModeLabel(modelRole)} review`;
-    if (checks) followupLabel = WHOLE_CHECKS_LABEL;
+    // A follow-up Vibe64 sends by itself is Vibe64's message in the chat, never the person's (11 Dec 2026: the owner saw
+    // "Why couldn't the final check run?" in their own bubble and asked who wrote it); the person's Continue is theirs.
+    const automatic = followup && context.continuedByPerson !== true;
+    const vibe64Sends = automatic ? { actorId: "app", actorDisplayName: "Vibe64" } : {};
     const selection = state.assignments[modelRole];
     const input = activeMessage(state);
     const messageId = input.messageId || state.messageId;
@@ -187,7 +186,7 @@ function createAssistantRoutingDelivery({
             ...(!followup ? state.input.turnMetadata : {}),
             assistantSelection: selection,
             assistantRouting: attribution(state, followup),
-            ...(followup ? { actorId: "app", actorDisplayName: followupLabel } : {})
+            ...vibe64Sends
           }
         });
         state.status = "working";
@@ -347,7 +346,6 @@ function createAssistantRoutingDelivery({
     if (switched && !context.routingConversationId) await records.announceSelection(context);
     records.mark(state.messageId, "selection-saved");
     const { onPromptSending = doNothing } = context;
-    const automatic = followup && context.continuedByPerson !== true;
     const sent = (sendContext) => dispatch(sessionId, {
       ...(followup ? {} : state.input),
       messageId,
@@ -359,7 +357,7 @@ function createAssistantRoutingDelivery({
       turnMetadata: {
         ...(!followup ? state.input.turnMetadata : {}),
         assistantRouting: attribution(state, followup),
-        ...(followup ? { actor: "app", actorLabel: followupLabel } : {})
+        ...vibe64Sends
       },
       onPromptSending: async ({ threadId }) => {
         if (!followup) await onPromptSending({ threadId, assistantSelection: selection });

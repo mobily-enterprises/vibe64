@@ -3427,7 +3427,14 @@ for the person, headline "Plan stopped: tests still failing after one fix"
 it. A host's run that stopped the plan (failed after its fix, or couldn't run)
 gets one Senior report turn (`reportFailure`) on the chat's request as it is (the
 check's own, or the answered message's that replaced it, E81), shown as "What
-failed in the final check?" or "Why couldn't the final check run?". It checks the
+failed in the final check?" or "Why couldn't the final check run?". Every message
+Vibe64 sends the AI by itself (`deliver`'s automatic follow-up: a plan's next
+step, its Review and Deslop, a report turn; not the person's Continue) is Vibe64's
+in the chat: its turn carries `actorId` "app" (`conversationReviewActorMetadata`
+keeps it over the person who sent the request) and the chat shows it as Vibe64's
+row, never the person's bubble (`conversationTurnPresentation`; 11 Dec 2026, the
+owner saw "Why couldn't the final check run?" in their own bubble and asked who
+wrote it). It checks the
 environment first (`CHECK_ENVIRONMENT_FIRST`) and writes in its reply what
 failed (the parts and test files), why, what was tried and what the person
 should do (Retry, a decision, a fix outside the code); it fixes nothing, changes

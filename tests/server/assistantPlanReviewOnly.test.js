@@ -8,6 +8,7 @@ import { manageWorkPlan, readPlanState, readWorkPlan, writePlanState } from "../
 import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { afterPlanBase, rememberAfterPlanBase } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
+import { conversationActorMetadata, conversationReviewActorMetadata } from "../../packages/vibe64-terminals/src/server/conversationActor.js";
 
 // A plan's one automatic step: its implementing turn reports it finished, the server checks every item is proven, and
 // one Senior turn reviews and deslops the plan's changes and completes it. Nothing else starts at a turn's end: no plan
@@ -51,6 +52,20 @@ test("a plan its implementing turn reports finished gets one Review and Deslop o
   assert.deepEqual(saves, [1], "saved once, after the archive");
   assert.equal(f.state().wholeChecks, undefined, "nothing asks the person after it");
   assert.ok(!noticeTexts(f).some((text) => /full test suite/u.test(text)));
+});
+
+// 11 Dec 2026: the owner saw "Why couldn't the final check run?" in their own bubble and asked who wrote it. A message
+// Vibe64 sends the AI by itself is sent as Vibe64's (the chat shows it as Vibe64's row); the person's own stays theirs.
+test("a follow-up Vibe64 sends by itself is sent as Vibe64's, the person's own message as theirs", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+  await implement(f);
+  const [own, review] = f.sends;
+  assert.notEqual(own.input.turnMetadata?.actorId, "app", "the person's request is theirs");
+  assert.deepEqual([review.input.turnMetadata.actorId, review.input.turnMetadata.actorDisplayName], ["app", "Vibe64"]);
+  // However the chat entry's sender is reckoned from the person who sent the request, Vibe64's mark stands.
+  const person = await conversationActorMetadata({ vibe64User: { username: "merc", displayName: "Merc" } });
+  assert.deepEqual({ ...person, ...conversationReviewActorMetadata({ actorId: "app" }) }, { actorId: "app", actorDisplayName: "Vibe64" });
+  assert.deepEqual({ ...person, ...conversationReviewActorMetadata({}) }, person);
 });
 
 test("a finish report while an item is still - [ ] is refused in every mode, and nothing starts", async (t) => {

@@ -152,7 +152,9 @@ the evidence), what was tried (the one automatic fix) and what you should do:
 **Retry** once an environmental cause is fixed, a decision only you can make, or
 a fix outside the code. A check that couldn't run gets the same kind of turn,
 shown as **Why couldn't the final check run?**, saying which check, why and what
-to do. The turn fixes nothing and changes nothing about the plan, which stays
+to do. Like every message Vibe64 sends the AI by itself (a plan's next step, its
+Review and Deslop), these show in the chat as Vibe64's own rows, never as your
+messages. The turn fixes nothing and changes nothing about the plan, which stays
 stopped. When you talked to the AI while the check ran, neither the automatic
 fix nor this turn starts beside its answer: the card reads **Plan stopped: the
 final check failed** (or **couldn't run**) until that answer ends (or, if it

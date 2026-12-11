@@ -21,6 +21,15 @@ describe("main chat turn presentation", () => {
     expect(typed.system).toBeUndefined();
   });
 
+  // 11 Dec 2026: the owner saw "Why couldn't the final check run?" in their own bubble and asked who wrote it.
+  it("shows a message Vibe64 sent the AI by itself as Vibe64's row, not as the person's message", () => {
+    const asked = { role: "user", text: "Why couldn't the final check run?", messageId: "report-1", at: "2026-12-11T02:51:39.000Z" };
+    const shown = conversationTurnPresentation({ turnId: "000533", metadata: { actorId: "app", actorDisplayName: "Vibe64" },
+      user: asked, messages: [asked] });
+    expect(shown.user).toBeNull();
+    expect(shown.system).toMatchObject({ role: "system", text: "Why couldn't the final check run?", messageId: "report-1" });
+  });
+
   it("gives a turn interruption's system row its red entry in Main chat, temporary chats and AI tasks' Chat", () => {
     const entry = { cause: "crash", at: "2026-11-24T04:18:05.000Z", outcome: "resumed", crashMessage: "read ECONNRESET" };
     const system = { role: "system", text: "Vibe64 crashed at 04:18 UTC: read ECONNRESET.\nResumed after Vibe64 restarted at 04:18 UTC.",
