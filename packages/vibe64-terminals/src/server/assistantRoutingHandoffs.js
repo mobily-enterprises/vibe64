@@ -130,6 +130,11 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
         throw failure("The plan stopped: only the person's Retry or Fix it starts it again. Tell them which, and why it " +
           "stopped; nothing changed.", "vibe64_assistant_plan_start_stopped");
       }
+      // The request is the plan's from now on, as Implement plan makes it: Stop, a turn that ends unfinished and Retry
+      // act on the plan the same way, however it started (11 Dec 2026, daniela: Stop ended a request whose AI had
+      // started the plan, and the plan stayed Building with nothing running).
+      state.planInvolved = true;
+      await records.save(context, state);
       if (!current) await records.recordPlanState(context, { state: "building" });
       return { ok: true, state: current?.state || "building", started: !current };
     });

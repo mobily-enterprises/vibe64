@@ -3334,7 +3334,11 @@ never a pass or a task, and one that may act (a turn that may only answer or
 only plan is told to run `plan act`), with an active plan: a plan not running
 becomes Building, one already Building or Checking stays as it is, and a stopped
 plan is refused (`vibe64_assistant_plan_start_stopped`): only the person's Retry
-or Fix it starts it again. The AI's first tick of an item as built (a plan write
+or Fix it starts it again. Started, the request is the plan's own
+(`planInvolved`), as Implement plan makes it, so Stop, a turn that ends unfinished
+and Retry act on the plan however it started (11 Dec 2026, daniela: Stop ended a
+request whose AI had started the plan, and the plan stayed Building with nothing
+running). The AI's first tick of an item as built (a plan write
 that builds more items than the plan had) starts a plan not running the same way,
 for a turn that did not run `plan start`; a turn that may not start it, or a
 stopped plan, keeps the tick and leaves the plan as it is. A report never starts a

@@ -167,3 +167,23 @@ test("an amendment while the plan is Building goes Junior, Senior, Junior, and t
   await tick(plan, revisions);
   assert.equal(await barLine(f), "Plan: building · 1 of 2 built", "the bar counts as Junior ticks");
 });
+
+// 11 Dec 2026, daniela: "Make a plan with two items ... and build it straight away"; the AI saved the plan and started
+// it, the bar said "Plan: building · 0 of 2 built", and the person's Stop ended the request but left the plan Building,
+// with nothing running and no Retry.
+test("a plan the AI started is the request's own: Stop stops it with Retry, and a turn that ends unfinished stops it too", async t => {
+  for (const ending of ["stop", "ended"]) {
+    const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
+    await f.service.send("session-1", { messageId: "request-1", submissionKind: "send",
+      message: "Make a plan with two items and build it straight away." }, f.context);
+    const { plan } = await planCommands(f);
+    await plan({ operation: "new", text: notBuilt });
+    await plan({ operation: "start" });
+    assert.equal(f.state().planInvolved, true, ending);
+    if (ending === "stop") await f.service.stop("session-1", f.context);
+    await f.service.afterTurn("session-1", end(f.state(), ending === "stop" ? "interrupted" : "completed"), f.context);
+    const { state, stopped } = await readPlanState(f.context);
+    assert.deepEqual([state, stopped.reason], ["stopped", ending], ending);
+    assert.match(await barLine(f, false), /^Plan stopped/u, ending);
+  }
+});
