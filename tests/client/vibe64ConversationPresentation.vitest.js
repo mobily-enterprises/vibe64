@@ -1,4 +1,8 @@
+import { createSSRApp, h } from "vue";
+import { renderToString } from "vue/server-renderer";
+import { createVuetify } from "vuetify";
 import { describe, expect, it } from "vitest";
+import ContextZap from "../../src/components/studio/vibe64-session/Vibe64ContextZap.vue";
 import { conversationTurnPresentation } from "../../src/lib/vibe64ConversationPresentation.js";
 import { temporaryAiTranscript } from "../../src/lib/vibe64TemporaryAiTasks.js";
 import { aiTaskTranscript } from "../../src/lib/vibe64AiTaskConversation.js";
@@ -69,6 +73,31 @@ describe("main chat turn presentation", () => {
       const adapter = { conversation: { turns: [turn({ by: "person", name: "Ben", at })] }, delivery: null, actions: {} };
       const options = { routingRequest: null, working: false, scrollKey: "x", actions: {} };
       expect(temporaryAiTranscript(adapter, options).conversation.turns[0].system.text).toBe(`Stopped by Ben at ${viewerTime}.${remains}`);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
+  // 11 Dec 2026: the owner asked for a zap to be obvious in the chat, highlighted, there after a reload too.
+  it("highlights a zap's notice with its time on the viewer's own clock", async () => {
+    const zone = process.env.TZ;
+    process.env.TZ = "Asia/Tokyo";
+    try {
+      const at = "2026-12-11T05:23:00.000Z";
+      const text = "Context zapped at Dec 11, 05:23 UTC; the AI starts a fresh conversation and can't see the chat above.";
+      const system = { role: "system", text, messageId: "conversation-zap-op" };
+      const shown = conversationTurnPresentation({ turnId: "000011", metadata: { vibe64ContextZap: { at } }, system, messages: [system] });
+      expect(shown.system).toMatchObject({ text, contextZap: { at } });
+      expect(conversationTurnPresentation({ turnId: "000012", system, messages: [system] }).system.contextZap).toBeUndefined();
+      const app = createSSRApp({ render: () => h(ContextZap, { entry: shown.system.contextZap }) });
+      app.use(createVuetify());
+      const html = await renderToString(app);
+      const viewerTime = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      expect(html).toContain("v-alert");
+      expect(html).toContain("text-info");
+      expect(html).toContain(`Context zapped at ${viewerTime}; the AI starts a fresh conversation and can&#39;t see the chat above.`);
+      expect(viewerTime).not.toMatch(/05:23/u);
     } finally {
       if (zone === undefined) delete process.env.TZ;
       else process.env.TZ = zone;

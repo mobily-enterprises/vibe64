@@ -402,7 +402,10 @@ test("zap replaces the native conversation with a one-line handover, once per op
     .flatMap((turn) => turn.messages).filter((message) => message.role === "system").map((message) => message.text);
   const clock = `${new Date(saved.handover.slice(21, saved.handover.indexOf(";"))).toISOString().slice(11, 16)} UTC`;
   assert.equal((await notices()).length, 1);
-  assert.match((await notices())[0], new RegExp(`^Context zapped at \\w{3} \\d{1,2}, ${clock}: the AI starts a fresh conversation`, "u"));
+  assert.match((await notices())[0], new RegExp(`^Context zapped at \\w{3} \\d{1,2}, ${clock}; the AI starts a fresh conversation`, "u"));
+  // Its time is a field too, so the chat highlights it on the viewer's own clock.
+  const [zapTurn] = (await f.runtime.store.readConversationLog("session-1")).filter((turn) => turn.metadata?.vibe64ContextZap);
+  assert.deepEqual(zapTurn.metadata.vibe64ContextZap, { at: saved.handover.slice(21, saved.handover.indexOf(";")) });
   // The retry returns the same replacement and writes nothing.
   const changeover = f.session.metadata.assistant_changeover;
   const write = f.runtime.store.writeMetadataValue;

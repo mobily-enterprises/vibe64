@@ -55,6 +55,17 @@ function turnStopPresentation(turn, clock = localClock) {
   return stop && turn.system ? { system: { ...turn.system, text: turnStopNoticeText(stop, clock) } } : {};
 }
 
+/**
+ * A zap's notice (serviceAgentConversations.js writes it), from its turn's metadata, as the highlighted entry
+ * Vibe64ContextZap.vue draws, so the point where the AI's context was reset stands out in the chat.
+ * @param {{ system?: object, metadata?: { vibe64ContextZap?: { at: string } } }} turn
+ */
+function contextZapPresentation(turn) {
+  return turn.metadata?.vibe64ContextZap?.at && turn.system
+    ? { system: { ...turn.system, contextZap: turn.metadata.vibe64ContextZap } }
+    : {};
+}
+
 function conversationTurnPresentation(turn) {
   const selection = turn.metadata?.assistantSelection;
   return {
@@ -68,6 +79,7 @@ function conversationTurnPresentation(turn) {
     } : {}),
     ...turnInterruptionPresentation(turn),
     ...turnStopPresentation(turn),
+    ...contextZapPresentation(turn),
     // A note Vibe64 steered into a working turn, after Save or Update changed the session, the plan check it sends after
     // a turn that changed the source but not the plan, and every message it sends the AI by itself (a plan's next step,
     // its Review and Deslop, "Why couldn't the final check run?"), are Vibe64's own, never the person's bubble.
@@ -95,6 +107,7 @@ function conversationTurnsPresentation(turns) {
 }
 
 export {
+  contextZapPresentation,
   conversationTurnPresentation,
   conversationTurnsPresentation,
   turnInterruptionPresentation,

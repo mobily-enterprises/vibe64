@@ -13,7 +13,7 @@ import {
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import { replaceNativeConversation, requireCompletedConversationRewind } from "./assistantChangeover.js";
-import { isZapHandover, zapHandover, zapNotice } from "../shared/conversationZap.js";
+import { isZapHandover, zapHandover, zapHandoverTime, zapNotice } from "../shared/conversationZap.js";
 import path from "node:path";
 import { vibe64Result } from "./terminalShared.js";
 import { assertProjectEffectAdmission } from "@local/vibe64-core/server/projectRequestContext";
@@ -270,11 +270,13 @@ function createServiceAgentConversations({
     if (typeof operationId !== "string" || !operationId || operationId.length > 200) {
       throw new AppError(400, "Zap requires an operation id of at most 200 characters.", { code: "vibe64_conversation_zap_invalid" });
     }
-    // The chat's notice at the zap, written once per zap (its message id) and shown to its open chats.
+    // The chat's notice at the zap, written once per zap (its message id) and shown to its open chats, highlighted.
     async function writeZapNotice(context, replacement) {
       const turn = await context.runtime.store.writeConversationSystemMessage(sessionId, {
         messageId: `conversation-zap-${replacement.operationId}`,
-        text: zapNotice(replacement.handover)
+        text: zapNotice(replacement.handover),
+        // Its time as a field, so the chat highlights it on the viewer's own clock (vibe64ConversationPresentation.js).
+        data: { vibe64ContextZap: { at: zapHandoverTime(replacement.handover) } }
       });
       if (turn) {
         await publishAgentSessionChanged(sessionId, {

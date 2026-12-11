@@ -25,12 +25,30 @@ function isZapHandover(handover) {
 }
 
 /**
- * The chat's notice for a zap, at the time its handover names.
+ * When a zap reset the context, as its handover names it.
+ * @param {string} handover a zap's handover
+ */
+function zapHandoverTime(handover) {
+  return handover.slice(ZAP_HANDOVER_PREFIX.length, handover.indexOf(";"));
+}
+
+/**
+ * The chat's notice for a zap, at its time on the given clock: UTC in the saved text, the viewer's own in the chat's
+ * highlighted entry (Vibe64ContextZap.vue).
+ * @param {string} at the zap's ISO time
+ * @param {(at: string, options: { date: boolean }) => string} [clock]
+ */
+function zapNoticeText(at, clock = utcClock) {
+  const when = clock(at, { date: true });
+  return `Context zapped${when ? ` at ${when}` : ""}; the AI starts a fresh conversation and can't see the chat above.`;
+}
+
+/**
+ * The saved text of a zap's notice, at the time its handover names.
  * @param {string} handover a zap's handover
  */
 function zapNotice(handover) {
-  const at = utcClock(handover.slice(ZAP_HANDOVER_PREFIX.length, handover.indexOf(";")), { date: true });
-  return `Context zapped${at ? ` at ${at}` : ""}: the AI starts a fresh conversation and can't see the chat above.`;
+  return zapNoticeText(zapHandoverTime(handover));
 }
 
-export { ZAP_HANDOVER_PREFIX, isZapHandover, zapHandover, zapNotice };
+export { ZAP_HANDOVER_PREFIX, isZapHandover, zapHandover, zapHandoverTime, zapNotice, zapNoticeText };

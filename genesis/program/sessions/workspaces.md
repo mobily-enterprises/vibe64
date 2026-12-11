@@ -122,6 +122,7 @@ that turn without dropping either half. No saved history is rewritten.
 - `src/composables/useVibe64SessionRenewal.js`
 - `src/composables/useVibe64SessionRenewalZap.js`
 - `packages/vibe64-terminals/src/shared/conversationZap.js`
+- `src/components/studio/vibe64-session/Vibe64ContextZap.vue`
 - `src/composables/useVibe64SessionRenewalDraft.js`
 - `src/composables/useVibe64SessionRenewalPolling.js`
 - `src/composables/useVibe64SessionRenewalSuccessor.js`
@@ -162,12 +163,15 @@ operation finishes or returns that replacement, and a zap while an earlier zap s
 dialog reopened, a new operation) returns that waiting zap. A zap writes the chat's notice at that point,
 `zapNotice()` worded from the handover's time, as a system message whose id is the zap's operation id
 (`conversation-zap-<operationId>`), so a retry adds none and writes one a lost write left out, and publishes it to open
-chats as an `upsert-turn` patch. The fresh conversation's first message carries that line and none of
+chats as an `upsert-turn` patch. Its turn keeps the time as `vibe64ContextZap: { at }`, which
+`vibe64ConversationPresentation.js` hands to `Vibe64ContextZap.vue`: a tonal info box, like a turn interruption's, with
+`zapNoticeText()` on the viewer's own clock. The fresh conversation's first message carries that line and none of
 the chat: `mainConversationBinding.js` gives the catch-up a budget of JSKIT's empty envelope for a zap's handover, for
 hosts without context usage (OpenCode) only while a zap awaits its first message, so their 30-message window is
 otherwise unchanged. Other engines' and Codex providers' earlier conversations stay bound. Tests:
 `vibe64TerminalSessionWorkAdmission.unit.test.js`, `claudeStreamJson.unit.test.js`, `assistantChangeover.unit.test.js`,
-`vibe64SessionsDirect.unit.test.js`, `useVibe64SessionRenewal.vitest.js`, `vibe64SessionRenewalUi.vitest.js`.
+`vibe64SessionsDirect.unit.test.js`, `useVibe64SessionRenewal.vitest.js`, `vibe64SessionRenewalUi.vitest.js`,
+`vibe64ConversationPresentation.vitest.js`.
 
 Source creation refuses any existing destination before preparing a Git baseline
 or refreshing a mirror. An existing checkout, including one left unattached by

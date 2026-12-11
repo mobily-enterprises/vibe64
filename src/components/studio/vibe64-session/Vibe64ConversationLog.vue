@@ -48,6 +48,7 @@
     <template #system-message="{ message }">
       <Vibe64ProjectMessage v-if="message.projectMessage" :details="message.projectMessage" :at="message.displayAt" />
       <Vibe64TurnInterruption v-else-if="message.turnInterruption" :entry="message.turnInterruption" />
+      <Vibe64ContextZap v-else-if="message.contextZap" :entry="message.contextZap" />
       <Vibe64ConversationStatus v-else :message="message" @check-delivery="emit('resend-turn', $event)" @link-click="adapter.actions.openLink" />
     </template>
     <template #user-message-actions="{ message, turn }">
@@ -175,6 +176,7 @@ import { Vibe64PageLinkCards } from "@local/vibe64-pages/client";
 import Vibe64ConversationStatus from "./Vibe64ConversationStatus.vue";
 import Vibe64ProjectMessage from "./Vibe64ProjectMessage.vue";
 import Vibe64TurnInterruption from "./Vibe64TurnInterruption.vue";
+import Vibe64ContextZap from "./Vibe64ContextZap.vue";
 import Vibe64ConversationAttachments from "./Vibe64ConversationAttachments.vue";
 import Vibe64SteerReplyNote from "./Vibe64SteerReplyNote.vue";
 import { usesCommentaryForThinking } from "@/lib/vibe64ThinkingPresentation.js";

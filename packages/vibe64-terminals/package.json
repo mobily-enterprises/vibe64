@@ -34,6 +34,7 @@
     "./shared/sessionWorkChanges": "./src/shared/sessionWorkChanges.js",
     "./shared/turnInterruptionText": "./src/shared/turnInterruptionText.js",
     "./shared/turnStopText": "./src/shared/turnStopText.js",
+    "./shared/conversationZap": "./src/shared/conversationZap.js",
     "./server/turnInterruptions": "./src/server/turnInterruptions.js",
     "./server/retainedConversationHelper": "./src/server/retainedConversationHelper.js",
     "./server/practiceAgentGuidance": "./src/server/practiceAgentGuidance.js",

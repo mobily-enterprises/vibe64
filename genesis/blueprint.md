@@ -627,9 +627,10 @@ can't see") and none of the earlier chat, whichever AI the session uses. It
 needs no handover, no new session and no AI call, is refused while the session
 is busy, and a retried request never zaps twice. It resets the AI the session
 uses now; switching to an AI the session used before resumes that AI's own
-earlier conversation, as switching always does. The chat keeps a Status notice at
-the point of the zap, with its time ("Context zapped at <time>: the AI starts a
-fresh conversation and can't see the chat above"), shown live and after a reload.
+earlier conversation, as switching always does. The chat keeps a highlighted notice
+at the point of the zap, with its time on the viewer's clock ("Context zapped at
+<time>; the AI starts a fresh conversation and can't see the chat above"), shown
+live and after a reload.
 
 Renewing a session keeps its current AI by default, while letting the person
 choose any other connected assistant application, provider, model, and thinking
