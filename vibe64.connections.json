@@ -1,11 +1,3 @@
 {
-  "repositories": [
-    {
-      "name": "JSKIT starters",
-      "repository": "https://github.com/vibe64-dev/seed-jskit",
-      "relationship": "dependency",
-      "type": "custom",
-      "script": "tooling/development/connected-starters.mjs"
-    }
-  ]
+  "repositories": []
 }

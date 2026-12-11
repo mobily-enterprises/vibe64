@@ -82,7 +82,6 @@
 - Default package type: `npm`
 - Sources file: `.development/connected.json`
 - Verify `Compose and verify connected Node packages` with `nodejs` `git`: `node` `tooling/development/compose.mjs` `verify` `.development/connected.json`
-- Custom runner with `nodejs`: `node`
 
 ## Resource estimates
 
