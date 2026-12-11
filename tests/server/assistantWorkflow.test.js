@@ -653,9 +653,11 @@ for (const [name, steered, final] of [
   assert.deepEqual(f.saves, []);
 });
 
-// Item 31 (the owner: "A plan continues when a person speaks"): the steer made the turn's report stale, and the turn
-// ended without another, so its step goes on with a turn that reports again; the plan never stops for a message.
-test("a check of the plan steered after its outcome, that never reports again, goes on with its step: the plan builds on", async t => {
+// Item 31 (the owner: "A plan continues when a person speaks") made a steer after the report stale, so the step went on
+// with a turn that reports again. For a Review and Deslop that completed the plan, the plan's own state decides (the
+// owner, 11 Dec 2026, after public's "general" ran its whole review again for "Are you doing anything right now?"): its
+// final reply is there, so the final check runs and the plan is archived and saved, with no other turn.
+test("a check of the plan steered after its outcome, that never reports again: the plan it completed goes to its final check", async t => {
   const f = await checking(t);
   await completePlan(f);
   await report(f, "complete");
@@ -663,9 +665,9 @@ test("a check of the plan steered after its outcome, that never reports again, g
   steeredTail(f, "status", "Plan complete.");
   const sent = f.sends.length;
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal((await readPlanState(f.context)).state, "building", "the steer made its report stale; its step goes on");
-  assert.equal(f.sends.length, sent + 1);
-  assert.deepEqual(f.saves, []);
+  assert.equal((await planHistory(f.context)).length, 1, "the completed plan is checked and archived");
+  assert.equal(f.sends.length, sent, "no other turn runs");
+  assert.deepEqual(f.saves, [0], "Save runs once, last");
 });
 
 test("a person's steer into Junior's implementation keeps the plan Building: its later handoff starts the Review and Deslop", async t => {

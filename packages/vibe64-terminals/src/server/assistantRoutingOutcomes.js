@@ -169,6 +169,21 @@ async function checkingBefore(context, since) {
 }
 
 /**
+ * Whether the request's turn ended with its final reply: its own chat entry, then each later one that a steer of it or
+ * no user message starts, up to any other message, holds an answer of the AI's.
+ * @param {{ readConversationTail: Function }} store
+ * @param {string} sessionId
+ * @param {object} state the request
+ */
+async function finalReplyConfirmed(store, sessionId, state) {
+  const steered = (state.steering || []).map(({ messageId }) => messageId);
+  const entries = await store.readConversationTail(sessionId, { userLimit: 2 + steered.length });
+  const own = entries.findIndex(turn => turn.user?.messageId === (activeMessage(state).messageId || state.messageId));
+  const other = entries.findIndex((turn, index) => index > own && turn.user && !steered.includes(turn.user.messageId));
+  return own >= 0 && entries.slice(own, other < 0 ? undefined : other).some(turn => turn.assistant?.text?.trim());
+}
+
+/**
  * What follows a workflow turn: the outcome its agent reports, the next automatic step, and the
  * reconciliation of a request that a restart interrupted.
  * @param {object} dependencies
@@ -509,6 +524,16 @@ function createAssistantRoutingOutcomes({
         return;
       }
       const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
+      // The plan's Review and Deslop completed the plan, which only it can (vibe64_work_plan_review_completes), and its final
+      // reply is there: its final check runs, then Vibe64 archives the plan and saves the work, whatever came after the
+      // turn's report. The plan's own state decides (the owner, 11 Dec 2026, choosing it over item 31 for a completed
+      // plan): public's "general" answered "Are you doing anything right now?" after its review's report, which went stale,
+      // and the whole review ran again before the final check.
+      if (assistantRunsPlanReview(state) && !state.stopped && run.state === "completed" && plan?.status === "completed" &&
+          await finalReplyConfirmed(context.runtime.store, sessionId, state)) {
+        checking = await planChecks.beginPlanCheck(context, state);
+        return;
+      }
       // The person's steer made the turn's report stale and the turn ended without another: its step goes on with a
       // turn that reads the steer, as a report of continue without progress does (item 31: only Stop stops a plan).
       if (works && !state.stopped && run.state === "completed" && !outcome && state.reportSteered === state.turnId) {
@@ -538,13 +563,7 @@ function createAssistantRoutingOutcomes({
         return;
       }
       if (outcome.decision === "complete") {
-        const steered = (state.steering || []).map(({ messageId }) => messageId);
-        const entries = await context.runtime.store.readConversationTail(sessionId, { userLimit: 2 + steered.length });
-        // The turn's span: its own entry, then each later one that a steer of it or no user message starts, up to any other message.
-        const own = entries.findIndex(turn => turn.user?.messageId === (activeMessage(state).messageId || state.messageId));
-        const other = entries.findIndex((turn, index) => index > own && turn.user && !steered.includes(turn.user.messageId));
-        const hasFinal = own >= 0 && entries.slice(own, other < 0 ? undefined : other).some(turn => turn.assistant?.text?.trim());
-        if (!hasFinal) {
+        if (!await finalReplyConfirmed(context.runtime.store, sessionId, state)) {
           state.status = "complete";
           state.error = "The work finished, but its final explanation was not confirmed.";
           await records.save(context, state);
@@ -552,11 +571,6 @@ function createAssistantRoutingOutcomes({
         }
       }
       if (outcome.decision === "complete") {
-        // The plan's Review and Deslop completed the plan: its final check runs, then Vibe64 archives it and saves the work.
-        if (assistantRunsPlanReview(state) && plan?.status === "completed") {
-          checking = await planChecks.beginPlanCheck(context, state);
-          return;
-        }
         // A plan found completed but not archived (an earlier archive failed) is archived at once, and the request ends
         // with it: only the plan's Review and Deslop completes a plan (vibe64_work_plan_review_completes).
         if (plan?.status === "completed") {

@@ -219,6 +219,35 @@ test("a steer after a finish report makes it stale: the turn's end starts no rev
   }
 });
 
+// 11 Dec 2026, public's "general": the Review and Deslop completed the plan and reported, then the person asked "Are you
+// doing anything right now?" into its still-open turn (a background command of the AI held it), which made the report
+// stale; the turn's end ran the review again. The plan's own state decides: completed, its final check runs.
+test("a Review and Deslop that completed the plan with its final reply goes to the final check, even when a message made its report stale", async (t) => {
+  for (const steered of [false, true]) {
+    const saves = [];
+    const f = await fixture(t, { mode: "auto" }, { readyPlan: false, onPlanCompleted: async () => {
+      saves.push(1);
+      return "Saved.";
+    } });
+    await implement(f);
+    await tickItems(f);
+    await completePlan(f);
+    await reportOutcome(f, "complete", { involved: true });
+    if (steered) await steerIn(f, "Are you doing anything right now?");
+    // The review's own reply is there, and the steer's answer after it.
+    const own = { user: { messageId: f.state().followup.messageId, text: "Senior reviews and deslops the plan's changes." },
+      assistant: { text: "The plan is complete." }, messages: [{ role: "assistant", text: "The plan is complete." }] };
+    const answered = (f.state().steering || []).map(({ messageId }) => ({ user: { messageId, text: "Are you doing anything right now?" },
+      assistant: { text: "No, I'm finished." }, messages: [{ role: "assistant", text: "No, I'm finished." }] }));
+    f.context.runtime.store.readConversationTail = async () => [own, ...answered];
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
+    await f.service.afterTurn("session-1", end({ turnId: "another-turn" }), f.context);
+    assert.equal(reviewSends(f).length, 1, `steered ${steered}: the review never runs again`);
+    assert.equal(await readWorkPlan(f.context), null, `steered ${steered}: the completed plan is archived after its check`);
+    assert.deepEqual(saves, [1], `steered ${steered}: saved once`);
+  }
+});
+
 test("a finish report at the stall rule stops the plan, and the person's Retry starts its Review and Deslop", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await publishPlanFixture(f.context, planWith());

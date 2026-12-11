@@ -3483,7 +3483,11 @@ The person's message never stops or pauses a plan that builds; only Stop stops a
 plan (items 31-34, 8 Dec 2026, the owner: "A plan continues when a person
 speaks"). Steered into the plan's running turn, it joins that turn
 (`joinSteering`, which makes the turn's report stale) and the plan goes on: the
-turn's next report moves it as any report does. Sent between the plan's turns
+turn's next report moves it as any report does. One exception: a Review and
+Deslop that completed the plan, and whose final reply is there, goes to the
+final check at its turn's end, report stale or not (`afterTurn`; the owner, 11
+Dec 2026, after a status question ran public's whole review again). The plan's
+state decides, and the check tests the code as it now is. Sent between the plan's turns
 (`worksPlan`: the plan is Building, Senior's change to it too), it joins the plan's request as accepted
 steering (`joinPlan`): the chat shows the bubble at once (`writeMessage`), no
 request of its own is dispatched, and the plan's next turn carries it in its
