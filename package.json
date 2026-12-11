@@ -181,10 +181,10 @@
     "ws": "^8.20.1"
   },
   "devDependencies": {
-    "@jskit-ai/agent-docs": "0.1.441",
+    "@jskit-ai/agent-docs": "0.1.443",
     "@jskit-ai/auth-web": "0.2.106",
     "@jskit-ai/config-eslint": "0.1.260",
-    "@jskit-ai/jskit-catalog": "0.2.193",
+    "@jskit-ai/jskit-catalog": "0.2.195",
     "@jskit-ai/release": "0.1.24",
     "@playwright/test": "1.61.1",
     "@typescript-eslint/eslint-plugin": "8.72.2",
@@ -193,8 +193,8 @@
     "chokidar": "5.0.0",
     "esbuild": "0.28.2",
     "eslint": "^10.8.0",
-    "genesis-compiler": "^1.10.46",
-    "genesis-stack": "^1.4.23",
+    "genesis-compiler": "^1.10.48",
+    "genesis-stack": "^1.4.24",
     "semver": "7.8.5",
     "vite": "^8.3.0",
     "vite-plugin-vuetify": "^2.1.3",
