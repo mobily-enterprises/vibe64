@@ -438,6 +438,11 @@ function createSessionAgentProviderCalls({
     return callSessionProvider("interruptTurn", sessionId, input, options);
   }
 
+  /** A person's stop of one background item of the session's Main turn: `input.itemId` names it. */
+  function stopBackgroundTask(sessionId = "", input = {}, options = {}) {
+    return callSessionProvider("stopBackgroundTask", sessionId, input, options);
+  }
+
   function readConversation(sessionId = "", input = {}, options = {}) {
     return callSessionProvider("readConversation", sessionId, input, options);
   }
@@ -551,6 +556,7 @@ function createSessionAgentProviderCalls({
     inspectMessageAdmission,
     interruptDetachedChatTurn,
     interruptTurn,
+    stopBackgroundTask,
     readConversation,
     readEphemeralConversation,
     readTerminal,

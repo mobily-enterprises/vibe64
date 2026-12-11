@@ -48,6 +48,8 @@
           <span>Assistant is working<span class="studio-autopilot__reasoning-dots" aria-hidden="true"><span class="studio-autopilot__reasoning-dot">.</span><span class="studio-autopilot__reasoning-dot">.</span><span class="studio-autopilot__reasoning-dot">.</span></span></span>
         </template>
       </AssistantComposerSupport>
+      <!-- What the turn waits on in the background, under the working line while it says so, each with its own Stop. -->
+      <Vibe64BackgroundItems :state="backgroundItems" />
     </template>
     <template #composer="{ composerBlocked, setVoiceFeedbackTarget }">
       <div
@@ -281,6 +283,7 @@ import { vibe64AssistantSelectionLabel } from "@local/vibe64-runtime/shared";
 import { computed, inject, nextTick, onScopeDispose, ref, useId, watch } from "vue";
 import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
 import Vibe64AgentPlanUsage from "@/components/studio/vibe64-session/Vibe64AgentPlanUsage.vue";
+import Vibe64BackgroundItems from "./Vibe64BackgroundItems.vue";
 import Vibe64NextStep from "./Vibe64NextStep.vue";
 import Vibe64ProblemConsents from "./Vibe64ProblemConsents.vue";
 import Vibe64SecretQuestions from "./Vibe64SecretQuestions.vue";
@@ -301,6 +304,8 @@ import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY, planChecksPlace } from "@
 import { chatTurnsWithPlanState } from "@/lib/vibe64ChatDelivery.js";
 import { useVibe64MainChatPromptHints } from "@/composables/useVibe64MainChatPromptHints.js";
 import { useVibe64Passes } from "@/composables/useVibe64Passes.js";
+import { useVibe64BackgroundItems } from "@/composables/useVibe64BackgroundItems.js";
+import { backgroundWorkLabel } from "@/lib/vibe64BackgroundWorkLabel.js";
 import {
   useVibe64SessionTypingPresence
 } from "@/composables/useVibe64SessionTypingPresence.js";
@@ -432,6 +437,17 @@ const composerAssistantLabel = computed(() => {
 // The label pulses only while work is in progress; waiting, approval, restriction, typing and status labels stay still.
 const composerActivityAnimated = computed(() => testApproval.value?.state !== "waiting" && thinkingVisible.value &&
   !props.conversationLog?.error && !assistantRestrictionMessage.value && thinkingAnimated.value);
+// What the turn waits on in the background (public #64), listed under the working line while the line says so (no
+// connection, restriction or error label in its place), each item with its own Stop beside the turn's.
+const agentTurn = computed(() => props.session?.agentSession?.turn || {});
+const backgroundItems = useVibe64BackgroundItems({
+  active: () => agentActive.value && agentTurn.value.phase === "background" &&
+    composerAssistantLabel.value === backgroundWorkLabel(Number(agentTurn.value.backgroundTasks) || 0),
+  items: () => agentTurn.value.backgroundItems,
+  unknown: () => agentTurn.value.backgroundItemsUnknown === true,
+  count: () => agentTurn.value.backgroundTasks,
+  stop: (itemId) => props.conversationRuntime.stopBackgroundItem(itemId)
+});
 function showApprovedMessage(entry) {
   mainChat.value?.querySelector(`.vibe64-conversation-log [data-approval-id="${CSS.escape(entry.id)}"]`)
     ?.scrollIntoView({ block: "center", behavior: "smooth" });

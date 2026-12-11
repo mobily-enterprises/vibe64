@@ -157,8 +157,11 @@ function sessionRealtimePayload(sessionId, { session: sessionValue, originId, pr
     ...additionalFields
   } = additionalPayload;
   void _clientRefresh;
-  void _conversationLogPatch;
   void _conversationStream;
+  // Which saved turn the change wrote, never its text: a row written outside the engine's own output (a steered
+  // message's reply, a message to another project, a zap or routing notice) reaches no conversation subscription, so
+  // an open chat reads its saved turns again by this (11 Dec 2026: such rows showed only after a reload).
+  const changedTurnId = _conversationLogPatch?.type === "upsert-turn" ? String(_conversationLogPatch.turn?.turnId || "").trim() : "";
   const context = currentProjectRequestContext();
   const clientRefresh = {
     ...CLIENT_REFRESH_BY_REASON.get(String(reason || "").trim()),
@@ -174,6 +177,7 @@ function sessionRealtimePayload(sessionId, { session: sessionValue, originId, pr
     // outside any request has no context to supply it.
     projectSlug: String(projectSlug || context?.slug || session.projectSlug || additionalFields.projectSlug || "").trim(),
     ...(Object.keys(clientRefresh).length > 0 ? { clientRefresh } : {}),
+    ...(changedTurnId ? { conversationTurnChanged: changedTurnId } : {}),
     ...(origin ? { originId: origin } : {}),
     ...(reason ? { reason } : {})
   };

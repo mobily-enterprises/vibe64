@@ -673,9 +673,9 @@ describe("useVibe64AutopilotView direct chat", () => {
     props.session.agentSession.turn.phase = "background";
     expect(view.thinkingLabel.value).toBe("Still working · waiting on background commands…");
     props.session.agentSession.turn.backgroundTasks = 1;
-    expect(view.thinkingLabel.value).toBe("Still working · waiting on 1 background command…");
+    expect(view.thinkingLabel.value).toBe("Still working · waiting on 1 background task…");
     props.session.agentSession.turn.backgroundTasks = 3;
-    expect(view.thinkingLabel.value).toBe("Still working · waiting on 3 background commands…");
+    expect(view.thinkingLabel.value).toBe("Still working · waiting on 3 background tasks…");
     props.session.agentSession.turn.phase = "compacting";
     props.session.agentSession.turn.status = "observation_lost";
     expect(view.thinkingLabel.value).toContain("not yet confirmed");

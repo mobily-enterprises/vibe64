@@ -19,6 +19,7 @@ import {
   agentMessageActionInputValidator,
   mainChatApprovalActionInputValidator,
   agentTurnInterruptActionInputValidator,
+  agentBackgroundItemStopActionInputValidator,
   assistantAccessActionInputValidator,
   assistantCapabilitiesInputValidator,
   assistantModelAccessUpdateActionInputValidator,
@@ -101,6 +102,7 @@ const ACTION_WITHDRAW_MAIN_CHAT_APPROVAL = "vibe64.sessions.main-chat-approvals.
 const ACTION_APPROVE_MAIN_CHAT_APPROVAL = "vibe64.sessions.main-chat-approvals.approve";
 const ACTION_DECLINE_MAIN_CHAT_APPROVAL = "vibe64.sessions.main-chat-approvals.decline";
 const ACTION_INTERRUPT_AGENT_TURN = "vibe64.sessions.agent-turn.interrupt";
+const ACTION_STOP_AGENT_BACKGROUND_ITEM = "vibe64.sessions.agent-turn.background-item.stop";
 const ACTION_BROADCAST_SESSION_PREVIEW_STATE = "vibe64.sessions.preview-state.broadcast";
 const ACTION_UPDATE_SESSION_PRESENCE = "vibe64.sessions.presence.update";
 const ACTION_INSPECT_REPOSITORY_HISTORY = "vibe64.repository.history.inspect";
@@ -518,6 +520,14 @@ function createSessionActions({ sessions }) {
       },
       execute: (input) => sessions.interruptAgentTurn(input.sessionId, input)
     }),
+    // The person's stop of one item on Main's working line, under the same authority as the turn's Stop.
+    Object.freeze({
+      ...VIBE64_COMMAND,
+      id: ACTION_STOP_AGENT_BACKGROUND_ITEM,
+      input: { ...agentBackgroundItemStopActionInputValidator, mode: "create" },
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
+      execute: (input) => sessions.stopAgentBackgroundItem(input.sessionId, input)
+    }),
     // A repeated or older sequence from the same origin changes nothing and answers stale.
     Object.freeze({
       ...VIBE64_COMMAND,
@@ -589,6 +599,7 @@ export {
   ACTION_INSPECT_SESSION_WORK,
   ACTION_INSPECT_ASSISTANT_ACCESS,
   ACTION_INTERRUPT_AGENT_TURN,
+  ACTION_STOP_AGENT_BACKGROUND_ITEM,
   ACTION_LIST_SESSIONS,
   ACTION_LIST_ARCHIVED_SESSIONS,
   ACTION_READ_SESSION_CONVERSATION_LOG,

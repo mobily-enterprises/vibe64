@@ -266,6 +266,7 @@ function createService({
     editMainChatApproval: messages.editMainChatApproval,
     inspectHeldMessage: messages.inspectHeldMessage,
     interruptAgentTurn: messages.interruptAgentTurn,
+    stopAgentBackgroundItem: messages.stopAgentBackgroundItem,
     readMainChatApprovals: messages.readMainChatApprovals,
     resumeIntegrationContinuation: messages.resumeIntegrationContinuation,
     sendAgentMessage: messages.sendAgentMessage,

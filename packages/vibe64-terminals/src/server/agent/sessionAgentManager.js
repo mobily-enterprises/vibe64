@@ -166,6 +166,7 @@ function createSessionAgentManager({
     hasActiveTemporaryConversation: providerCalls.hasActiveTemporaryConversation,
     interruptDetachedChatTurn: providerCalls.interruptDetachedChatTurn,
     interruptTurn: providerCalls.interruptTurn,
+    stopBackgroundTask: providerCalls.stopBackgroundTask,
     invalidateRuntimes: lifecycle.invalidateRuntimes,
     listCapabilities: routing.listCapabilities,
     reconcileSessions: lifecycle.reconcileSessions,

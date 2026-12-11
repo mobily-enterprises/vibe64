@@ -78,8 +78,26 @@ test("a session change never carries the conversation's stream or transcript", a
   });
   assert.deepEqual(published.map(({ realtime }) => realtime.payload), [{
     sessionId: "s1", revision: 4, projectSlug: "alpha",
-    clientRefresh: { includeAccess: false, includeDetail: false, includeList: false }, reason: "claude-stream-message"
+    clientRefresh: { includeAccess: false, includeDetail: false, includeList: false }, conversationTurnChanged: "t1",
+    reason: "claude-stream-message"
   }]);
+});
+
+// 11 Dec 2026: a row saved outside the engine's own output (a steered message's reply, a message to another project, a
+// notice) reached no open chat until a reload. The change names the turn it wrote, never its text, so the chat reads it.
+test("a session change that saved a chat row names that turn, and nothing else of it", async () => {
+  const { events, published } = recordingEvents();
+  const publish = createSessionChangedPublisher({ events });
+  await publish("s1", { reason: "steer-reply-recorded", payload: {
+    conversationId: "c1", conversationLogPatch: { type: "upsert-turn", turn: { turnId: "001632", text: "The name was taken." } }
+  }, session: { sessionId: "s1", projectSlug: "alpha", revision: 5 } });
+  await publish("s1", { reason: "project-message-changed", payload: { conversationLogPatch: { type: "other" } },
+    session: { sessionId: "s1", projectSlug: "alpha", revision: 6 } });
+  const [reply, other] = published.map(({ realtime }) => realtime.payload);
+  assert.equal(reply.conversationTurnChanged, "001632");
+  assert.equal(reply.conversationId, "c1");
+  assert.equal(JSON.stringify(reply).includes("The name was taken."), false);
+  assert.equal(Object.hasOwn(other, "conversationTurnChanged"), false);
 });
 
 test("a streamed delta is not a session change", async () => {

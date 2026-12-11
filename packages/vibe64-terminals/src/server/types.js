@@ -257,7 +257,7 @@
  *   | "releaseRenewalPredecessorAttachments" | "releaseRenewalPredecessorProcessExitProof"
  *   | "releaseRenewalSuccessorProcessExitProof" | "resizeTerminal" | "resolveExecutionProfile" | "retireConversationHistory"
  *   | "runDetachedChatTurn" | "seedSessionRenewalHandover" | "sendMessage" | "sessionState" | "startConversationTurn"
- *   | "startTerminal" | "stopConversation" | "streamDetachedChatTurn" | "subscribeTerminal"
+ *   | "startTerminal" | "stopBackgroundTask" | "stopConversation" | "streamDetachedChatTurn" | "subscribeTerminal"
  *   | "updateGoal" | "updateSessionSettings" | "uploadAttachment" | "waitForConversationTurn" | "writeTerminal"} SessionAgentProviderMethod
  */
 /** @typedef {ReturnType<typeof import("./openCodeLifecyclePreparation.js").createOpenCodeLifecyclePreparation>} OpenCodeLifecyclePreparation */

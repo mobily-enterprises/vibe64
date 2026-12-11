@@ -225,6 +225,13 @@ test("what ended a turn this server sent, and that a chat's turn resumes by itse
   assert.equal(interruptionStop({ cause: "crash" }, { action: "Retry" }).error, "Vibe64 restarted (the server stopped unexpectedly). Choose Retry to try again.");
 });
 
+test("a turn that ended completed after one of its background items was stopped is no interruption; a failed one still is", () => {
+  // JSKIT keeps the turn's own outcome when a background task ends by a stop (stopped or killed), so its run is completed.
+  assert.equal(turnEnding({ state: "completed", error: "" }), null);
+  assert.deepEqual(turnEnding({ state: "failed", error: "Model refused the request." }),
+    { cause: "failed", detail: "Model refused the request." });
+});
+
 test("the red entry and the AI's note say what happened, with the time in UTC on the server and the viewer's own clock", () => {
   const interruption = { key: "m:t", cause: "crash", at: "2026-11-24T04:18:05.000Z", crashMessage: "read ECONNRESET", crashId: "x" };
   const notice = interruptionNotice(interruption, "resumed");

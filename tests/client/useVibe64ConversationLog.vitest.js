@@ -802,6 +802,42 @@ describe("useVibe64ConversationLog", () => {
     scope.stop();
   });
 
+  it("shows a reply recorded for a steered message after its turn was first shown, without a reload", async () => {
+    // 11 Dec 2026: `vibe64-helper reply` publishes steer-reply-recorded outside the engine's output; the open chat
+    // ignored it, so the reply appeared only after the page was reloaded.
+    const scope = effectScope();
+    const session = ref({ sessionId: "session-1" });
+    const model = scope.run(() => useVibe64ConversationLog({ session, conversation: suppliedConversation() }));
+    const steered = { turnId: "001632", user: { role: "user", messageId: "m-1", text: "Why the weird name?" },
+      metadata: { replyRequested: true } };
+    endpointMocks.resource.data.value.conversationLog = [steered];
+    await nextTick();
+    expect(model.turns.value[0].metadata.steerReply).toBeUndefined();
+    const notification = { payload: { sessionId: "session-1", reason: "steer-reply-recorded", conversationTurnChanged: "001632" } };
+    const listener = realtimeMocks.events.find((entry) => entry.matches(notification));
+    expect(listener).toBeDefined();
+    expect(listener.matches({ payload: { ...notification.payload, sessionId: "other" } })).toBe(false);
+    // Every row saved outside the engine's own output reloads too (a message to another project, a zap or routing
+    // notice); the engine's own messages reach the binding directly, and a temporary chat's rows are its own.
+    for (const reason of ["project-message-changed", "native-conversation-zapped", "agent-command-repeats", "assistant-routing-changed"]) {
+      expect(listener.matches({ payload: { sessionId: "session-1", reason, conversationTurnChanged: "001633" } }), reason).toBe(true);
+    }
+    expect(listener.matches({ payload: { sessionId: "session-1", reason: "claude-stream-message", conversationTurnChanged: "001633" } }))
+      .toBe(false);
+    expect(listener.matches({ payload: { ...notification.payload, conversationId: "temporary-1" } })).toBe(false);
+    expect(listener.matches({ payload: { sessionId: "session-1", reason: "project-message-changed" } })).toBe(false);
+    endpointMocks.resource.reload.mockImplementationOnce(async () => {
+      endpointMocks.resource.data.value = { ...endpointMocks.resource.data.value, conversationLog: [
+        { ...steered, metadata: { ...steered.metadata, steerReply: { text: "The name was taken.", at: "2026-12-11T06:20:00.000Z" } } }
+      ] };
+    });
+    await listener.onEvent(notification);
+    await nextTick();
+    expect(endpointMocks.resource.reload).toHaveBeenCalledTimes(1);
+    expect(model.turns.value[0].metadata.steerReply.text).toBe("The name was taken.");
+    scope.stop();
+  });
+
   it("refreshes only for selected-session events that can change durable chat text", () => {
     expect(conversationLogRealtimeShouldRefresh({ payload: {
       reason: "conversation-rewound", sessionId: "session-1"

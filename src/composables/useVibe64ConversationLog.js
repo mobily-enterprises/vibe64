@@ -62,6 +62,9 @@ const CONVERSATION_LOG_REALTIME_REASONS = new Set([
   "steer-reply-recorded"
 ]);
 
+// The engines' own output, which reaches the chat's conversation subscription directly (the binding applies it).
+const ENGINE_OUTPUT_REASON = /^(?:codex-|opencode-|claude-stream-|assistant-response-bundle$)/u;
+
 function normalizeConversationTurn(turn = {}, index = 0) {
   const normalized = normalizeSharedConversationTurn(turn, index, { normalizeAttachments: normalizeVibe64ConversationAttachments });
   return normalized && {
@@ -98,6 +101,19 @@ function sessionAgentTurnActive(session = {}) {
   return source.agentSession?.turn?.active === true;
 }
 
+/**
+ * Whether the change saved a row in Main chat that its conversation subscription never hears of: one written outside
+ * the engine's own output (a steered message's reply, a message to another project, a zap or routing notice), which
+ * the session change names by its turn (`conversationTurnChanged`). The engines' own output reaches the binding
+ * directly (ENGINE_OUTPUT_REASON), and a temporary chat's rows (`conversationId`) are that chat's own.
+ * @param {Record<string, any>} [payload]
+ */
+function conversationLogRowWritten(payload) {
+  const source = isRecord(payload) ? payload : {};
+  return Boolean(source.conversationTurnChanged) && !source.conversationId &&
+    !ENGINE_OUTPUT_REASON.test(String(source.reason || "").trim());
+}
+
 function conversationLogRealtimeShouldRefresh({ payload = {} } = {}, sessionId = "") {
   const normalizedSessionId = String(sessionId || "").trim();
   const changedSessionId = String(payload.sessionId || payload.entityId || "").trim();
@@ -108,7 +124,7 @@ function conversationLogRealtimeShouldRefresh({ payload = {} } = {}, sessionId =
   // Action and intent events can persist user, system, or audit turns on the
   // server. Even the originating tab must refetch the durable log; optimistic
   // self-echo suppression belongs outside the canonical conversation query.
-  return !reason || CONVERSATION_LOG_REALTIME_REASONS.has(reason);
+  return !reason || CONVERSATION_LOG_REALTIME_REASONS.has(reason) || conversationLogRowWritten(payload);
 }
 
 // The turn a canonical session record reports completed, with the revision that reported it, or null.
@@ -329,7 +345,8 @@ function useVibe64ConversationLog({
   let realtimeCompletionKey = "";
   const realtime = useRealtimeEvent({ enabled, event: VIBE64_SESSION_CHANGED_EVENT,
     matches: context => (["session-assistant-selection-updated", "integration-setup-skipped", "integration-setup-completed"]
-      .includes(context?.payload?.reason) || conversationLogCompletedTurnKey(context?.payload)) &&
+      .includes(context?.payload?.reason) || conversationLogCompletedTurnKey(context?.payload) ||
+      conversationLogRowWritten(context?.payload)) &&
       conversationLogRealtimeShouldRefresh(context, sessionId.value) &&
       vibe64SessionEventMatchesScope(context?.payload, { projectSlug: projectSlug.value }),
     onEvent: ({ payload = {} } = {}) => {
@@ -379,6 +396,7 @@ function useVibe64ConversationLog({
 export {
   conversationLogCompletedTurnKey,
   conversationLogRealtimeShouldRefresh,
+  conversationLogRowWritten,
   normalizeConversationLog,
   sessionAgentTurnActive,
   useVibe64ConversationLog

@@ -288,6 +288,7 @@ test("project and sessions register routes and captured actions during setup", a
     "vibe64.repository.history.files.inspect",
     "vibe64.repository.history.inspect",
     "vibe64.sessions.agent-message.send",
+    "vibe64.sessions.agent-turn.background-item.stop",
     "vibe64.sessions.agent-turn.interrupt",
     "vibe64.sessions.archive",
     "vibe64.sessions.archive.start",

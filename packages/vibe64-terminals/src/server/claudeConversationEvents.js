@@ -6,6 +6,7 @@ import { claudeConversationError } from "./terminalShared.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
+import { backgroundItemsFrom, backgroundItemsKey } from "./backgroundItems.js";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 /** @typedef {ReturnType<typeof import("./claudeConversationStorage.js").createClaudeConversationStorage>} ClaudeConversationStorage */
@@ -79,8 +80,11 @@ function createClaudeConversationEvents({
         }
       })
     }));
-    const backgroundTasks = entry.nativeTurn?.read().backgroundTasks || 0;
+    const native = entry.nativeTurn?.read();
+    const backgroundTasks = native?.backgroundTasks || 0;
+    const backgroundItems = backgroundItemsFrom(native?.tasks);
     entry.shownBackgroundTasks = backgroundTasks;
+    entry.shownBackgroundItems = backgroundItemsKey(backgroundItems);
     // The page merges the run's fields; its events are the store's journal, which no page reads.
     const { events, ...shownRun } = run;
     void events;
@@ -102,8 +106,8 @@ function createClaudeConversationEvents({
           transportId: TRANSPORT,
           thread: { id: entry.id },
           // A turn whose reply is written stays open while commands it started in the background run; the chat
-          // says how many.
-          turn: { ...snapshot(entry), backgroundTasks, runState: state, state: active ? "active" : "idle" }
+          // says how many, and its working line shows each of them, with its own Stop.
+          turn: { ...snapshot(entry), backgroundTasks, backgroundItems, runState: state, state: active ? "active" : "idle" }
         }
       }
     });
@@ -170,8 +174,11 @@ function createClaudeConversationEvents({
     }
     if (event.type === "save") return save(entry);
     if (event.type === "state") return publishRun(entry, event);
+    // The working line follows the turn's background items, whether its reply is written or it still works: a new or
+    // ended item, or one whose stop was asked for.
     if (event.type === "diagnostic" && event.stage === "background_tasks" && entry.turn?.active &&
-      entry.turn.phase === "background" && event.backgroundTasks !== entry.shownBackgroundTasks) {
+      (event.backgroundTasks !== entry.shownBackgroundTasks ||
+        backgroundItemsKey(backgroundItemsFrom(event.tasks)) !== entry.shownBackgroundItems)) {
       return publishRun(entry, { state: entry.turn.state, active: true, message: "" });
     }
     if (event.type === "goal-updated") return publishSessionChanged(entry.context.sessionId, { reason: "claude-goal" });

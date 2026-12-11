@@ -19,6 +19,11 @@ import { conversationGoalRealtimeShouldRefresh } from "@/lib/vibe64MountedSessio
 import { scopedDevelopmentApiUrl } from "@/lib/studioUrls.js";
 import { followHeldMessage, messageAnswerHeld, messageAnswerLost, recoverRestoredMessages } from "@/lib/vibe64HeldMessage.js";
 
+// The session action that stops one background item of the Main chat's turn (public #64), beside the turn's own Stop
+// ("/agent-turn/interrupt"): POST { itemId }, answered { ok, stopped, message? }. The server route is
+// /sessions/:sessionId/agent-turn/background-items/stop (vibe64-sessions registerRoutes).
+const BACKGROUND_ITEM_STOP_PATH = "/agent-turn/background-items/stop";
+
 function browserDraftStorage(identity) {
   try {
     const storage = typeof window !== "undefined" ? window.sessionStorage : null;
@@ -122,12 +127,28 @@ function createConversationApplication(conversation, { identity, viewer, summary
       void mounted.refresh({ reason: "agent-turn-interrupted" }).catch(() => {});
     }
   }
+  /**
+   * Stops one background item the turn waits on (a command or a helper it started), leaving the turn and the others
+   * running. Resolves the server's { ok, stopped, message? }; a refused request rejects with its plain sentence.
+   * @param {string} itemId
+   */
+  async function stopBackgroundItem(itemId) {
+    if (!current.value) throw new Error("This conversation is no longer available.");
+    try {
+      const result = await getHttpWebClient().request(vibe64SessionPath(identity.sessionsApiPath, identity.sessionId, BACKGROUND_ITEM_STOP_PATH),
+        { body: { itemId: String(itemId || "") }, method: "POST" });
+      if (result?.ok === false) throw vibe64ApiError(result, "The background task did not stop.");
+      return result;
+    } finally {
+      void mounted.refresh({ reason: "background-item-stopped" }).catch(() => {});
+    }
+  }
   return { identity, mounted, conversationLog, access, agentSettings, available, steerable,
     phase: computed(() => conversation.snapshot.value?.phase || ""),
     canSubmit: conversation.canSubmit, queueWhileSending: conversation.queueWhileSending,
     delivery: conversation.delivery, draft: conversation.draft, draftAttachments: conversation.draftAttachments,
     draftRetry: conversation.draftRetry, draftRetryMatches: conversation.draftRetryMatches,
-    settleDraftRetry: conversation.settleDraftRetry, send, continueWorkflow, submitDraft, interrupt,
+    settleDraftRetry: conversation.settleDraftRetry, send, continueWorkflow, submitDraft, interrupt, stopBackgroundItem,
     goalState: conversation.goalState, goalView: conversation.goalView, goalLoadError: conversation.goalLoadError,
     changeGoal: conversation.changeGoal, refreshGoal: conversation.refreshGoal,
     sendAgentMessage: input => send(input, { messageId: input.messageId, submissionKind: input.submissionKind }),
@@ -223,4 +244,4 @@ function useVibe64ConversationRuntime({ sessionId, projectSlug, sessionsApiPath,
   return runtime;
 }
 
-export { useVibe64ConversationRuntime };
+export { BACKGROUND_ITEM_STOP_PATH, useVibe64ConversationRuntime };

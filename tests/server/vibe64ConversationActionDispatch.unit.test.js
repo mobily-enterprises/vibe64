@@ -173,7 +173,7 @@ test("conversation HTTP handlers and automation execute the same authorized acti
       calls.push({ method, args, projectSlug: context.slug, actor: context.vibe64User });
       return { ok: true, method };
     };
-    const sessions = Object.fromEntries(["listSessions", "renameSession", "startSessionArchive", "retryWorkspaceSetup", "broadcastSessionPreviewState", "sendAgentMessage", "interruptAgentTurn", "readSessionConversationLog"].map((name) => [name, record(name)]));
+    const sessions = Object.fromEntries(["listSessions", "renameSession", "startSessionArchive", "retryWorkspaceSetup", "broadcastSessionPreviewState", "sendAgentMessage", "interruptAgentTurn", "stopAgentBackgroundItem", "readSessionConversationLog"].map((name) => [name, record(name)]));
     const terminals = Object.fromEntries(["readSessionWorkPlan", "listTemporaryConversations", "createTemporaryConversation", "readTemporaryConversation", "startTemporaryConversationTurn", "stopTemporaryConversation", "deleteTemporaryConversation"].map((name) => [name, record(name)]));
     actions.register({ contributorId: "sessions", domain: "sessions", actions: createSessionActions({ sessions: withMainChatOperations(sessions) }).map((action) => ({ channels: ["api", "automation", "internal"], surfaces: ["app"], ...action })) });
     actions.register({ contributorId: "terminals", domain: "terminals", actions: createTerminalActions({ terminals }).map((action) => ({ channels: ["api", "automation", "internal"], surfaces: ["app"], ...action })) });
@@ -193,6 +193,8 @@ test("conversation HTTP handlers and automation execute the same authorized acti
       ["GET", "/sessions/:sessionId/work-plan", "vibe64.terminals.work-plan.read", {}, "readSessionWorkPlan"],
       ["POST", "/sessions/:sessionId/agent-message", "vibe64.sessions.agent-message.send", { message: "Consider this correction.", messageId: "main-steer", submissionKind: "steer" }, "sendAgentMessage"],
       ["POST", "/sessions/:sessionId/agent-turn/interrupt", "vibe64.sessions.agent-turn.interrupt", { reason: "Requested by user" }, "interruptAgentTurn"],
+      ["POST", "/sessions/:sessionId/agent-turn/background-items/stop", "vibe64.sessions.agent-turn.background-item.stop", { itemId: "task-1" },
+        "stopAgentBackgroundItem"],
       ["PATCH", "/sessions/:sessionId/name", "vibe64.sessions.rename", { name: "A name" }, "renameSession"],
       ["POST", "/sessions/:sessionId/archive", "vibe64.sessions.archive.start", { requestId: "66666666-6666-4666-8666-666666666666" },
         "startSessionArchive"],

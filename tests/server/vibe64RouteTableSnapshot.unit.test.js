@@ -267,6 +267,7 @@ POST /api/app/:slug/vibe64/sessions/:sessionId/agent-terminal public app - vibe6
 POST /api/app/:slug/vibe64/sessions/:sessionId/agent-terminal/:terminalSessionId/control/check-text public app - vibe64.terminals.agent-terminal.control.check-text
 POST /api/app/:slug/vibe64/sessions/:sessionId/agent-terminal/:terminalSessionId/control/key public app - vibe64.terminals.agent-terminal.control.key
 POST /api/app/:slug/vibe64/sessions/:sessionId/agent-terminal/:terminalSessionId/control/text public app - vibe64.terminals.agent-terminal.control.text
+POST /api/app/:slug/vibe64/sessions/:sessionId/agent-turn/background-items/stop public app 4096 vibe64.sessions.agent-turn.background-item.stop
 POST /api/app/:slug/vibe64/sessions/:sessionId/agent-turn/interrupt public app - vibe64.sessions.agent-turn.interrupt
 POST /api/app/:slug/vibe64/sessions/:sessionId/ai-tasks public app - vibe64.ai-tasks.start
 POST /api/app/:slug/vibe64/sessions/:sessionId/ai-tasks/:taskId/cancel public app - vibe64.ai-tasks.cancel

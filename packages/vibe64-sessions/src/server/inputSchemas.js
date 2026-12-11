@@ -207,6 +207,15 @@ const agentTurnInterruptFields = {
 const agentTurnInterruptInputValidator = patchSchema(agentTurnInterruptFields);
 const agentTurnInterruptActionInputValidator = actionInput(withSessionId(agentTurnInterruptFields));
 
+// One background item of Main's turn, by the id its engine gave it (the turn snapshot's backgroundItems[].id).
+const agentBackgroundItemStopFields = {
+  ...optionalOrigin,
+  itemId: { type: "string", noTrim: false, minLength: 1, maxLength: 256, required: true }
+};
+
+const agentBackgroundItemStopInputValidator = requiredInputSchema(agentBackgroundItemStopFields);
+const agentBackgroundItemStopActionInputValidator = actionInput(withSessionId(agentBackgroundItemStopFields));
+
 // The page an editor's Preview shows, and its answer to a request to open a
 // page there (`vibe64-helper preview open`): whether it opened, else why not.
 // An answer may come from an editor that shows no page yet.
@@ -595,6 +604,8 @@ export {
   assistantSelectionUpdateActionInputValidator,
   assistantSelectionUpdateInputValidator,
   agentTurnInterruptActionInputValidator,
+  agentBackgroundItemStopInputValidator,
+  agentBackgroundItemStopActionInputValidator,
   agentTurnInterruptInputValidator,
   currentSessionInputValidator,
   sessionPinInputValidator,

@@ -149,7 +149,9 @@ function useVibe64TemporaryAiRestore({
     event: VIBE64_SESSION_CHANGED_EVENT,
     matches: ({ payload = {} }) => (
       !isDisposed() && payload.projectSlug === projectSlug.value &&
-      payload.sessionId === currentSessionId() && ["temporary-conversation-closed", "temporary-conversation-renamed", "assistant-routing-changed"].includes(payload.reason) &&
+      payload.sessionId === currentSessionId() &&
+      (["temporary-conversation-closed", "temporary-conversation-renamed", "assistant-routing-changed"].includes(payload.reason) ||
+        Boolean(payload.conversationTurnChanged)) &&
       Boolean(payload.conversationId)
     ),
     onEvent: ({ payload }) => {
@@ -168,7 +170,10 @@ function useVibe64TemporaryAiRestore({
         updateTask(task.id, { routingMetadata: { ...task.routingMetadata, assistant_routing_request: JSON.stringify(route) },
           ...(current ? { messageId: sending ? task.pendingMessageId : route.messageId || task.messageId } : {}) });
         void task.binding.runtime.value.reload();
-      }
+      // A row saved in this chat outside the engine's own output (a steered message's reply, a notice), which its
+      // conversation subscription never hears of: its saved turns are read again, as Main chat's are
+      // (useVibe64ConversationLog.js's conversationLogRowWritten).
+      } else if (task && payload.conversationTurnChanged) void task.binding.runtime.value.reload();
     }
   });
   // Read the current readiness as well as future changes; mounting after

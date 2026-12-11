@@ -224,6 +224,17 @@ function createSessionMessages({
   }
 
   /**
+   * Stop of one background item of Main's turn (`POST .../agent-turn/background-items/stop`); the turn goes on.
+   * @param {string} sessionId
+   * @param {{ itemId: string, originId?: string }} input
+   */
+  async function stopAgentBackgroundItem(sessionId, input) {
+    return sessionResult(async () => terminals.stopAgentBackgroundItem(sessionId, { itemId: input.itemId }, {
+      runtime: await project.createRuntimeWithoutSource()
+    }), "Vibe64 could not stop this background item.");
+  }
+
+  /**
    * Zap context: the next message starts a fresh AI conversation, and the session keeps its chat and source.
    * vibe64-terminals checks the session is idle and the person's AI access, and announces the replacement.
    * @param {string} sessionId
@@ -350,6 +361,7 @@ function createSessionMessages({
     editMainChatApproval,
     inspectHeldMessage,
     interruptAgentTurn,
+    stopAgentBackgroundItem,
     readMainChatApprovals,
     resumeIntegrationContinuation,
     sendAgentMessage,

@@ -105,6 +105,7 @@ import {
 import {
   publishMainConversationEvent
 } from "./mainConversationBinding.js";
+import { createCodexBackgroundItems } from "./backgroundItems.js";
 import {
   createCodexSessionAttachmentRenewal
 } from "./sessionAttachments.js";
@@ -314,9 +315,21 @@ function createCodexSessionRegistration({
       return host;
     }
   });
+  const codexBackgroundItems = createCodexBackgroundItems({ createStore: createStoreForSession });
   async function publishCodexConversationEvent(sessionId, event) {
     const { nativeGoal: _nativeGoal, ...publicEvent } = event;
-    return publishMainConversationEvent(codexTerminalNamespace, publishSessionChanged, publishConversation, sessionId, event, publicEvent);
+    // The page reads Codex's background commands from its turn snapshot (backgroundItems.js); a list that changes
+    // nothing it shows reaches the conversation alone.
+    const applicationEvent = await codexBackgroundItems.applicationEvent(sessionId, publicEvent);
+    if (!applicationEvent) return publishConversation({ namespace: codexTerminalNamespace(sessionId), sessionId, event });
+    return publishMainConversationEvent(
+      codexTerminalNamespace,
+      publishSessionChanged,
+      publishConversation,
+      sessionId,
+      event,
+      applicationEvent
+    );
   }
   const checkpointCodexAppServerTurn = createCodexSessionTurnCheckpoint({ project, publishSessionChanged, trackShutdownWork });
   const codexAppServerRunOwner = createCodexAppServerRunOwner({

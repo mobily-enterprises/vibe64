@@ -1,5 +1,6 @@
 import { openMainConversation } from "../mainConversationBinding.js";
 import { conversationStopContext } from "../conversationStop.js";
+import { stopMainBackgroundItem } from "../backgroundItemStop.js";
 
 /** @typedef {import("../types.js").ConversationRuntime} ConversationRuntime */
 /** @typedef {import("../types.js").SessionAgentProvider} SessionAgentProvider */
@@ -180,6 +181,11 @@ function createSessionAgentConversationOperations({ conversationRuntime }) {
    * @param {SessionAgentProviderMethod} method
    */
   function providerOperation(provider, method) {
+    // Every engine's Main chat answers a background item's stop through the shared runtime, which refuses an engine
+    // without background tasks in its own words.
+    if (method === "stopBackgroundTask") {
+      return (context, input) => stopMainBackgroundItem({ conversationRuntime, provider, context, input });
+    }
     return conversationOperation(provider, method) || provider[method];
   }
 

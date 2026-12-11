@@ -1080,11 +1080,15 @@ test("Claude command admission is distinct from user tool-result frames and wait
   assert.equal(background.phase, "background");
   assert.equal(background.active, true);
   assert.equal(background.backgroundTasks, 1);
+  // The working line shows the command itself, with what Claude says it is.
+  assert.deepEqual(background.backgroundItems.map(({ id, kind, label, status }) => ({ id, kind, label, status })),
+    [{ id: "task", kind: "local_agent", label: "", status: "running" }]);
   const shown = working().length;
   await event({ type: "system", subtype: "task_updated", task_id: "task", patch: { status: "running" } });
   assert.equal(working().length, shown, "an unchanged count publishes nothing");
   await event({ type: "system", subtype: "task_started", task_id: "task-2", task_type: "local_bash" });
   assert.equal(working().at(-1).payload.agentSession.turn.backgroundTasks, 2);
+  assert.deepEqual(working().at(-1).payload.agentSession.turn.backgroundItems.map(({ id }) => id), ["task", "task-2"]);
   await event({ type: "system", subtype: "task_notification", task_id: "task-2", status: "completed" });
   await event({ type: "system", subtype: "task_notification", task_id: "task", status: "completed" });
   // The main model still has to consume the finished task's result.
@@ -1092,6 +1096,36 @@ test("Claude command admission is distinct from user tool-result frames and wait
   await event({ type: "result", subtype: "success", result: "Task checked", uuid: "after-task" });
   await (await f.open()).wait();
   assert.equal((await f.provider.sessionState(f.context)).turn.active, false);
+});
+
+test("a Claude Main turn shows each background item, and the person's stop of one stops only it and leaves the turn completed", async t => {
+  const f = await fixture(t);
+  await f.provider.sendMessage(f.context, { message: "Go", messageId: "go" });
+  const event = f.processes[0].options.onEvent;
+  await event({ type: "system", subtype: "task_started", task_id: "watch", task_type: "local_bash", description: "Watches the build" });
+  await event({ type: "result", subtype: "success", result: "Done", uuid: "done" });
+  const working = () => f.publications.filter(publication => publication.reason === "claude-stream-turn-active");
+  const items = () => working().at(-1).payload.agentSession.turn.backgroundItems;
+  assert.deepEqual(items().map(({ id, kind, label, status }) => ({ id, kind, label, status })),
+    [{ id: "watch", kind: "local_bash", label: "Watches the build", status: "running" }]);
+  assert.ok(Number.isFinite(Date.parse(items()[0].startedAt)));
+
+  const stopped = await f.provider.manager.stopBackgroundTask("test", { itemId: "watch" }, f.context);
+  assert.deepEqual({ ok: stopped.ok, stopped: stopped.stopped }, { ok: true, stopped: true });
+  assert.deepEqual(f.processes[0].requests.at(-1), { subtype: "stop_task", task_id: "watch" });
+  assert.equal(f.processes[0].interrupts, 0, "the turn itself is not interrupted");
+  // Claude's next word about its tasks shows the item stopping: the same count, a changed status.
+  const shown = working().length;
+  await event({ type: "system", subtype: "task_updated", task_id: "watch", patch: { status: "running" } });
+  assert.equal(working().length, shown + 1);
+  assert.deepEqual(items().map(({ id, status }) => [id, status]), [["watch", "stopping"]]);
+  await assert.rejects(f.provider.manager.stopBackgroundTask("test", { itemId: "other" }, f.context),
+    { code: "vibe64_background_item_not_running" });
+
+  await event({ type: "system", subtype: "task_notification", task_id: "watch", status: "stopped" });
+  await (await f.open()).wait();
+  const ended = (await f.provider.sessionState(f.context)).turn;
+  assert.deepEqual({ active: ended.active, state: ended.state }, { active: false, state: "completed" });
 });
 
 test("Claude automatic continuation restores Main activity and Stop while logging only lifecycle facts", async t => {

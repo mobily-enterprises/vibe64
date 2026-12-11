@@ -711,6 +711,7 @@ function createService({
     interruptDetachedAgentChatTurn: agentConversations.interruptDetachedAgentChatTurn,
     cancelAgentMessage: assistant.cancelAgentMessage,
     interruptAgentTurn: assistant.interruptAgentTurn,
+    stopAgentBackgroundItem: assistant.stopAgentBackgroundItem,
     generateSessionPromptHints: assistant.generateSessionPromptHints,
     cancelSessionPromptHints: assistant.cancelSessionPromptHints,
     resumeIntegrationContinuation: assistant.resumeIntegrationContinuation,
@@ -739,11 +740,7 @@ function createService({
     invalidateAgentRuntimes: shutdown.invalidateAgentRuntimes,
     continueGoalAfterAccountChange: goals.continueGoalAfterAccountChange,
     recoverActiveGoals: goals.recoverActiveGoals,
-    recoverInterruptedTurns: plannedRestart.afterRecoveryStarts(createServiceTurnRecovery({
-      ...openChats,
-      serverRun,
-      ensureAgentSession
-    })),
+    recoverInterruptedTurns: plannedRestart.afterRecoveryStarts(createServiceTurnRecovery({ ...openChats, serverRun, ensureAgentSession })),
     // A goal its AI account stopped continues once an AI account is set (vibe64-accounts tells it); an interrupted
     // chat request waits for the person's Retry.
     continueGoalsAfterAccountSet: createServiceGoalsAfterAccountSet({ ...openChats, goals }),

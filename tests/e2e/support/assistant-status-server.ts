@@ -121,6 +121,9 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
     goalCommands: [] as Record<string, unknown>[],
     updateGoal: null as ((input: Record<string, unknown>) => unknown | Promise<unknown>) | null,
     interrupts: 0,
+    // Each background item stop's itemId (public #64), and the scenario's answer to it (default: stopped).
+    backgroundItemStops: [] as string[],
+    stopBackgroundItem: null as Handler | null,
     // Main Cancel's message ids; the scenario applies what the cancel changes.
     cancelledMessages: [] as string[],
     cancelMessage: null as ((messageId: string) => void | Promise<void>) | null,
@@ -502,6 +505,12 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
       }
       if (requestKey === `POST ${sessionRoute}/agent-turn/interrupt`) {
         json(response, await sessions.interruptAgentTurn(session.sessionId));
+        return;
+      }
+      if (requestKey === `POST ${sessionRoute}/agent-turn/background-items/stop`) {
+        state.backgroundItemStops.push(String((parsed.body as Record<string, unknown>)?.itemId || ""));
+        if (state.stopBackgroundItem) await state.stopBackgroundItem(response, request);
+        else json(response, { ok: true, stopped: true });
         return;
       }
       if (requestKey === "POST /vibe64/project-runtime/open") {

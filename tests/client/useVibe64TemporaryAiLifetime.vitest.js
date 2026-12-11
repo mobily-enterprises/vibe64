@@ -331,6 +331,26 @@ describe("temporary AI mounted lifetime", () => {
     expect(reads()).toHaveLength(2);
   });
 
+  it("reads its saved turns again when a reply to a steered message is recorded, without a reload", async () => {
+    // 11 Dec 2026: `vibe64-helper reply` records the reply outside the engine's output, so the open chat heard nothing.
+    let reply = [];
+    http.request.mockImplementation(async (url) => url === canonicalPath()
+      ? { ok: true, status: "inProgress", runId: "turn-1",
+        messages: [{ id: "steer", role: "user", text: "Why the weird name?" }, ...reply] }
+      : { ok: true, conversations: [{ conversationId: "conversation-1", status: "inProgress", runId: "turn-1", messages: [] }] });
+    const { temporary, socket } = mountTemporaryAi({ openTask: false });
+    await vi.advanceTimersByTimeAsync(0);
+    const reads = () => http.request.mock.calls.filter(([url]) => url === canonicalPath()).length;
+    const before = reads();
+    expect(before).toBeGreaterThan(0);
+    reply = [{ id: "steer:reply", role: "assistant", text: "The name was taken." }];
+    socket.emit("vibe64.session.changed", { ...CLOSED_CONVERSATION, reason: "steer-reply-recorded", conversationTurnChanged: "000002" });
+    // The shared reader coalesces invalidations into one read on its own short delay.
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(reads()).toBe(before + 1);
+    expect(temporary.activeTask.value.messages.at(-1).text).toBe("The name was taken.");
+  });
+
   describe("viewers converge on the saved turn state", () => {
     const ROUTE = { reason: "assistant-routing-changed", conversationId: "conversation-1", projectSlug: "project-a", sessionId: "session-1" };
     const request1 = { id: "request-1", role: "user", text: "Swap the Name and Age columns." };

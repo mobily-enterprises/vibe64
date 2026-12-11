@@ -11,6 +11,7 @@ import {
   codexAppServerContextRefreshReason,
   codexAppServerProviderThreadAssistantSegments
 } from "@jskit-ai/assistant-core/server/codex-events";
+import { createCodexBackgroundItems } from "../../packages/vibe64-terminals/src/server/backgroundItems.js";
 
 test("Codex output belongs to the active Vibe64 turn across internal provider turns", () => {
   assert.equal(codexAppServerOutputOwnerTurnId({
@@ -316,4 +317,42 @@ test("Codex app-server context refresh classification uses structured protocol s
       }
     }
   }), "context_refresh_required");
+});
+
+test("a Codex Main turn snapshot carries its background commands, and a changed list republishes it under a new revision", async () => {
+  let revision = 7;
+  const codex = createCodexBackgroundItems({ createStore: async () => ({
+    async mutateSession(sessionId, operation) { return { ...await operation(), sessionId, revision: ++revision }; }
+  }) });
+  const turnState = { reason: "codex-app-server-turn-state", session: { sessionId: "s1", revision: 7 }, payload: {
+    agentRun: { active: true }, agentSession: { providerId: "codex", transportId: "codex_app_server", thread: { id: "thread-1" },
+      turn: { active: true, id: "turn-1", state: "active" } } } };
+  // JSKIT's diagnostic for the thread's background commands: Codex's description is the command.
+  const listed = (...tasks) => ({ type: "diagnostic", stage: "background_tasks", nativeEvent: "item/started", threadId: "thread-1",
+    backgroundTasks: tasks.length, tasks });
+  const watch = { id: "watch", kind: "command", description: "npm run watch", startedAt: "2026-12-11T10:00:00.000Z", status: "running" };
+
+  const published = await codex.applicationEvent("s1", turnState);
+  assert.deepEqual(published.payload.agentSession.turn, { active: true, id: "turn-1", state: "active", backgroundItems: [] });
+  assert.equal(published.payload.agentRun.active, true);
+  assert.equal(published.reason, "codex-app-server-turn-state");
+
+  const started = await codex.applicationEvent("s1", listed(watch));
+  assert.deepEqual(started, { reason: "codex-background-items", session: { sessionId: "s1", revision: 8 }, payload: { agentSession: {
+    providerId: "codex", transportId: "codex_app_server", thread: { id: "thread-1" }, turn: { active: true, id: "turn-1", state: "active",
+      backgroundItems: [{ id: "watch", kind: "command", label: "npm run watch", startedAt: "2026-12-11T10:00:00.000Z", status: "running" }] }
+  } } });
+  assert.equal(await codex.applicationEvent("s1", listed(watch)), null, "an unchanged list publishes nothing");
+  assert.equal(await codex.applicationEvent("s1", { ...listed(), threadId: "helper-thread" }), null, "another thread's commands are not Main's");
+
+  const stopping = await codex.applicationEvent("s1", { ...listed({ ...watch, status: "stopping" }), nativeEvent: "stop_requested" });
+  assert.equal(stopping.session.revision, 9);
+  assert.deepEqual(stopping.payload.agentSession.turn.backgroundItems.map(({ id, status }) => [id, status]), [["watch", "stopping"]]);
+  // The next turn snapshot keeps the list it was given.
+  assert.deepEqual((await codex.applicationEvent("s1", turnState)).payload.agentSession.turn.backgroundItems.map(({ status }) => status),
+    ["stopping"]);
+  assert.deepEqual((await codex.applicationEvent("s1", listed())).payload.agentSession.turn.backgroundItems, []);
+  // Events without a turn snapshot pass as they are.
+  const goal = { reason: "codex-goal" };
+  assert.equal(await codex.applicationEvent("s1", goal), goal);
 });

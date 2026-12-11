@@ -180,8 +180,16 @@ turn (`steerReply`: text, time and the AI's turn) in Main chat or a temporary
 chat, at most 4000 characters, one reply per message; it refuses an empty or
 unknown input, a message not steered, one already answered, and, without `--to`,
 a chat whose newest steered message of the current request has its reply. It
-publishes the turn as an upsert (`steer-reply-recorded`), and the history read
-returns it after a reload. Every chat shows the reply as the AI's ordinary
+publishes the turn as an upsert (`steer-reply-recorded`). Any row saved outside the
+engine's own output (that reply, a message to another project, a zap, a repeated
+commands summary, a routing or goal notice) reaches no conversation subscription,
+since a session change never carries the transcript. So the session change names the
+turn it wrote (`conversationTurnChanged`, never its text, `sessionRealtimeEvents.js`).
+An open Main chat (`useVibe64ConversationLog.js`'s `conversationLogRowWritten`, for any
+reason but the engines' own output) and an open temporary chat
+(`useVibe64TemporaryAiRestore.js`, for its own `conversationId`) read their saved turns
+again on it, and the row appears without a reload (11 Dec 2026: before, it showed only
+after one). Every chat shows the reply as the AI's ordinary
 message linked to the steered one (`turnsWithSteerReplies` in
 `src/lib/vibe64SteerReplies.js`, `Vibe64SteerReplyNote.vue`); every other
 in-turn update stays progress, folded as before. A steered message shows
@@ -1237,6 +1245,24 @@ each item):
   `POST /session/{id}/abort`, which ends the whole turn. Aborting a child session
   could stop one subagent, but nothing reads its id today. So OpenCode shows the
   count alone, with the words "this AI doesn't say what it's running".
+
+With assistant-core 0.2.146, Main's working turn carries each open item as
+`agentSession.turn.backgroundItems` (`{ id, kind, label, startedAt, status }`, at most
+50, oldest first, the label the engine's own description cut to 200 characters,
+`backgroundItems.js`): Claude's on every `claude-stream-turn-active` publication when
+the count, ids or statuses change; Codex's on its turn snapshot, republished as
+`codex-background-items` under a new session revision when the list changes. The
+chat lists them under the working line (`Vibe64BackgroundItems.vue`,
+`useVibe64BackgroundItems.js`: one shared one-second clock, more than three collapsed,
+each Stop a polite live-region result) and **Stop** on one posts
+`/sessions/:sessionId/agent-turn/background-items/stop` with `{ itemId }`
+(`vibe64.sessions.agent-turn.background-item.stop`, the turn Stop's member check
+before the input is read; `backgroundItemStop.js` calls JSKIT's
+`stopPersistentConversationBackgroundTask` and answers each refusal in a sentence:
+not running, this AI can't stop one item, the chat isn't open here, not yours,
+Claude unreachable, stop not confirmed). Stopping one item, the person's or the AI's
+own, leaves the turn's outcome as it was (JSKIT 0.2.146), so the turn ends
+completed, never "Stopped before it finished.".
 
 Main chat shows “Compacting conversation context…” for native compaction in all
 three orchestrators: Codex's tracked compaction item, OpenCode's current unfinished

@@ -5,6 +5,7 @@ import {
   agentMessageInputValidator,
   mainChatApprovalInputValidator,
   agentTurnInterruptInputValidator,
+  agentBackgroundItemStopInputValidator,
   assistantModelAccessUpdateInputValidator,
   assistantSelectionUpdateInputValidator,
   sessionRenewalCancelInputValidator,
@@ -36,6 +37,7 @@ import {
   ACTION_INSPECT_SESSION_RENEWAL,
   ACTION_INSPECT_SESSION_WORK,
   ACTION_INTERRUPT_AGENT_TURN,
+  ACTION_STOP_AGENT_BACKGROUND_ITEM,
   ACTION_LIST_ARCHIVED_SESSIONS,
   ACTION_LIST_ASSISTANT_CAPABILITIES,
   ACTION_LIST_SESSIONS,
@@ -351,6 +353,14 @@ function registerRoutes(http, { localhostCheckBypassed, projectContext }) {
     body: agentTurnInterruptInputValidator,
     buildInput: sessionBodyWithoutUserInput,
     summary: "Interrupt the active Vibe64 assistant turn."
+  });
+
+  routes.actionRoute("POST", "/sessions/:sessionId/agent-turn/background-items/stop", {
+    actionId: ACTION_STOP_AGENT_BACKGROUND_ITEM,
+    body: agentBackgroundItemStopInputValidator,
+    bodyLimit: 4 * 1024,
+    buildInput: sessionBodyWithoutUserInput,
+    summary: "Stop one background item of the active Vibe64 assistant turn."
   });
 
   routes.actionRoute("POST", "/sessions/:sessionId/presence", {

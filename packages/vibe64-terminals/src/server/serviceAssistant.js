@@ -104,6 +104,14 @@ async function stopRequestAndTurn({ assistantRouting, sessionAgent }, sessionId,
 }
 
 /**
+ * Stop of one background item (a command or agent the AI runs beside its turn) on Main's working line: only that item
+ * stops, and the turn, its request and the person's goal go on.
+ */
+function stopBackgroundItem(sessionAgent, sessionId, input = {}, options = {}) {
+  return sessionAgent.stopBackgroundTask(sessionId, { itemId: input.itemId }, options);
+}
+
+/**
  * A session with no AI chosen yet (restored from an archive made before its choice became a trusted record, or copied
  * without its private records) has no agent to read or prepare: it shows as not started (agentSessionState answers
  * null) until its first message chooses its AI (assistantRoutingAdmission.js).
@@ -368,6 +376,7 @@ function createServiceAssistant({
     return assistantRouting.cancelMessage(sessionId, { messageId: input.messageId }, options);
   }
 
+  const stopAgentBackgroundItem = (sessionId, input, options) => stopBackgroundItem(sessionAgent, sessionId, input, options);
   function interruptAgentTurn(sessionId, input = {}, options = {}) {
     return stopSessionWork({ assistantContext, assistantRouting, goals, sessionAgent }, sessionId, input, options);
   }
@@ -734,6 +743,7 @@ function createServiceAssistant({
     inspectAssistantAccess,
     inspectAssistantRoutingConfiguration,
     interruptAgentTurn,
+    stopAgentBackgroundItem,
     listAssistantCapabilities,
     openBrowserConversation,
     openTemporaryBrowserConversation,
