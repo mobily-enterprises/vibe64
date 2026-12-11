@@ -13,7 +13,7 @@ import {
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import { replaceNativeConversation, requireCompletedConversationRewind } from "./assistantChangeover.js";
-import { isZapHandover, zapHandover } from "../shared/conversationZap.js";
+import { isZapHandover, zapHandover, zapNotice } from "../shared/conversationZap.js";
 import path from "node:path";
 import { vibe64Result } from "./terminalShared.js";
 import { assertProjectEffectAdmission } from "@local/vibe64-core/server/projectRequestContext";
@@ -270,12 +270,29 @@ function createServiceAgentConversations({
     if (typeof operationId !== "string" || !operationId || operationId.length > 200) {
       throw new AppError(400, "Zap requires an operation id of at most 200 characters.", { code: "vibe64_conversation_zap_invalid" });
     }
+    // The chat's notice at the zap, written once per zap (its message id) and shown to its open chats.
+    async function writeZapNotice(context, replacement) {
+      const turn = await context.runtime.store.writeConversationSystemMessage(sessionId, {
+        messageId: `conversation-zap-${replacement.operationId}`,
+        text: zapNotice(replacement.handover)
+      });
+      if (turn) {
+        await publishAgentSessionChanged(sessionId, {
+          reason: "native-conversation-zapped",
+          payload: { conversationLogPatch: { type: "upsert-turn", turn } }
+        });
+      }
+    }
     // The replacement's operation name, so the lock lets a zap's preparing replacement finish.
     return sessionAccess.runMainAgentWrite(sessionId, options, async (context) => {
       const { metadata } = context.session;
       const saved = JSON.parse(metadata.assistant_changeover || "null")?.replacement;
       const retry = saved?.operationId === operationId;
-      if (retry && saved.status !== "preparing") return { ok: true, zapped: true, replacement: saved };
+      if (retry && saved.status !== "preparing") {
+        // A retry after a zap whose notice wasn't written writes it now.
+        await writeZapNotice(context, saved);
+        return { ok: true, zapped: true, replacement: saved };
+      }
       // A zap whose next message hasn't gone yet already reset the context: zapping again changes nothing.
       if (saved?.status === "ready" && isZapHandover(saved.handover)) return { ok: true, zapped: true, replacement: saved };
       // A preparing retry passes its saved predecessor and handover, so it matches the operation exactly.
@@ -286,6 +303,7 @@ function createServiceAgentConversations({
         expectedConversationId: conversationId,
         handover: retry ? saved.handover : zapHandover()
       }, context);
+      await writeZapNotice(context, result.replacement);
       return { ...result, zapped: true };
     }, { operation: "replace-agent-conversation" });
   }

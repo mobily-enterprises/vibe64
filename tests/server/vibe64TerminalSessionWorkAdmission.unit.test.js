@@ -397,6 +397,12 @@ test("zap replaces the native conversation with a one-line handover, once per op
   assert.equal(zapped.replacement.previous.conversationId, "ses_predecessor");
   const saved = JSON.parse(f.session.metadata.assistant_changeover).replacement;
   assert.match(saved.handover, /^Context was reset at \d{4}-\d\d-\d\dT.*; the chat above is history you can't see\.$/u);
+  // The chat's saved history keeps a notice at the zap, with its time, so it is there after a reload.
+  const notices = async () => (await f.runtime.store.readConversationLog("session-1"))
+    .flatMap((turn) => turn.messages).filter((message) => message.role === "system").map((message) => message.text);
+  const clock = `${new Date(saved.handover.slice(21, saved.handover.indexOf(";"))).toISOString().slice(11, 16)} UTC`;
+  assert.equal((await notices()).length, 1);
+  assert.match((await notices())[0], new RegExp(`^Context zapped at \\w{3} \\d{1,2}, ${clock}: the AI starts a fresh conversation`, "u"));
   // The retry returns the same replacement and writes nothing.
   const changeover = f.session.metadata.assistant_changeover;
   const write = f.runtime.store.writeMetadataValue;
@@ -410,6 +416,7 @@ test("zap replaces the native conversation with a one-line handover, once per op
   const again = await f.service.zapAgentConversation("session-1", { operationId: "zap-two" }, { runtime: f.runtime });
   assert.deepEqual(again, { ok: true, zapped: true, replacement: saved });
   assert.equal(writes, 0);
+  assert.equal((await notices()).length, 1, "a retry or a second zap adds no notice");
   assert.equal(lock.held, false);
 });
 
