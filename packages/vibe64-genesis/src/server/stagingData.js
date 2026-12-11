@@ -1,6 +1,7 @@
-// The `## Staging data` Stack section: what Staging's database holds. Staging has a database of its own (empty, or
-// built from a dump of production's, whole or sampled by a recipe, that the application's own command writes or the
-// host takes from the backups of the database it runs production with), or it uses production's database itself.
+// The `## Staging data` Stack section: what Staging's database holds. Staging has a database of its own (empty, built
+// from a dump of production's, whole or sampled by a recipe, that the application's own command writes or the host
+// takes from the backups of the database it runs production with, or filled by the application's own Import command
+// from a file the project wrote), or it uses production's database itself.
 // Without the section Staging has its own empty database.
 import {
   STACK_RESOURCE_ID,
@@ -26,28 +27,33 @@ const STAGING_DATA_MODES = Object.freeze({
   "own copy, empty": "empty",
   "own copy, full": "full",
   "own copy, sampled": "sampled",
+  "own copy, imported": "imported",
   "shared with production": "shared",
   "shared with production, structure frozen": "frozen"
 });
 const MODE_PHRASES = Object.freeze(Object.fromEntries(Object.entries(STAGING_DATA_MODES).map(([phrase, mode]) => [mode, phrase])));
 // What each mode needs beyond Database and Mode, and refuses otherwise: where production's dump comes from (Source), the
-// size an unlisted table may have, the sampling parts (### Tables, ### Links, ### Keep together) and ### Contacts.
+// command that fills Staging's database from the project's file (Import), the size an unlisted table may have, the
+// sampling parts (### Tables, ### Links, ### Keep together) and ### Contacts.
 const MODE_NEEDS = Object.freeze({
-  empty: Object.freeze({ source: false, unlisted: false, sampling: false, contacts: false }),
-  full: Object.freeze({ source: true, unlisted: false, sampling: false, contacts: true }),
-  sampled: Object.freeze({ source: true, unlisted: true, sampling: true, contacts: true }),
-  shared: Object.freeze({ source: false, unlisted: false, sampling: false, contacts: false }),
-  frozen: Object.freeze({ source: false, unlisted: false, sampling: false, contacts: false })
+  empty: Object.freeze({ source: false, import: false, unlisted: false, sampling: false, contacts: false }),
+  full: Object.freeze({ source: true, import: false, unlisted: false, sampling: false, contacts: true }),
+  sampled: Object.freeze({ source: true, import: false, unlisted: true, sampling: true, contacts: true }),
+  imported: Object.freeze({ source: false, import: true, unlisted: false, sampling: false, contacts: false }),
+  shared: Object.freeze({ source: false, import: false, unlisted: false, sampling: false, contacts: false }),
+  frozen: Object.freeze({ source: false, import: false, unlisted: false, sampling: false, contacts: false })
 });
 // Why a mode refuses the entries and headings another mode has.
 const WITHOUT_DUMP = Object.freeze({
   empty: "Staging's own database starts empty",
   full: "a whole copy keeps every row",
+  imported: "an imported copy is built by the project's Import command",
   shared: "Staging uses production's database itself",
   frozen: "Staging uses production's database itself"
 });
 const DATABASE_ENGINES = Object.freeze(["mysql", "postgresql"]);
 const DUMP_PLACEHOLDER = "{dump}";
+const IN_PLACEHOLDER = "{in}";
 const PLACEHOLDER = /\{[A-Za-z][A-Za-z0-9_:-]*\}/u;
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/u;
 // The least and most of each number: an unlisted table's rows, and a recent rule's days and rows.
@@ -58,6 +64,7 @@ const STAGING_DATA_LIMITS = Object.freeze({
 });
 
 const SOURCE_VALUE = /^dump written by command with (.+?) in `([^`\r\n]+)`: (.+)$/u;
+const IMPORT_VALUE = /^command with (.+?) in `([^`\r\n]+)`: (.+)$/u;
 const UNLISTED_VALUE = /^all up to `([^`\r\n]*)` rows$/u;
 const NAMED_LINE = /^- `([^`\r\n]*)`: (.+)$/u;
 const RECENT_RULE = /^recent by `([^`\r\n]*)`(?:, last `([^`\r\n]*)` days)?(?:, newest `([^`\r\n]*)` rows)?$/u;
@@ -73,12 +80,14 @@ const SOURCE_FORM = "- Source: dump written by command with `runtime` in `workdi
 const PRODUCTION_BACKUP = "production backup";
 const BACKUP_SOURCE_FORM = `- Source: ${PRODUCTION_BACKUP}`;
 const SOURCE_FORMS = Object.freeze([BACKUP_SOURCE_FORM, SOURCE_FORM]);
+const IMPORT_FORM = "- Import: command with `runtime` in `workdir`: `command` `argument`... `{in}`";
 const UNLISTED_FORM = "- Unlisted tables: all up to `n` rows";
 const STAGING_DATA_ENTRY_FORMS = Object.freeze({
   section: Object.freeze([
     "- Database: `resource`",
     ...MODE_FORMS,
     ...SOURCE_FORMS,
+    IMPORT_FORM,
     UNLISTED_FORM
   ]),
   tables: Object.freeze([
@@ -122,20 +131,45 @@ function readMode(read, phrase, line) {
   read.model.mode = STAGING_DATA_MODES[phrase];
 }
 
-// The dump goes to the one file the host names: `{dump}` is the Source's one placeholder, an argument of its own, once.
-function checkDumpArgument(read, argv, line) {
-  const embedded = argv.find((argument) => argument !== DUMP_PLACEHOLDER && argument.includes(DUMP_PLACEHOLDER));
+// Each command's file is the one the host names: the Source's `{dump}`, the file it writes production's dump to, and the
+// Import's `{in}`, the file it reads, is the command's one placeholder, an argument of its own, once.
+const FILE_ARGUMENTS = Object.freeze({
+  [DUMP_PLACEHOLDER]: Object.freeze({
+    label: "Source",
+    flag: "--output",
+    twice: "its command writes one dump",
+    missing: `Source's command must pass \`{dump}\`, the file it writes production's dump to, as an argument of its own. Use: ${SOURCE_FORM}`
+  }),
+  [IN_PLACEHOLDER]: Object.freeze({
+    label: "Import",
+    flag: "--input",
+    twice: "its command reads one file",
+    missing: `Import's command must pass \`{in}\`, the file it reads, as an argument of its own. Use: ${IMPORT_FORM}`
+  })
+});
+
+function checkFileArgument(read, argv, placeholder, line) {
+  const { label, flag, twice, missing } = FILE_ARGUMENTS[placeholder];
+  const embedded = argv.find((argument) => argument !== placeholder && argument.includes(placeholder));
   if (embedded) {
-    read.fail(`Source passes \`{dump}\` inside \`${embedded}\`: give it as an argument of its own, such as \`--output\` \`{dump}\`.`, line);
+    read.fail(`${label} passes \`${placeholder}\` inside \`${embedded}\`: give it as an argument of its own, such as \`${flag}\` \`${placeholder}\`.`, line);
   }
-  const other = argv.find((argument) => argument !== DUMP_PLACEHOLDER && PLACEHOLDER.test(argument));
-  if (other) read.fail(`Source has the placeholder \`${other.match(PLACEHOLDER)[0]}\`; \`{dump}\` is its only one.`, line);
-  const dumps = argv.filter((argument) => argument === DUMP_PLACEHOLDER).length;
-  if (dumps !== 1) {
-    read.fail(dumps
-      ? `Source passes \`{dump}\` ${dumps} times; its command writes one dump, so pass it once.`
-      : `Source's command must pass \`{dump}\`, the file it writes production's dump to, as an argument of its own. Use: ${SOURCE_FORM}`, line);
-  }
+  const other = argv.find((argument) => argument !== placeholder && PLACEHOLDER.test(argument));
+  if (other) read.fail(`${label} has the placeholder \`${other.match(PLACEHOLDER)[0]}\`; \`${placeholder}\` is its only one.`, line);
+  const count = argv.filter((argument) => argument === placeholder).length;
+  if (count !== 1) read.fail(count ? `${label} passes \`${placeholder}\` ${count} times; ${twice}, so pass it once.` : missing, line);
+}
+
+// A command's argv, workdir and runtimes, as a Source's or an Import's entry gives them.
+function readCommand(read, entry, placeholder, line) {
+  const { label } = FILE_ARGUMENTS[placeholder];
+  const argv = processArguments(entry[3], CODE, read.location, `Staging data ${label} command`, line);
+  checkFileArgument(read, argv, placeholder, line);
+  return {
+    argv,
+    workdir: projectPath(entry[2], CODE, read.location, `Staging data ${label} workdir`, line),
+    runtimeRequirements: runtimeArguments(entry[1], CODE, read.location, `Staging data ${label} runtimes`, line)
+  };
 }
 
 function readSource(read, value, line) {
@@ -145,13 +179,13 @@ function readSource(read, value, line) {
   }
   const entry = value.match(SOURCE_VALUE);
   if (!entry) read.fail(`Staging data Source must use one of: ${SOURCE_FORMS.join("; ")}.`, line);
-  const argv = processArguments(entry[3], CODE, read.location, "Staging data Source command", line);
-  checkDumpArgument(read, argv, line);
-  read.model.dumpSource = {
-    argv,
-    workdir: projectPath(entry[2], CODE, read.location, "Staging data Source workdir", line),
-    runtimeRequirements: runtimeArguments(entry[1], CODE, read.location, "Staging data Source runtimes", line)
-  };
+  read.model.dumpSource = readCommand(read, entry, DUMP_PLACEHOLDER, line);
+}
+
+function readImport(read, value, line) {
+  const entry = value.match(IMPORT_VALUE);
+  if (!entry) read.fail(`Staging data Import must use: ${IMPORT_FORM}`, line);
+  read.model.import = readCommand(read, entry, IN_PLACEHOLDER, line);
 }
 
 function wholeNumber(read, value, [minimum, maximum], label, line) {
@@ -173,6 +207,7 @@ const SECTION_ENTRIES = Object.freeze([
   { prefix: "- Database: ", key: "database", label: "Database", read: readDatabase },
   { prefix: "- Mode: ", key: "mode", label: "Mode", read: readMode },
   { prefix: "- Source: ", key: "source", label: "Source", read: readSource },
+  { prefix: "- Import: ", key: "import", label: "Import", read: readImport },
   { prefix: "- Unlisted tables: ", key: "unlisted", label: "Unlisted tables", read: readUnlisted }
 ]);
 
@@ -304,12 +339,18 @@ function readHeading(read, source, line) {
 
 // What the mode needs and refuses, once every line is read: a missing entry is named at the Mode line, a refused one
 // at its own line.
-function checkSourceAndUnlisted(read, phrase, needs, reason) {
+function checkEntries(read, phrase, needs, reason) {
   const { at, fail } = read;
   if (needs.source && !at.source) {
     fail(`Mode ${phrase} builds Staging's own database from a dump of production's: add ${SOURCE_FORMS.join(" or ")}`, at.mode);
   }
   if (!needs.source && at.source) fail(`Mode ${phrase} has no Source: ${reason}.`, at.source);
+  if (needs.import && !at.import) {
+    fail(`Mode ${phrase} fills Staging's own database with the project's own command: add ${IMPORT_FORM}`, at.mode);
+  }
+  if (!needs.import && at.import) {
+    fail(`Mode ${phrase} has no Import: only own copy, imported fills Staging's own database with the project's own command.`, at.import);
+  }
   if (needs.unlisted && !at.unlisted) {
     fail(`Mode ${phrase} says how many rows a table it doesn't list may have: add ${UNLISTED_FORM}`, at.mode);
   }
@@ -328,7 +369,13 @@ function checkParts(read, phrase, needs, reason) {
   if (needs.contacts && !at.contacts) {
     fail(`Mode ${phrase} copies production's data, which holds people's email addresses and phone numbers: add \`### Contacts\` naming each column that holds one, or \`- Nothing.\` under it when none does.`, at.mode);
   }
-  if (!needs.contacts && at.contacts) fail(`Mode ${phrase} has no \`### Contacts\`: ${reason}, so there is nothing to replace.`, at.contacts);
+  if (!needs.contacts && at.contacts) {
+    // An imported copy is the project's own file: its Import removes or replaces people's contact details. Staging's
+    // email and SMS reach only STAGING_EMAIL_TO/STAGING_SMS_TO until the owner marks that real people use it, and then
+    // they reach the people they are for.
+    const why = read.model.mode === "imported" ? "its Import removes or replaces people's contact details" : "there is nothing to replace";
+    fail(`Mode ${phrase} has no \`### Contacts\`: ${reason}, so ${why}.`, at.contacts);
+  }
   if (at.contacts && entries.contacts === 0 && !read.contactsNothing) {
     fail("`### Contacts` has no entries: name each column that holds an email address or phone number, or write `- Nothing.` when none does.", at.contacts);
   }
@@ -340,7 +387,7 @@ function checkMode(read, top) {
   const phrase = MODE_PHRASES[read.model.mode];
   const needs = MODE_NEEDS[read.model.mode];
   const reason = WITHOUT_DUMP[read.model.mode] || "";
-  checkSourceAndUnlisted(read, phrase, needs, reason);
+  checkEntries(read, phrase, needs, reason);
   checkParts(read, phrase, needs, reason);
 }
 
@@ -355,7 +402,7 @@ function parseStagingData(lines, location) {
   const read = {
     location,
     fail,
-    model: { database: "", mode: "", dumpSource: null, unlistedTables: null, tables: [], links: [], keepTogether: [], contacts: [] },
+    model: { database: "", mode: "", dumpSource: null, import: null, unlistedTables: null, tables: [], links: [], keepTogether: [], contacts: [] },
     at: {},
     entries: { tables: 0, links: 0, keepTogether: 0, contacts: 0 },
     named: { tables: new Set(), links: new Set(), keepTogether: new Set(), contacts: new Set() },
@@ -412,6 +459,7 @@ function vibe64StagingDataInspection({ environment = {}, section = {} } = {}) {
     engine: read ? databaseEngine(read, environment.resources) : "",
     mode: model?.mode || "empty",
     dumpSource: model?.dumpSource || null,
+    import: model?.import || null,
     unlistedTables: model?.unlistedTables || null,
     tables: model?.tables || [],
     links: model?.links || [],

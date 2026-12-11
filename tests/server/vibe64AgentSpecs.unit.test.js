@@ -105,10 +105,13 @@ test("every Stack section spec example parses with its real parser", async () =>
   const sectionSpecs = VIBE64_AGENT_SPECS.filter(({ section }) => section);
   assert.deepEqual(sectionSpecs.map(({ name }) => name).sort(), Object.keys(SECTION_PARSERS).sort());
   for (const spec of sectionSpecs) {
-    const [example] = fencedBlocks((await cli([spec.name])).stdout, "markdown");
-    const [heading, ...lines] = example.split("\n");
-    assert.equal(heading, `## ${spec.section}`);
-    assert.ok(SECTION_PARSERS[spec.name](lines), spec.name);
+    const examples = fencedBlocks((await cli([spec.name])).stdout, "markdown");
+    assert.ok(examples.length > 0, spec.name);
+    for (const example of examples) {
+      const [heading, ...lines] = example.split("\n");
+      assert.equal(heading, `## ${spec.section}`);
+      assert.ok(SECTION_PARSERS[spec.name](lines), spec.name);
+    }
   }
 });
 

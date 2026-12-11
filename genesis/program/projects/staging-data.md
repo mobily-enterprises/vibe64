@@ -2,8 +2,8 @@
 
 Vibe64 turns a project's opaque Stack `Staging data` section into an exact,
 machine-readable statement of what Staging's database holds, and for a copy of
-production's data the recipe a host builds it by, without AI interpretation or
-schema guessing.
+production's data the recipe a host builds it by, or for an imported copy the
+project's Import command, without AI interpretation or schema guessing.
 
 ## Sources
 
@@ -41,8 +41,8 @@ The section's own entries come first, each at most once:
   Stack does not declare, and a resource whose kind is not `mysql` or
   `postgresql`, naming the Stack's database resources or saying it has none.
 - `- Mode: <phrase>` (always), exactly one of `own copy, empty`,
-  `own copy, full`, `own copy, sampled`, `shared with production` and
-  `shared with production, structure frozen`.
+  `own copy, full`, `own copy, sampled`, `own copy, imported`,
+  `shared with production` and `shared with production, structure frozen`.
 - `- Source: production backup` says the host takes production's dump itself,
   from the backups of the database it runs production with, written exactly so:
   any other words are refused, naming both forms. Or
@@ -51,6 +51,10 @@ The section's own entries come first, each at most once:
   arguments pass `{dump}` exactly once, as an argument of its own, and no other
   `{name}` placeholder. One Source, of either form, is required for a full or
   sampled copy, and refused otherwise.
+- `` - Import: command with `runtime` in `workdir`: `command` ... `` is the
+  same command shape. Its arguments pass `{in}`, the file it reads, exactly
+  once, as an argument of its own, and no other `{name}` placeholder. Required
+  for an imported copy, and refused otherwise.
 - `` - Unlisted tables: all up to `n` rows `` (1 to 10000000). Required for a
   sampled copy, refused otherwise.
 
@@ -59,7 +63,8 @@ Then the headings `### Tables`, `### Links`, `### Keep together` and
 Tables, Links and Keep together are a sampled copy's alone, and Tables is
 required there with at least one entry. Contacts is required for a full or
 sampled copy, with entries or the one entry `- Nothing.`, and refused for the
-other modes. A heading with no entries is refused.
+other modes, an imported copy included: its Import scrubs the project's own
+file. A heading with no entries is refused.
 
 - Tables: `` - `table`: all ``, `` - `table`: none `` or
   `` - `table`: recent by `column` `` followed by `` , last `n` days `` (1 to
@@ -83,15 +88,18 @@ The inspection returns `contract`, `status` (`ready`, `unconfigured` or
 `blocked`), `stackHash`, `recipeHash`, `source`, `components` and
 `diagnostics`, with the recipe: `database` (`""` unless ready), `engine` (the
 named resource's kind, `mysql` or `postgresql`, or `""`), `mode` (`empty`,
-`full`, `sampled`, `shared` or `frozen`), `dumpSource` (`{ productionBackup:
-true }`, `{ argv, workdir, runtimeRequirements }` or `null`), `unlistedTables` (`{ maxRows }` or `null`),
+`full`, `sampled`, `imported`, `shared` or `frozen`), `dumpSource`
+(`{ productionBackup: true }`, `{ argv, workdir, runtimeRequirements }` or
+`null`), `import` (`{ argv, workdir, runtimeRequirements }` or `null`),
+`unlistedTables` (`{ maxRows }` or `null`),
 `tables` (`{ table, rule: "all" | "none" }` or `{ table, rule: "recent", by,
 days, rows }`, a missing number `null`), `links` (`{ from: { table, column },
 to: { table, column } }`), `keepTogether` (`{ parent, child, column }`) and
 `contacts` (`{ table, column, kind }`), each list in the section's order.
 `recipeHash` is `stackOperationHash` of the recipe and its version, `""` unless
 ready: blank lines, the order of headings and entries' places in the Stack do
-not change it; every rule, number, name, the Source and the engine do.
+not change it; every rule, number, name, the Source, the Import and the engine
+do.
 
 ## What each mode asks of a host
 
@@ -113,6 +121,17 @@ not change it; every rule, number, name, the Source and the engine do.
   after.
 - In a full or sampled copy a host replaces each Contacts column's values with
   made-up ones, the same at every build, so that Staging reaches no real person.
+- `own copy, imported` starts Staging's own database empty, and on Refresh
+  Staging data (never Publish to staging) a host runs the Import command on
+  Staging, with Staging's settings, before Migrate. It imports the newest
+  non-hidden file in the Project Dropzone's `staging-data` folder, which the
+  project wrote; `{in}` is a copy of it named `import` with the file's
+  extension, so the Import must not rely on the original name. Vibe64 never
+  looks inside the file. A non-zero exit stops the refresh and Staging keeps
+  its old database. There are no Contacts: the Import is what removes or
+  replaces people's contact details. Staging's email and SMS reach only
+  `STAGING_EMAIL_TO` and `STAGING_SMS_TO` until the workspace owner marks that
+  real people use that Staging; then they reach the people they are for.
 - `shared with production`: Staging uses production's database itself and
   nothing is copied; a host treats a Migrate on Staging as a migration of
   production's database.
@@ -121,8 +140,8 @@ not change it; every rule, number, name, the Source and the engine do.
 
 Genesis does not know what Staging data means; it transports the section's
 exact text. Vibe64 reads no database and infers no recipe from the selected
-technologies: the application owns the dump command, and the person owns the
-mode.
+technologies: the application owns the dump and Import commands, and the
+person owns the mode.
 
 ## Implementation map
 

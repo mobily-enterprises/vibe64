@@ -23,6 +23,10 @@ import { runAgentSpecCli } from "../../server/lib/agentSpecCli.js";
 const SOURCE = "- Source: dump written by command with `nodejs` in `.`: `node` `scripts/production-dump.js` `{dump}`";
 // The host takes production's dump from the backups of the database it runs production with.
 const BACKUP = "- Source: production backup";
+// An imported copy: the project's own command fills Staging's empty database from a file the project wrote.
+const IMPORT = "- Import: command with `nodejs` in `.`: `node` `scripts/staging-import.js` `{in}`";
+const IMPORTED = Object.freeze(["- Database: `database`", "- Mode: own copy, imported", IMPORT]);
+const IMPORT_COMMAND = Object.freeze({ argv: ["node", "scripts/staging-import.js", "{in}"], workdir: ".", runtimeRequirements: ["nodejs"] });
 const SAMPLED = Object.freeze([
   "- Database: `database`",
   "- Mode: own copy, sampled",
@@ -56,6 +60,7 @@ const SAMPLED_MODEL = Object.freeze({
   database: "database",
   mode: "sampled",
   dumpSource: { argv: ["node", "scripts/production-dump.js", "{dump}"], workdir: ".", runtimeRequirements: ["nodejs"] },
+  import: null,
   unlistedTables: { maxRows: 10000 },
   tables: [
     { table: "countries", rule: "all" },
@@ -124,6 +129,7 @@ test("a sampled own copy reads every entry, rule, link, keep-together and contac
     "own copy, empty": "empty",
     "own copy, full": "full",
     "own copy, sampled": "sampled",
+    "own copy, imported": "imported",
     "shared with production": "shared",
     "shared with production, structure frozen": "frozen"
   });
@@ -148,7 +154,7 @@ test("a sampled own copy reads every entry, rule, link, keep-together and contac
 });
 
 test("each mode takes exactly the entries it needs", () => {
-  const base = { dumpSource: null, unlistedTables: null, tables: [], links: [], keepTogether: [], contacts: [] };
+  const base = { dumpSource: null, import: null, unlistedTables: null, tables: [], links: [], keepTogether: [], contacts: [] };
   for (const [phrase, mode] of [["own copy, empty", "empty"], ["shared with production", "shared"], ["shared with production, structure frozen", "frozen"]]) {
     assert.deepEqual(parseVibe64StagingDataLines(["- Mode: " + phrase, "- Database: `database`"]), { ...base, database: "database", mode });
   }
@@ -164,7 +170,7 @@ test("each mode takes exactly the entries it needs", () => {
 
 test("a mode, its Source and its Unlisted tables are refused where the mode does not take them, at their line", () => {
   parseRefused(changed({ [AT.mode]: "- Mode: own copy" }), AT.mode,
-    /^Unknown Staging data Mode: own copy\. Use one of: own copy, empty; own copy, full; own copy, sampled; shared with production; shared with production, structure frozen\./u);
+    /^Unknown Staging data Mode: own copy\. Use one of: own copy, empty; own copy, full; own copy, sampled; own copy, imported; shared with production; shared with production, structure frozen\./u);
   parseRefused(changed({ [AT.mode]: "- Mode: `own copy, sampled`" }), AT.mode, /Unknown Staging data Mode: `own copy, sampled`/u);
   for (const phrase of ["shared with production", "shared with production, structure frozen"]) {
     parseRefused(["- Database: `database`", `- Mode: ${phrase}`, SOURCE], 3, new RegExp(`Mode ${phrase} has no Source: Staging uses production's database itself\\.`, "u"));
@@ -199,7 +205,7 @@ test("a Source passes `{dump}` once, as an argument of its own, and runs a safe 
 });
 
 test("a full or sampled copy may take production's dump from the backups of the database the host runs production with, written exactly", () => {
-  const base = { dumpSource: null, unlistedTables: null, tables: [], links: [], keepTogether: [], contacts: [] };
+  const base = { dumpSource: null, import: null, unlistedTables: null, tables: [], links: [], keepTogether: [], contacts: [] };
   assert.deepEqual(STAGING_DATA_ENTRY_FORMS.section.filter((form) => form.startsWith("- Source: ")), [
     BACKUP,
     "- Source: dump written by command with `runtime` in `workdir`: `command` `argument`... `{dump}`"
@@ -224,6 +230,56 @@ test("a full or sampled copy may take production's dump from the backups of the 
   const ready = inspect(changed({ 3: BACKUP }, FULL), [{ resource: { id: "database", kind: "postgresql" } }]);
   assert.deepEqual([ready.status, ready.engine, ready.dumpSource], ["ready", "postgresql", { productionBackup: true }]);
   assert.notEqual(ready.recipeHash, inspect(FULL, [{ resource: { id: "database", kind: "postgresql" } }]).recipeHash);
+});
+
+test("an imported copy takes Import and nothing of a dump's, and only it takes Import", () => {
+  const base = { dumpSource: null, unlistedTables: null, tables: [], links: [], keepTogether: [], contacts: [] };
+  assert.ok(STAGING_DATA_ENTRY_FORMS.section.includes("- Import: command with `runtime` in `workdir`: `command` `argument`... `{in}`"));
+  assert.deepEqual(parseVibe64StagingDataLines(IMPORTED), { ...base, database: "database", mode: "imported", import: IMPORT_COMMAND });
+  assert.deepEqual(parseVibe64StagingDataLines(changed({
+    3: "- Import: command with `nodejs` `php` in `tools/import`: `php` `artisan` `import` `--from` `{in}` `--gzip`"
+  }, IMPORTED)).import, { argv: ["php", "artisan", "import", "--from", "{in}", "--gzip"], workdir: "tools/import", runtimeRequirements: ["nodejs", "php"] });
+  // Import is required, named at the Mode line, and once.
+  parseRefused(changed({ 3: null }, IMPORTED), 2, /^Mode own copy, imported fills Staging's own database with the project's own command: add - Import: command with `runtime` in `workdir`: /u);
+  parseRefused([...IMPORTED, IMPORT], 4, /^Staging data has a second Import entry; the first is on line 3\./u);
+  // Nothing of a dump's: no Source, Unlisted tables or heading.
+  const reason = "an imported copy is built by the project's Import command";
+  for (const source of [SOURCE, BACKUP]) {
+    parseRefused([...IMPORTED, source], 4, new RegExp(`^Mode own copy, imported has no Source: ${reason}\\.`, "u"));
+  }
+  parseRefused([...IMPORTED, "- Unlisted tables: all up to `5` rows"], 4, new RegExp(`^Mode own copy, imported has no Unlisted tables: ${reason}; only a sampled copy lists its tables\\.`, "u"));
+  for (const [heading, entry] of [["### Tables", "- `jobs`: all"], ["### Links", "- `jobs.vessel_id` to `vessels.id`"],
+    ["### Keep together", "- `invoices` keeps every `invoice_lines` row by `invoice_id`"]]) {
+    parseRefused([...IMPORTED, heading, entry], 4, new RegExp(`^Mode own copy, imported has no \`${heading}\`: ${reason}; only own copy, sampled samples its tables\\.`, "u"));
+  }
+  for (const entry of ["- Nothing.", "- `users.email`: email"]) {
+    parseRefused([...IMPORTED, "### Contacts", entry], 4, new RegExp(`^Mode own copy, imported has no \`### Contacts\`: ${reason}, so its Import removes or replaces people's contact details\\.`, "u"));
+  }
+  // Every other mode refuses Import, at its line.
+  parseRefused([...FULL.slice(0, 3), IMPORT, ...FULL.slice(3)], 4, /^Mode own copy, full has no Import: only own copy, imported fills Staging's own database with the project's own command\./u);
+  parseRefused(changed({ [AT.unlisted]: [SAMPLED[AT.unlisted - 1], IMPORT] }), AT.unlisted + 1, /^Mode own copy, sampled has no Import: /u);
+  for (const phrase of ["own copy, empty", "shared with production", "shared with production, structure frozen"]) {
+    parseRefused(["- Database: `database`", `- Mode: ${phrase}`, IMPORT], 3, new RegExp(`^Mode ${phrase} has no Import: `, "u"));
+  }
+  // The inspection carries it, and the database is a MySQL or PostgreSQL resource as for every mode.
+  const ready = inspect(IMPORTED, [{ resource: { id: "database", kind: "postgresql" } }]);
+  assert.deepEqual([ready.status, ready.engine, ready.mode, ready.import, ready.dumpSource], ["ready", "postgresql", "imported", IMPORT_COMMAND, null]);
+  refused(() => inspect(IMPORTED, [{ resource: { id: "database", kind: "redis" } }]), 1, /Database `database` is a redis resource/u);
+});
+
+test("an Import passes `{in}` once, as an argument of its own, and runs a safe command", () => {
+  const command = (argv) => parseRefused.bind(null, changed({ 3: `- Import: command with \`nodejs\` in \`.\`: ${argv}` }, IMPORTED), 3);
+  command("`node` `import.js`")(/^Import's command must pass `\{in\}`, the file it reads, as an argument of its own\. Use: - Import: command with /u);
+  command("`node` `import.js` `{in}` `{in}`")(/^Import passes `\{in\}` 2 times; its command reads one file, so pass it once\./u);
+  command("`node` `import.js` `--from={in}`")(/^Import passes `\{in\}` inside `--from=\{in\}`: give it as an argument of its own, such as `--input` `\{in\}`\./u);
+  command("`node` `import.js` `{in}` `{dump}`")(/^Import has the placeholder `\{dump\}`; `\{in\}` is its only one\./u);
+  command("`node` `import.js` `{in}` `--name={host}`")(/^Import has the placeholder `\{host\}`/u);
+  command("`/usr/bin/node` `import.js` `{in}`")(/Staging data Import command must begin with a safe executable/u);
+  // A Source keeps `{dump}` as its only placeholder: `{in}` is not one of its own.
+  parseRefused(changed({ [AT.source]: SOURCE.replace("`{dump}`", "`{dump}` `{in}`") }), AT.source, /^Source has the placeholder `\{in\}`; `\{dump\}` is its only one\./u);
+  parseRefused(changed({ 3: "- Import: `node` `import.js` `{in}`" }, IMPORTED), 3, /^Staging data Import must use: - Import: command with `runtime` in `workdir`: `command` `argument`\.\.\. `\{in\}`/u);
+  parseRefused(changed({ 3: IMPORT.replace("in `.`", "in `../elsewhere`") }, IMPORTED), 3, /Staging data Import workdir must be a canonical project-relative path/u);
+  parseRefused(changed({ 3: IMPORT.replace("`nodejs`", "`Node JS`") }, IMPORTED), 3, /Staging data Import runtimes must use lowercase technology ids/u);
 });
 
 test("table rules, numbers and names are exact, and each table is named once", () => {
@@ -333,6 +389,7 @@ test("without the section Staging has its own empty database; Genesis diagnostic
     engine: "",
     mode: "empty",
     dumpSource: null,
+    import: null,
     unlistedTables: null,
     tables: [],
     links: [],
@@ -414,7 +471,11 @@ test("the recipe hash is the recipe's: stable across layout and location, and ch
     changed({ [AT.tables + 6]: ["- `sessions`: none", "- `audit`: none"] }),
     changed({ [AT.links + 2]: "- `jobs.vessel_id` to `ships.id`" }),
     changed({ [AT.keepTogether + 2]: "- `invoices` keeps every `invoice_lines` row by `invoice_ref`" }),
-    changed({ [AT.contacts + 3]: "- `users.mobile`: email" })
+    changed({ [AT.contacts + 3]: "- `users.mobile`: email" }),
+    IMPORTED,
+    changed({ 3: IMPORT.replace("`{in}`", "`--gzip` `{in}`") }, IMPORTED),
+    changed({ 3: IMPORT.replace("in `.`", "in `tools`") }, IMPORTED),
+    changed({ 3: IMPORT.replace("`nodejs`", "`nodejs` `php`") }, IMPORTED)
   ];
   const hashes = changes.map((lines) => inspect(lines).recipeHash);
   assert.equal(new Set([hash, ...hashes]).size, changes.length + 1);
@@ -422,7 +483,7 @@ test("the recipe hash is the recipe's: stable across layout and location, and ch
   assert.notEqual(inspect(SAMPLED, [{ resource: { id: "database", kind: "postgresql" } }]).recipeHash, hash);
 });
 
-test("the Staging data spec prints the parser's own forms, and its example parses", async () => {
+test("the Staging data spec prints the parser's own forms, and its examples parse", async () => {
   const out = [];
   assert.equal(await runAgentSpecCli(["staging-data"], { write: (text) => out.push(text), writeError: assert.fail }), 0);
   const spec = out.join("\n");
@@ -433,10 +494,14 @@ test("the Staging data spec prints the parser's own forms, and its example parse
   assert.match(spec, /never `--databases` or `--all-databases`/u);
   assert.match(spec, /\(1 to 36500\).*\(1 to 100000000\).*\(1 to 10000000\)/u);
   assert.doesNotMatch(spec, /hosted|mobilynet|workspace/iu, "the public spec describes no hosting service");
-  const [example] = [...spec.matchAll(/```markdown\n([\s\S]*?)\n```/gu)].map((match) => match[1]);
-  const [heading, ...lines] = example.split("\n");
-  assert.equal(heading, "## Staging data");
-  assert.deepEqual(parseVibe64StagingDataLines(lines), SAMPLED_MODEL);
+  const examples = [...spec.matchAll(/```markdown\n([\s\S]*?)\n```/gu)].map((match) => match[1].split("\n"));
+  assert.deepEqual(examples.map(([heading]) => heading), ["## Staging data", "## Staging data"]);
+  assert.deepEqual(examples.map(([, ...lines]) => parseVibe64StagingDataLines(lines)), [
+    SAMPLED_MODEL,
+    parseVibe64StagingDataLines(IMPORTED)
+  ]);
+  assert.match(spec, /Import runs before the Deployment's Migrate/u);
+  assert.match(spec, /never chooses a copy mode \(full, sampled or imported\)/u);
 });
 
 test("the pinned Genesis transports Staging data and the database resource it names", async (t) => {

@@ -1,8 +1,9 @@
 # Write the Staging data section
 
 The `## Staging data` section of a project's `genesis/stack.md` says what the
-project's Staging database holds: a database of Staging's own, empty or built
-from a copy of production's data, or production's database itself. A project
+project's Staging database holds: a database of Staging's own, empty, built
+from a copy of production's data or filled from a file the project imports, or
+production's database itself. A project
 without the section has its own empty Staging database.
 
 ## Who writes it
@@ -11,12 +12,13 @@ The section is part of the project's source. In a session, ask the coding agent
 in the session's chat to write or change it, for example "Give Staging a
 sampled copy of production's data: keep the last 90 days of orders". The agent
 reads the exact grammar with `vibe64-helper spec staging-data` and writes the
-section and the dump command it needs. Review
+section and the dump or Import command it needs. Review
 the change and **Save** the session as usual.
 
 Which mode Staging uses is your decision: it decides whether Staging holds
-production's data, or uses production's database itself. The agent drafts a
-recipe for you to review, but never chooses a copy or a shared mode on its own.
+production's data, data the project imports, or uses production's database
+itself. The agent drafts a recipe for you to review, but never chooses a copy
+or a shared mode on its own.
 
 Colleague can explain the modes and the recipe and help you choose; the
 section itself is written in a session.
@@ -44,6 +46,7 @@ a SQLite database, Redis or a files bucket is refused.
 | `own copy, empty` | Its own, and empty: the Deployment's Migrate step makes its tables. This is what a project without the section has. |
 | `own copy, full` | Its own, built from a whole copy of production's database. |
 | `own copy, sampled` | Its own, built from part of production's data, chosen by a recipe in the section. |
+| `own copy, imported` | Its own, filled by the project's Import command from a file the project wrote. |
 | `shared with production` | Production's database itself. Nothing is copied, and what Staging changes, production has. |
 | `shared with production, structure frozen` | Production's database itself, and Staging never changes its structure. |
 
@@ -52,6 +55,8 @@ a SQLite database, Redis or a files bucket is refused.
 - Choose a full copy when production's data is small enough to copy whole.
 - Choose a sampled copy when production's data is too big to copy, but Staging
   needs real data to check against.
+- Choose an imported copy when the project makes Staging's data itself, from
+  production or anywhere else, and only its own command knows how to load it.
 - Choose shared only when Staging must work on production's own data. A host
   treats a Migrate on a shared Staging as a migration of production's database,
   because it is one.
@@ -113,8 +118,33 @@ line:
   available where it runs: name them in the Deployment's Packages, as for any
   program a Deployment step runs.
 
-A copy has one Source, of either kind. An empty copy and the shared modes have
-no Source; the section refuses one.
+A copy has one Source, of either kind. An empty or imported copy and the
+shared modes have no Source; the section refuses one.
+
+## Imported from a file
+
+An imported copy starts empty, and the project's own Import command fills it
+from a file the project wrote:
+
+```markdown
+- Database: `database`
+- Mode: own copy, imported
+- Import: command with `nodejs` in `.`: `node` `scripts/staging-import.js` `{in}`
+```
+
+- The project writes the file into the Project Dropzone's `staging-data`
+  folder. The newest file there whose name doesn't start with `.` is imported.
+  `{in}` is a copy of it named `import` with the file's extension (such as
+  `import.sql.gz`), so Import must not rely on the original name. Pass it
+  exactly once, as an argument of its own. Vibe64 never looks inside the file.
+- The host runs Import on Staging, with Staging's settings, when you **Refresh
+  Staging data**, never on **Publish to staging**, and before Migrate.
+- If Import exits with an error, the refresh stops and Staging keeps its old
+  database.
+- An imported copy has no `### Contacts`: Import is what removes or replaces
+  people's contact details. Staging's email and SMS go only to
+  `STAGING_EMAIL_TO` and `STAGING_SMS_TO` until the workspace owner marks that
+  real people use that Staging. Then they reach the people they are for.
 
 ## A sampled copy's recipe
 
@@ -188,8 +218,8 @@ out by accident.
 
 Only a full or sampled copy has `### Contacts`, and only a sampled copy has
 `### Tables`, `### Links`, `### Keep together` and Unlisted tables. Headings
-come after the Database, Mode, Source and Unlisted tables lines, in any order,
-each once.
+come after the Database, Mode, Source, Import and Unlisted tables lines, in any
+order, each once.
 
 ## A whole sampled section
 
@@ -244,7 +274,7 @@ it, or fix that line yourself. The most common ones:
 
 - **declares no Staging data**: the section holds only `- Nothing.`. Declare a
   mode, or remove the section to give Staging its own empty database.
-- **needs a Mode** or **Unknown Staging data Mode**: write one of the five
+- **needs a Mode** or **Unknown Staging data Mode**: write one of the six
   phrases exactly.
 - **builds Staging's own database from a dump of production's: add - Source:
   ...**: a full or sampled copy needs a Source: `production backup` or its
@@ -253,6 +283,9 @@ it, or fix that line yourself. The most common ones:
   `- Source: production backup` exactly, or the dump command's form.
 - **must pass `{dump}`**, **passes `{dump}` inside** or **has the placeholder**:
   pass `{dump}` once, as an argument of its own.
+- **fills Staging's own database with the project's own command: add - Import:
+  ...**, **has no Import** or **must pass `{in}`**: only an imported copy has an
+  Import line, and it needs one; pass `{in}` once, as an argument of its own.
 - **has no Source**, **has no Unlisted tables** or **has no `### Tables`**: the
   mode doesn't take that line or heading; remove it, or choose the mode that
   does.
