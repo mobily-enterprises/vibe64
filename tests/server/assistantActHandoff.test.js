@@ -16,7 +16,8 @@ const routed = (f, decision) => { f.router.respond = async () => ({ ok: true, te
 /** The acting turn after a handoff: the same request, no new message from the person, its role's implementation turn. */
 function assertActingTurn(f, send, { role, from }) {
   assert.equal(send.selection.modelId, f.assignments[role].modelId);
-  assert.equal(send.input.turnMetadata.actor, "app", "Vibe64 sends it: the person asked once");
+  assert.deepEqual([send.input.turnMetadata.actorId, send.input.turnMetadata.actorDisplayName], ["app", "Vibe64"],
+    "Vibe64 sends it: the person asked once");
   assert.equal(send.input.turnMetadata.assistantRouting.reason, "implementation");
   assert.equal(send.input.turnMetadata.assistantRouting.parentMessageId, accepted.messageId, "the same request");
   const label = role === "junior" ? "Junior" : "Senior";

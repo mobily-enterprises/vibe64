@@ -2756,7 +2756,7 @@ for (const busyGoal of [false, true]) test(`main Claude terminal service uses ac
   const f = await fixture({ after(callback) { removeFixture = callback; } });
   // The service's Claude credential home is the process's HOME (serviceAssistant.js, appCredentialContext), where its
   // account check runs: on a test machine that is a system location the path guard refuses ("test ran a command inside
-  // a system location: /var/cache/vibe64/home"), so this test's HOME is its own folder while it runs.
+  // a system location"), so this test's HOME is its own folder while it runs.
   const home = process.env.HOME;
   process.env.HOME = f.root;
   let service;
