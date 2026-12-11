@@ -111,11 +111,11 @@ supersedes a project-only editing restriction for that dependency work; a later
 explicit human restriction still takes precedence.
 
 This repository connects neither JSKIT nor Genesis (its
-`vibe64.connections.json` lists none), so a session of it has no copy of
+`vibe64.connections.json` lists only the JSKIT starters), so a session of it has no copy of
 either. Edit JSKIT or Genesis in a Vibe64 session of that repository, or on a
 laptop in a worktree of its own checkout, as **Where you're running**
 describes. A change reaches this repository once that repository releases it
-and the lockstep pin run moves the pins here (**Who moves JSKIT pins**).
+and the pins move here (**Who moves JSKIT pins**).
 Preserve existing work and coordinate overlapping files with any other agent
 changing them. Coordination establishes who edits and tests; it is not another
 permission request. Do not bypass the execution boundary or describe its
@@ -131,15 +131,25 @@ boundaries and test-scope requirements still apply.
 A project's JSKIT pins are the `@jskit-ai/*` versions in its `package.json`
 and `package-lock.json`.
 
-- This repository, and a platform built on it, takes its JSKIT and Genesis
-  pins only from the one lockstep pin run that follows each JSKIT or Genesis
-  release: the maintainers' pin-run command, which runs `jskit-release pin`
-  and its checks for every dependent repository together, the JSKIT starter
-  apps' included, and commits each one's pins. Never move them by hand (a
-  hand-run `jskit-release pin`, `npm install` or `npm run jskit:update` of a
-  JSKIT or Genesis package), in a session, or in development. A platform's own
+- This repository and a platform built on it move their JSKIT and Genesis
+  pins together after each JSKIT or Genesis release, in one session of that
+  platform, which has this repository as a connected copy and saves both in
+  one Save. Never move them in a session of this repository alone, or by hand
+  in development (a hand-run `jskit-release pin`, `npm install` or
+  `npm run jskit:update` of a JSKIT or Genesis package). A platform's own
   release ships the pins it finds: it releases and pins neither JSKIT nor
-  Genesis.
+  Genesis. The maintainers' pin-run command stays their fallback when no
+  session can do it.
+- The JSKIT starter apps follow this repository: they are folders of
+  vibe64-dev/seed-jskit's `main` (`public`, `database`, `accounts`,
+  `accounts-hub`), a custom connection of this repository (**JSKIT
+  starters**), and Genesis's catalogue copies one into each new JSKIT project.
+  Once this repository's pins have moved, a session of it runs
+  `npm run jskit:update` in each folder of that copy and saves: Prepare
+  workspace's `Verify custom connection: JSKIT starters`
+  (`tooling/development/connected-starters.mjs`) fails while a starter pins
+  another JSKIT catalog than this repository, so a new project never starts
+  on an older JSKIT.
 - A user project moves its own JSKIT pins only with `npm run jskit:update`;
   how a JSKIT copy connected to it meets those pins is in
   [`docs/colleague-usage/connected-jskit-pins.md`](docs/colleague-usage/connected-jskit-pins.md).
@@ -148,7 +158,7 @@ and `package-lock.json`.
 
 A project's `vibe64.connections.json` lists the repositories it develops with,
 for example a library it uses or a repository it composes; this repository's
-lists none. Every session keeps its own copy of each one in
+lists the JSKIT starters (**Who moves JSKIT pins**). Every session keeps its own copy of each one in
 `connected/<name>` beside its source, and `.development/connected.json` lists
 each copy's `sourceRoot`. No other session sees or changes this session's
 copies. Another session's work on the same repository arrives as new commits on
