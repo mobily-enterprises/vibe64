@@ -429,7 +429,9 @@ function createProjectEnvironment({
           "vibe64_env_value_not_editable"
         );
       }
-      if (runtimeConfigKeyIsVibe64Reserved(normalizedKey) && !stackKeys.has(normalizedKey)) {
+      // An old value of a reserved name can always be removed (11 Dec 2026: mercmobily's VIBE64_JSKIT_SOURCE_ROOT and
+      // VIBE64_GENESIS_SOURCE_ROOT, saved before this rule, could not be deleted, PR-1205CE96).
+      if (runtimeConfigKeyIsVibe64Reserved(normalizedKey) && !stackKeys.has(normalizedKey) && values[key]?.remove !== true) {
         throw vibe64Error(
           `${normalizedKey} is reserved for Vibe64 and is not declared by the Genesis Stack.`,
           "vibe64_env_reserved_key",

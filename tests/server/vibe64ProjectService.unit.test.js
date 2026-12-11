@@ -1797,6 +1797,15 @@ test("reserved Vibe64 Env names require an explicit Genesis Stack declaration", 
     assert.equal(response.ok, false);
     assert.equal(response.errors[0].code, "vibe64_env_reserved_key");
     assert.deepEqual(response.params, { key: "VIBE64_INTERNAL_OVERRIDE" });
+
+    // A reserved name saved before the rule (PR-1205CE96, 11 Dec 2026) is still removed when the person deletes it.
+    const privateValues = privateEnvValuesPath(service.currentProjectRuntimeRoot());
+    await mkdir(path.dirname(privateValues), { recursive: true });
+    await writeFile(privateValues, JSON.stringify({ version: 1,
+      environments: { dev: { VIBE64_JSKIT_SOURCE_ROOT: { secret: true, value: "/old/jskit-ai/sessions/pinned/source" } } } }));
+    const removed = await service.saveEnvUserValues({ environment: "dev", values: { VIBE64_JSKIT_SOURCE_ROOT: { remove: true } } });
+    assert.equal(removed.ok, true, JSON.stringify(removed.errors));
+    assert.doesNotMatch(await readFile(privateValues, "utf8"), /VIBE64_JSKIT_SOURCE_ROOT/u);
   });
 });
 
