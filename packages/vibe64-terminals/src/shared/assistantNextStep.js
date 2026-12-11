@@ -160,8 +160,13 @@ function assistantNextStep({
     report: Boolean(request?.error)
   });
 
+  // A stopped plan's card is the chat's one card: where the AI asked something, it says to reply, then press Retry, and
+  // the question stays in the message box (11 Dec 2026: the question's card said "your reply goes back to it" over a
+  // plan only Retry carries on).
+  const planNow = step ? workPlanState(step) : null;
   // A decision: the person's answer, or Implement plan.
-  if (questions > 0 && step && step.step !== "completed" || request?.awaitingAnswer && !request.stopped && own?.action?.kind !== "implement") {
+  if (planNow?.state !== "stopped" &&
+      (questions > 0 && step && step.step !== "completed" || request?.awaitingAnswer && !request.stopped && own?.action?.kind !== "implement")) {
     const asked = questions > 0 ? `It asked ${questions} ${questions === 1 ? "question" : "questions"}. Answer below` : "It asked you something. Reply below";
     // Nothing runs or waits but the person: their reply, or any message, goes on, so the card has no Stop.
     return facts("needs-you", "$info", request?.stage ? `Needs you: ${waitsOn || work}` : "The assistant needs you", `${asked}; your reply goes back to it.`);
@@ -185,7 +190,6 @@ function assistantNextStep({
   // its commands, check ids, file lists and error lines stay in the plan's record, for the AI. Nothing goes on by itself
   // (a failed check's one automatic fix starts before the card shows a stop); where Main chat can't go on with a plan (a
   // goal holds it, or a team member's chat) it only says so.
-  const planNow = step ? workPlanState(step) : null;
   if (planNow?.state === "stopped") {
     const { reason, part = "" } = planNow.stopped;
     // A message paused it (the owner, 8 Dec 2026: one line and Resume, which goes on as Retry does). Resume is held

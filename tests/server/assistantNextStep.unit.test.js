@@ -331,12 +331,21 @@ test("a stopped plan offers Fix it and Retry under its headline, and why it stop
     message: "The AI needs your answer: reply in chat, then press Retry to carry the plan on." } } }, planContinues: true });
   assert.deepEqual([question.headline, question.supporting], ["Plan stopped: the AI needs your answer: reply, then press Retry", ""]);
   assert.deepEqual([question.primary.kind, question.primary.label, question.secondary], ["retry", "Retry", null]);
+  // The AI's question waits in the message box, and the stopped plan's card stays the one card (11 Dec 2026, daniela: the
+  // question's card, "your reply goes back to it", hid the plan's Retry until the reply came).
+  for (const asked of [{ questions: 1 }, { request: request("implementation", "accepted", { awaitingAnswer: true }) }]) {
+    const card = next({ step: { ...implementing, planState: { state: "stopped", stopped: { reason: "question",
+      summary: "the AI needs your answer: reply, then press Retry", message: "" } } }, planContinues: true, ...asked });
+    assert.deepEqual([card.state, card.headline, card.primary?.label], ["stopped", "Plan stopped: the AI needs your answer: reply, then press Retry", "Retry"],
+      JSON.stringify(asked));
+  }
   for (const reason of ["check-not-run", "stalled"]) {
     const card = next({ step: { ...built, planState: { state: "stopped", stopped: { reason, summary: reason, message: "" } } }, planContinues: true });
     assert.deepEqual([card.primary.kind, card.secondary.kind], ["fix", "retry"], reason);
   }
-  // Questions come first; the stopped plan comes before a request's error.
-  assert.equal(next({ step: stopped, planContinues: true, questions: 1 }).state, "needs-you");
+  // A stopped plan's card comes first, before the AI's questions (which wait in the message box, 11 Dec 2026: only Retry
+  // carries a stopped plan on) and before a request's error.
+  assert.equal(next({ step: stopped, planContinues: true, questions: 1 }).state, "stopped");
   assert.equal(next({ step: stopped, planContinues: true,
     request: request("implementation", "pending", { planInvolved: true, error: "The AI ended its turn without reporting." }) }).state, "stopped");
   // Where Main chat can't go on with a plan (a lesson, a goal), it only says so.

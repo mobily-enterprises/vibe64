@@ -3588,10 +3588,12 @@ decides whether something waits and what continues it. Nothing that stopped
 starts again by itself (the owner, 7 Dec 2026: "A failure in the tests should
 stop things, with the correct message, and then the retry is up to the user"),
 except a goal at its usage limit, which Vibe64 continues once the limit resets.
-Precedence, top wins: a decision (questions the chat shows, or a request
-awaiting the person's answer: "Needs you: …" ("The assistant needs you" without
-a stage), "It asked 2 questions. Answer below; your reply goes back to it.",
-with no Stop: nothing runs); a plan not yet
+Precedence, top wins: a stopped plan's card comes before everything (one way on,
+Retry: where the AI asked something its questions wait in the message box, and the
+card says to reply, then press Retry; 11 Dec 2026); then a decision (questions the
+chat shows, or a request awaiting the person's answer: "Needs you: …" ("The
+assistant needs you" without a stage), "It asked 2 questions. Answer below; your
+reply goes back to it.", with no Stop: nothing runs); a plan not yet
 started ("Plan ready: 3 items", or "Plan ready: 2 of 6 built", "Implement plan
 starts …", with Implement plan and View plan); a stopped plan (`workPlanState`:
 one a message paused reads "Plan is paused. A message was received. Press
