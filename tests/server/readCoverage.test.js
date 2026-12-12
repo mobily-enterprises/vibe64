@@ -209,6 +209,20 @@ test("a read inside a longer command counts when what it prints is in the output
     [["src/a.js", "full", 3], ["src/b.js", "partial", 5], ["src/c.js", "full", 1], ["README.md", "none", 0]]);
 });
 
+// 12 Dec 2026: mercbot's deep run could never count its route files (`src/pages/account/[section].vue`): every name was
+// taken as a glob when it held a glob's characters, and `[section]` matched only `s.vue`, `e.vue` and the like.
+test("a name that is a file is that file, a glob's characters in it or not", async (t) => {
+  const f = await fixture(t);
+  await mkdir(path.join(f.source, "src/pages"), { recursive: true });
+  await writeFile(path.join(f.source, "src/pages/[slug].vue"), "<template>\n  <p>page</p>\n</template>\n");
+  await f.read("src/pages/[slug].vue");
+  const named = await f.coverage.read({ files: ["src/pages/[slug].vue"] });
+  assert.deepEqual(named.files.map((file) => [file.path, file.status, file.linesReceived]), [["src/pages/[slug].vue", "full", 3]]);
+  // A glob is still a glob.
+  const globbed = await f.coverage.read({ files: ["src/pages/*.vue"] });
+  assert.deepEqual(globbed.files.map((file) => file.path), ["src/pages/[slug].vue"]);
+});
+
 // 11 Dec 2026: every `vibe64-helper coverage` printed "The coverage command failed." and exited 1, its answer
 // thrown away: the command took only an answer with ok true, which the session's control never sent.
 test("vibe64-helper coverage prints the session control's answer and exits 0", async (t) => {

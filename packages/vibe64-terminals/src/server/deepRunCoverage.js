@@ -136,15 +136,17 @@ async function partFiles(plan, record, sources) {
 /**
  * Each part's counts, as the plan shows them, and the read coverage they come from: a file counts once read in full,
  * as it is in the working tree, by the session's agent or a helper whose brief carries the run's request, since the
- * run started.
+ * run started; a file no longer in the working tree (the run deleted it) needs no read.
  */
 async function partCounts(plan, files, record, coverage) {
   const all = [...new Set([...files.values()].flat())];
   const covered = await coverage.read({ files: all, since: runWindow(record), agents: { briefIncludes: record.request } });
   const full = new Set(covered.files.filter((file) => file.status === "full").map((file) => file.path));
+  // A file the run deleted has nothing left to read: it is never missing.
+  const present = new Set(covered.files.filter((file) => file.exists).map((file) => file.path));
   const parts = plan.parts.map((part) => {
     const list = files.get(part);
-    const missing = list.filter((file) => !full.has(file));
+    const missing = list.filter((file) => present.has(file) && !full.has(file));
     const accepted = record.accepted.find((entry) => entry.key === acceptanceKey(list)) || null;
     return {
       item: part.item,

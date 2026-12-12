@@ -113,6 +113,18 @@ async function fixture(t, { files = FILES, unmeasured = [] } = {}) {
 const content = (f, name) => readFile(path.join(f.source, name), "utf8");
 const numbered = (text) => text.replace(/\n$/u, "").split("\n").map((line, index) => `${String(index + 1).padStart(6)}\t${line}`).join("\n");
 
+// 12 Dec 2026: mercbot's deep run deleted three files its fixes made unused (a test helper, a generated router type, a
+// test of a removed walk); they stayed missing for good, as nothing can read a file that is gone.
+test("a file the run deleted needs no read: its part is ticked once its other files are read in full", async (t) => {
+  const f = await fixture(t);
+  await f.read("src/server/orders.js");
+  await f.read("README.md");
+  await rm(path.join(f.source, "src/server/users.js"));
+  await f.tick(1);
+  const [server] = (await f.status()).parts;
+  assert.deepEqual([server.files, server.readInFull, server.missing, server.missingFiles], [3, 3, 0, []]);
+});
+
 test("a part whose file was only searched is refused, naming the file, and nothing is saved", async (t) => {
   const f = await fixture(t);
   await f.read("src/server/orders.js");

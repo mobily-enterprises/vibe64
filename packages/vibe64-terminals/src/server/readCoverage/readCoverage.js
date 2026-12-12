@@ -87,6 +87,7 @@ async function queryTarget(sourceRoot, at, git) {
         }
         return matches;
       },
+      isFile: async (name) => Boolean((await lstat(path.join(sourceRoot, name)).catch(() => null))?.isFile()),
       async lines(name) {
         const full = path.join(sourceRoot, name);
         return (await lstat(full).catch(() => null))?.isFile() ? fileLines(await readFile(full, "utf8")) : null;
@@ -102,16 +103,21 @@ async function queryTarget(sourceRoot, at, git) {
     at: { commit },
     matching: async (pattern) => [...tree].filter((name) => path.posix.matchesGlob(name, pattern)),
     has: (name) => tree.has(name),
+    isFile: async (name) => tree.has(name),
     lines: async (name) => tree.has(name) ? fileLines(await git(sourceRoot, ["cat-file", "blob", `${commit}:${name}`])) : null
   };
 }
 
-/** The files a query names: each path as given, each glob's matching files, in order, once each. */
+/**
+ * The files a query names: each path as given, each glob's matching files, in order, once each. A name that is a file
+ * is that file, a glob's characters in it or not, as `src/pages/[slug].vue` is.
+ */
 async function queryFiles(target, files) {
   const names = [];
   for (const entry of files) {
-    if (/[*?[{]/u.test(entry)) names.push(...(await target.matching(entry)).sort());
-    else names.push(path.posix.normalize(entry));
+    const name = path.posix.normalize(entry);
+    if (/[*?[{]/u.test(entry) && !await target.isFile(name)) names.push(...(await target.matching(entry)).sort());
+    else names.push(name);
   }
   return [...new Set(names)];
 }

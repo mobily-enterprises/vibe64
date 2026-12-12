@@ -2759,7 +2759,8 @@ marker's cursors in `reads` so release 26 reads the record as a run starting
 there; a record from 26 has no window and counts from its `startedAt`), and
 asks for each part's files since it, judged at the working tree, counting the
 session agent and the helpers whose brief carries the `Deep run:` request, so
-a file changed since its read is read again. A part whose mark rises, and every part at complete, is refused
+a file changed since its read is read again, and a file the run deleted needs
+no read. A part whose mark rises, and every part at complete, is refused
 (vibe64_deep_run_unread) naming its files without a full read, saying a part
 too big to read is split, never searched; an engine Vibe64 cannot measure
 (OpenCode) is named. Only the person accepts a part as it is: the plan viewer's
@@ -2769,7 +2770,8 @@ and the viewer get each part's counts (files, read in full, missing) as
 `deepRun`.
 
 Read coverage (`readCoverage/`). For any of a session's files (paths or
-globs from its source's root) it says which its agents received in full,
+globs from its source's root; a name that is a file is that file, as
+`src/pages/[slug].vue` is) it says which its agents received in full,
 partly or not at all, as each file is at a commit (`at`, a commit of the
 session's source) or, by default, in the working tree. A read counts for a
 file when the lines it received are that file's lines there, whenever it was
