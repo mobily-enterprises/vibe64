@@ -32,8 +32,8 @@ async function sessionTranscripts(session, homes) {
       if (UNMEASURED_ENGINES[binding.engineId]) found.unmeasured.push(UNMEASURED_ENGINES[binding.engineId]);
       continue;
     }
-    found.main.push(...files.main);
-    found.helpers.push(...files.helpers);
+    for (const file of files.main) found.main.push(file);
+    for (const file of files.helpers) found.helpers.push(file);
   }
   return found;
 }

@@ -119,7 +119,7 @@ async function queryFiles(target, files) {
   const names = [];
   for (const entry of files) {
     const name = path.posix.normalize(entry);
-    if (/[*?[{]/u.test(entry) && !await target.isFile(name)) names.push(...(await target.matching(entry)).sort());
+    if (/[*?[{]/u.test(entry) && !await target.isFile(name)) for (const match of (await target.matching(entry)).sort()) names.push(match);
     else names.push(name);
   }
   return [...new Set(names)];

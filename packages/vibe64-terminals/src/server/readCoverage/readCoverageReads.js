@@ -276,7 +276,7 @@ async function expectedOutput(read, { partial = false } = {}) {
       for (const word of step.echo) {
         const values = await expand(word, read.directory, variables);
         if (!values) return false;
-        words.push(...values);
+        for (const value of values) words.push(value);
       }
       rows.push({ text: words.join(" "), block });
       return true;
@@ -298,7 +298,9 @@ async function expectedOutput(read, { partial = false } = {}) {
     const shown = stream.map((row, index) => ({
       ...row, block, numbered: step.numbered, text: step.numbered ? `${String(index + 1).padStart(6)}\t${row.text}` : row.text
     }));
-    rows.push(...(step.range ? shown.slice(step.range.start - 1, step.range.end) : shown));
+    // One by one: a log a read printed whole runs to hundreds of thousands of lines, past what a spread into a call
+    // takes (12 Dec 2026: a deep run's every `plan read` failed with "Maximum call stack size exceeded").
+    for (const row of step.range ? shown.slice(step.range.start - 1, step.range.end) : shown) rows.push(row);
     return true;
   };
   if (read.loop) {
@@ -370,7 +372,7 @@ async function partReads(command, cwd, output) {
     // Each file a step printed, on its own: another file changed since does not hide it. `cat -n` numbers its files as
     // one stream, so a file's lines count under any numbers that follow on from each other.
     const shown = Map.groupBy(rows.filter((row) => row.file), (row) => `${row.block}\n${row.file}`);
-    for (const lines of shown.values()) if (holdsLines(got, lines)) ranges.push(...rangesOf(lines));
+    for (const lines of shown.values()) if (holdsLines(got, lines)) for (const range of rangesOf(lines)) ranges.push(range);
   }
   return ranges;
 }
@@ -557,7 +559,7 @@ async function entryRanges(entry, pending) {
     const call = pending.calls[payload.call_id];
     delete pending.calls[payload.call_id];
     const output = codexShellOutput(payload.output);
-    if (output !== null) ranges.push(...await shellReads(call.command, call.cwd, output));
+    if (output !== null) for (const range of await shellReads(call.command, call.cwd, output)) ranges.push(range);
   }
   // Claude Code: a tool use in an assistant message, its result in the next user message.
   const content = entry?.message?.content;
@@ -577,7 +579,7 @@ async function entryRanges(entry, pending) {
         if (saved && path.isAbsolute(saved[1])) {
           pending.saved[saved[1]] = { path: saved[1], command: call.command, cwd: call.cwd, read: [] };
         } else {
-          ranges.push(...await shellReads(call.command, call.cwd, output));
+          for (const range of await shellReads(call.command, call.cwd, output)) ranges.push(range);
         }
         continue;
       }
@@ -587,7 +589,7 @@ async function entryRanges(entry, pending) {
       if (!saved) {
         ranges.push(range);
       } else {
-        ranges.push(...await savedOutputRanges(saved, range));
+        for (const shown of await savedOutputRanges(saved, range)) ranges.push(shown);
         if (saved.done) delete pending.saved[range.file];
       }
     }
@@ -707,7 +709,7 @@ async function transcriptShellCommands(file, offset = 0) {
   for (const line of end < 0 ? [] : bytes.subarray(0, end).toString("utf8").split("\n")) {
     if (!line.trim()) continue;
     try {
-      commands.push(...entryShellCommands(JSON.parse(line)));
+      for (const command of entryShellCommands(JSON.parse(line))) commands.push(command);
     } catch {
       // A line that is not JSON records no command.
     }

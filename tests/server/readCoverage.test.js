@@ -209,6 +209,17 @@ test("a read inside a longer command counts when what it prints is in the output
     [["src/a.js", "full", 3], ["src/b.js", "partial", 5], ["src/c.js", "full", 1], ["README.md", "none", 0]]);
 });
 
+// 12 Dec 2026: a deep run's every `plan read` failed with "Maximum call stack size exceeded" once an agent had printed a
+// log of 200,000 lines whole: each line of a shell read went into one call as a spread argument.
+test("a shell read of a file of hundreds of thousands of lines counts it, line for line", async (t) => {
+  const f = await fixture(t);
+  const lines = Array.from({ length: 200_000 }, (_, index) => `log line ${index + 1}`);
+  await writeFile(path.join(f.source, "run.log"), `${lines.join("\n")}\n`);
+  await f.bash("cat run.log", `${lines.join("\n")}\n`);
+  const files = byPath(await f.coverage.read({ files: ["run.log"] }));
+  assert.deepEqual([files["run.log"].status, files["run.log"].linesReceived], ["full", 200_000]);
+});
+
 // 12 Dec 2026: a project's deep run could never count its route files (`src/pages/account/[section].vue`): every name was
 // taken as a glob when it held a glob's characters, and `[section]` matched only `s.vue`, `e.vue` and the like.
 test("a name that is a file is that file, a glob's characters in it or not", async (t) => {

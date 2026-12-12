@@ -61,7 +61,8 @@ async function deepRunInventory({ sourceRoot, connectedRoots = [], scope, git = 
     ]);
     const gone = new Set(nulList(deleted));
     const prefix = root === sourceRoot ? "" : path.relative(sourceRoot, root).split(path.sep).join("/");
-    files.push(...await keepText(root, prefix, [...new Set(nulList(listed))].filter((file) => !gone.has(file) && sourcePath(file))));
+    const kept = await keepText(root, prefix, [...new Set(nulList(listed))].filter((file) => !gone.has(file) && sourcePath(file)));
+    for (const file of kept) files.push(file);
   }
   return files.sort();
 }
