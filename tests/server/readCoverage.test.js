@@ -186,7 +186,7 @@ test("a helper agent's Read counts from its numbered lines, and an index from be
   assert.equal(JSON.parse(await readFile(state, "utf8")).schemaVersion, 2);
 });
 
-// 12 Dec 2026: 108 of the files mercbot's deep run never counted were printed whole by commands that did more than
+// 12 Dec 2026: 108 of the files a project's deep run never counted were printed whole by commands that did more than
 // read: a ledger written first (often a here-document), a grep or ls beside it, a `cd … &&` before a `for` loop. Each
 // read in such a command counts when what it prints is in the output whole, line for line.
 test("a read inside a longer command counts when what it prints is in the output whole", async (t) => {
@@ -209,7 +209,7 @@ test("a read inside a longer command counts when what it prints is in the output
     [["src/a.js", "full", 3], ["src/b.js", "partial", 5], ["src/c.js", "full", 1], ["README.md", "none", 0]]);
 });
 
-// 12 Dec 2026: mercbot's deep run could never count its route files (`src/pages/account/[section].vue`): every name was
+// 12 Dec 2026: a project's deep run could never count its route files (`src/pages/account/[section].vue`): every name was
 // taken as a glob when it held a glob's characters, and `[section]` matched only `s.vue`, `e.vue` and the like.
 test("a name that is a file is that file, a glob's characters in it or not", async (t) => {
   const f = await fixture(t);

@@ -113,7 +113,7 @@ async function fixture(t, { files = FILES, unmeasured = [] } = {}) {
 const content = (f, name) => readFile(path.join(f.source, name), "utf8");
 const numbered = (text) => text.replace(/\n$/u, "").split("\n").map((line, index) => `${String(index + 1).padStart(6)}\t${line}`).join("\n");
 
-// 12 Dec 2026: mercbot's deep run deleted three files its fixes made unused (a test helper, a generated router type, a
+// 12 Dec 2026: a project's deep run deleted three files its fixes made unused (a test helper, a generated router type, a
 // test of a removed walk); they stayed missing for good, as nothing can read a file that is gone.
 test("a file the run deleted needs no read: its part is ticked once its other files are read in full", async (t) => {
   const f = await fixture(t);

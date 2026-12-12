@@ -35,8 +35,8 @@ test("installed host guidance reaches native instructions and stays absent on ot
   // raise the bound rather than trim a host's detail. 2400 until 3 Dec 2026, when a session's log reader and the owner's
   // temporary root took the only host's past it. 2800 until 10 Dec 2026, when the owner lifted it for the rules of
   // reaching a test machine, as far as the room under Genesis's bound below allows. 3584 until 11 Dec 2026, when the
-  // owner asked every hosted session to be told what it can reach. 4096 until 12 Dec 2026, when telling sessions that
-  // `mn` reaches only Vibe64's own Production took Online's past it.
+  // owner asked every hosted session to be told what it can reach. 4096 until 12 Dec 2026, when telling sessions which
+  // deployments the host's own tool reaches took a host's past it.
   assert.equal(vibe64Driver({ ...hosted, hostGuidance: "x".repeat(6144) }).includes("x".repeat(6144)), true);
   assert.throws(() => vibe64Driver({ ...hosted, hostGuidance: "x".repeat(6145) }), /bounded text/);
 });

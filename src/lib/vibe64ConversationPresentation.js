@@ -107,6 +107,7 @@ function conversationTurnsPresentation(turns) {
 }
 
 export {
+  localClock,
   contextZapPresentation,
   conversationTurnPresentation,
   conversationTurnsPresentation,

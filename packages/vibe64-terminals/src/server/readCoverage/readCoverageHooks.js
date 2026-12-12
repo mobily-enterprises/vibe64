@@ -9,6 +9,7 @@
 import { appendFile, mkdir, open, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileLines, returnedRange, shellReads } from "./readCoverageReads.js";
+import { text } from "../../shared/metadataValues.js";
 
 const HOOK_LOG = "hook-reads.jsonl";
 const ENGINE_NAMES = Object.freeze({ claude: "Claude Code", codex: "Codex", opencode: "OpenCode" });
@@ -18,8 +19,6 @@ const SHOWN_WHOLE = Object.freeze({ claude: { characters: 30_000 }, codex: { cha
 // Claude Code's and Codex's PreToolUse hook runs every command through the session's wrapper (agentSessionCommandHook.js).
 const WRAPPED = /^"\$VIBE64_WRAPPER" '([\s\S]*)'$/u;
 const OPENCODE_LINE = /^(\d+): (.*)$/u;
-
-const text = (value) => typeof value === "string" ? value : "";
 
 /** A command as the agent wrote it, without the wrapper Vibe64's PreToolUse hook put around it. @param {string} command */
 function ordinaryCommand(command) {
