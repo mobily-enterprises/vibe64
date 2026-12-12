@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import http from "node:http";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +15,52 @@ import {
 function wrappedCommand(wrapperPath, command) {
   return [wrapperPath, command].map((value) => `'${value.replaceAll("'", `'"'"'`)}'`).join(" ");
 }
+
+// 12 Dec 2026: OpenCode keeps no transcript Vibe64 reads, so its reads went uncounted; its tool.execute.after now hands
+// each read, shell command and task, a helper's too, to the session's control (readCoverage/readCoverageHooks.js).
+test("OpenCode hands each finished read, print and task to the session's control, the command without the wrapper", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-opencode-read-hook-"));
+  const registryPath = path.join(root, "sessions.json");
+  const socketPath = path.join(root, "control.sock");
+  const wrapperPath = "/managed/session-wrapper";
+  const previous = process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY;
+  const requests = [];
+  const server = http.createServer((request, response) => {
+    let body = "";
+    request.setEncoding("utf8").on("data", (chunk) => { body += chunk; });
+    request.on("end", () => {
+      requests.push({ url: request.url, body: JSON.parse(body) });
+      response.writeHead(200, { "Content-Type": "application/json" }).end("{\"ok\":true}");
+    });
+  });
+  await new Promise((resolve) => { server.listen(socketPath, resolve); });
+  t.after(async () => {
+    await new Promise((resolve) => { server.close(resolve); });
+    if (previous === undefined) delete process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY;
+    else process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  const control = { socketPath, token: "token-1", sessionId: "session-1", generationId: "generation-1" };
+  await writeFile(registryPath, JSON.stringify({ sessions: [{
+    upstreamSessionId: "parent", workdir: root, env: { VIBE64_WRAPPER: wrapperPath, VIBE64_SESSION_RENAME_CONTROL: JSON.stringify(control) }
+  }] }));
+  process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY = registryPath;
+  const plugin = await Vibe64SessionEnvironment({ client: { session: {
+    async get({ path: { id } }) { return { data: { id, parentID: id === "child" ? "parent" : undefined } }; }
+  } } });
+  await plugin["tool.execute.after"]({ sessionID: "parent", tool: "read", callID: "c1", args: { filePath: "a.js" } },
+    { title: "a.js", output: "<content>\n1: a\n</content>", metadata: { truncated: false } });
+  await plugin["tool.execute.after"]({ sessionID: "child", tool: "bash", callID: "c2", args: { command: wrappedCommand(wrapperPath, "cat -n a.js") } },
+    { title: "cat", output: "     1\ta\n", metadata: { exit: 0, truncated: false } });
+  // Edits and searches are no reads.
+  await plugin["tool.execute.after"]({ sessionID: "parent", tool: "edit", callID: "c3", args: {} }, { output: "" });
+  assert.deepEqual(requests.map(({ url, body }) => [url, body.engine, body.token, body.event]), [
+    ["/agent-session-command/read-hook", "opencode", "token-1", { sessionID: "parent", parentSessionID: "", directory: root, tool: "read",
+      args: { filePath: "a.js" }, output: "<content>\n1: a\n</content>", metadata: { truncated: false } }],
+    ["/agent-session-command/read-hook", "opencode", "token-1", { sessionID: "child", parentSessionID: "parent", directory: root, tool: "bash",
+      args: { command: "cat -n a.js" }, output: "     1\ta\n", metadata: { exit: 0, truncated: false } }]
+  ]);
+});
 
 test("the OpenCode plugin loads without Genesis compiler or native parser modules", async () => {
   const pluginUrl = new URL("../../packages/vibe64-terminals/src/server/opencodeSessionEnvironmentPlugin.js", import.meta.url).href;

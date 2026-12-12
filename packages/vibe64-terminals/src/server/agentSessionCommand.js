@@ -9,7 +9,8 @@ import { PLAN_STATE_CHANGED, dropsPlanState, manageWorkPlan, readDeepRunStatus, 
 import { workPlanStep } from "../shared/assistantWorkPlan.js";
 import { deepRunSources } from "./deepRunSources.js";
 import { coverageCommandSource, createAgentCoverageCommand } from "./readCoverage/agentCoverageCommand.js";
-import { sessionReadCoverage } from "./readCoverage/sessionReadCoverage.js";
+import { recordHookEvent } from "./readCoverage/readCoverageHooks.js";
+import { sessionReadCoverage, sessionReadCoverageDirectory } from "./readCoverage/sessionReadCoverage.js";
 import { createAgentReplyCommand, replyCommandSource } from "./agentReplyCommand.js";
 import { planCommandSource } from "./agentPlanCommand.js";
 import { createAgentRaiseProblemCommand, raiseProblemCommandSource } from "./problemReport/agentRaiseProblemCommand.js";
@@ -128,6 +129,7 @@ const commandServers = createSessionCommandServers({
     "/agent-session-command/raise-problem": controlRoute("raiseProblem"),
     "/agent-session-command/secret": controlRoute("manageSecrets"),
     "/agent-session-command/coverage": controlRoute("readSessionCoverage"),
+    "/agent-session-command/read-hook": controlRoute("recordAgentRead"),
     "/agent-session-command/reply": controlRoute("replyToSteer"),
     [HELPER_GROUP_ROUTE]: { handle: streamHelperGroup, token: "controlToken" },
     "/agent-session-command/run": {
@@ -585,6 +587,17 @@ function createAgentSessionCommandService({
     })
   });
 
+  // The engines' hooks: every Read and shell command an agent ran, with what it returned, recorded in the session's read
+  // log as what it proves (readCoverage/readCoverageHooks.js).
+  const recordAgentRead = (sessionId, input = {}) => runInSessionProject(sessionId, async ({ store }) => ({
+    ok: true,
+    reads: await recordHookEvent({
+      directory: sessionReadCoverageDirectory(store.paths(sessionId).sessionRoot),
+      engine: String(input.engine || ""),
+      event: input.event
+    })
+  }));
+
   // vibe64-helper reply: the AI's answer to a message the person sent while it worked, shown in the chat.
   const replyToSteer = createAgentReplyCommand({ runInSessionProject, requestTurn, publishSessionChanged });
 
@@ -790,6 +803,7 @@ function createAgentSessionCommandService({
     raiseProblem,
     manageSecrets,
     readSessionCoverage,
+    recordAgentRead,
     replyToSteer,
     run,
     summarizeTurnCommands: repeats.summarize,

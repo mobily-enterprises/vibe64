@@ -455,13 +455,27 @@ async function numberedReadRange(file, content) {
     start ??= Number(numbered[1]);
     returned.push(numbered[2]);
   }
-  if (!start) return null;
+  return start ? returnedRange(file, start, returned) : null;
+}
+
+/**
+ * The range a tool returned of a file, from line `start`, when those lines are the file's lines as it is now (a
+ * file's final newline may show as one more, empty, line): kept with the file's line count and their hash, or null.
+ * An empty file returned whole is its one read.
+ * @param {string} file an absolute path
+ * @param {number} start
+ * @param {string[]} returned
+ */
+async function returnedRange(file, start, returned) {
+  if (typeof file !== "string" || !path.isAbsolute(file) || !Number.isSafeInteger(start) || start < 1) return null;
   const text = await readText(file);
   if (text === null) return null;
   const lines = fileLines(text);
-  if (returned.at(-1) === "" && start + returned.length - 1 === lines.length + 1) returned.pop();
-  const end = start + returned.length - 1;
-  if (!returned.length || end > lines.length || rangeHash(returned, 1, returned.length) !== rangeHash(lines, start, end)) return null;
+  const shown = [...returned];
+  if (shown.at(-1) === "" && start + shown.length - 1 === lines.length + 1) shown.pop();
+  if (!shown.length) return lines.length === 0 && start === 1 ? { file, start: 1, end: 0, total: 0, hash: rangeHash(lines, 1, 0) } : null;
+  const end = start + shown.length - 1;
+  if (end > lines.length || rangeHash(shown, 1, shown.length) !== rangeHash(lines, start, end)) return null;
   return { file, start, end, total: lines.length, hash: rangeHash(lines, start, end) };
 }
 
@@ -744,5 +758,6 @@ async function codexTranscripts({ codexHome, threadId }) {
 }
 
 export {
-  claudeTranscripts, codexTranscripts, fileLines, rangeHash, scanTranscript, transcriptBrief, transcriptEnds, transcriptShellCommands
+  claudeTranscripts, codexTranscripts, fileLines, rangeHash, returnedRange, scanTranscript, shellReads, transcriptBrief, transcriptEnds,
+  transcriptShellCommands
 };

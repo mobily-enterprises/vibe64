@@ -6,18 +6,21 @@
 // whether it matches the file. A window (since a marker, a time or a turn) and a brief filter narrow which reads count:
 // who read and when. It knows nothing of plans, passes or Genesis: its consumers judge.
 //
-// It sees only what this session's agents' recorded transcripts hold: reads in other sessions, or in transcripts an
-// engine no longer keeps, are not there, and an engine with no reader (OpenCode) is named, never counted.
+// It sees only what this session's agents recorded: reads in other sessions, or in transcripts an engine no longer keeps,
+// are not there, and an engine with no reader and no recorded hook read (OpenCode before its hook) is named, never
+// counted.
 //
-// Reads come from the engines' transcripts (readCoverageReads.js), indexed once: the index, `index.json` in its state
-// directory, keeps each transcript's cursor and every read found, so a query costs the transcript lines written since
-// the last one and the files it asks about, never the session's whole history again. A session's queries share one
-// index, one at a time.
+// Reads come from the engines' own hooks, recorded as they happen in the session's read log (readCoverageHooks.js), and
+// from the engines' transcripts (readCoverageReads.js), both indexed once: the index, `index.json` in its state
+// directory, keeps each transcript's cursor, the log's, and every read found, so a query costs what was written since the
+// last one and the files it asks about, never the session's whole history again. A session's queries share one index,
+// one at a time.
 import { glob, lstat, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { usageError } from "../commandUsageError.js";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
+import { ENGINE_NAMES, scanHookLog } from "./readCoverageHooks.js";
 import { fileLines, rangeHash, scanTranscript, transcriptBrief } from "./readCoverageReads.js";
 import { sourceGit } from "./sourceGit.js";
 
@@ -184,9 +187,30 @@ function createReadCoverage({ sourceRoot, transcripts, stateDirectory, resolveTu
       }
       await scanTranscript(file, state, (read) => index.reads.push({ transcript: file, ...read }));
     }
+    await scanHooks(index);
     if (index.reads.length > INDEX_READS) index.reads.splice(0, index.reads.length - INDEX_READS);
     await writeIndex(stateDirectory, index);
     return { index, listing };
+  }
+
+  // The session's read log (readCoverageHooks.js): each engine's hooks' reads, from where the last scan stopped. An agent
+  // without a transcript (OpenCode's) is known by its log name, its place in the window the log's own.
+  async function scanHooks(index) {
+    const hooks = index.hooks ||= { offset: 0, ino: null, engines: [] };
+    const logged = [];
+    await scanHookLog(stateDirectory, hooks, (record, offset) => {
+      if (typeof record?.transcript !== "string") return;
+      if (record.type === "brief") {
+        (index.hookBriefs ||= {})[record.transcript] = String(record.brief || "").slice(0, BRIEF_CHARACTERS);
+      } else if (record.type === "read") {
+        const { type: _type, ...read } = record;
+        index.reads.push({ ...read, offset: read.offset ?? offset });
+        if (!hooks.engines.includes(read.engine)) hooks.engines.push(read.engine);
+        if (!path.isAbsolute(read.transcript)) logged.push(read);
+      }
+    });
+    for (const read of logged) index.transcripts[read.transcript] ||= { kind: read.agent, log: true };
+    for (const state of Object.values(index.transcripts)) if (state.log) Object.assign(state, { offset: hooks.offset, ino: hooks.ino });
   }
 
   // Whether a read falls in the window: after the marker's cursor for its transcript (all of a transcript the marker
@@ -228,9 +252,12 @@ function createReadCoverage({ sourceRoot, transcripts, stateDirectory, resolveTu
       const target = await queryTarget(sourceRoot, at, git);
       const { window, test } = await windowTest(since);
       const { index, listing } = await refresh();
+      // A hook's read names its agent; a transcript's read, its transcript's.
       const counted = (read) => {
         const state = index.transcripts[read.transcript];
-        if (!state || state.kind === "helper" && agents.briefIncludes && !String(state.brief || "").includes(agents.briefIncludes)) return false;
+        const kind = state?.kind ?? read.agent;
+        const brief = index.hookBriefs?.[read.transcript] ?? state?.brief ?? "";
+        if (!kind || kind === "helper" && agents.briefIncludes && !String(brief).includes(agents.briefIncludes)) return false;
         return test(read, index);
       };
       const byFile = new Map();
@@ -238,7 +265,7 @@ function createReadCoverage({ sourceRoot, transcripts, stateDirectory, resolveTu
         if (!counted(entry)) continue;
         const name = nameOf(sourceRoot, entry.file);
         if (!byFile.has(name)) byFile.set(name, []);
-        byFile.get(name).push({ ...entry, agent: index.transcripts[entry.transcript].kind });
+        byFile.get(name).push({ ...entry, agent: index.transcripts[entry.transcript]?.kind ?? entry.agent });
       }
       const names = await queryFiles(target, files);
       const covered = await Promise.all(names.map((name) => fileCoverage(target, name, byFile.get(name) || [])));
@@ -246,7 +273,8 @@ function createReadCoverage({ sourceRoot, transcripts, stateDirectory, resolveTu
       return {
         at: target.at,
         since: window,
-        unmeasured: listing.unmeasured || [],
+        // An engine whose hooks recorded reads here is measured.
+        unmeasured: (listing.unmeasured || []).filter((name) => !index.hooks.engines.some((engine) => ENGINE_NAMES[engine] === name)),
         transcripts: { main: listing.main.length, helpers: listing.helpers.length },
         counts: { files: covered.length, full: count("full"), partial: count("partial"), none: count("none") },
         files: covered

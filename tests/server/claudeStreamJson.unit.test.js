@@ -81,6 +81,10 @@ test("Claude subscription launch preserves native auth and makes helper tools un
   assert.equal(settings.includeGitInstructions, false);
   assert.equal(settings.bashEditDiffEnabled, false, "native edit diffs cannot use managed Git and would watch the whole tree");
   assert.ok(settings.hooks.PreToolUse.length, "managed command admission remains installed");
+  // 12 Dec 2026: every Read and Bash call, a helper agent's too, goes to the session's read log from Claude Code's own
+  // PostToolUse hook, never read back from its transcript format (readCoverage/readCoverageHooks.js).
+  assert.deepEqual(settings.hooks.PostToolUse.map((hook) => hook.matcher), ["Read|Bash"]);
+  assert.match(settings.hooks.PostToolUse[0].hooks[0].command, /agentSessionCommandHook\.js'? '?claude'?$/u);
   assert.ok(settings.permissions.deny.includes("ScheduleWakeup"), "a chat's agent never schedules its own wakeups");
 });
 

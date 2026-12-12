@@ -1,7 +1,15 @@
+// The session's hook for Claude Code and Codex. PreToolUse: every shell command runs through the session's wrapper.
+// PostToolUse (`<hook> claude|codex`): every Read and shell command, with what it returned, goes to the session's control,
+// which records the reads it proves (Terminals' readCoverage/readCoverageHooks.js); it prints nothing and never fails or
+// holds the tool.
+import http from "node:http";
 import process from "node:process";
 
 const INPUT_MAX_BYTES = 2 * 1024 * 1024;
 const WRAPPER_ENV_NAME = "VIBE64_WRAPPER";
+// The session control the agent's environment names (Terminals' agentSessionCommandRun.js SESSION_RENAME_CONTROL_ENV).
+const CONTROL_ENV_NAME = "VIBE64_SESSION_RENAME_CONTROL";
+const RECORD_TIMEOUT_MS = 20_000;
 
 async function readInput() {
   const chunks = [];
@@ -42,6 +50,43 @@ function denyOutput(reason = "") {
       permissionDecisionReason: reason || "Vibe64 could not bind this shell command to its session."
     }
   };
+}
+
+/** Hands a PostToolUse event to the session's control; any failure is the tool's no concern. */
+function recordRead(engine, event) {
+  let control = null;
+  try {
+    control = JSON.parse(process.env[CONTROL_ENV_NAME] || "null");
+  } catch {
+    return Promise.resolve();
+  }
+  if (!["socketPath", "token", "sessionId", "generationId"].every((field) => typeof control?.[field] === "string" && control[field])) {
+    return Promise.resolve();
+  }
+  const body = JSON.stringify({ token: control.token, sessionId: control.sessionId, generationId: control.generationId, engine, event });
+  return new Promise((resolve) => {
+    const request = http.request({
+      socketPath: control.socketPath,
+      method: "POST",
+      path: "/agent-session-command/read-hook",
+      timeout: RECORD_TIMEOUT_MS,
+      headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }
+    }, (response) => {
+      response.resume();
+      response.on("end", resolve);
+      response.on("error", resolve);
+    });
+    request.on("error", resolve);
+    request.on("timeout", () => request.destroy());
+    request.end(body);
+  });
+}
+
+const engine = process.argv[2] || "";
+if (engine) {
+  const event = await readInput().catch(() => null);
+  if (event?.hook_event_name === "PostToolUse") await recordRead(engine, event);
+  process.exit(0);
 }
 
 const input = await readInput();

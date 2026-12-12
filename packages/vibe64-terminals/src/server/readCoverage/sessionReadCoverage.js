@@ -73,9 +73,14 @@ function sessionReadCoverage({ session, sessionRoot, homes }) {
   return createReadCoverage({
     sourceRoot: sessionSourcePath(session),
     transcripts: () => sessionTranscripts(session, homes),
-    stateDirectory: path.join(sessionRoot, STATE_DIRECTORY),
+    stateDirectory: sessionReadCoverageDirectory(sessionRoot),
     resolveTurn: (turn) => turnStart(runtimeRoot, path.basename(sessionRoot), turn)
   });
 }
 
-export { sessionReadCoverage, sessionTranscripts, turnStart };
+/** Where a session's read coverage keeps its index and its read log. @param {string} sessionRoot */
+function sessionReadCoverageDirectory(sessionRoot) {
+  return path.join(sessionRoot, STATE_DIRECTORY);
+}
+
+export { sessionReadCoverage, sessionReadCoverageDirectory, sessionTranscripts, turnStart };

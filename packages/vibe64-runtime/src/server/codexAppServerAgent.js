@@ -462,6 +462,9 @@ function codexAppServerRuntimeHost(options = {}) {
     controlProbePrefix: "VIBE64_CONTROL_CHECK_",
     accountReader: { identityNamespace: "vibe64-codex-account-v1", secretNamespace: "vibe64-codex-auth-secret-v1" },
     commandHookCommand: [process.execPath, CODEX_APP_SERVER_SESSION_COMMAND_HOOK_PATH].map(shellQuote).join(" "),
+    // Every shell command, a helper agent's too, with what it printed: the reads it proves are recorded as they happen
+    // (Terminals' readCoverage/readCoverageHooks.js). A JSKIT before its Codex PostToolUse hook ignores it.
+    readHookCommand: [process.execPath, CODEX_APP_SERVER_SESSION_COMMAND_HOOK_PATH, "codex"].map(shellQuote).join(" "),
     errorPrefix: "vibe64_",
     modelCatalogEnvironmentName: "VIBE64_CODEX_MODEL_CATALOG_SOURCE",
     processLabel: "vibe64-codex-app-server",

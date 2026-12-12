@@ -26,21 +26,26 @@ const CLAUDE_CODE_VERSION = "2.1.289";
  * @param {{ toolFree?: boolean, effort?: string, providerEnv?: Record<string, string>, terminal?: boolean }} [options]
  */
 function claudeFlagSettings({ toolFree = false, effort = "", providerEnv, terminal = false } = {}) {
+  const hookScript = fileURLToPath(import.meta.resolve("@local/vibe64-runtime/server/agentSessionCommandHook"));
   const commandHook = {
     timeout: 30,
-    command: [process.execPath, fileURLToPath(import.meta.resolve("@local/vibe64-runtime/server/agentSessionCommandHook"))].map(shellQuote)
-      .join(" ")
+    command: [process.execPath, hookScript].map(shellQuote).join(" ")
   };
+  const native = nativeClaudeFlagSettings({
+    effort,
+    providerEnv,
+    ...(!toolFree ? { commandHook } : {})
+  });
+  // Every Read and Bash call, a helper agent's too, with what it returned: the reads it proves are recorded as they
+  // happen (Terminals' readCoverage/readCoverageHooks.js), never read back from Claude Code's own transcript format.
+  const readHook = { matcher: "Read|Bash", hooks: [{ type: "command", timeout: 30, command: [process.execPath, hookScript, "claude"].map(shellQuote).join(" ") }] };
   // Vibe64 supplies its Git workflow; avoid the native startup status snapshot.
   // Native Bash edit diffs need private GIT_DIR snapshots, which managed Git
   // cannot honour; when they fail Claude watches the whole tree, node_modules
   // included, exhausting the workspace user's shared inotify budget.
   return {
-    ...nativeClaudeFlagSettings({
-      effort,
-      providerEnv,
-      ...(!toolFree ? { commandHook } : {})
-    }),
+    ...native,
+    ...(!toolFree ? { hooks: { ...native.hooks, PostToolUse: [...(native.hooks?.PostToolUse || []), readHook] } } : {}),
     includeGitInstructions: false,
     bashEditDiffEnabled: false,
     ...(!terminal ? { permissions: { deny: ["ScheduleWakeup"] } } : {})

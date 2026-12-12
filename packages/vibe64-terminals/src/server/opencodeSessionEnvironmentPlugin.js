@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import http from "node:http";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
@@ -68,6 +69,45 @@ function ordinarySessionCommand(command = "", selected = null) {
     unwrapped = unwrapSessionCommand(ordinary, selected);
   }
   return ordinary;
+}
+
+// The session control the agent's environment names (agentSessionCommandRun.js SESSION_RENAME_CONTROL_ENV).
+const CONTROL_ENV_NAME = "VIBE64_SESSION_RENAME_CONTROL";
+const READ_TOOLS = new Set(["read", "bash", "shell", "task"]);
+
+/**
+ * Hands a finished read, shell command or task, with what it returned, to the session's control, which records the reads
+ * it proves (readCoverage/readCoverageHooks.js); any failure is the tool's no concern.
+ */
+function recordRead(selected, event) {
+  let control = null;
+  try {
+    control = JSON.parse(text(selected?.env?.[CONTROL_ENV_NAME]) || "null");
+  } catch {
+    return Promise.resolve();
+  }
+  if (!["socketPath", "token", "sessionId", "generationId"].every((field) => typeof control?.[field] === "string" && control[field])) {
+    return Promise.resolve();
+  }
+  const body = JSON.stringify({
+    token: control.token, sessionId: control.sessionId, generationId: control.generationId, engine: "opencode", event
+  });
+  return new Promise((resolve) => {
+    const request = http.request({
+      socketPath: control.socketPath,
+      method: "POST",
+      path: "/agent-session-command/read-hook",
+      timeout: 20_000,
+      headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }
+    }, (response) => {
+      response.resume();
+      response.on("end", resolve);
+      response.on("error", resolve);
+    });
+    request.on("error", resolve);
+    request.on("timeout", () => request.destroy());
+    request.end(body);
+  });
 }
 
 function sessionCommand(command = "", selected = null) {
@@ -213,6 +253,25 @@ const Vibe64SessionEnvironment = async ({ client } = {}) => {
         text(env.PATH),
         text(process.env.PATH)
       ].filter(Boolean).join(path.delimiter);
+    },
+    // Every read, shell command and task, a helper's too, with what it returned: the reads it proves are recorded as
+    // they happen. OpenCode keeps no transcript Vibe64 reads, so this is how its reads count.
+    "tool.execute.after": async (input = {}, output = {}) => {
+      const tool = text(input.tool).toLowerCase();
+      if (!READ_TOOLS.has(tool)) return;
+      const sessionID = text(input.sessionID || input.sessionId);
+      const selected = await sessionEnvironmentForUpstreamSession(sessionID, client).catch(() => null);
+      if (!selected || selected.conversation || !text(selected.workdir)) return;
+      const args = input.args && typeof input.args === "object" && !Array.isArray(input.args) ? input.args : {};
+      await recordRead(selected, {
+        sessionID,
+        parentSessionID: sessionID === text(selected.upstreamSessionId) ? "" : text(selected.upstreamSessionId),
+        directory: path.resolve(selected.workdir),
+        tool,
+        args: typeof args.command === "string" ? { ...args, command: ordinarySessionCommand(args.command, selected) } : args,
+        output: typeof output.output === "string" ? output.output : "",
+        metadata: output.metadata && typeof output.metadata === "object" ? output.metadata : {}
+      });
     },
     "tool.execute.before": async (input = {}, output = {}) => {
       const selected = await sessionEnvironmentForUpstreamSession(input.sessionID || input.sessionId, client);

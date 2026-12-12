@@ -2781,7 +2781,17 @@ agent, transcript, time, range, the file's line count then, a hash of its
 lines) and whether it matches. A window (since a marker from `mark`, a time,
 or a turn or message, resolved from the session timeline) and `briefIncludes`
 narrow which reads count. It knows nothing of plans, passes or Genesis.
-Engines plug in as readers (`readCoverageReads.js`): Claude Code's
+Reads come first from each engine's own hook, as they happen
+(`readCoverageHooks.js`): Claude Code's and Codex's PostToolUse on Read and
+shell calls (`agentSessionCommandHook.js claude|codex`; Codex's through JSKIT's
+`readHookCommand`) and OpenCode's `tool.execute.after` in its session plugin,
+helper agents' included, hand each event to the session control's
+`read-hook` route, which keeps what its lines prove against the file at that
+moment in `<session>/read-coverage/hook-reads.jsonl`: the agent's transcript
+and its size then (an OpenCode session's log name and the log's place), the
+agent and the range. Output longer than the engine showed the model whole is
+left to the transcript. Engines also plug in as readers of what they keep
+(`readCoverageReads.js`): Claude Code's
 conversation transcript and its `subagents/agent-*.jsonl`, and Codex's
 rollouts from `state_*.sqlite` (`threads.rollout_path`,
 `thread_spawn_edges`). A read is a Read result (ranges join up; a failed Read
@@ -2799,7 +2809,7 @@ transcript's byte cursor and every read found, so a query reads only new
 transcript lines and the files it names (at a commit, the blobs of files a
 read reached). It sees only the session's recorded transcripts: reads in other
 sessions or transcripts an engine no longer keeps are not there, and an engine
-without a reader (OpenCode) is named in `unmeasured`.
+without a reader and no hook read recorded is named in `unmeasured`.
 `sessionReadCoverage.js` binds a session (its native conversation bindings,
 state folder and timeline). Agents ask with `vibe64-helper coverage read
 [--at <commit>] [--since-marker|--since-time|--since-turn] [--brief] [--json]
