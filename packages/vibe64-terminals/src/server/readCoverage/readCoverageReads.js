@@ -13,7 +13,9 @@
 // - A shell command whose output, as the model got it, is exactly what Vibe64 works out the command prints from the
 //   files as they are when it reads the transcript: `cat`, `cat -n` and `nl -ba` of files (globs included),
 //   `sed -n 'A,Bp'`, either piped into `sed -n 'A,Bp'`, and `for f in …; do …; done` loops of those and `echo`, after
-//   `cd <dir> &&`. Anything else, such as grep, rg, head or tail, is none, nor is output cut short.
+//   `cd <dir> &&`. In a command that does more (a ledger written first, a grep beside it), each such read counts when
+//   what it prints is in the output whole, line for line. Anything else, such as grep, rg, head or tail, is none, nor is
+//   output cut short.
 // - Output too large for the conversation (Claude Code saves it as `tool-results/<id>.txt` and shows a preview) is
 //   read once the agent has Read that saved file to its end.
 // Each read is kept as its engine, time, line range, the file's line count and a hash of those lines.
@@ -52,8 +54,11 @@ const trimEnd = (text) => text.replace(/\s+$/u, "");
 
 // ---- Shell commands ----------------------------------------------------------------------------------------------
 
-// Shell words and the operators `&&`, `|`, `;` and newline. A word is its parts: text (with `glob` when unquoted and
-// holding * ? or [) or a variable. Anything else (substitutions, redirections, backgrounding, escapes) is null.
+// Shell words and the operators `&&`, `||`, `|`, `;` and newline. A word is its parts: text (with `glob` when unquoted
+// and holding * ? or [) or a variable. Anything else (substitutions, redirections, backgrounding, escapes) is an OPAQUE
+// token, which no read takes, so the part of the command holding it reads nothing; a comment and a redirection of
+// errors (`2>/dev/null`, `2>&1`) change nothing printed and are left out. An unclosed quote makes it null.
+const OPAQUE = Object.freeze({ opaque: true });
 function shellTokens(command) {
   const tokens = [];
   let word = null;
@@ -62,13 +67,22 @@ function shellTokens(command) {
     word.parts.push(part);
   };
   const end = () => {
-    if (word) tokens.push(word);
+    if (word) tokens.push(word.opaque ? OPAQUE : word);
     word = null;
+  };
+  const opaque = () => {
+    word ||= { parts: [] };
+    word.opaque = true;
   };
   const variable = (text, index) => /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/u.exec(text.slice(index));
   for (let index = 0; index < command.length; index += 1) {
     const character = command[index];
-    if (character === "\n" || character === ";") {
+    const errors = word ? null : /^2>(?:&1|\s*\/dev\/null)(?=[\s;|&]|$)/u.exec(command.slice(index));
+    if (errors) {
+      index += errors[0].length - 1;
+    } else if (character === "#" && !word) {
+      while (index + 1 < command.length && command[index + 1] !== "\n") index += 1;
+    } else if (character === "\n" || character === ";") {
       end();
       tokens.push(character === ";" ? ";" : "\n");
     } else if (/\s/u.test(character)) {
@@ -86,11 +100,14 @@ function shellTokens(command) {
       for (let at = 0; at < quoted.length; at += 1) {
         if (quoted[at] === "$") {
           const name = variable(quoted, at);
-          if (!name) return null;
+          if (!name) {
+            opaque();
+            continue;
+          }
           add({ variable: name[1] || name[2] });
           at += name[0].length - 1;
         } else if (/[\\`]/u.test(quoted[at])) {
-          return null;
+          opaque();
         } else {
           add({ text: quoted[at] });
         }
@@ -98,18 +115,32 @@ function shellTokens(command) {
       index = close;
     } else if (character === "$") {
       const name = variable(command, index);
-      if (!name) return null;
+      if (!name) {
+        opaque();
+        continue;
+      }
       add({ variable: name[1] || name[2] });
       index += name[0].length - 1;
     } else if (character === "&" && command[index + 1] === "&") {
       end();
       tokens.push("&&");
       index += 1;
-    } else if (character === "|" && command[index + 1] !== "|") {
+    } else if (character === "|" && command[index + 1] === "|") {
+      end();
+      tokens.push("||");
+      index += 1;
+    } else if (character === "|") {
       end();
       tokens.push("|");
-    } else if (/[<>()`&|{}~\\!#]/u.test(character)) {
-      return null;
+    } else if (character === "\\" && command[index + 1] === "\n") {
+      end();
+      index += 1;
+    } else if (character === "\\") {
+      opaque();
+      index += 1;
+    } else if (/[<>()`&{}~!#]/u.test(character)) {
+      end();
+      tokens.push(OPAQUE);
     } else {
       add({ text: character, glob: /[*?[\]]/u.test(character) });
     }
@@ -118,7 +149,21 @@ function shellTokens(command) {
   return tokens;
 }
 
-const isWord = (token) => typeof token === "object";
+// A command without its here-documents' bodies, which are text given to a command, not commands.
+function withoutHeredocs(command) {
+  const lines = command.split("\n");
+  const kept = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    kept.push(lines[index]);
+    for (const [, dash, , word] of lines[index].matchAll(/(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_]\w*)\2/gu)) {
+      index += 1;
+      while (index < lines.length && (dash ? lines[index].replace(/^\t+/u, "") : lines[index]) !== word) index += 1;
+    }
+  }
+  return kept.join("\n");
+}
+
+const isWord = (token) => typeof token === "object" && token !== OPAQUE;
 // A word's literal text, when it is one: no variable and no glob.
 const literal = (token) => isWord(token) && token.parts.every((part) => part.text !== undefined && !part.glob)
   ? token.parts.map((part) => part.text).join("") : null;
@@ -139,6 +184,11 @@ function parseShellRead(command, cwd) {
     directory = path.resolve(directory, literal(tokens[1]));
     tokens.splice(0, 3);
   }
+  return parsedRead(tokens, directory);
+}
+
+/** One pipeline or `for` loop's tokens, run in `directory`, as the reads it makes, or null. */
+function parsedRead(tokens, directory) {
   if (literal(tokens[0]) === "for") {
     const name = literal(tokens[1]);
     const doAt = tokens.findIndex((token) => literal(token) === "do");
@@ -211,11 +261,16 @@ async function expand(word, directory, variables) {
 
 /**
  * What a parsed command prints from the files as they are now: its lines, each with the file line it shows (or none
- * for an `echo`), or null when it reads a file that is not there.
+ * for an `echo`) and the step that printed it (`block`), or null when it reads a file that is not there; with `partial`,
+ * a step reading a file that is not there prints nothing and the others still count.
+ * @param {object} read
+ * @param {{ partial?: boolean }} [options]
  */
-async function expectedOutput(read) {
+async function expectedOutput(read, { partial = false } = {}) {
   const rows = [];
+  let block = 0;
   const run = async (step, variables) => {
+    block += 1;
     if (step.echo) {
       const words = [];
       for (const word of step.echo) {
@@ -223,7 +278,7 @@ async function expectedOutput(read) {
         if (!values) return false;
         words.push(...values);
       }
-      rows.push({ text: words.join(" ") });
+      rows.push({ text: words.join(" "), block });
       return true;
     }
     const stream = [];
@@ -240,7 +295,9 @@ async function expectedOutput(read) {
         endsWithNewline = text === "" || text.endsWith("\n");
       }
     }
-    const shown = stream.map((row, index) => step.numbered ? { ...row, text: `${String(index + 1).padStart(6)}\t${row.text}` } : row);
+    const shown = stream.map((row, index) => ({
+      ...row, block, numbered: step.numbered, text: step.numbered ? `${String(index + 1).padStart(6)}\t${row.text}` : row.text
+    }));
     rows.push(...(step.range ? shown.slice(step.range.start - 1, step.range.end) : shown));
     return true;
   };
@@ -249,10 +306,10 @@ async function expectedOutput(read) {
       const values = await expand(word, read.directory, {});
       if (!values) return null;
       for (const value of values) {
-        for (const step of read.loop.steps) if (!await run(step, { [read.loop.name]: value })) return null;
+        for (const step of read.loop.steps) if (!await run(step, { [read.loop.name]: value }) && !partial) return null;
       }
     }
-  } else if (!await run(read.steps[0], {})) {
+  } else if (!await run(read.steps[0], {}) && !partial) {
     return null;
   }
   return rows;
@@ -266,9 +323,93 @@ async function expectedOutput(read) {
  * @returns {Promise<{ file: string, start: number, end: number }[]>}
  */
 async function provenShellRanges(command, cwd, output) {
-  const read = path.isAbsolute(cwd) ? parseShellRead(command, cwd) : null;
+  if (!path.isAbsolute(cwd)) return [];
+  const read = parseShellRead(command, cwd);
   const rows = read ? await expectedOutput(read) : null;
-  if (!rows || trimEnd(rows.map((row) => row.text).join("\n")) !== trimEnd(output)) return [];
+  if (!rows || trimEnd(rows.map((row) => row.text).join("\n")) !== trimEnd(output)) return partReads(command, cwd, output);
+  const ranges = rangesOf(rows);
+  // An empty file printed whole: nothing to show, everything shown.
+  if (!read.loop) {
+    const shown = new Set(ranges.map((range) => range.file));
+    for (const word of read.steps[0].files || []) {
+      for (const name of await expand(word, read.directory, {}) || []) {
+        const file = path.resolve(read.directory, name);
+        if (!shown.has(file) && !read.steps[0].range && await readText(file) === "") ranges.push({ file, start: 1, end: 0 });
+      }
+    }
+  }
+  return ranges;
+}
+
+/**
+ * The reads in a command that does more than read: each pipeline or loop between its `;`, `&&`, `||` and newlines that
+ * reads (its directory following the literal `cd`s before it) counts each file it printed whose lines, as that step
+ * prints them from the file now, are in the output whole and in order: the model got them, whatever else it printed.
+ * @param {string} command
+ * @param {string} cwd
+ * @param {string} output
+ */
+async function partReads(command, cwd, output) {
+  const tokens = shellTokens(withoutHeredocs(String(command || "")));
+  if (!tokens) return [];
+  const got = trimEnd(output).split("\n").map((line) => {
+    const numbered = NUMBERED.exec(line);
+    return { text: trimEnd(line), number: numbered ? Number(numbered[1]) : null, line: numbered ? trimEnd(numbered[2]) : null };
+  });
+  const ranges = [];
+  let directory = cwd;
+  for (const part of commandParts(tokens)) {
+    if (literal(part[0]) === "cd") {
+      if (part.length !== 2 || literal(part[1]) === null) break;
+      directory = path.resolve(directory, literal(part[1]));
+      continue;
+    }
+    const read = parsedRead(part, directory);
+    const rows = read ? await expectedOutput(read, { partial: true }) : null;
+    if (!rows) continue;
+    // Each file a step printed, on its own: another file changed since does not hide it. `cat -n` numbers its files as
+    // one stream, so a file's lines count under any numbers that follow on from each other.
+    const shown = Map.groupBy(rows.filter((row) => row.file), (row) => `${row.block}\n${row.file}`);
+    for (const lines of shown.values()) if (holdsLines(got, lines)) ranges.push(...rangesOf(lines));
+  }
+  return ranges;
+}
+
+// A command's tokens split at `;`, `&&`, `||` and newlines, a `for … done` loop kept whole.
+function commandParts(tokens) {
+  const parts = [[]];
+  const separators = [";", "\n", "&&", "||"];
+  let loops = 0;
+  let previous;
+  for (const token of tokens) {
+    const word = literal(token);
+    const atCommand = previous === undefined || [...separators, "|"].includes(previous) || literal(previous) === "do";
+    if (atCommand && word === "for") loops += 1;
+    if (atCommand && word === "done" && loops) loops -= 1;
+    if (!loops && separators.includes(token)) parts.push([]);
+    else parts.at(-1).push(token);
+    previous = token;
+  }
+  return parts.filter((part) => part.length);
+}
+
+const NUMBERED = /^ *(\d+)\t(.*)$/u;
+
+// Whether output lines `got` hold a file's `rows` as consecutive lines: as printed, or for numbered rows, each line
+// after a number one more than the last.
+function holdsLines(got, rows) {
+  const wanted = rows.map((row) => trimEnd(row.numbered ? NUMBERED.exec(row.text)[2] : row.text));
+  const matches = (entry, index, first) => rows[0].numbered
+    ? entry?.line === wanted[index] && entry.number === first.number + index
+    : entry?.text === wanted[index];
+  for (let at = 0; at + wanted.length <= got.length; at += 1) {
+    if (wanted.every((_, index) => matches(got[at + index], index, got[at]))) return true;
+  }
+  return false;
+}
+
+// The line ranges of each file that rows show.
+function rangesOf(rows) {
   const shown = new Map();
   for (const row of rows) {
     if (!row.file) continue;
@@ -284,15 +425,6 @@ async function provenShellRanges(command, cwd, output) {
       ranges.push({ file, start, end: line });
       start = sorted[index + 1];
     });
-  }
-  // An empty file printed whole: nothing to show, everything shown.
-  if (!read.loop) {
-    for (const word of read.steps[0].files || []) {
-      for (const name of await expand(word, read.directory, {}) || []) {
-        const file = path.resolve(read.directory, name);
-        if (!shown.has(file) && !read.steps[0].range && await readText(file) === "") ranges.push({ file, start: 1, end: 0 });
-      }
-    }
   }
   return ranges;
 }

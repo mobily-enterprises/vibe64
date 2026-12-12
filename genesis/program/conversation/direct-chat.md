@@ -2785,8 +2785,11 @@ rollouts from `state_*.sqlite` (`threads.rollout_path`,
 `thread_spawn_edges`). A read is a Read result (ranges join up; a failed Read
 is none; a helper agent's transcript keeps only its numbered lines, which count
 when they are the file's lines when indexed) or a `cat`, `cat -n`, `nl -ba` or `sed -n 'A,Bp'` print, globs and
-`for` loops included, whose output is exactly the files when indexed; grep,
-rg, head, tail and truncated output never count, and a saved Claude output
+`for` loops included, whose output is exactly the files when indexed; in a
+command that does more (a ledger written first, a grep beside it), each such
+print counts for each file whose lines are in the output whole and in order
+(a numbered print's under any numbers that follow on); grep, rg, head, tail
+and truncated output never count, and a saved Claude output
 counts once the agent Reads the saved file to its end. `readCoverage.js`
 keeps one index per session in `<session>/read-coverage/index.json` (schema 2:
 an index of another schema is read again from the start): each

@@ -186,6 +186,29 @@ test("a helper agent's Read counts from its numbered lines, and an index from be
   assert.equal(JSON.parse(await readFile(state, "utf8")).schemaVersion, 2);
 });
 
+// 12 Dec 2026: 108 of the files mercbot's deep run never counted were printed whole by commands that did more than
+// read: a ledger written first (often a here-document), a grep or ls beside it, a `cd … &&` before a `for` loop. Each
+// read in such a command counts when what it prints is in the output whole, line for line.
+test("a read inside a longer command counts when what it prints is in the output whole", async (t) => {
+  const f = await fixture(t);
+  const numbered = (text, from = 1) => text.replace(/\n$/u, "").split("\n").map((line, index) => `${String(from + index).padStart(6)}\t${line}`).join("\n");
+  const a = await f.content("src/a.js");
+  const b = await f.content("src/b.js");
+  const c = await f.content("src/c.js");
+  // README.md has changed since this read: what it showed no longer counts, and src/a.js, printed after it under the
+  // numbers that followed on from its old length, still does.
+  await f.bash("printf '# Ledger\\n' > ledger.md; cat -n README.md src/a.js; grep -n line src/c.js",
+    `${numbered(`# The shop\nas it was\n${a}`)}\n`);
+  await f.bash("cat > ledger.md <<'EOF'\n- [read] src/c.js — it's \"done\"\nEOF\ncd src && for f in c.js README.md; do echo \"=== $f\"; cat -n \"$f\" 2>/dev/null; done",
+    `=== c.js\n${numbered(c)}\n=== README.md`);
+  await f.bash("cat -n src/b.js | sed -n '1,5p'; ls src", `${numbered(b).split("\n").slice(0, 5).join("\n")}\na.js\nb.js\nc.js`);
+  // A read whose output never came (its && never ran) counts nothing, nor does a part the reader can't work out.
+  await f.bash("grep -q nothing src/a.js && cat -n README.md; cat -n $(echo README.md)", "");
+  const files = byPath(await f.coverage.read({ files: ["src/a.js", "src/b.js", "src/c.js", "README.md"] }));
+  assert.deepEqual(Object.values(files).map((file) => [file.path, file.status, file.linesReceived]),
+    [["src/a.js", "full", 3], ["src/b.js", "partial", 5], ["src/c.js", "full", 1], ["README.md", "none", 0]]);
+});
+
 // 11 Dec 2026: every `vibe64-helper coverage` printed "The coverage command failed." and exited 1, its answer
 // thrown away: the command took only an answer with ok true, which the session's control never sent.
 test("vibe64-helper coverage prints the session control's answer and exits 0", async (t) => {
