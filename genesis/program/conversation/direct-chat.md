@@ -2783,11 +2783,13 @@ Engines plug in as readers (`readCoverageReads.js`): Claude Code's
 conversation transcript and its `subagents/agent-*.jsonl`, and Codex's
 rollouts from `state_*.sqlite` (`threads.rollout_path`,
 `thread_spawn_edges`). A read is a Read result (ranges join up; a failed Read
-is none) or a `cat`, `cat -n`, `nl -ba` or `sed -n 'A,Bp'` print, globs and
+is none; a helper agent's transcript keeps only its numbered lines, which count
+when they are the file's lines when indexed) or a `cat`, `cat -n`, `nl -ba` or `sed -n 'A,Bp'` print, globs and
 `for` loops included, whose output is exactly the files when indexed; grep,
 rg, head, tail and truncated output never count, and a saved Claude output
 counts once the agent Reads the saved file to its end. `readCoverage.js`
-keeps one index per session in `<session>/read-coverage/index.json`: each
+keeps one index per session in `<session>/read-coverage/index.json` (schema 2:
+an index of another schema is read again from the start): each
 transcript's byte cursor and every read found, so a query reads only new
 transcript lines and the files it names (at a commit, the blobs of files a
 read reached). It sees only the session's recorded transcripts: reads in other

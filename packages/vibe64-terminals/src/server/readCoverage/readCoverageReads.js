@@ -7,7 +7,9 @@
 //
 // A read is unambiguous evidence of the lines a model received:
 // - Claude Code's Read result: where it starts, how many lines, their content and the file's line count, as returned.
-//   A Read that failed is none.
+//   A Read that failed is none. A helper agent's transcript keeps only the numbered lines the model got, with no
+//   structured result beside them (Claude Code 2.1.308, 12 Dec 2026): those count, as a shell read's output does, when
+//   they are the file's lines as it is when Vibe64 reads the transcript.
 // - A shell command whose output, as the model got it, is exactly what Vibe64 works out the command prints from the
 //   files as they are when it reads the transcript: `cat`, `cat -n` and `nl -ba` of files (globs included),
 //   `sed -n 'A,Bp'`, either piped into `sed -n 'A,Bp'`, and `for f in …; do …; done` loops of those and `echo`, after
@@ -308,6 +310,29 @@ function readResultRange(result) {
   return { file: file.filePath, start, end: start + returned.length - 1, total, hash: rangeHash(returned, 1, returned.length) };
 }
 
+// A Read result as a helper agent's transcript keeps it: only the lines the model got, numbered ("12\t" and the line;
+// a file's final newline shows as one more, empty, numbered line). It counts when those lines are the file's lines now,
+// kept with the file's line count and their hash as a shell read is.
+async function numberedReadRange(file, content) {
+  if (typeof file !== "string" || !path.isAbsolute(file)) return null;
+  const returned = [];
+  let start = null;
+  for (const line of textOf(content).split("\n")) {
+    const numbered = /^ *(\d+)\t(.*)$/u.exec(line);
+    if (!numbered || (start !== null && Number(numbered[1]) !== start + returned.length)) break;
+    start ??= Number(numbered[1]);
+    returned.push(numbered[2]);
+  }
+  if (!start) return null;
+  const text = await readText(file);
+  if (text === null) return null;
+  const lines = fileLines(text);
+  if (returned.at(-1) === "" && start + returned.length - 1 === lines.length + 1) returned.pop();
+  const end = start + returned.length - 1;
+  if (!returned.length || end > lines.length || rangeHash(returned, 1, returned.length) !== rangeHash(lines, start, end)) return null;
+  return { file, start, end, total: lines.length, hash: rangeHash(lines, start, end) };
+}
+
 // A shell read's range, kept with the file's line count and the hash of its lines as they are now: what it printed.
 async function withEvidence(range) {
   const text = await readText(range.file);
@@ -393,7 +418,9 @@ async function entryRanges(entry, pending) {
   if (!Array.isArray(content)) return ranges;
   for (const part of content) {
     if (part?.type === "tool_use" && ["Read", "Bash"].includes(part.name) && part.id) {
-      pending.calls[part.id] = { tool: part.name, command: part.input?.command, cwd: typeof entry.cwd === "string" ? entry.cwd : "" };
+      pending.calls[part.id] = {
+        tool: part.name, command: part.input?.command, file: part.input?.file_path, cwd: typeof entry.cwd === "string" ? entry.cwd : ""
+      };
     } else if (part?.type === "tool_result" && pending.calls[part.tool_use_id]) {
       const call = pending.calls[part.tool_use_id];
       delete pending.calls[part.tool_use_id];
@@ -408,7 +435,7 @@ async function entryRanges(entry, pending) {
         }
         continue;
       }
-      const range = readResultRange(entry.toolUseResult);
+      const range = readResultRange(entry.toolUseResult) ?? await numberedReadRange(call.file, part.content);
       if (!range) continue;
       const saved = pending.saved[range.file];
       if (!saved) {

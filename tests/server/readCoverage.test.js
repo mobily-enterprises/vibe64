@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createReadCoverage } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverage.js";
-import { readCoverageCommandInput, readCoverageText } from "../../packages/vibe64-terminals/src/server/readCoverage/agentCoverageCommand.js";
+import {
+  coverageCommandSource, createAgentCoverageCommand, readCoverageCommandInput, readCoverageText
+} from "../../packages/vibe64-terminals/src/server/readCoverage/agentCoverageCommand.js";
 
 // Read coverage on its own: for any files and any window, which files the session's agents received in full, partly
 // or not at all, with each read's evidence and whether it still matches the file. It knows nothing of plans or passes.
@@ -43,13 +46,17 @@ async function fixture(t, { unmeasured = [], resolveTurn = async () => null } = 
       message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, ...(extra.isError ? { is_error: true } : {}) }] } }) + "\n");
     return timestamp;
   };
-  const read = async (name, { start = 1, limit = 2000, file = main } = {}) => {
+  // A Read and its result. `structured: false` is a Read as a helper agent's transcript keeps it (Claude Code 2.1.308):
+  // only the numbered lines, a file's final newline shown as one more, empty, numbered line, and no toolUseResult.
+  const read = async (name, { start = 1, limit = 2000, file = main, structured = true } = {}) => {
     const full = path.isAbsolute(name) ? name : path.join(source, name);
-    const lines = (await readFile(full, "utf8")).split("\n");
+    const text = await readFile(full, "utf8");
+    const lines = text.split("\n");
     if (lines.at(-1) === "") lines.pop();
     const returned = lines.slice(start - 1, start - 1 + limit);
-    return call(file, "Read", { file_path: full, offset: start, limit }, returned.map((line, index) => `${start + index}\t${line}`).join("\n"),
-      { toolUseResult: { type: "text", file: { filePath: full, content: returned.join("\n"), numLines: returned.length, startLine: start, totalLines: lines.length } } });
+    const shown = !structured && text.endsWith("\n") && start - 1 + limit >= lines.length ? [...returned, ""] : returned;
+    return call(file, "Read", { file_path: full, offset: start, limit }, shown.map((line, index) => `${start + index}\t${line}`).join("\n"),
+      structured ? { toolUseResult: { type: "text", file: { filePath: full, content: returned.join("\n"), numLines: returned.length, startLine: start, totalLines: lines.length } } } : {});
   };
   const bash = (command, output, file = main) => call(file, "Bash", { command }, output);
   const helper = async (name, brief) => {
@@ -152,6 +159,70 @@ test("helper agents count, or only those whose brief carries a given text", asyn
   assert.equal(all["src/a.js"].reads[0].transcript, named);
   const briefed = byPath(await f.coverage.read({ files: ["src/a.js", "src/b.js"], agents: { briefIncludes: "RUN-42" } }));
   assert.deepEqual([briefed["src/a.js"].status, briefed["src/b.js"].status], ["full", "none"]);
+});
+
+// 12 Dec 2026: a deep run's reviewers, all helper agents, Read 5,733 times and none counted (548 of 3,008 files):
+// Claude Code keeps a helper's Read result as its numbered lines alone, without the toolUseResult the main
+// conversation's has. Those lines count when they are the file's lines; an index built before they counted is read again.
+test("a helper agent's Read counts from its numbered lines, and an index from before they counted is read again", async (t) => {
+  const f = await fixture(t);
+  const helper = await f.helper("one", "Deep run: Review the whole app.");
+  await f.read("src/a.js", { file: helper, structured: false });
+  await f.read("src/b.js", { file: helper, structured: false, limit: 10 });
+  await f.read("src/c.js", { file: helper, structured: false });
+  await f.read("README.md", { file: helper, structured: false });
+  await writeFile(path.join(f.source, "README.md"), "# Shop\nNow changed.\n");
+  const state = path.join(f.root, "state", "index.json");
+  // The index as version 1 left it: every transcript read to its end, and no helper Read among its reads.
+  await mkdir(path.dirname(state), { recursive: true });
+  const ends = {};
+  for (const transcript of [f.main, helper]) ends[transcript] = { offset: (await readFile(transcript)).length, kind: transcript === f.main ? "main" : "helper" };
+  await writeFile(state, JSON.stringify({ schemaVersion: 1, transcripts: ends, reads: [] }));
+  const files = byPath(await f.coverage.read({ files: ["src/a.js", "src/b.js", "src/c.js", "README.md"] }));
+  assert.deepEqual(Object.values(files).map((file) => [file.path, file.status, file.linesReceived]),
+    [["src/a.js", "full", 3], ["src/b.js", "partial", 10], ["src/c.js", "full", 1], ["README.md", "none", 0]]);
+  assert.deepEqual(files["src/a.js"].reads.map(({ agent, start, end, total, matches }) => ({ agent, start, end, total, matches })),
+    [{ agent: "helper", start: 1, end: 3, total: 3, matches: true }]);
+  assert.equal(JSON.parse(await readFile(state, "utf8")).schemaVersion, 2);
+});
+
+// 11 Dec 2026: every `vibe64-helper coverage` printed "The coverage command failed." and exited 1, its answer
+// thrown away: the command took only an answer with ok true, which the session's control never sent.
+test("vibe64-helper coverage prints the session control's answer and exits 0", async (t) => {
+  const f = await fixture(t);
+  await f.read("src/a.js");
+  const command = createAgentCoverageCommand({ runInSessionProject: (_sessionId, operation) => operation({}), coverageFor: async () => f.coverage });
+  const answers = [await command("session-1", { args: ["read", "src/a.js"] }), await command("session-1", { args: ["mark"] })];
+  const socketPath = path.join(f.root, "control.sock");
+  const server = http.createServer((request, response) => {
+    let body = "";
+    request.setEncoding("utf8").on("data", (chunk) => { body += chunk; });
+    request.on("end", () => {
+      const answer = JSON.parse(body).args[0] === "mark" ? answers[1] : answers[0];
+      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer));
+    });
+  });
+  await new Promise((resolve) => { server.listen(socketPath, resolve); });
+  t.after(() => new Promise((resolve) => { server.close(resolve); }));
+  const helper = path.join(f.root, "vibe64-coverage.mjs");
+  await writeFile(helper, coverageCommandSource("VIBE64_TEST_COVERAGE_CONTROL", ""));
+  const env = { PATH: process.env.PATH,
+    VIBE64_TEST_COVERAGE_CONTROL: JSON.stringify({ socketPath, token: "token-1", sessionId: "session-1", generationId: "generation-1" }) };
+  const run = (args) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [helper, ...args], { cwd: f.root, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    child.once("error", reject);
+    child.once("close", (exitCode) => resolve({ exitCode, stdout, stderr }));
+  });
+  const read = await run(["read", "src/a.js"]);
+  assert.deepEqual([read.exitCode, read.stderr], [0, ""]);
+  assert.equal(read.stdout, `${answers[0].text}\n`);
+  assert.match(read.stdout, /^1 file, as it is in the working tree: 1 read in full, 0 partly, 0 not at all\.\nfull {5}src\/a\.js {2}3 of 3 lines\n$/u);
+  const mark = await run(["mark"]);
+  assert.deepEqual([mark.exitCode, mark.stdout], [0, `${JSON.stringify(answers[1].coverage)}\n`]);
 });
 
 test("Codex reads count with their engine, a saved output counts once read to its end, and an unmeasured engine is named", async (t) => {

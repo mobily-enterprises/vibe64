@@ -32,11 +32,14 @@ const BRIEF_CHARACTERS = 64 * 1024;
 const indexQueue = createKeyedQueue();
 
 const coverageError = usageError;
+// 1 until 12 Dec 2026, when helper agents' Read results, which version 1 never found, began to count: a version 1 index
+// is read again from the transcripts' start.
+const INDEX_SCHEMA = 2;
 
 async function readIndex(directory) {
   const text = await readFile(path.join(directory, INDEX_NAME), "utf8").catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error));
   const index = text === null ? null : JSON.parse(text);
-  return index?.schemaVersion === 1 ? index : { schemaVersion: 1, transcripts: {}, reads: [] };
+  return index?.schemaVersion === INDEX_SCHEMA ? index : { schemaVersion: INDEX_SCHEMA, transcripts: {}, reads: [] };
 }
 
 async function writeIndex(directory, index) {

@@ -146,11 +146,11 @@ function createAgentCoverageCommand({ runInSessionProject, coverageFor }) {
       const coverage = await coverageFor(bound, sessionId);
       if (query.operation === "mark") {
         const marker = await coverage.mark();
-        return { coverage: { marker }, text: marker };
+        return { ok: true, coverage: { marker }, text: marker };
       }
       const { operation: _operation, json: _json, ...request } = query;
       const result = await coverage.read(request);
-      return { coverage: result, text: readCoverageText(result) };
+      return { ok: true, coverage: result, text: readCoverageText(result) };
     });
   };
 }
