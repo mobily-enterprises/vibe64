@@ -16,6 +16,7 @@ import { assistantRoutingStatusLabel, assistantModePrompt, assistantGoalObjectiv
 import { createCodexSessionAgentProvider } from "../fixtures/codexProviderAdapter.js";
 import { createWritesWhileAssistantWorks } from "../../packages/vibe64-terminals/src/server/writesWhileAssistantWorks.js";
 import { fixture, planDocument, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
+import { deepPassRuns } from "../fixtures/genesisPasses.js";
 import { eventually } from "./eventually.js";
 import { recordCodexSignInKind } from "../../packages/vibe64-core/src/server/codexAuthState.js";
 
@@ -1314,6 +1315,27 @@ test("a pass is refused politely while a turn or goal runs, and a task Genesis d
     }, genesisTask);
   }
   assert.equal(f.sends.length, 0);
+});
+
+// Genesis offers each pass two runs, both reading every file: the whole app, and the changes since it last completed.
+// Several passes take one of them each (the whole app for a pass never completed); no run is called deep any more.
+test("several passes run over the whole app or since each last completed, in Genesis's order; deep is refused, unsent", async (t) => {
+  const f = await fixture(t, { mode: "senior" });
+  f.genesis.passes = f.genesis.passes.map((pass) => pass.id === "security-pass"
+    ? { ...pass, lastRun: "2026-12-01T10:00:00Z", runs: deepPassRuns(pass, { commit: "abc1234", commitsSince: 4 }) }
+    : { ...pass, runs: deepPassRuns(pass) });
+  const several = { ...request, passes: ["deslop", "security-pass"], message: "Run Security pass and Deslop since their last completed run." };
+  await assert.rejects(f.service.send("session-1", { ...several, passRun: "deep" }, f.context), {
+    code: "vibe64_assistant_routing_pass_run_invalid", delivery: "not-sent", message: "Choose Whole app or Since last completed."
+  });
+  assert.equal(f.sends.length, 0);
+  await f.service.send("session-1", { ...several, passRun: "since-last" }, f.context);
+  assert.equal(f.sends.length, 1);
+  assert.ok(f.sends[0].input.message.endsWith([
+    "Run these passes one after another, each to the end before the next, in this order:",
+    "Security pass deeply: the changes since commit abc1234, judged against the whole app.",
+    "Deslop the whole app deeply."
+  ].join("\n\n")), f.sends[0].input.message);
 });
 
 test("a pass the Genesis serving the project cannot run is refused by name with Genesis's reason; a typed Deslop still runs as its own turn", async (t) => {

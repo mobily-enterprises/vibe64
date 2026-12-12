@@ -28,17 +28,22 @@ import {
   EARLIER_GENESIS_MASTER_PASS,
   GENESIS_MASTER_PASS,
   GENESIS_PASSES,
-  GENESIS_UI_MASTERCLASS_PASS
+  GENESIS_UI_MASTERCLASS_PASS,
+  deepPassRuns
 } from "../fixtures/genesisPasses.js";
 import { runKey, seriesMessage, useVibe64Passes } from "../../src/composables/useVibe64Passes.js";
 import Vibe64PassesMenu from "../../src/components/studio/vibe64-session/Vibe64PassesMenu.vue";
 import Vibe64PassSuggestion from "../../src/components/studio/vibe64-session/Vibe64PassSuggestion.vue";
 
 const DAY = 24 * 60 * 60 * 1000;
-// The server's read: the adapter's passes, with when each last completed in the project.
-const listed = (states = {}) => GENESIS_PASSES.map((pass) => ({
-  ...pass, lastRun: null, commitsSince: 12, snoozedUntil: "", dismissed: false, ...states[pass.id]
-}));
+// The server's read: the adapter's passes, with when each last completed in the project and the files changed since, and
+// the runs of the Genesis where every pass reads every file: the whole app, and since it last completed once it has.
+const listed = (states = {}) => GENESIS_PASSES.map((pass) => {
+  const state = { lastRun: null, filesSince: 12, snoozedUntil: "", dismissed: false, ...states[pass.id] };
+  return { ...pass, runs: deepPassRuns(pass, state.lastRun ? { commit: "abc1234", commitsSince: 1 } : null), ...state };
+});
+// When a pass last completed, as the list shows it: date and time in the person's own clock.
+const shownTime = (at) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(at));
 let apps = [];
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
 function mount(component, props = {}) {
@@ -73,28 +78,40 @@ afterEach(() => {
 
 it("lists Genesis's passes from the session's read, each with when it last completed or Never completed", () => {
   const ran = new Date(Date.now() - 3 * DAY);
-  mocks.resource.data.value.passes = listed({ "quality-pass": { lastRun: ran.toISOString(), commitsSince: 7 } });
+  mocks.resource.data.value.passes = listed({ "quality-pass": { lastRun: ran.toISOString(), filesSince: 7 } });
   const { state } = passes();
   expect(mocks.resource.options.path.value).toBe("/api/sessions/session-1/passes");
   expect(state.passes.value.map(({ id, title, description }) => ({ id, title, description })))
     .toEqual(GENESIS_PASSES.map(({ id, title, description }) => ({ id, title, description })));
   const menu = mount(Vibe64PassesMenu, { passes: state });
   expect(menu.list.map(({ title }) => title)).toEqual(GENESIS_PASSES.map(({ title }) => title));
-  const date = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(ran);
-  expect(menu.lastRunLabel(menu.list.find(({ id }) => id === "quality-pass"))).toBe(`Last: ${date} · 7 commits since`);
+  expect(menu.lastRunLabel(menu.list.find(({ id }) => id === "quality-pass"))).toBe(`Last: ${shownTime(ran)} · 7 files changed since`);
   expect(menu.lastRunLabel(menu.list.find(({ id }) => id === "deslop"))).toBe("Never completed");
   expect(state.unavailable.value, "a read without a reason runs passes").toBe("");
 });
 
+// The owner, 13 Dec 2026: every Save folds a session's work into one commit, so "6 commits since" hid about 1,900
+// changed files; and two passes completed the same day read alike. A pass shows the files changed since, and when it
+// last completed with its time.
+it("a completed pass shows its date and time and the files changed since, or no count when Genesis names no commit", () => {
+  const morning = new Date(2026, 11, 12, 9, 5);
+  const noon = new Date(2026, 11, 12, 12, 40);
+  mocks.resource.data.value.passes = listed({
+    "quality-pass": { lastRun: morning.toISOString(), filesSince: 1897 },
+    "data-pass": { lastRun: noon.toISOString(), filesSince: 1 },
+    "security-pass": { lastRun: noon.toISOString(), filesSince: null }
+  });
+  const { state } = passes();
+  const menu = mount(Vibe64PassesMenu, { passes: state });
+  const label = (id) => menu.lastRunLabel(menu.list.find((pass) => pass.id === id));
+  expect(label("quality-pass")).toBe(`Last: ${shownTime(morning)} · ${(1897).toLocaleString()} files changed since`);
+  expect(label("data-pass")).toBe(`Last: ${shownTime(noon)} · 1 file changed since`);
+  expect(shownTime(morning), "two runs the same day read apart").not.toBe(shownTime(noon));
+  expect(label("security-pass"), "a record with no commit to count from: the date, never a count").toBe(`Last: ${shownTime(noon)}`);
+});
+
 it("each run Genesis offers sends its own request verbatim to Main chat as the person's message for Genesis's task, naming the run", async () => {
-  const since = {
-    id: "since-last",
-    label: "Since last completed (abc1234, 42 commits)",
-    request: "Quality pass: the changes since commit abc1234, judged against the whole app."
-  };
-  const quality = GENESIS_PASSES.find(({ id }) => id === "quality-pass");
-  const [whole, deep] = quality.runs;
-  mocks.resource.data.value.passes = listed({ "quality-pass": { lastRun: new Date().toISOString(), runs: [whole, since, deep] } });
+  mocks.resource.data.value.passes = listed({ "quality-pass": { lastRun: new Date().toISOString() } });
   const starting = [];
   const send = vi.fn(async () => {
     starting.push(state.starting.value);
@@ -109,9 +126,10 @@ it("each run Genesis offers sends its own request verbatim to Main chat as the p
     expect(send).toHaveBeenLastCalledWith({ message: passRun.request, genesisTask: "quality-pass", passRun: passRun.id, submissionKind: "send" });
     expect(menu.opened).toBe(false);
   }
-  expect(send.mock.calls.map(([input]) => input.message)).toEqual(["Quality pass the whole app.", since.request, "Quality pass the whole app deeply."]);
-  expect(starting).toEqual(["quality-pass:whole", "quality-pass:since-last", "quality-pass:deep"]);
-  expect(runKey(pass, since)).toBe("quality-pass:since-last");
+  expect(send.mock.calls.map(([input]) => input.message)).toEqual(["Quality pass the whole app deeply.",
+    "Quality pass deeply: the changes since commit abc1234, judged against the whole app."]);
+  expect(starting).toEqual(["quality-pass:whole", "quality-pass:since-last"]);
+  expect(runKey(pass, pass.runs[1])).toBe("quality-pass:since-last");
   expect(state.starting.value).toBe("");
   expect(state.error.value).toBe("");
   expect(mocks.resource.reload).toHaveBeenCalled();
@@ -142,12 +160,12 @@ it("a refused Run keeps the list open with Main chat's reason", async () => {
 
 it("suggests the pass the server's rule picked; Later and Dismiss change only the suggestion", async () => {
   mocks.resource.data.value = { ok: true, recommendation: "quality-pass",
-    passes: listed({ "quality-pass": { lastRun: new Date(Date.now() - 18 * DAY).toISOString(), commitsSince: 42 } }) };
+    passes: listed({ "quality-pass": { lastRun: new Date(Date.now() - 18 * DAY).toISOString(), filesSince: 1897 } }) };
   const { state, send } = passes();
   expect(state.recommendation.value.id).toBe("quality-pass");
   const suggestion = mount(Vibe64PassSuggestion, { passes: state, pass: state.recommendation.value });
   expect(suggestion.headline).toBe("Your app has changed a lot since Quality pass was last completed. Run it again?");
-  expect(suggestion.detail).toBe("42 commits in 18 days.");
+  expect(suggestion.detail).toBe(`${(1897).toLocaleString()} files changed in 18 days.`);
   await state.snooze(state.recommendation.value);
   expect(mocks.resource.save).toHaveBeenLastCalledWith({ passId: "quality-pass", action: "snooze" },
     { path: "/api/sessions/session-1/passes/recommendation", method: "POST" });
@@ -157,14 +175,15 @@ it("suggests the pass the server's rule picked; Later and Dismiss change only th
   expect(mocks.resource.reload).toHaveBeenCalledTimes(2);
   expect(send).not.toHaveBeenCalled();
 
-  const never = { ...state.passes.value.find(({ id }) => id === "data-pass"), commitsSince: 60 };
+  // A pass never completed counts every file in the app.
+  const never = { ...state.passes.value.find(({ id }) => id === "data-pass"), filesSince: 64 };
   const first = mount(Vibe64PassSuggestion, { passes: state, pass: never });
   expect(first.headline).toBe("Data pass has never been completed on this app. Run it?");
-  expect(first.detail).toBe("60 commits so far.");
+  expect(first.detail).toBe("64 files so far.");
 });
 
 it("nothing runs a pass by itself: a suggestion, a finished turn and an opened list only read", async () => {
-  mocks.resource.data.value = { ok: true, recommendation: "deslop", passes: listed({ deslop: { commitsSince: 90 } }) };
+  mocks.resource.data.value = { ok: true, recommendation: "deslop", passes: listed({ deslop: { filesSince: 90 } }) };
   const idle = ref(false);
   const { state, send } = passes({ idle });
   mount(Vibe64PassSuggestion, { passes: state, pass: state.recommendation.value });
@@ -213,18 +232,16 @@ it("passes are selected as emails are: a line or its tick selects it, Select all
 });
 
 it("Run asks what one pass covers: since it last ran by default, else the full codebase; never ran says it covers everything", async () => {
-  const quality = GENESIS_PASSES.find(({ id }) => id === "quality-pass");
-  const since = { id: "since-last", label: "Since last completed (abc1234, 3 commits)", request: "Quality pass: the changes since commit abc1234, judged against the whole app." };
   const lastRun = new Date().toISOString();
-  mocks.resource.data.value.passes = listed({ "quality-pass": { lastRun, commitsSince: 3, runs: [...quality.runs, since] } });
+  mocks.resource.data.value.passes = listed({ "quality-pass": { lastRun, filesSince: 3 } });
+  const since = mocks.resource.data.value.passes.find(({ id }) => id === "quality-pass").runs[1];
   const { state, send } = passes();
   const menu = mount(Vibe64PassesMenu, { passes: state });
   menu.toggle(menu.list.find(({ id }) => id === "quality-pass"));
   menu.opened = true;
   menu.openRun();
   expect([menu.choosing, menu.scope, menu.runTitle, menu.runSubtitle]).toEqual([true, "since-last", "Run Quality pass", ""]);
-  const date = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(new Date(lastRun));
-  expect(menu.sinceLastNote).toBe(`Its changes since ${date} · 3 commits since.`);
+  expect(menu.sinceLastNote).toBe(`Its changes since ${shownTime(lastRun)} · 3 files changed since.`);
   await menu.runChosen();
   expect(send).toHaveBeenLastCalledWith({ message: since.request, genesisTask: "quality-pass", passRun: "since-last", submissionKind: "send" });
   expect([menu.opened, menu.choosing, menu.selected], "the dialog and the list close, the selection clears").toEqual([false, false, []]);
@@ -279,7 +296,7 @@ it("the regular passes show in the order they run, then One-off passes: the Visu
   for (const identity of [GENESIS_PASSES.find(({ id }) => id === "identity-pass"), EARLIER_GENESIS_IDENTITY_PASS]) {
     const master = identity.recommend.when === "on-request" ? GENESIS_MASTER_PASS : EARLIER_GENESIS_MASTER_PASS;
     mocks.resource.data.value = { ok: true, master: { passes: master.passes }, recommendation: "",
-      passes: [...listed({ "identity-pass": identity }), { ...GENESIS_UI_MASTERCLASS_PASS, commitsSince: 12, snoozedUntil: "", dismissed: false }] };
+      passes: [...listed({ "identity-pass": identity }), { ...GENESIS_UI_MASTERCLASS_PASS, filesSince: 12, snoozedUntil: "", dismissed: false }] };
     const { state, send } = passes();
     const menu = mount(Vibe64PassesMenu, { passes: state });
     expect(menu.groups.map(({ title, passes: rows }) => [title, rows.map(({ id }) => id)])).toEqual([
@@ -325,15 +342,15 @@ it("Passes has no Mark done: a plan's Review and Deslop never count as a pass, w
   expect(Object.keys(menu).filter((key) => /mark/iu.test(key))).toEqual([]);
 });
 
-it("a suggestion offers one Run, since the pass last completed or the full codebase, never its deep run", () => {
+it("a suggestion offers one Run, since the pass last completed or the full codebase", () => {
   mocks.resource.data.value = { ok: true, recommendation: "quality-pass", master: null,
-    passes: listed({ "quality-pass": { lastRun: new Date(Date.now() - 18 * 24 * 60 * 60 * 1000).toISOString(), commitsSince: 42 } }) };
+    passes: listed({ "quality-pass": { lastRun: new Date(Date.now() - 18 * 24 * 60 * 60 * 1000).toISOString(), filesSince: 42 } }) };
   const { state } = passes();
   const suggestion = mount(Vibe64PassSuggestion, { passes: state, pass: state.recommendation.value });
-  expect(state.recommendation.value.runs.map(({ id }) => id)).toEqual(["whole", "deep"]);
-  expect(suggestion.usualRun.id, "this listing offers no since-last run, so Run covers the full codebase").toBe("whole");
-  const since = { ...state.recommendation.value, runs: [...state.recommendation.value.runs, { id: "since-last", label: "Since", request: "Since." }] };
-  expect(mount(Vibe64PassSuggestion, { passes: state, pass: since }).usualRun.id).toBe("since-last");
+  expect(state.recommendation.value.runs.map(({ id }) => id)).toEqual(["whole", "since-last"]);
+  expect(suggestion.usualRun.id).toBe("since-last");
+  const whole = { ...state.recommendation.value, runs: state.recommendation.value.runs.slice(0, 1) };
+  expect(mount(Vibe64PassSuggestion, { passes: state, pass: whole }).usualRun.id, "with no since-last run, Run covers the full codebase").toBe("whole");
   expect(state.order.value, "a read without Genesis's order keeps its list order, without the Visual identity, run only when named")
     .toEqual(GENESIS_PASSES.filter(({ id }) => id !== "identity-pass").map(({ id }) => id));
 });
@@ -477,8 +494,7 @@ it("the Passes list heads with the full test suite: due when suggested, otherwis
   const { state, send } = passes();
   const menu = mount(Vibe64PassesMenu, { passes: state });
   expect(menu.suiteDue).toBe(false);
-  const date = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(passed);
-  expect(menu.suiteLabel).toBe(`Last passed: ${date} · 4 commits since`);
+  expect(menu.suiteLabel, "the full test suite keeps a time only, so it counts commits").toBe(`Last passed: ${shownTime(passed)} · 4 commits since`);
   menu.opened = true;
   await menu.startSuite();
   expect(send).toHaveBeenLastCalledWith(FULL_TEST_SUITE_REQUEST);

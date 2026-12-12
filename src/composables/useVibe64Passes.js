@@ -8,16 +8,17 @@ import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 
 /**
  * One run Genesis offers for a pass, as Genesis gives it: its label and the request Run sends verbatim; a run may also
- * carry the files and lines it reads, which its label shows.
- * @typedef {{ id: string, label: string, request: string, files?: number, lines?: number }} Vibe64PassRun
+ * carry the files and lines it reads, which its label shows, and the since-last run the commit it starts from.
+ * @typedef {{ id: string, label: string, request: string, files?: number, lines?: number, commit?: string }} Vibe64PassRun
  */
 
 /**
  * One pass as the chat lists it: Genesis's pass with its last completed run in this project (lastRun,
- * an ISO time, or null when it never completed), the commits since, the runs Genesis offers for it,
- * and why the Genesis serving the project cannot run it (null when it can).
+ * an ISO time, or null when it never completed), the files changed since the commit that run started
+ * from (every file in the app when it never completed; null when its record names no such commit), the
+ * runs Genesis offers for it, and why the Genesis serving the project cannot run it (null when it can).
  * @typedef {{ id: string, title: string, description: string, recommend: { when: string, hint: string }, request: string,
- *   lastRun: string | null, commitsSince: number | null, unavailable: string | null, runs: Vibe64PassRun[],
+ *   lastRun: string | null, filesSince: number | null, unavailable: string | null, runs: Vibe64PassRun[],
  *   snoozedUntil: string, dismissed: boolean }} Vibe64Pass
  */
 
@@ -50,6 +51,19 @@ const SERIES_WORDS = Object.freeze({ whole: "on the whole app", "since-last": "s
 const titleList = (titles) => titles.length < 2 ? titles.join("") : `${titles.slice(0, -1).join(", ")} and ${titles.at(-1)}`;
 
 /**
+ * A count with its noun, in the person's own number format: "1 file", "1,897 files".
+ * @param {number} count
+ * @param {string} noun singular
+ */
+const counted = (count, noun) => `${count.toLocaleString()} ${count === 1 ? noun : `${noun}s`}`;
+
+// When a pass last completed, or the full test suite last passed, in the person's own clock: date and time, so two runs
+// the same day read apart.
+const RUN_TIME_FORMAT = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+/** @param {string} at ISO time */
+const runTime = (at) => RUN_TIME_FORMAT.format(new Date(at));
+
+/**
  * The message a series of passes sends: "Run Security pass, Data pass and Deslop since their last completed run."
  * @param {string[]} titles in the order they run
  * @param {"whole" | "since-last"} runId the one run all of them take
@@ -70,7 +84,7 @@ const seriesMessage = (titles, runId) => `Run ${titleList(titles)} ${SERIES_WORD
  *   idle: import("vue").MaybeRefOrGetter<boolean>,
  *   send: (input: object) => Promise<unknown> | unknown
  * }} options idle is true while Main chat has no turn running; the list is read again each time it
- *   becomes idle, as a finished turn may have run a pass or added commits.
+ *   becomes idle, as a finished turn may have run a pass or changed files.
  */
 function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   const projectSlug = useVibe64ProjectSlug();
@@ -237,4 +251,4 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   };
 }
 
-export { FULL_TEST_SUITE_ID, runKey, scopeRun, seriesMessage, titleList, useVibe64Passes };
+export { FULL_TEST_SUITE_ID, counted, runKey, runTime, scopeRun, seriesMessage, titleList, useVibe64Passes };

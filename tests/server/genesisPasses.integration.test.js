@@ -100,19 +100,24 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   assert.ok(Date.parse(lastRun) >= before);
   assert.ok(recorded.passes.every(({ id, lastRun: other }) => id === "quality-pass" || other === null));
   assert.deepEqual(recorded.byId["quality-pass"].runs.map(({ id }) => id), ["whole", "deep"], "an unsaved record has no commit to start from");
+  assert.equal(recorded.byId["quality-pass"].filesSince, null, "so the list shows no count of files changed since, never a guessed one");
   await git(["add", "genesis"]);
   await git(["commit", "-q", "-m", "Quality pass"]);
   const recordCommit = (await git(["rev-parse", "HEAD"])).stdout.trim();
 
-  // Thirty commits a day after that run, and three weeks on: every pass is due.
+  // Thirty commits a day after that run, each adding a file, and three weeks on: every pass is due.
   const changed = new Date(Date.parse(lastRun) + DAY).toISOString();
+  await mkdir(path.join(source, "src"), { recursive: true });
   for (let index = 0; index < 30; index += 1) {
-    await git(["commit", "-q", "--allow-empty", "-m", `Change ${index}`], { GIT_AUTHOR_DATE: changed, GIT_COMMITTER_DATE: changed });
+    await writeFile(path.join(source, "src", `change-${index}.txt`), `${index}\n`);
+    await git(["add", "src"]);
+    await git(["commit", "-q", "-m", `Change ${index}`], { GIT_AUTHOR_DATE: changed, GIT_COMMITTER_DATE: changed });
   }
   clock.now = Date.parse(lastRun) + 22 * DAY;
   const due = await read();
-  assert.equal(due.byId["quality-pass"].commitsSince, 31, "the record's commit and the thirty after it");
-  assert.equal(due.byId.deslop.commitsSince, 32);
+  assert.equal(due.byId["quality-pass"].filesSince, 30, "the files changed since the commit its since-last run names");
+  const headFiles = (await git(["ls-tree", "-r", "--name-only", "HEAD"])).stdout.trim().split("\n").length;
+  assert.equal(due.byId.deslop.filesSince, headFiles, "a pass never completed counts every file in HEAD");
   const [whole, since] = due.byId["quality-pass"].runs;
   assert.deepEqual(whole, { id: "whole", label: "Whole app", request: "Quality pass the whole app." });
   assert.ok(recordCommit.startsWith(since.commit), `${since.commit} is the record's commit`);
@@ -201,7 +206,11 @@ test("a project that declares an older genesis-compiler is served the Genesis Vi
   await writeFile(path.join(source, ".gitignore"), "node_modules/\n", { flag: "a" });
   await git(["add", "-A"]);
   await git(["commit", "-q", "-m", "A project that declares an older Genesis"]);
-  for (let index = 0; index < 40; index += 1) await git(["commit", "-q", "--allow-empty", "-m", `Change ${index}`]);
+  // Forty files the app has since gained, in one saved change.
+  await mkdir(path.join(source, "src"), { recursive: true });
+  for (let index = 0; index < 40; index += 1) await writeFile(path.join(source, "src", `part-${index}.js`), `export default ${index};\n`);
+  await git(["add", "-A"]);
+  await git(["commit", "-q", "-m", "Forty files"]);
 
   const passes = createProjectPasses({
     sessionContext: async (sessionId) => ({
@@ -220,7 +229,7 @@ test("a project that declares an older genesis-compiler is served the Genesis Vi
     if (!genesis.passes.find(({ id }) => id === pass.id).sinceBase) assert.equal(pass.sinceBase, null, `${pass.id} runs only when named, never over a base`);
     else assert.ok(pass.sinceBase?.request, pass.id);
   }
-  assert.ok(result.passes.every(({ commitsSince }) => commitsSince >= 30), "every pass is due by its commits");
+  assert.ok(result.passes.every(({ filesSince }) => filesSince >= 40), "every pass, never completed, is due by the app's files");
   assert.notEqual(result.recommendation, "", "so one is suggested");
   assert.deepEqual(result.master, { passes: genesis.master.passes }, "and several passes run in Genesis's order");
   assert.doesNotMatch(JSON.stringify(result), /npm install|genesis-compiler@|commit the change/u, "nothing asks the project to change its dependencies");

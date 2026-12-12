@@ -15,9 +15,12 @@
  * @property {string} request the pass's own request, over the whole app
  * @property {string | null} lastRun when it last completed, from Genesis's committed record (a UTC ISO time), or null
  * @property {string | null} unavailable why the Genesis serving the project cannot run it, or null
- * @property {{ id: string, label: string, request: string, files?: number, lines?: number }[]} runs the runs Genesis
- *   offers now ("whole", "since-last", and "deep" with the files and lines it reads, which its label shows), none while
- *   the pass is unavailable: Run sends a run's request verbatim, and Genesis records the pass only for these requests
+ * @property {{ id: string, label: string, request: string, files?: number, lines?: number, commit?: string }[]} runs
+ *   the runs Genesis offers now, none while the pass is unavailable: "whole", and "since-last" while its `commit` is in
+ *   HEAD's history (the commit the pass's last completed run started from; an earlier Genesis gives the commit that saved
+ *   its record), from which Vibe64 counts the files changed since. An earlier Genesis also offers "deep", which Vibe64
+ *   never sends. A run may carry the files and lines it reads, which its label shows. Run sends a run's request verbatim,
+ *   and Genesis records the pass only for these requests
  * @property {{ request: string, deep: string | null } | null} sinceBase the requests of a run over the changes since a
  *   base commit Vibe64 chooses (`{base}` standing for it), which Genesis never records; null for a pass that runs only
  *   when a person names it, and for one the Genesis serving the project cannot run

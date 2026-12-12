@@ -25,15 +25,19 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // "Later" on a suggestion hides it for this long.
 const PASS_SNOOZE_DAYS = 7;
 // Vibe64's interval for each of Genesis's recommendation hints: a pass is due once this many days
-// have passed since it last completed and the app has had this many commits since. A pass that
-// never completed is due once the app has this many commits in all. A pass Genesis runs only when a
-// person names it ("on-request", or a Genesis up to 1.10.41's "first-version") has none: it is never due.
+// have passed since it last completed and this many files have changed since the commit that run
+// started from. A pass that never completed is due once the app has this many files in all. A pass
+// Genesis runs only when a person names it ("on-request", or a Genesis up to 1.10.41's
+// "first-version") has none: it is never due. The full test suite, whose record keeps only a time,
+// counts commits against the same numbers.
 const PASS_INTERVALS = Object.freeze({
-  "after-change": Object.freeze({ days: 7, commits: 20 }),
-  periodic: Object.freeze({ days: 21, commits: 30 })
+  "after-change": Object.freeze({ days: 7, changes: 20 }),
+  periodic: Object.freeze({ days: 21, changes: 30 })
 });
 const passInterval = (pass) => PASS_INTERVALS[Object.hasOwn(PASS_INTERVALS, pass.recommend?.when) ? pass.recommend.when : "periodic"];
-const COMMIT_COUNT_TIMEOUT_MS = 15_000;
+const COUNT_TIMEOUT_MS = 15_000;
+// A commit as Genesis names one: its hash, in full or abbreviated.
+const COMMIT_HASH = /^[0-9a-f]{7,64}$/u;
 // The project's full test suite competes with the passes for the one suggestion under its reserved id
 // (FULL_TEST_SUITE_ID), as a pass Genesis would recommend after change; its Later and Dismiss are kept as a pass's are.
 // It is not a Genesis pass.
@@ -87,20 +91,28 @@ async function updateProjectPassRecord(projectRuntimeRoot, passId, change) {
 
 /**
  * The suggestion rule, kept simple on purpose. A pass is due once its interval's days have passed
- * since its last completed run (Genesis's lastRun) and the app has had its interval's commits
- * since; a pass that never completed, once the app has that many commits in all. A snoozed pass waits
+ * since its last completed run (Genesis's lastRun) and its changes since reach its interval's;
+ * a pass that never completed, once its changes in all do. A pass's changes are files, the full test
+ * suite's commits (`changes`, from readPasses); with no count, nothing is due. A snoozed pass waits
  * for its snooze to end, and a dismissed one until it completes again; a pass the project's own
  * Genesis cannot run, or one Genesis runs only when a person names it, is never due. Of the passes
  * due, one that never completed comes first, then the most overdue for its interval; a tie keeps
  * Genesis's order.
- * @param {Array<GenesisPass & { commitsSince: number | null, snoozedUntil: string, dismissed: boolean }>} passes
+ * @param {Array<GenesisPass & { changes: number | null, snoozedUntil: string, dismissed: boolean }>} passes
  * @param {number} [now]
  */
 function passRecommendation(passes, now = Date.now()) {
   const overdue = (pass) => pass.lastRun ? (now - Date.parse(pass.lastRun)) / DAY_MS / passInterval(pass).days : Infinity;
-  return passes.filter((pass) => !pass.unavailable && !passRunsOnlyWhenNamed(pass) && pass.commitsSince !== null && !pass.dismissed &&
-    !(Date.parse(pass.snoozedUntil) > now) && pass.commitsSince >= passInterval(pass).commits && overdue(pass) >= 1)
+  return passes.filter((pass) => !pass.unavailable && !passRunsOnlyWhenNamed(pass) && Number.isSafeInteger(pass.changes) &&
+    !pass.dismissed && !(Date.parse(pass.snoozedUntil) > now) && pass.changes >= passInterval(pass).changes && overdue(pass) >= 1)
     .reduce((chosen, pass) => !chosen || overdue(pass) > overdue(chosen) ? pass : chosen, null);
+}
+
+/** Runs a read-only Git command in the session source: its output, or null when the source cannot answer. */
+async function sourceGitOutput(sourceRoot, args) {
+  const options = { cwd: sourceRoot, gitSafeDirectories: [sourceRoot], runtimes: ["git"], timeout: COUNT_TIMEOUT_MS };
+  const result = await runSourceCommand("git", ["-C", sourceRoot, ...args], options);
+  return result.ok ? result.stdout : null;
 }
 
 /**
@@ -112,29 +124,46 @@ function passRecommendation(passes, now = Date.now()) {
  */
 async function countSessionCommits(sourceRoot, since = "") {
   if (!sourceRoot) return null;
-  const result = await runSourceCommand("git", [
-    "-C", sourceRoot, "rev-list", "--count", ...(since ? [`--since=${since}`] : []), "HEAD"
-  ], { cwd: sourceRoot, gitSafeDirectories: [sourceRoot], runtimes: ["git"], timeout: COMMIT_COUNT_TIMEOUT_MS });
-  const count = Number(result.stdout.trim());
-  return result.ok && Number.isSafeInteger(count) ? count : null;
+  const output = await sourceGitOutput(sourceRoot, ["rev-list", "--count", ...(since ? [`--since=${since}`] : []), "HEAD"]);
+  const count = Number(output?.trim());
+  return output !== null && Number.isSafeInteger(count) ? count : null;
+}
+
+/**
+ * Files that differ between a commit and the session source's HEAD (`git diff --name-only`); with
+ * no commit, every file in HEAD. Null when the source cannot answer, or for a name that is not a
+ * commit hash.
+ * @param {string} sourceRoot
+ * @param {string} [commit] a commit hash, in full or abbreviated
+ * @returns {Promise<number | null>}
+ */
+async function countChangedFiles(sourceRoot, commit = "") {
+  if (!sourceRoot || (commit && !COMMIT_HASH.test(commit))) return null;
+  const output = await sourceGitOutput(sourceRoot, commit
+    ? ["diff", "--name-only", "-z", commit, "HEAD", "--"]
+    : ["ls-tree", "-r", "--name-only", "-z", "HEAD"]);
+  return output === null ? null : output.split("\0").filter(Boolean).length;
 }
 
 /**
  * The chat's Passes list: the passes Genesis offers with when each last completed in this project, the
- * runs Genesis offers for each, the commits since, the order several passes run in, why the Genesis serving the
- * project runs none (when it cannot), when the project's full test suite last passed (fullTestSuiteRecord.js) with the
- * commits since, and the one suggestion the rule picks, which may be the full test suite; and the suggestion's Later
- * and Dismiss. Nothing here records a pass: a pass's last completed run moves only when the pass itself runs, never for
- * a plan's Review and Deslop. Each answers as a route does: a refusal is a failure result, not a thrown error.
+ * runs Genesis offers for each, the files changed since (filesSince), the order several passes run in, why the
+ * Genesis serving the project runs none (when it cannot), when the project's full test suite last passed
+ * (fullTestSuiteRecord.js) with the commits since, and the one suggestion the rule picks, which may be the full test
+ * suite; and the suggestion's Later and Dismiss. Nothing here records a pass: a pass's last completed run moves only when
+ * the pass itself runs, never for a plan's Review and Deslop. Each answers as a route does: a refusal is a failure
+ * result, not a thrown error.
  * @param {object} dependencies
  * @param {(sessionId: string) => Promise<{ runtime: { stateRoot: string }, session: object }>} dependencies.sessionContext
  * @param {typeof countSessionCommits} [dependencies.countCommits]
+ * @param {typeof countChangedFiles} [dependencies.countFiles]
  * @param {typeof listGenesisPasses} [dependencies.listPasses]
  * @param {() => number} [dependencies.now]
  */
 function createProjectPasses({
   sessionContext,
   countCommits = countSessionCommits,
+  countFiles = countChangedFiles,
   listPasses = listGenesisPasses,
   now = Date.now
 }) {
@@ -151,11 +180,16 @@ function createProjectPasses({
       readProjectPassRecords(runtime.stateRoot),
       readFullTestSuitePass(runtime.stateRoot)
     ]);
-    // Passes that last completed at the same time share one count.
+    // A pass's files changed since the commit its last completed run started from: Genesis's since-last run carries
+    // it, while it is in HEAD's history. A pass that never completed counts every file in HEAD. One whose record names
+    // no such commit (a record with only a time, or a commit no longer in HEAD's history) has no count, never one
+    // guessed from its time. Passes that count from the same commit share one count.
     const counts = new Map();
-    const commitsSince = (lastRun) => {
-      if (!counts.has(lastRun)) counts.set(lastRun, countCommits(sourceRoot, lastRun));
-      return counts.get(lastRun);
+    const filesSince = (pass) => {
+      const commit = pass.lastRun ? pass.runs?.find(({ id }) => id === "since-last")?.commit : "";
+      if (typeof commit !== "string") return null;
+      if (!counts.has(commit)) counts.set(commit, countFiles(sourceRoot, commit));
+      return counts.get(commit);
     };
     // A suggestion's snooze, and its dismissal, which lasts until the pass completes (or the suite passes) again.
     const suggestionState = (id, lastRun) => {
@@ -166,17 +200,20 @@ function createProjectPasses({
       };
     };
     const lastPassedAt = suitePass?.lastPassedAt || null;
+    // The full test suite's record keeps only a time, so it counts the commits since.
     const [passes, fullTestSuite] = await Promise.all([
       Promise.all(genesisPasses.map(async (pass) => ({
-        ...pass, commitsSince: await commitsSince(pass.lastRun || ""), ...suggestionState(pass.id, pass.lastRun)
+        ...pass, filesSince: await filesSince(pass), ...suggestionState(pass.id, pass.lastRun)
       }))),
       (async () => ({
-        lastPassedAt, commitsSince: await commitsSince(lastPassedAt || ""), ...suggestionState(FULL_TEST_SUITE_ID, lastPassedAt)
+        lastPassedAt, commitsSince: await countCommits(sourceRoot, lastPassedAt || ""), ...suggestionState(FULL_TEST_SUITE_ID, lastPassedAt)
       }))()
     ]);
-    const recommended = passRecommendation([...passes, {
-      id: FULL_TEST_SUITE_ID, lastRun: lastPassedAt, recommend: FULL_TEST_SUITE_RECOMMEND, ...fullTestSuite
-    }], now());
+    const suiteEntry = { id: FULL_TEST_SUITE_ID, lastRun: lastPassedAt, recommend: FULL_TEST_SUITE_RECOMMEND, ...fullTestSuite };
+    const recommended = passRecommendation([
+      ...passes.map((pass) => ({ ...pass, changes: pass.filesSince })),
+      { ...suiteEntry, changes: fullTestSuite.commitsSince }
+    ], now());
     // Genesis's Master pass gives the order several passes run in; it is never suggested.
     return {
       ok: true,
@@ -225,6 +262,7 @@ function createProjectPasses({
 export {
   PASS_INTERVALS,
   PASS_SNOOZE_DAYS,
+  countChangedFiles,
   countSessionCommits,
   createProjectPasses,
   passRecommendation,

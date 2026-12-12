@@ -144,8 +144,9 @@ const agentMessageFields = {
     },
     required: false
   },
-  // A pass to run: the Genesis task's id. Admission accepts only a pass Genesis lists. In Main
-  // chat it joins the plan's Passes, with its run (passRun); passes names several, one run for all.
+  // A pass to run: the Genesis task's id. Admission accepts only a pass Genesis lists, and runs it as a
+  // request of its own, with its run (passRun); passes names several, one run for all: the whole app or
+  // the changes since each last completed.
   genesisTask: {
     type: "string",
     pattern: /^[a-z][a-z0-9-]{0,63}$/u,
@@ -157,7 +158,7 @@ const agentMessageFields = {
     items: { type: "string", pattern: /^[a-z][a-z0-9-]{0,63}$/u, noTrim: false },
     required: false
   },
-  passRun: { type: "string", enum: ["whole", "since-last", "deep"], required: false },
+  passRun: { type: "string", enum: ["whole", "since-last"], required: false },
   // Run the full test suite (the reminder's Run): one Senior request of its own that runs the project's whole
   // Verification once and reports it; refused while a plan's suite runs or its rules refuse a whole run.
   fullTestSuite: { type: "boolean", required: false },

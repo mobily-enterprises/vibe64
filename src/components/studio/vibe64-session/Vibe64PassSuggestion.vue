@@ -35,7 +35,7 @@
 // sends Main chat's full test suite request.
 import { computed } from "vue";
 import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
-import { FULL_TEST_SUITE_ID, runKey, scopeRun } from "@/composables/useVibe64Passes.js";
+import { FULL_TEST_SUITE_ID, counted, runKey, scopeRun } from "@/composables/useVibe64Passes.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -47,7 +47,8 @@ const suite = computed(() => props.pass.id === FULL_TEST_SUITE_ID);
 const usualRun = computed(() => scopeRun(props.pass, "since-last"));
 // What starting holds while Run is being sent; empty when there is nothing to run.
 const startKey = computed(() => (suite.value ? FULL_TEST_SUITE_ID : usualRun.value ? runKey(props.pass, usualRun.value) : ""));
-const commits = computed(() => `${props.pass.commitsSince} ${props.pass.commitsSince === 1 ? "commit" : "commits"}`);
+// What changed: a pass counts files (since it last completed, or in all), the full test suite commits.
+const changes = computed(() => (suite.value ? counted(props.pass.commitsSince, "commit") : counted(props.pass.filesSince, "file")));
 const days = computed(() => {
   const count = Math.max(1, Math.floor((Date.now() - Date.parse(props.pass.lastRun)) / DAY_MS));
   return `${count} ${count === 1 ? "day" : "days"}`;
@@ -55,7 +56,7 @@ const days = computed(() => {
 const headline = computed(() => {
   if (suite.value) {
     return props.pass.lastRun
-      ? `The full test suite hasn't passed on this app for ${days.value} and ${commits.value}.`
+      ? `The full test suite hasn't passed on this app for ${days.value} and ${changes.value}.`
       : "Vibe64 has no record of the full test suite passing on this app. Run it?";
   }
   return props.pass.lastRun
@@ -64,7 +65,8 @@ const headline = computed(() => {
 });
 const detail = computed(() => {
   if (suite.value && props.pass.lastRun) return "Run it?";
-  return props.pass.lastRun ? `${commits.value} in ${days.value}.` : `${commits.value} so far.`;
+  if (suite.value || !props.pass.lastRun) return `${changes.value} so far.`;
+  return `${changes.value} changed in ${days.value}.`;
 });
 
 function runNow() {

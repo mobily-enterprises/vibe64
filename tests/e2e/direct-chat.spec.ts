@@ -18,7 +18,7 @@ import {
 import {
   routeApiEndpoint
 } from "./support/base-shell/http";
-import { GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS } from "../fixtures/genesisPasses.js";
+import { GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS, deepPassRuns } from "../fixtures/genesisPasses.js";
 import { suppressAiOnboarding } from "./support/suppressAiOnboarding";
 import { touchTarget } from "./support/touch-target";
 import { atOtherWidths, expectUsable } from "./support/other-widths";
@@ -639,33 +639,30 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
           await mockDirectChat(page);
           const day = 24 * 60 * 60 * 1000;
           const ago = (days: number) => new Date(Date.now() - days * day).toISOString();
-          // Genesis's own list, with when each pass last completed and the commits since.
-          const runs: Record<string, { lastRun: string | null, commitsSince: number }> = {
-            deslop: { lastRun: ago(2), commitsSince: 6 },
-            "ui-pass": { lastRun: ago(5), commitsSince: 11 },
-            "identity-pass": { lastRun: ago(40), commitsSince: 64 },
-            "quality-pass": { lastRun: ago(25), commitsSince: 42 },
-            "data-pass": { lastRun: null, commitsSince: 12 },
-            "security-pass": { lastRun: ago(3), commitsSince: 9 },
-            "ux-pass": { lastRun: null, commitsSince: 12 },
-            "speed-pass": { lastRun: null, commitsSince: 12 },
-            review: { lastRun: null, commitsSince: 12 },
-            "test-pass": { lastRun: null, commitsSince: 12 }
+          // Genesis's own list, with when each pass last completed and the files changed since (every file in the app for
+          // a pass never completed).
+          const runs: Record<string, { lastRun: string | null, filesSince: number }> = {
+            deslop: { lastRun: ago(2), filesSince: 6 },
+            "ui-pass": { lastRun: ago(5), filesSince: 11 },
+            "identity-pass": { lastRun: ago(40), filesSince: 64 },
+            "quality-pass": { lastRun: ago(25), filesSince: 1897 },
+            "data-pass": { lastRun: null, filesSince: 212 },
+            "security-pass": { lastRun: ago(3), filesSince: 9 },
+            "ux-pass": { lastRun: null, filesSince: 212 },
+            "speed-pass": { lastRun: null, filesSince: 212 },
+            review: { lastRun: null, filesSince: 212 },
+            "test-pass": { lastRun: null, filesSince: 212 }
           };
-          // A pass that completed also offers the changes since the commit that recorded it, as Genesis writes that run.
-          const sinceLast = (title: string, commitsSince: number) => ({
-            id: "since-last",
-            label: `Since last completed (abc1234, ${commitsSince} ${commitsSince === 1 ? "commit" : "commits"})`,
-            request: `${title}: the changes since commit abc1234, judged against the whole app.`
-          });
+          // Each pass offers the whole app and, once it completed, the changes since the commit its last completed run
+          // started from, both read in full, as Genesis writes those runs.
           const passes = GENESIS_PASSES.map((pass) => ({
             ...pass,
             ...runs[pass.id],
-            runs: runs[pass.id].lastRun ? [...pass.runs, sinceLast(pass.title, runs[pass.id].commitsSince)] : pass.runs,
+            runs: deepPassRuns(pass, runs[pass.id].lastRun ? { commit: "abc1234", commitsSince: 1 } : null),
             snoozedUntil: "",
             dismissed: false
           }));
-          // The server's rule picks the quality pass, the one pass due: overdue, with enough commits.
+          // The server's rule picks the quality pass, the one pass due: overdue, with enough files changed.
           let recommendation = "quality-pass";
           let listing: Record<string, unknown> = { unavailable: null, passes };
           const changes: Record<string, unknown>[] = [];
@@ -677,7 +674,8 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
           });
           await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
           const suggestion = page.getByRole("status").filter({ hasText: "Your app has changed a lot since Quality pass was last completed. Run it again?" });
-          await expect(suggestion).toContainText("42 commits in 25 days.");
+          const changed = await page.evaluate(() => (1897).toLocaleString());
+          await expect(suggestion).toContainText(`${changed} files changed in 25 days.`);
           // One Run, since the pass last completed: no Whole app or Deep beside it.
           await expect(suggestion.getByRole("button")).toHaveText(["Run", "Later", "Dismiss"]);
           await expect(suggestion.getByRole("button", { name: "Run Quality pass", exact: true })).toBeEnabled();
@@ -701,9 +699,10 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
           await expect(list.getByRole("checkbox", { name: "Select Visual identity", exact: true })).toHaveCount(0);
           await expect(list.getByText(/\bDeep\b|Run several/u)).toHaveCount(0);
           await expect(list).toContainText("Never completed");
-          const date = await page.evaluate((iso) => new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(new Date(iso)),
-            String(passes.find(({ id }) => id === "quality-pass")?.lastRun));
-          await expect(list).toContainText(`Last: ${date} · 42 commits since`);
+          // When it last completed, date and time in the person's own clock, and the files changed since.
+          const date = await page.evaluate((iso) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+            .format(new Date(iso)), String(passes.find(({ id }) => id === "quality-pass")?.lastRun));
+          await expect(list).toContainText(`Last: ${date} · ${changed} files changed since`);
           await expect(list).toBeInViewport();
           await page.screenshot({ path: testInfo.outputPath(`passes-list-${viewport.width}-${theme}.png`), animations: "disabled" });
           if (viewport.phone) {
@@ -730,7 +729,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
           await page.screenshot({ path: testInfo.outputPath(`passes-run-${viewport.width}-${theme}.png`), animations: "disabled" });
           await choose.getByRole("button", { name: "Run", exact: true }).click();
           await expect.poll(() => hintRealtime.state.messages.length).toBe(1);
-          const request = "Quality pass: the changes since commit abc1234, judged against the whole app.";
+          const request = "Quality pass deeply: the changes since commit abc1234, judged against the whole app.";
           expect(hintRealtime.state.messages[0]).toEqual(expect.objectContaining({ message: request, genesisTask: "quality-pass" }));
           await expect(list).toHaveCount(0);
           await expect(page.getByText(request, { exact: true })).toBeVisible();
@@ -3109,7 +3108,7 @@ async function uiPassWorld(page: Page, { width, preferences }: { width: number; 
   await routeApiEndpoint(page, "/vibe64/accounts/model-routing", route =>
     fulfillJson(route, { ok: true, revision: 1, canConfigure: true, mainSelection: senior }));
   // Genesis's list, none run yet; the Speed pass offers no deep run, so it has no Deeply tick.
-  const passes = GENESIS_PASSES.map((pass) => ({ ...pass, commitsSince: 3, snoozedUntil: "", dismissed: false,
+  const passes = GENESIS_PASSES.map((pass) => ({ ...pass, filesSince: 3, snoozedUntil: "", dismissed: false,
     ...(pass.id === "speed-pass" ? { sinceBase: { ...pass.sinceBase, deep: null } } : {}) }));
   await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/passes`, route =>
     fulfillJson(route, { ok: true, sessionId: session.sessionId, unavailable: null, passes, recommendation: "" }));
@@ -3147,7 +3146,7 @@ for (const width of [390, 1280]) {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     const { server, session } = await uiPassWorld(page, { width, preferences: { mode: "auto", ...SAVE_DEFAULTS } });
-    const passes = [...GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS].map((pass) => ({ ...pass, lastRun: null, commitsSince: 3,
+    const passes = [...GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS].map((pass) => ({ ...pass, lastRun: null, filesSince: 3,
       snoozedUntil: "", dismissed: false }));
     // As the server reads it (projectPasses.js), with Genesis's Master pass order, which orders the list since 1dbcc6ba5.
     const read = () => ({ ok: true, sessionId: session.sessionId, unavailable: null, passes, master: { passes: GENESIS_MASTER_PASS.passes },

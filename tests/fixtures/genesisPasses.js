@@ -157,4 +157,31 @@ const EARLIER_GENESIS_MASTER_PASS = Object.freeze({
   onlyWhenNamed: Object.freeze(["ui-masterclass-pass"])
 });
 
-export { EARLIER_GENESIS_IDENTITY_PASS, EARLIER_GENESIS_MASTER_PASS, GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS };
+/**
+ * A pass's runs as the Genesis where every pass reads every file lists them (passRuns in its src/index/prompt.js), which
+ * the installed Genesis does not yet: the whole app deeply, sized, and, given `since`, the changes since the commit the
+ * pass's last completed run started from, deeply, carrying that commit (Genesis offers it only while the commit is in
+ * HEAD's history). Vibe64 counts the files changed since `commit`. Unlike the lists above, nothing checks these against
+ * the installed Genesis.
+ * @param {{ title: string, request: string }} pass
+ * @param {{ commit: string, commitsSince: number } | null} [since]
+ */
+const deepPassRuns = (pass, since = null) => Object.freeze([
+  Object.freeze({ id: "whole", label: sized("Whole app"), request: pass.request.replace(/\.$/u, " deeply."), ...SIZE }),
+  ...(since ? [Object.freeze({
+    id: "since-last",
+    label: `Since last completed (${since.commit}, ${since.commitsSince} ${since.commitsSince === 1 ? "commit" : "commits"})`,
+    request: `${pass.title} deeply: the changes since commit ${since.commit}, judged against the whole app.`,
+    commit: since.commit,
+    commitsSince: since.commitsSince
+  })] : [])
+]);
+
+export {
+  EARLIER_GENESIS_IDENTITY_PASS,
+  EARLIER_GENESIS_MASTER_PASS,
+  GENESIS_MASTER_PASS,
+  GENESIS_PASSES,
+  GENESIS_UI_MASTERCLASS_PASS,
+  deepPassRuns
+};

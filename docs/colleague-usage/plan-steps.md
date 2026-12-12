@@ -40,7 +40,10 @@ runs after it: run passes from [Passes](passes.md) when you want them.
     now, fixes what it finds within the plan, each fix proven by a test that
     failed first, then deslops the same changes without changing what they do,
     runs the focused tests for what changed and completes the plan. Genesis's own Review and Deslop requests over
-    the plan's changes end its message. Substantial rework goes back to the
+    the plan's changes, since the commit the plan started from, end its
+    message; never a run of either pass over the whole app. A plan with no
+    recorded starting commit gets no Genesis request, and the AI's reply says
+    so. Substantial rework goes back to the
     implementation, whose next finished report starts a fresh Review and
     Deslop. Fix it with AI and lessons never start it by themselves.
 - **Checking**: the plan's final check, the project's whole Verification, runs

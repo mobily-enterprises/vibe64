@@ -188,8 +188,8 @@
 </template>
 
 <script setup>
-// The chat's Passes: one line per pass Genesis offers, with when it last completed in this project, a tick to select
-// it and an info button for its description and why it can't run. Selected passes, as emails are selected, run from
+// The chat's Passes: one line per pass Genesis offers, with when it last completed in this project (date and time) and
+// the files changed since, a tick to select it and an info button for its description and why it can't run. Selected passes, as emails are selected, run from
 // the bar above the list: its Run asks whether they cover their changes since each last ran (the default; a pass that
 // never ran covers the full codebase) or the full codebase, which are Genesis's own since-last and whole runs, sent as
 // Genesis gives them. One selected runs as itself, several one after another in one request. The one pass
@@ -202,9 +202,8 @@ import { useDisplay } from "vuetify";
 import { VBottomSheet, VMenu } from "vuetify/components";
 import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import { passRunsOnlyWhenNamed } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { FULL_TEST_SUITE_ID, runKey, scopeRun, titleList } from "@/composables/useVibe64Passes.js";
+import { FULL_TEST_SUITE_ID, counted, runKey, runTime, scopeRun, titleList } from "@/composables/useVibe64Passes.js";
 
-const runDate = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
 const ONLY_WHEN_NAMED_NOTE = "Runs only when you ask for it by name, on its own: never with other passes.";
 
 const props = defineProps({
@@ -227,8 +226,8 @@ const suggestedKey = computed(() => (suiteDue.value ? FULL_TEST_SUITE_ID : sugge
 const suiteLabel = computed(() => {
   if (!suite.value?.lastPassedAt) return "No passing run recorded";
   const { commitsSince } = suite.value;
-  const since = commitsSince === null ? "" : ` · ${commitsSince} ${commitsSince === 1 ? "commit" : "commits"} since`;
-  return `Last passed: ${runDate.format(new Date(suite.value.lastPassedAt))}${since}`;
+  const since = commitsSince === null ? "" : ` · ${counted(commitsSince, "commit")} since`;
+  return `Last passed: ${runTime(suite.value.lastPassedAt)}${since}`;
 });
 // Run waits while the AI works and while another run is being sent.
 const runBlocked = computed(() => Boolean(props.blockedReason) || Boolean(props.passes.starting.value));
@@ -310,11 +309,14 @@ function toggle(pass) {
   selected.value = selected.value.includes(pass.id) ? selected.value.filter((id) => id !== pass.id) : [...selected.value, pass.id];
 }
 
-/** @param {import("@/composables/useVibe64Passes.js").Vibe64Pass} pass */
+/**
+ * When a pass last completed, and the files changed since; no count when Genesis names no commit to count from.
+ * @param {import("@/composables/useVibe64Passes.js").Vibe64Pass} pass
+ */
 function lastRunLabel(pass) {
   if (!pass.lastRun) return "Never completed";
-  const since = pass.commitsSince === null ? "" : ` · ${pass.commitsSince} ${pass.commitsSince === 1 ? "commit" : "commits"} since`;
-  return `Last: ${runDate.format(new Date(pass.lastRun))}${since}`;
+  const since = Number.isInteger(pass.filesSince) ? ` · ${counted(pass.filesSince, "file")} changed since` : "";
+  return `Last: ${runTime(pass.lastRun)}${since}`;
 }
 
 function onOpenChange(value) {

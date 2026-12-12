@@ -5,11 +5,19 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
+import { createHash } from "node:crypto";
 
-import { EARLIER_GENESIS_IDENTITY_PASS, GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS } from "../fixtures/genesisPasses.js";
+import {
+  EARLIER_GENESIS_IDENTITY_PASS,
+  GENESIS_MASTER_PASS,
+  GENESIS_PASSES,
+  GENESIS_UI_MASTERCLASS_PASS,
+  deepPassRuns
+} from "../fixtures/genesisPasses.js";
 import {
   PASS_INTERVALS,
   PASS_SNOOZE_DAYS,
+  countChangedFiles,
   countSessionCommits,
   createProjectPasses,
   passRecommendation,
@@ -21,6 +29,9 @@ const execFileAsync = promisify(execFile);
 const DAY = 24 * 60 * 60 * 1000;
 const START = Date.parse("2026-11-13T12:00:00.000Z");
 const ago = (days) => new Date(START - days * DAY).toISOString();
+// The commit a pass's last completed run at a time started from, as Genesis's since-last run names it: passes that
+// completed at the same time started from the same commit.
+const commitOf = (time) => createHash("sha1").update(time).digest("hex").slice(0, 7);
 
 async function temporaryDirectory(t, prefix) {
   const directory = await mkdtemp(path.join(os.tmpdir(), prefix));
@@ -28,15 +39,21 @@ async function temporaryDirectory(t, prefix) {
   return directory;
 }
 
-// A project whose Genesis list reports lastRuns[id] for each pass and, when its own Genesis runs no
-// pass, unavailable as the reason, and whose session source answers every commit count with
-// commits(since); Main chat's saved routing request is request. The project's full test suite last passed at
-// fullTestSuitePassedAt, or never.
-async function project(t, { lastRuns = {}, commits = () => 60, unavailable = null, request = null, connected = [], fullTestSuitePassedAt = "" } = {}) {
+// A project whose Genesis list reports lastRuns[id] for each pass, with the runs of the Genesis where every pass reads
+// every file: a completed pass's since-last run starts from sinceCommits[id], or commitOf(its lastRun), and a pass whose
+// sinceCommits[id] is null has none (a record with only a time, or a commit no longer in HEAD's history). When its own
+// Genesis runs no pass, unavailable is the reason. Its session source answers every file count with files(commit) ("" for
+// every file in HEAD) and every commit count with commits(since); Main chat's saved routing request is request. The
+// project's full test suite last passed at fullTestSuitePassedAt, or never.
+async function project(t, {
+  lastRuns = {}, sinceCommits = {}, files = () => 60, commits = () => 60, unavailable = null, request = null, connected = [],
+  fullTestSuitePassedAt = ""
+} = {}) {
   const stateRoot = await temporaryDirectory(t, "v64-passes-");
   if (fullTestSuitePassedAt) await recordFullTestSuitePass(stateRoot, fullTestSuitePassedAt);
   const clock = { now: START };
   const counted = [];
+  const countedFiles = [];
   const listed = [];
   const store = { paths: (sessionId) => ({ sessionRoot: path.join(stateRoot, "sessions", sessionId), conversationsRoot: path.join(stateRoot, "sessions", sessionId, "conversations") }) };
   const metadata = request ? { assistant_routing_request: JSON.stringify(request) } : {};
@@ -51,9 +68,12 @@ async function project(t, { lastRuns = {}, commits = () => 60, unavailable = nul
       listed.push(options);
       return {
         unavailable,
-        passes: GENESIS_PASSES.map((pass) => ({
-          ...pass, lastRun: lastRuns[pass.id] ?? null, ...(unavailable ? { unavailable, runs: [] } : {})
-        })),
+        passes: GENESIS_PASSES.map((pass) => {
+          const lastRun = lastRuns[pass.id] ?? null;
+          const commit = Object.hasOwn(sinceCommits, pass.id) ? sinceCommits[pass.id] : lastRun && commitOf(lastRun);
+          return { ...pass, lastRun, runs: unavailable ? [] : deepPassRuns(pass, commit ? { commit, commitsSince: 3 } : null),
+            ...(unavailable ? { unavailable } : {}) };
+        }),
         master: { ...GENESIS_MASTER_PASS, ...(unavailable ? { unavailable, passes: [], runs: [] } : {}) }
       };
     },
@@ -61,38 +81,43 @@ async function project(t, { lastRuns = {}, commits = () => 60, unavailable = nul
       counted.push(since);
       return commits(since);
     },
+    countFiles: async (_sourceRoot, commit) => {
+      countedFiles.push(commit);
+      return files(commit);
+    },
     now: () => clock.now
   });
   const read = async () => {
     const result = await passes.readSessionPasses("session-1");
     return { ...result, byId: Object.fromEntries(result.passes.map((pass) => [pass.id, pass])) };
   };
-  return { clock, counted, listed, lastRuns, passes, read, stateRoot };
+  return { clock, counted, countedFiles, listed, lastRuns, passes, read, stateRoot };
 }
 
 test("the Passes list is Genesis's passes, each with its last completed run from Genesis or none", async (t) => {
-  const f = await project(t, { lastRuns: { "quality-pass": ago(3) }, commits: (since) => since ? 4 : 120 });
+  const f = await project(t, { lastRuns: { "quality-pass": ago(3) }, files: (commit) => commit ? 4 : 120 });
   const result = await f.read();
   assert.equal(result.ok, true);
   assert.deepEqual(result.passes.map(({ id, title, description, recommend }) => ({ id, title, description, recommend })),
     GENESIS_PASSES.map(({ id, title, description, recommend }) => ({ id, title, description, recommend })));
   assert.equal(result.byId["quality-pass"].lastRun, ago(3), "a pass that ran shows when");
-  assert.equal(result.byId["quality-pass"].commitsSince, 4);
+  assert.equal(result.byId["quality-pass"].filesSince, 4, "the files changed since its since-last run's commit");
   assert.equal(result.byId.deslop.lastRun, null, "a pass that never ran shows none");
-  assert.equal(result.byId.deslop.commitsSince, 120, "a pass that never ran counts the whole history");
-  assert.deepEqual(f.counted.sort(), ["", ago(3)], "passes that last ran at the same time share one count");
-  // The full test suite's last pass is one more time to count, shared with a pass's when it is the same time: a read
-  // counts once per distinct time, never once per pass.
-  const shared = await project(t, { lastRuns: { "quality-pass": ago(3) }, fullTestSuitePassedAt: ago(3) });
+  assert.equal(result.byId.deslop.filesSince, 120, "a pass that never ran counts every file in HEAD");
+  assert.equal(Object.hasOwn(result.byId.deslop, "commitsSince"), false, "a pass counts files, never commits");
+  assert.deepEqual(f.countedFiles.sort(), ["", commitOf(ago(3))].sort(), "one count of HEAD's files, which every pass never completed shares");
+  assert.deepEqual(f.counted, [""], "the full test suite, never passed, counts every commit");
+  // One count per distinct commit, never one per pass: passes that started from the same commit share it. The full test
+  // suite's last pass is a time, which it counts commits since on its own.
+  const shared = await project(t, { lastRuns: { "quality-pass": ago(3), "data-pass": ago(3), "ux-pass": ago(5) }, fullTestSuitePassedAt: ago(3) });
   await shared.read();
-  assert.deepEqual(shared.counted.sort(), ["", ago(3)]);
-  const own = await project(t, { lastRuns: { "quality-pass": ago(3) }, fullTestSuitePassedAt: ago(5) });
-  await own.read();
-  assert.deepEqual(own.counted.sort(), ["", ago(3), ago(5)].sort());
+  assert.deepEqual(shared.countedFiles.sort(), ["", commitOf(ago(3)), commitOf(ago(5))].sort());
+  assert.deepEqual(shared.counted, [ago(3)]);
   // A session's source is its clone's own root, so Genesis takes it as the project root without asking Git.
   assert.deepEqual(f.listed, [{ projectRoot: "", connectedRoots: [], rootMode: "directory" }], "Genesis lists the passes for the session's source, which has no connected copies");
   assert.equal(result.unavailable, null, "the Genesis serving the project runs passes");
-  assert.deepEqual(result.byId.deslop.runs, GENESIS_PASSES[0].runs, "each pass carries the runs Genesis offers");
+  assert.deepEqual(result.byId.deslop.runs, deepPassRuns(GENESIS_PASSES[0]), "each pass carries the runs Genesis offers");
+  assert.deepEqual(result.byId["quality-pass"].runs.map(({ id }) => id), ["whole", "since-last"]);
   assert.deepEqual(result.master, { passes: GENESIS_MASTER_PASS.passes }, "Genesis's Master pass gives only the order several passes run in");
   assert.equal(result.plan, undefined, "a plan has no passes to list");
 });
@@ -118,26 +143,109 @@ test("the Passes list and a suggestion's Later give Genesis the session's connec
 
 test("a project whose own Genesis runs no pass lists its passes with Genesis's reason and suggests none of them", async (t) => {
   const reason = "This Genesis source (genesis-compiler 1.10.15) cannot run passes.";
-  const f = await project(t, { unavailable: reason, commits: () => 500 });
+  const f = await project(t, { unavailable: reason, files: () => 500, commits: () => 500 });
   const result = await f.read();
   assert.equal(result.unavailable, reason);
   assert.ok(result.passes.every((pass) => pass.unavailable === reason && pass.runs.length === 0));
   assert.equal(result.recommendation, "full-test-suite",
-    "every pass is due by its commits, but none can run; the full test suite, which needs no Genesis, is suggested");
+    "every pass is due by its files, but none can run; the full test suite, which needs no Genesis, is suggested");
+});
+
+// The owner, 13 Dec 2026: every Save folds a session's work into one commit, so a pass that changed 2,150 files counted
+// as 1 commit ("6 commits since" while about 1,900 files had changed). A pass counts the files changed since the commit
+// its last completed run started from, as Genesis's since-last run names it.
+async function changedSource(t) {
+  const root = await temporaryDirectory(t, "v64-pass-files-");
+  const source = path.join(root, "sessions", "active", "session-1", "source");
+  await mkdir(path.join(source, "src"), { recursive: true });
+  const git = async (args) => (await execFileAsync("git", args, { cwd: source })).stdout.trim();
+  await git(["init", "--initial-branch=main"]);
+  await git(["config", "user.name", "Vibe64 Test"]);
+  await git(["config", "user.email", "vibe64@example.test"]);
+  await writeFile(path.join(source, "app.txt"), "one\n");
+  await git(["add", "-A"]);
+  await git(["commit", "-q", "-m", "The app"]);
+  const start = await git(["rev-parse", "--short", "HEAD"]);
+  // One saved session's work: forty files in one commit.
+  for (let index = 0; index < 40; index += 1) await writeFile(path.join(source, "src", `part-${index}.js`), `export default ${index};\n`);
+  await git(["add", "-A"]);
+  await git(["commit", "-q", "-m", "One Save of a session's work"]);
+  const head = await git(["rev-parse", "--short", "HEAD"]);
+  return { root, source, start, head };
+}
+
+// A session on a real source whose Genesis list is `passes` (each pass's lastRun and runs), as listPasses gives it.
+function sourcePasses({ root, source }, passes) {
+  return createProjectPasses({
+    sessionContext: async (sessionId) => ({
+      runtime: { stateRoot: path.join(root, "state") },
+      session: { sessionId, metadata: { source_path: source, source_path_authority: "managed_session_source", source_kind: "session_clone" } }
+    }),
+    listPasses: async () => ({ unavailable: null, passes, master: GENESIS_MASTER_PASS }),
+    now: () => START
+  });
+}
+
+test("a pass counts the files changed since its since-last run's commit: one Save that changed forty files is forty, not 1", async (t) => {
+  const repository = await changedSource(t);
+  const { start, head } = repository;
+  // The Quality pass last completed 25 days ago from the app's first commit; every other pass a day ago, from HEAD.
+  const passes = GENESIS_PASSES.map((pass) => {
+    const [lastRun, commit] = pass.id === "quality-pass" ? [ago(25), start] : [ago(1), head];
+    return { ...pass, lastRun, runs: deepPassRuns(pass, { commit, commitsSince: pass.id === "quality-pass" ? 1 : 0 }) };
+  });
+  const result = await sourcePasses(repository, passes).readSessionPasses("session-1");
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const byId = Object.fromEntries(result.passes.map((pass) => [pass.id, pass]));
+  assert.equal(byId["quality-pass"].filesSince, 40, "every file the one commit changed");
+  assert.ok(result.passes.every(({ id, filesSince }) => id === "quality-pass" || filesSince === 0), "nothing changed since HEAD");
+  assert.equal(result.recommendation, "quality-pass", "overdue, with 40 files changed against its 30");
+});
+
+test("a pass never completed counts every file in HEAD, however few commits hold them", async (t) => {
+  const repository = await changedSource(t);
+  const passes = GENESIS_PASSES.map((pass) => ({
+    ...pass, lastRun: pass.id === "data-pass" ? null : ago(1),
+    runs: deepPassRuns(pass, pass.id === "data-pass" ? null : { commit: repository.head, commitsSince: 0 })
+  }));
+  const result = await sourcePasses(repository, passes).readSessionPasses("session-1");
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const data = result.passes.find(({ id }) => id === "data-pass");
+  assert.deepEqual([data.lastRun, data.filesSince], [null, 41], "the app's 41 files, in 2 commits");
+  assert.equal(result.recommendation, "data-pass", "41 files in all reach its 30");
+});
+
+test("a pass whose record names no commit to count from shows no count, never a guessed one, and is never suggested on files", async (t) => {
+  // The Quality pass completed 400 days ago, but Genesis offers no since-last run: its record has only a time, or its
+  // commit left HEAD's history. Every other pass completed a day ago with nothing changed since.
+  const f = await project(t, {
+    lastRuns: Object.fromEntries(GENESIS_PASSES.map(({ id }) => [id, id === "quality-pass" ? ago(400) : ago(1)])),
+    sinceCommits: { "quality-pass": null },
+    files: (commit) => commit ? 0 : 500,
+    fullTestSuitePassedAt: ago(1),
+    // 500 commits since its time: a count guessed from it would make the pass due.
+    commits: (since) => since === ago(400) ? 500 : 0
+  });
+  const result = await f.read();
+  assert.equal(result.byId["quality-pass"].lastRun, ago(400), "it shows when it last completed");
+  assert.equal(result.byId["quality-pass"].filesSince, null, "and no count");
+  assert.ok(!f.countedFiles.includes(""), "never HEAD's files in its place");
+  assert.equal(result.recommendation, "", "with no count it is never due");
 });
 
 test("the suggestion rule: a never-run or overdue pass, never-run first, then the most overdue for its interval", () => {
   const pass = (id, state) => ({ ...GENESIS_PASSES.find((entry) => entry.id === id),
-    lastRun: null, commitsSince: 60, snoozedUntil: "", dismissed: false, ...state });
-  // Genesis's periodic hint: Vibe64's interval for it is 21 days and 30 commits.
-  assert.deepEqual(PASS_INTERVALS.periodic, { days: 21, commits: 30 });
+    lastRun: null, changes: 60, snoozedUntil: "", dismissed: false, ...state });
+  // Genesis's periodic hint: Vibe64's interval for it is 21 days and 30 changes (a pass's files, the suite's commits).
+  assert.deepEqual(PASS_INTERVALS.periodic, { days: 21, changes: 30 });
+  assert.deepEqual(PASS_INTERVALS["after-change"], { days: 7, changes: 20 });
   const suggested = (state) => passRecommendation([pass("quality-pass", state)], START)?.id || "";
   assert.equal(suggested({ lastRun: ago(20) }), "", "not yet overdue");
   assert.equal(suggested({ lastRun: ago(21) }), "quality-pass", "overdue");
-  assert.equal(suggested({ lastRun: ago(40), commitsSince: 29 }), "", "overdue but barely changed");
+  assert.equal(suggested({ lastRun: ago(40), changes: 29 }), "", "overdue but barely changed");
   assert.equal(suggested({}), "quality-pass", "never run");
-  assert.equal(suggested({ commitsSince: 29 }), "", "a pass that never ran waits for enough commits in all");
-  assert.equal(suggested({ commitsSince: null }), "", "no suggestion without a commit count");
+  assert.equal(suggested({ changes: 29 }), "", "a pass that never ran waits for enough changes in all");
+  assert.equal(suggested({ changes: null }), "", "no suggestion without a count");
   assert.equal(suggested({ dismissed: true }), "");
   assert.equal(suggested({ snoozedUntil: ago(-1) }), "");
   assert.equal(suggested({ snoozedUntil: ago(1) }), "quality-pass", "a snooze that ended no longer hides it");
@@ -162,10 +270,10 @@ test("a pass Genesis runs only when a person names it is never suggested, howeve
   assert.equal(identity.recommend.when, "on-request");
   assert.equal(Object.hasOwn(PASS_INTERVALS, "first-version"), false);
   for (const named of [GENESIS_UI_MASTERCLASS_PASS, identity, EARLIER_GENESIS_IDENTITY_PASS]) {
-    const waiting = (state) => ({ ...named, commitsSince: 400, snoozedUntil: "", dismissed: false, ...state });
-    assert.equal(passRecommendation([waiting()], START), null, `${named.recommend.when}: never completed, with 400 commits`);
+    const waiting = (state) => ({ ...named, changes: 400, snoozedUntil: "", dismissed: false, ...state });
+    assert.equal(passRecommendation([waiting()], START), null, `${named.recommend.when}: never completed, with 400 files`);
     assert.equal(passRecommendation([waiting({ lastRun: ago(400) })], START), null, `${named.recommend.when}: last completed 400 days ago`);
-    const deslop = { ...GENESIS_PASSES.find(({ id }) => id === "deslop"), lastRun: ago(70), commitsSince: 60, snoozedUntil: "", dismissed: false };
+    const deslop = { ...GENESIS_PASSES.find(({ id }) => id === "deslop"), lastRun: ago(70), changes: 60, snoozedUntil: "", dismissed: false };
     assert.equal(passRecommendation([waiting(), deslop], START)?.id, "deslop", "the passes due beside it are suggested as before");
   }
 });
@@ -174,6 +282,7 @@ test("Later hides a suggestion for a week and Dismiss until the pass completes a
   // Every other pass ran a day ago, and the app has not changed since.
   const f = await project(t, {
     lastRuns: Object.fromEntries(GENESIS_PASSES.filter(({ id }) => id !== "deslop").map(({ id }) => [id, ago(1)])),
+    files: (commit) => commit ? 0 : 60,
     commits: (since) => since ? 0 : 60,
     fullTestSuitePassedAt: ago(1)
   });
@@ -208,12 +317,14 @@ test("Later hides a suggestion for a week and Dismiss until the pass completes a
   assert.match(JSON.stringify(refused), /vibe64_project_pass_unknown/u);
 });
 
-// Every Genesis pass completed a day ago with no commits since, so only the full test suite can be due; it last passed
-// at passedAt (never when empty), and commits(since) answers its count.
-function suiteProject(t, { passedAt = "", commits, lastRuns = {} } = {}) {
+// Every Genesis pass completed a day ago with no file changed since, so only the full test suite can be due, but for a
+// pass lastRuns names, which has `files` changed since; the suite last passed at passedAt (never when empty), and
+// commits(since) answers its count.
+function suiteProject(t, { passedAt = "", commits, lastRuns = {}, files = 60 } = {}) {
   return project(t, {
     lastRuns: { ...Object.fromEntries(GENESIS_PASSES.map(({ id }) => [id, ago(1)])), ...lastRuns },
-    commits: (since) => since === ago(1) ? 0 : commits(since),
+    files: (commit) => commit === commitOf(ago(1)) ? 0 : files,
+    commits,
     fullTestSuitePassedAt: passedAt
   });
 }
@@ -230,9 +341,7 @@ test("the full test suite is due 7 days and 20 commits after it last passed, not
 });
 
 test("a full test suite never recorded passing is due at 20 commits in all, before an overdue Genesis pass", async (t) => {
-  const read = async (count) => (await (await suiteProject(t, {
-    lastRuns: { deslop: ago(70) }, commits: (since) => since === ago(70) ? 60 : count
-  })).read());
+  const read = async (count) => (await (await suiteProject(t, { lastRuns: { deslop: ago(70) }, commits: () => count })).read());
   const due = await read(20);
   assert.equal(due.recommendation, "full-test-suite");
   assert.deepEqual(due.fullTestSuite, { lastPassedAt: null, commitsSince: 20, snoozedUntil: "", dismissed: false });
@@ -280,6 +389,17 @@ test("stored suggestion records keep only their times, and unreadable ones are r
   assert.deepEqual(await readProjectPassRecords(stateRoot), { "data-pass": { dismissedAt: ago(1) } });
   await writeFile(file, "{");
   await assert.rejects(readProjectPassRecords(stateRoot), { code: "vibe64_project_passes_invalid" });
+});
+
+test("files are counted in the session source: those changed since a commit, or every file in HEAD", async (t) => {
+  const { source, start, head } = await changedSource(t);
+  assert.equal(await countChangedFiles(source, start), 40);
+  assert.equal(await countChangedFiles(source, head), 0);
+  assert.equal(await countChangedFiles(source), 41);
+  assert.equal(await countChangedFiles(source, "--output=/dev/null"), null, "only a commit hash");
+  assert.equal(await countChangedFiles(source, "0000000"), null, "a commit the source doesn't hold");
+  assert.equal(await countChangedFiles(""), null, "a session without source has no count");
+  assert.equal(await countChangedFiles(await temporaryDirectory(t, "v64-pass-files-not-git-")), null);
 });
 
 test("commits are counted in the session source's history, all of them or only those since a time", async (t) => {

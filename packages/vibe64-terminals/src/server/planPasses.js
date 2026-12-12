@@ -7,12 +7,15 @@ import { sessionConnectedRoots } from "@local/vibe64-core/server/projectReposito
 import { afterPlanBase } from "./afterPlanBase.js";
 import { failure } from "./assistantRoutingRequests.js";
 
-// The runs Genesis offers for every pass, by their run id.
-const RUN_SCOPES = Object.freeze({ whole: "whole app", "since-last": "since last completed", deep: "deep" });
+// The runs several passes take together, by Genesis's run id: the whole app, or the changes since each last completed.
+const RUN_SCOPES = Object.freeze({ whole: "whole app", "since-last": "since last completed" });
+// Why a plan with no recorded starting commit gets no Genesis request for its Review and Deslop.
+const NO_PLAN_BASE = "This plan has no recorded starting commit, so Vibe64 sends no Genesis request for its Review and " +
+  "Deslop: run neither pass over the whole app, and say in your final reply that the plan had no starting commit.";
 
 /**
  * Genesis's passes for a session: over its source and its connected copies, the repositories its app is built from,
- * which a deep run is sized over and a run over the whole app covers. Every listing of a session's passes is this one.
+ * which Genesis sizes a pass's whole-app run over and that run covers. Every listing of a session's passes is this one.
  * A session's source is its clone's own root, so Genesis reads it without asking Git where the worktree is.
  * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} listPasses
  * @param {object} session
@@ -23,7 +26,8 @@ function listSessionPasses(listPasses, session) {
 
 /**
  * Genesis's requests for the plan's Review and Deslop: each pass's run over the changes since the session's after-plan
- * base (`sinceBase`, its `{base}` replaced), or over the whole app when the session's history names no base. A pass the
+ * base (`sinceBase`, its `{base}` replaced), which Genesis never records. Never a pass's own whole-app run, which reads
+ * every file and records the pass: a session whose history names no base gets no request, and says why. A pass the
  * Genesis serving the project can't run has no request, and its reason instead.
  * @param {object} session
  * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} listPasses
@@ -32,10 +36,13 @@ function listSessionPasses(listPasses, session) {
 async function planReviewRequests(session, listPasses) {
   const [base, listing] = await Promise.all([afterPlanBase(session), listSessionPasses(listPasses, session)]);
   const requests = { base, review: "", deslop: "", problems: [] };
+  if (!base) {
+    requests.problems.push(NO_PLAN_BASE);
+    return requests;
+  }
   for (const id of PLAN_REVIEW_PASSES) {
     const pass = listing.passes.find((entry) => entry.id === id);
-    const template = base ? pass?.sinceBase?.request : "";
-    const request = template ? template.replace("{base}", base) : pass?.runs?.find((run) => run.id === "whole")?.request || "";
+    const request = pass?.sinceBase?.request?.replace("{base}", base) || "";
     if (!pass || pass.unavailable || !request) {
       requests.problems.push(`${pass?.title || id} can't run here${pass?.unavailable ? `: ${pass.unavailable}` : "."}`);
       continue;
@@ -58,7 +65,7 @@ function passesRunRequest(input, listing) {
   if (!Array.isArray(input.passes) || !input.passes.length || input.passes.some((id) => typeof id !== "string")) {
     throw notSent("Tick the passes to run.", "vibe64_assistant_routing_passes_invalid");
   }
-  if (!Object.hasOwn(RUN_SCOPES, input.passRun)) throw notSent("Choose Whole app, Since last completed or Deep.", "vibe64_assistant_routing_pass_run_invalid");
+  if (!Object.hasOwn(RUN_SCOPES, input.passRun)) throw notSent("Choose Whole app or Since last completed.", "vibe64_assistant_routing_pass_run_invalid");
   const order = listing.master?.passes || [];
   const passes = [...new Set(input.passes)].map((id) => {
     const pass = listing.passes.find((entry) => entry.id === id);

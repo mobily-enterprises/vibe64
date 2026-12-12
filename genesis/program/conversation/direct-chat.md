@@ -3329,9 +3329,13 @@ the plan helper, its final reply the plan's one closing message), Needs you
 and handed off, whose next finished report starts a fresh Review and Deslop.
 Genesis's requests for Review and Deslop over the plan's changes are the
 message's last paragraphs (`planReviewRequests` in `planPasses.js`: each pass's
-`sinceBase` request from the after-plan base, or its whole-app run when the
-session's history names no base), so Genesis recognises each run; a pass Genesis
-can't run here is named and the turn does that part itself. The turn never takes
+`sinceBase` request from the after-plan base, which Genesis never records), so
+Genesis recognises each run; a pass Genesis can't run here is named and the turn
+does that part itself. It never sends a pass's own `whole` run, which reads every
+file and records the pass: when the session's history names no base, it sends no
+Genesis request, and its `[Vibe64: …]` note (`NO_PLAN_BASE`) tells the turn to run
+neither pass over the whole app and to say in its reply that the plan had no
+starting commit. The turn never takes
 either pass's `PASS RECORD` step, and nothing records them: a plan's Review and
 Deslop never count as those passes (below). Its plan role is
 `review` (`assistantPlanRole`). Its complete is refused unless the plan is
@@ -6950,7 +6954,9 @@ record, and reads it only through Genesis's list;
 a malformed record fails the list (`PASS_RECORD_INVALID`), and the Passes list
 shows that error with Retry instead of an empty list.
 Each run is Genesis's: an `id`, a `label` such as `Whole app` or `Since last
-completed (abc1234, 42 commits)`, and the `request` it sends. Genesis decides
+completed (abc1234, 42 commits)`, the `request` it sends and, on the `since-last`
+run, the `commit` it starts from (the commit the pass's last completed run
+started from, offered only while HEAD's history holds it). Genesis decides
 which runs a pass has, what each covers and that only those requests record the
 pass. The list (`Vibe64PassesMenu`, `groups`) is compact: the regular passes in the order
 they run (Genesis's Master pass order, `order`, as Run runs them), then the passes it runs
@@ -6967,7 +6973,10 @@ of Genesis's order when none is selected and clears the selection otherwise
 full codebase is chosen; the dialog says a pass that never ran covers the full
 codebase, and with several names those that never ran. The dialog has no option
 of its own for a `deep` run and labels nothing Deep: it sends Genesis's
-`since-last` and `whole` runs as Genesis gives them. The Genesis serving the project decides which passes it can run: Vibe64's
+`since-last` and `whole` runs as Genesis gives them. `passRun` takes only
+`whole` and `since-last` (`inputSchemas.js`, `RUN_SCOPES` in `planPasses.js`); any
+other is refused unsent with **Choose Whole app or Since last completed.**
+(`vibe64_assistant_routing_pass_run_invalid`). The Genesis serving the project decides which passes it can run: Vibe64's
 own for every project, whatever `genesis-compiler` its source declares, which
 runs every pass, and only for Genesis's own source repository that source. When
 it cannot run one, that pass's `unavailable` says why and its `runs` are empty,
@@ -6989,9 +6998,17 @@ goal. Continue it above the message box, or cancel it in Goal, first.** A
 `passAction: "continue"` (the next step's Retry, or Colleague's) at a built plan
 starts its Review and Deslop as a request of its own on Senior
 (`planActionStep`). Several passes are never suggested.
-The session's `passes` read adds the commits on the session's source since each
-`lastRun` (`git rev-list --count`), and the list shows `Last: <date> · <n>
-commits since` (`lastRunLabel`) or `Never completed`. A run's button sends that run's
+The session's `passes` read adds each pass's `filesSince` (`countChangedFiles` in
+`projectPasses.js`): the files that differ between its `since-last` run's
+`commit` and HEAD (`git diff --name-only`), every file in HEAD (`git ls-tree -r`)
+for a pass that never completed, and null for one with a `lastRun` but no
+`since-last` run (a record with only a time, or a commit no longer in HEAD's
+history), never a count guessed from its time; passes that count from the same
+commit share one Git call. Every Save folds a session's work into one commit, so
+commits said nothing of how much changed. The list shows `Last: <date and time> ·
+<n> files changed since` (`lastRunLabel`; `runTime` and `counted` in
+`useVibe64Passes.js`: the person's own clock and number format), `Last: <date and
+time>` with no count, or `Never completed`. A run's button sends that run's
 `request` verbatim with `genesisTask` set to the pass's id and `passRun` through
 the ordinary Main chat send, so it shows as the person's message, Stop pauses
 it, and admission refuses it while a turn runs or a goal is unfinished. Admission
@@ -7001,11 +7018,14 @@ chat's on its own model) with Genesis's composed prompt for that task, Deslop
 and the UI pass included.
 
 Vibe64 picks each pass's interval from Genesis's `recommend.when` hint
-(`PASS_INTERVALS` in `projectPasses.js`: after-change 7 days and 20 commits,
-periodic, and any hint it does not know, 21 days and 30 commits; a pass that
-runs only when named has none and is never due). A pass is due once its interval's days have passed since
-its `lastRun` and its commits since then reach the interval's commits; a pass
-that never completed needs only the commits, counted over the whole history. Of the passes
+(`PASS_INTERVALS` in `projectPasses.js`: after-change 7 days and 20 changes,
+periodic, and any hint it does not know, 21 days and 30 changes; a pass that
+runs only when named has none and is never due). A pass's changes are its
+`filesSince`, the full test suite's its `commitsSince` (`changes`, which
+`readPasses` gives `passRecommendation`). A pass is due once its interval's days have passed since
+its `lastRun` and its files changed since reach the interval's changes; a pass
+that never completed needs only the files, counted over all of HEAD; a pass with
+no count is never due. Of the passes
 due, one that never completed comes first, then the most overdue for its interval,
 with Genesis's order breaking ties; it heads the list with Run (its run since
 its last completion when it has one, otherwise the full codebase: `scopeRun`), Later and
@@ -7027,7 +7047,8 @@ the project's `settings/full-test-suite.json` (`fullTestSuiteRecord.js`, written
 by a plan's passing final check and by the check policy's `recordWholeRun` once
 every Verification entry passed on one tree), and asks `passRecommendation` with
 it as an after-change pass, so it is due after 7 days and 20 commits since its
-last pass (20 commits in all with no recorded pass, and then first). Its
+last pass (20 commits in all with no recorded pass, and then first): its record
+keeps only a time, so it counts commits (`countSessionCommits`), never files. Its
 suggestion reads "The full test suite hasn't passed on this app for N days and M
 commits. Run it?" (or "Vibe64 has no record of the full test suite passing on
 this app. Run it? M commits so far."), and the list heads with "Full test suite

@@ -34,18 +34,27 @@ screen; on a wider screen it opens above the button.
 The list is compact: one line per pass, in the order passes run (Genesis's
 Master pass order: **Review**, **Test pass**, **Security pass**, **Data pass**,
 **Quality pass**, **Speed pass**, **User experience pass**, **UI pass**,
-**Deslop**), with a tick, its name and when it was last completed in this project, with the number of commits since then (**Last:
-10 Nov · 12 commits since**), or **Never completed**, then its info button. The
-info button (**About Deslop**, say) opens the pass's description, and why it
-can't run when it can't. Genesis keeps the date: it records it when the pass
-completes, in the project's own files, so it travels with the project and
-counts passes completed in any session. After them, under **One-off passes**,
+**Deslop**), with a tick, its name and when it was last completed in this
+project, date and time in your own clock, with the number of files changed
+since then (**Last: Dec 12, 10:55 AM · 1,897 files changed since**), or
+**Never completed**, then its info button. The count is of files, not commits:
+every Save folds a session's work into one commit, so one Save can change
+thousands of files. It counts the files that differ between the commit the
+pass's last completed run started from and the app as it is now. A pass whose
+record has no such commit (one completed with an older Genesis, whose record
+keeps only the time, or one whose commit has left the app's history) shows only
+**Last:** and its date and time, with no count. The info button (**About
+Deslop**, say) opens the pass's description, and why it can't run when it
+can't. Genesis keeps the date: it records it when the pass completes, in the
+project's own files, so it travels with the project and counts passes completed
+in any session. After them, under **One-off passes**,
 come the passes Genesis runs only when you name them, **Visual identity** and
 the **UI masterclass pass**: each line has its own **Run** instead of a tick.
 Above the passes, a **Full test suite** row says when the project's full test
-suite last passed on this app (**No passing run recorded** when Vibe64 has no
-record of it), with its own **Run** (see [The full test suite
-reminder](#the-full-test-suite-reminder)).
+suite last passed on this app, with the number of commits since (**Last
+passed: Dec 12, 9:05 AM · 4 commits since**, or **No passing run recorded**
+when Vibe64 has no record of it), with its own **Run** (see [The full test
+suite reminder](#the-full-test-suite-reminder)).
 
 ## Run passes
 
@@ -59,8 +68,9 @@ any selected it clears the selection.
 
 Select **Run**. A small dialog asks what the run covers:
 
-- **Since it last ran**, chosen already: each pass covers the changes since it
-  last completed in this project, judged against the whole app. A pass that has
+- **Since it last ran**, chosen already: each pass covers the changes since
+  the commit its last completed run in this project started from, judged
+  against the whole app. A pass that has
   never completed here covers the full codebase, and the dialog says so: **It
   has never run here, so this covers the full codebase.** for one pass, or names
   the ones that never ran when you selected several (**None of them has run
@@ -167,11 +177,15 @@ judged again.
 ## A plan's Review and Deslop is not a pass
 
 A finished plan's **Review and Deslop** is a light review and deslop of the
-plan's own changes, the plan's last step. It never counts as a run of the
+plan's own changes, since the commit the plan started from, the plan's last
+step. It never runs either pass over the whole app: a plan with no recorded
+starting commit (every plan records one since 8 Dec 2026) still gets its
+Review and Deslop, the AI reviews and deslops the plan's changes from Plan and
+Progress, and its reply says the plan had no starting commit. It never counts as a run of the
 **Review** or **Deslop** pass, whatever it covered and whether or not the plan's
 final check passed: Vibe64 records neither in Genesis, the chat says nothing
 about recording them, and nothing in Passes marks a pass done. A pass's mark
-(**Last:** on its line, and the commits since) moves only when the pass itself
+(**Last:** on its line, and the files changed since) moves only when the pass itself
 runs: from this list, from a suggestion, or when you ask for it in the chat.
 To have Review or Deslop count after a plan, run that pass.
 
@@ -194,8 +208,9 @@ Such a pass is listed without run buttons and never suggested.
 
 Now and then a short suggestion appears above the message box, such as
 **Your app has changed a lot since Quality pass was last completed. Run it
-again? 42 commits in 25 days.**, or **Data pass has never been completed on
-this app. Run it? 64 commits so far.** It appears only while the chat is
+again? 1,897 files changed in 25 days.**, or **Data pass has never been
+completed on this app. Run it? 212 files so far.** (a pass that never
+completed counts every file in the app). It appears only while the chat is
 idle: no turn running, no goal, and nothing typed in the message box. One
 pass is suggested at a time, and the same pass heads the Passes list in a
 suggestion row, **Quality pass is due**, with **Run** (since its last run when
@@ -205,13 +220,16 @@ Each pass has an interval, from Genesis's advice on when to run it:
 
 | Genesis suggests running it | Passes | Suggested again after |
 | --- | --- | --- |
-| after each change | Deslop, UI pass, Review | 7 days and 20 commits |
-| every few weeks of active work | Quality pass, Data pass, Security pass, User experience pass, Speed pass, Test pass | 21 days and 30 commits |
+| after each change | Deslop, UI pass, Review | 7 days and 20 files changed |
+| every few weeks of active work | Quality pass, Data pass, Security pass, User experience pass, Speed pass, Test pass | 21 days and 30 files changed |
 
 A pass is suggested once both parts of its interval have passed since it
-last completed: the days, and that many commits. A pass that was never
-completed is suggested once the app has that many commits in all, and comes
-first; otherwise the one most overdue for its interval is suggested.
+last completed: the days, and that many files changed since the commit its last
+completed run started from. A pass that was never completed is suggested once
+the app has that many files in all, and comes first; otherwise the one most
+overdue for its interval is suggested. A pass whose line shows no count (see
+[Open the Passes list](#open-the-passes-list)) is not suggested until it
+completes again.
 **Visual identity** and the **UI masterclass pass**, which Genesis runs only
 when you ask for them by name, are never suggested.
 
@@ -232,8 +250,9 @@ full test suite hasn't passed on this app for 9 days and 31 commits. Run it?**,
 or **Vibe64 has no record of the full test suite passing on this app. Run it?
 24 commits so far.** It is due once 7 days and 20 commits have passed since it
 last passed, like a pass Genesis suggests after each change; with no pass
-recorded, once the app has 20 commits in all, and then it comes first. It is
-not a Genesis pass.
+recorded, once the app has 20 commits in all, and then it comes first. It
+counts commits, not files: Vibe64 records only when it passed, not a commit to
+count files from. It is not a Genesis pass.
 
 Vibe64 records a pass when a plan's final check passes, and, where the host
 runs checks, when you have had every part of the Verification run and pass on

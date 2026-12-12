@@ -828,7 +828,8 @@ const continues = f => f.sends.map(({ input }) => input.message.includes(CONTINU
 const withMode = (mode, settings) => ({ ...(mode === "custom" ? { override: customOverride } : {}), mode, ...settings });
 
 test("in Auto, Junior's implementation of a plan says the work continues, and Senior's check of it ends normally", async t => {
-  const f = await savingFixture(t, { mode: "auto" });
+  // A session source, whose history names the base Genesis's requests start from.
+  const f = await savingFixture(t, { mode: "auto" }, { source: true });
   await publishPlanFixture(f.context, checkedPlan);
   await f.service.send("session-1", request, f.context);
   await finish(f, "continue");
@@ -845,7 +846,8 @@ test("in Auto, Junior's implementation of a plan says the work continues, and Se
   for (const { input } of f.sends) {
     // The plan's Review and Deslop keeps Genesis's requests last: its save line comes before them.
     if (input.displayMessage === "Senior reviews and deslops the plan's changes.") {
-      assert.ok(input.message.includes(`\n${SAVE_ON}`) && input.message.endsWith("Deslop the whole app."), "Genesis's requests stay last");
+      assert.ok(input.message.includes(`\n${SAVE_ON}`) &&
+        input.message.endsWith(`Deslop: the changes since base commit ${f.source.canonical}, judged against the whole app.`), "Genesis's requests stay last");
       continue;
     }
     assert.ok(input.message.endsWith(`\n${SAVE_ON}`), "the save line stays last");

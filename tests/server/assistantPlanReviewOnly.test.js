@@ -397,8 +397,22 @@ test("the plan's Retry at a built plan nothing reviews starts its Review and Des
   await f.service.send("session-1", { messageId: "continue-2", message: "Continue the plan.", passAction: "continue", submissionKind: "send" }, f.context);
   assert.deepEqual([f.state().stage, f.state().planReview], ["review", true]);
   assert.equal(f.sends.at(-1).selection.modelId, f.assignments.senior.modelId);
-  // With no base in the session's history, Genesis's whole-app run of Deslop ends the message.
-  assert.equal(requestOf(f.sends.at(-1)), "Deslop the whole app.");
+});
+
+// The owner, 13 Dec 2026: a pass's whole-app run now reads every file and records the pass, so the plan's Review and
+// Deslop never falls back to it. With no base in the session's history (every plan has recorded its starting commit
+// since 8 Dec), it sends no Genesis request, and its turn hears why and says so.
+test("a plan with no starting commit gets a Review and Deslop with no Genesis request and never a whole-app pass, and says why", async (t) => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
+  assert.equal(await afterPlanBase(f.context.session), "", "the session's history names no base");
+  await publishPlanFixture(f.context, openPlan);
+  await writePlan(f, provenPlan, "senior");
+  await f.service.send("session-1", { messageId: "continue-1", message: "Continue the plan.", passAction: "continue", submissionKind: "send" }, f.context);
+  assert.deepEqual([f.state().stage, f.state().planReview], ["review", true]);
+  const { message } = f.sends.at(-1).input;
+  assert.doesNotMatch(message, /the whole app\.|Review the whole app|Deslop the whole app|changes since base commit/u, "no Genesis request at all");
+  assert.match(message, /\[Vibe64: This plan has no recorded starting commit, so Vibe64 sends no Genesis request for its Review and Deslop: run neither pass over the whole app, and say in your final reply that the plan had no starting commit\. Review and deslop the plan's changes yourself as this message says\.\]/u);
+  assert.match(message, /The plan's Review and Deslop/u, "the turn still reviews and deslops the plan's changes");
 });
 
 test("implementAndReview: the review's Done archives the plan once, and a later turn starts nothing", async (t) => {

@@ -29,11 +29,11 @@ Type one of these as the whole message in main chat and send it:
 only mentions the UI pass, such as “What does the UI pass change?”, is ordinary
 chat and starts nothing.
 
-**Whole** on the **UI pass** line of the chat's **Passes** list sends Genesis's
-whole-app request for you, **Since last** the changes since the UI pass last
-completed, judged against the whole app, and **Deep** the whole app item by
-item; only those runs are recorded as the UI pass completing. See [Run a pass
-on your app](passes.md).
+In the chat's **Passes** list, select **UI pass** and **Run**: **Since it last
+ran** sends Genesis's request for the changes since the UI pass last
+completed, judged against the whole app, and **The full codebase** its
+whole-app request; only those runs are recorded as the UI pass completing. See
+[Run a pass on your app](passes.md).
 
 The UI pass runs in its own turn on your **Senior** model, whatever the chat
 mode, the way “Deslop” does; in **Custom** it uses the Custom model. It ends
