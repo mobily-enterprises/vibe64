@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { ChildProcess, spawn } from "node:child_process";
-import { existsSync, openSync, readFileSync, readdirSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync, openSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -694,28 +694,42 @@ test("the test host's path guard reaches the spawner: no command runs in a syste
 });
 
 // A host may keep a run's TMPDIR in a system location (a host machine may keep it below /var/lib): the guard allows it
-// in the editor, and so in its spawner, which judges a command's folder by the same TMPDIR. This editor's TMPDIR is
-// such a folder that does not exist, so a command there fails as Node fails one in a missing folder, not as refused.
+// in the editor, and so in its spawner, which judges a command's folder by the same TMPDIR. The system location is one
+// the test owns, a folder below its TMPDIR named to the guard as a system root, so the editor's TMPDIR is really there:
+// a command in it runs, and one in a sibling folder of that system location is refused.
 test("the spawner judges a command's folder by its editor's TMPDIR, even one a host keeps in a system location", {
   skip: !String(process.env.NODE_OPTIONS || "").includes("test-host-path-guard") &&
     "runs where the tests load the host path guard (tooling/run-targeted-tests.mjs)"
-}, async () => {
-  const temporaryFolder = `/var/lib/mysql/guard-proof-spawner-tmpdir-${process.pid}/tmp`;
+}, async (t) => {
+  const systemRoot = await mkdtemp(path.join(os.tmpdir(), "v64-spawner-system-"));
+  t.after(() => rm(systemRoot, { recursive: true, force: true }));
+  const temporaryFolder = path.join(systemRoot, "editor", "tmp");
+  await mkdir(path.join(temporaryFolder, "work"), { recursive: true });
+  await mkdir(path.join(systemRoot, "other"), { recursive: true });
+  // The editor's guard entry (the run's, which it inherits) also names the system root the test owns.
+  const NODE_OPTIONS = process.env.NODE_OPTIONS.replace(/(--import=\S*test-host-path-guard\.mjs\S*)/u,
+    (entry) => `${entry}${entry.includes("?") ? "&" : "?"}system-root=${encodeURIComponent(systemRoot)}`);
   const editor = spawn(process.execPath, ["--input-type=module", "--eval", `
     import path from "node:path";
     import os from "node:os";
     import { spawnCommand, startCommandSpawner } from ${JSON.stringify(SPAWNER_MODULE)};
     startCommandSpawner();
-    const command = spawnCommand("pwd", [], { cwd: path.join(os.tmpdir(), "work"), env: { PATH: process.env.PATH } });
-    const error = await new Promise((resolve) => { command.once("error", resolve); command.once("close", () => resolve(null)); });
-    process.stdout.write(JSON.stringify({ code: error?.code ?? null, message: error?.message ?? null }));
+    const run = async (cwd) => {
+      const command = spawnCommand("pwd", [], { cwd, env: { PATH: process.env.PATH } });
+      let output = "";
+      command.on("stdout", (chunk) => { output += chunk; });
+      const error = await new Promise((resolve) => { command.once("error", resolve); command.once("close", () => resolve(null)); });
+      return error ? { refused: /system location/u.test(error.message), message: error.message } : { output: output.trim() };
+    };
+    const own = await run(path.join(os.tmpdir(), "work"));
+    const other = await run(${JSON.stringify(path.join(systemRoot, "other"))});
+    process.stdout.write(JSON.stringify({ own, other: other.refused === true }));
     process.exit(0);
-  `], { env: { ...process.env, TMPDIR: temporaryFolder }, stdio: ["ignore", "pipe", "inherit"] });
+  `], { env: { ...process.env, NODE_OPTIONS, TMPDIR: temporaryFolder }, stdio: ["ignore", "pipe", "inherit"] });
   let output = "";
   editor.stdout.on("data", (chunk) => { output += chunk; });
   await within(new Promise((resolve) => editor.once("close", resolve)), 10_000);
-  const { code, message } = JSON.parse(output);
-  assert.deepEqual({ code, refused: /system location/u.test(message) }, { code: "ENOENT", refused: false }, message);
+  assert.deepEqual(JSON.parse(output), { own: { output: realpathSync(path.join(temporaryFolder, "work")) }, other: true }, output);
 });
 
 test("the spawner refuses a message it does not know: it runs nothing and stops", posix, async () => {

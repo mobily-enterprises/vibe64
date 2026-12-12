@@ -12,7 +12,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const SYSTEM_ROOTS = Object.freeze(["/var/lib", "/var/cache", "/opt", "/etc", "/usr/lib", "/run"]);
+const GUARD_ADDRESS = new URL(import.meta.url).searchParams;
+// A test may name more system roots in this module's address (system-root), never fewer: the guard's own tests make one
+// below their TMPDIR, so a run's TMPDIR inside a system location is really there and writable on any machine (12 Dec
+// 2026: a probe below /var/lib/mysql met EACCES on GitHub's runner, where that folder exists and is not the test's).
+const SYSTEM_ROOTS = Object.freeze(["/var/lib", "/var/cache", "/opt", "/etc", "/usr/lib", "/run",
+  ...GUARD_ADDRESS.getAll("system-root").filter((root) => path.isAbsolute(root)).map((root) => path.resolve(root))]);
 // The person's own runtime folder is theirs to use.
 // readable-check: allow optional-call - platform object: process.getuid() and process.getgid() exist only on POSIX
 const OWN_RUNTIME_ROOT = `/run/user/${process.getuid?.() ?? os.userInfo().uid}`;
@@ -22,7 +27,7 @@ const OWN_TEMP_ROOT = path.resolve(os.tmpdir());
 // And the run's TMPDIR, which the runner names in this module's address (withHostPathGuard in
 // tooling/run-targeted-tests.mjs), so it reaches every Node child as NODE_OPTIONS does: a command a test starts may run
 // with a TMPDIR of its own (a session's Preview) and still change the folders the test gave it below the run's.
-const RUN_TEMP_ROOT = runTempRoot(new URL(import.meta.url).searchParams.get("run-tmpdir"));
+const RUN_TEMP_ROOT = runTempRoot(GUARD_ADDRESS.get("run-tmpdir"));
 // And the checkout whose tests these are, wherever it is kept: a host may keep a session's checkout below /var/lib.
 // Its tests start the tools its own node_modules holds (esbuild) and change files below it, as they may wherever a
 // checkout lives; everything else in a system location stays refused.

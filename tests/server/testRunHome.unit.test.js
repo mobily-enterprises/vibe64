@@ -19,8 +19,8 @@ test("a test run's home and XDG folders are its own, inside its TMPDIR, and a ch
     npm_config_cache: "/home/someone/npm", NPM_CONFIG_CACHE: "/home/someone/npm",
     // A host's own npm prefix for the account's global tools (its tool home).
     NPM_CONFIG_PREFIX: "/home/someone/.tools/npm", npm_config_prefix: "/home/someone/.tools/npm",
-    // The account's npm and Git settings, and a Git identity named in its environment.
-    npm_config_userconfig: "/home/someone/.npmrc", npm_config_globalconfig: "/etc/npmrc", GIT_CONFIG_GLOBAL: "/home/someone/.gitconfig",
+    // The account's npm and Git settings (npm's global one below its prefix), and a Git identity named in its environment.
+    npm_config_userconfig: "/home/someone/.npmrc", npm_config_globalconfig: "/home/someone/.tools/npm/etc/npmrc", GIT_CONFIG_GLOBAL: "/home/someone/.gitconfig",
     GIT_AUTHOR_NAME: "Someone", GIT_AUTHOR_EMAIL: "someone@example.com", GIT_COMMITTER_NAME: "Someone",
     GIT_COMMITTER_EMAIL: "someone@example.com", EMAIL: "someone@example.com" };
   const env = withRunHome({ ...process.env, ...account, TMPDIR: tmp, PLAYWRIGHT_BROWSERS_PATH: "" });

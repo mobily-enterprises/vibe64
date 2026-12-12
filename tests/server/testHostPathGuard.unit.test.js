@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
@@ -98,22 +100,33 @@ catch (error) { console.log(error.message.includes("system location") ? "refused
 // test gives it folders below the run's TMPDIR, which a host may keep in a system location (12 Dec 2026: a host's
 // run TMPDIR below /var/lib refused every Preview a test-target test started). The runner names the run's TMPDIR in the
 // guard's own NODE_OPTIONS entry, which every guarded child inherits: a child whose TMPDIR differs still changes files
-// below the run's (a folder that does not exist: ENOENT, not the guard), and a sibling of it stays refused.
-test("the test host path guard lets a command a test starts change files below the run's TMPDIR, not only its own", () => {
-  const runTemp = path.join("/var/lib/mysql", `guard-proof-run-tmpdir-${process.pid}`, "tmp");
-  const probe = `
+// below the run's, and a sibling of it stays refused. The system location is one the test owns, a folder below its
+// TMPDIR named to the guard as a system root, so the run's TMPDIR is really there on any machine.
+test("the test host path guard lets a command a test starts change files below the run's TMPDIR, not only its own", async (t) => {
+  const systemRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-guard-proof-system-"));
+  t.after(() => rm(systemRoot, { recursive: true, force: true }));
+  const runTemp = path.join(systemRoot, "run", "tmp");
+  const commandTemp = path.join(systemRoot, "command", "tmp");
+  await mkdir(path.join(runTemp, "session"), { recursive: true });
+  const probe = (target) => `
 import fs from "node:fs";
 const outcome = (file) => { try { fs.writeFileSync(file, ""); return "ran"; } catch (error) { return error.message.includes("system location") ? "refused" : error.code; } };
-console.log(JSON.stringify({ run: outcome(${JSON.stringify(path.join(runTemp, "session", "file"))}), sibling: outcome(${JSON.stringify(`${runTemp}-other/file`)}) }));
+console.log(JSON.stringify({ run: outcome(${JSON.stringify(path.join(target, "session", "file"))}), sibling: outcome(${JSON.stringify(`${runTemp}-other/file`)}) }));
 `;
-  const { NODE_OPTIONS } = withHostPathGuard({ TMPDIR: runTemp });
-  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", probe], {
-    encoding: "utf8", env: { ...process.env, NODE_OPTIONS, TMPDIR: path.join("/var/lib/mysql", "guard-proof-command-tmpdir") }
+  const guarded = (tmpdir) => `${withHostPathGuard({ TMPDIR: tmpdir }).NODE_OPTIONS}&system-root=${encodeURIComponent(systemRoot)}`;
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", probe(runTemp)], {
+    encoding: "utf8", env: { ...process.env, NODE_OPTIONS: guarded(runTemp), TMPDIR: commandTemp }
   });
-  assert.deepEqual(JSON.parse(result.stdout || "{}"), { run: "ENOENT", sibling: "refused" }, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout || "{}"), { run: "ran", sibling: "refused" }, result.stderr);
+  // Without the run's TMPDIR in its entry, the same write below it is refused: only that entry lets it through.
+  const unnamed = spawnSync(process.execPath, ["--input-type=module", "--eval", probe(runTemp)], {
+    encoding: "utf8", env: { ...process.env, NODE_OPTIONS: guarded(commandTemp),
+      TMPDIR: commandTemp }
+  });
+  assert.equal(JSON.parse(unnamed.stdout || "{}").run, "refused", unnamed.stderr);
   // A system root named as the run's TMPDIR is never the tests' own.
-  const root = spawnSync(process.execPath, ["--input-type=module", "--eval", probe.replaceAll(runTemp, "/var/lib")], {
-    encoding: "utf8", env: { ...process.env, NODE_OPTIONS: withHostPathGuard({ TMPDIR: "/var/lib" }).NODE_OPTIONS }
+  const root = spawnSync(process.execPath, ["--input-type=module", "--eval", probe(path.join(systemRoot, "run"))], {
+    encoding: "utf8", env: { ...process.env, NODE_OPTIONS: guarded(systemRoot), TMPDIR: commandTemp }
   });
   assert.equal(JSON.parse(root.stdout || "{}").run, "refused", root.stderr);
 });
