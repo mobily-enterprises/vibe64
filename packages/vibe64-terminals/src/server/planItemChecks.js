@@ -479,18 +479,34 @@ async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, s
 }
 
 /**
+ * Whether the checkout at `treeRoot` is the plan's starting tree: the commit its changes start from (planStartCommit),
+ * with nothing changed or added.
+ */
+async function startingTree(session, treeRoot) {
+  const start = await planStartCommit(session);
+  if (!start || await commitNamed(treeRoot, "HEAD") !== start) return false;
+  const status = await sourceGit(treeRoot, ["status", "--porcelain"]);
+  return status.ok && status.stdout.trim() === "";
+}
+
+/**
  * Why the host's check refuses the whole Verification now: a plan's turns never run it, in Implementation (until every
  * item is proven) or once every item is proven while the plan is Building (its Review and Deslop, or a fix after its
- * final check failed). Null when it may run.
+ * final check failed), except on the plan's starting tree (12 Dec 2026): a checkout of the commit its changes start
+ * from with nothing changed, the code before the plan, which any plan may measure once, its record answering any run
+ * after (a test pass's measurement before its work; its final check is the one after). Null when it may run.
  * @param {object} context the plan's context
+ * @param {{ session?: { sessionId: string, metadata?: Record<string, string> }, treeRoot?: string }} [check] the session
+ *   and the checkout the check runs from
  */
-async function wholeCheckRefusal(context) {
+async function wholeCheckRefusal(context, { session, treeRoot } = {}) {
   const plan = await readWorkPlan(context).catch(() => null);
   if (plan?.status !== "active") return null;
-  if (workPlanStep(plan)?.step === "implementation" || (await readPlanState(context).catch(() => null))?.state === "building") {
-    return "A plan's turns never run the whole Verification: run an item's own tests with vibe64-helper plan check --item N.";
-  }
-  return null;
+  if (workPlanStep(plan)?.step !== "implementation" && (await readPlanState(context).catch(() => null))?.state !== "building") return null;
+  if (session && treeRoot && await startingTree(session, treeRoot)) return null;
+  const start = session ? await planStartCommit(session) : "";
+  return "A plan's turns never run the whole Verification: run an item's own tests with vibe64-helper plan check --item N."
+    + (start ? ` Only the code before the plan's changes runs whole: from a worktree of ${start}, its starting commit, with nothing changed.` : "");
 }
 
 /**

@@ -48,6 +48,9 @@ const RECORDS_KEPT = 2000;
 // FAILING_FILES_KEPT files nothing, so the check runs whole (that many failures is no rerun of a few).
 const FAILING_TESTS_KEPT = 100;
 const FAILING_FILES_KEPT = 50;
+// What a whole Verification part's pass keeps of its output: its end, from its first whole line, where its runner's
+// end-of-run report is (each part's wall time and slowest files), so a run its pass answers still gives its times.
+const REPORT_KEPT_CHARS = 8 * 1024;
 // The most of a tree's contents a final check's failed part keeps, for the next one's comparison: past it (a tree with
 // thousands of working changes) that part's next run runs as though the tree changed anywhere.
 const CONTENTS_KEPT_BYTES = 256 * 1024;
@@ -256,6 +259,13 @@ async function folderIn(treeRoot, cwd) {
 }
 
 const seconds = (ms) => (ms >= 120_000 ? `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s` : `${(ms / 1000).toFixed(1)} s`);
+
+/** A run's output's last REPORT_KEPT_CHARS, from their first whole line. */
+function endOf(output) {
+  if (output.length <= REPORT_KEPT_CHARS) return output;
+  const end = output.slice(-REPORT_KEPT_CHARS);
+  return end.slice(end.indexOf("\n") + 1);
+}
 
 /** The growth warning for a run of `durationMs` against its command's last pass, or "". */
 function growthWarning(durationMs, pass) {
@@ -591,6 +601,11 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
     } : null;
     // A final check's part that ran only what failed after a whole run of it: its pass completes that run's.
     const completes = narrowed?.whole && run.exit === 0 && key ? { after: narrowed.whole } : null;
+    // A whole Verification part's pass (the host ran it with the failure limit, never a check of named files) keeps its
+    // runner's end-of-run report, which a check its pass answers prints (12 Dec 2026: a plan's measurement before its
+    // changes, answered by the previous plan's final check, had no times).
+    const report = run.exit === 0 && !narrowed && Number.isSafeInteger(run.failureCap) && typeof run.output === "string" && run.output
+      ? endOf(run.output) : "";
     // A final check's failed part keeps its tree's contents, so the next one can tell what changed since (consultWhole).
     const contents = run.keepsTree && run.exit !== 0 && key && JSON.stringify(inputs.contents).length <= CONTENTS_KEPT_BYTES
       ? inputs.contents : null;
@@ -620,7 +635,8 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
       ...(narrowed ? { narrowed } : {}),
       ...(completes ? { completes } : {}),
       ...(failing ? { failing } : {}),
-      ...(contents ? { contents } : {})
+      ...(contents ? { contents } : {}),
+      ...(report ? { report } : {})
     });
     const warning = narrowed ? "" : growthWarning(run.durationMs, lastPass);
     return warning ? { ...saved, warning } : saved;

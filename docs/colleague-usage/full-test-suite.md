@@ -52,7 +52,12 @@ the AI runs only that item's own tests: Vibe64 runs the files the item names
 (see [Checklist marks and item statuses](plans.md#checklist-marks-and-item-statuses)).
 A turn that runs the whole suite in the shell during the implementation has its
 report refused, naming the command, and where the host runs checks, its
-`vibe64-helper check` refuses the whole run until the plan's end. Outside a
+`vibe64-helper check` refuses the whole run until the plan's end. One whole
+run is allowed: of the code before the plan's changes, from a worktree of the
+commit they start from with nothing changed, so a pass can measure the suite
+before its work (a test pass's "before"; the plan's final check is its
+"after"). A run Vibe64 answers from an earlier pass of the same code shows the
+end of that run's output, with its times. Outside a
 plan the AI follows the same rule: it runs the whole test suite only with your
 OK, which it asks for once the work is complete, saying what will run and
 roughly how long.

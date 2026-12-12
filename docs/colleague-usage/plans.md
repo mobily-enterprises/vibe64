@@ -207,7 +207,9 @@ Vibe64 runs only the project's quick check (`jskit check` for a JSKIT project,
 a few seconds) in the workspace before saving, where the host has one, and the
 plan is Done once it passes (at once where the host has none).
 While the plan is building, the whole Verification is refused to the AI: Vibe64
-runs it itself.
+runs it itself. The one exception is the code before the plan's changes: the AI
+may run the whole Verification from a worktree of the commit the plan starts
+from, with nothing changed, to measure the suite before its work.
 
 Checklist wording stays stable while the marks update during development. The AI
 never leaves a built item empty, and a partly done item stays empty. Review moves

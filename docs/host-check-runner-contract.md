@@ -404,18 +404,25 @@ asked it (`argv`, `cwd`, `treeRoot`) gets the records' rules for every check it
 runs; one that gives only a named check (`check`, `files`) gets that check's
 passed record, as before.
 
-### `wholeCheckRefusal(sessionId)`
+### `wholeCheckRefusal(sessionId, { treeRoot })`
 
 Call it before running a whole Verification (`vibe64-helper check -- <command>`
-with no files).
+with no files), with `treeRoot`, the checkout the check runs from.
 
 - Answers `{ refusal: { reason, fix } }` while the session's plan is in
   Implementation (an item not built or not proven yet), or Building once every item is proven
   (its Review and Deslop, or a fix after a failed final check). The host prints
   both and runs nothing (exit 2, as for its other refusals). `reason`, in
   both: "A plan's turns never run the whole Verification: run an item's own
-  tests with vibe64-helper plan check --item N." `fix`: "run an item's own
-  tests with vibe64-helper plan check --item N".
+  tests with vibe64-helper plan check --item N.", followed, where the plan
+  has a starting commit, by "Only the code before the plan's changes runs
+  whole: from a worktree of <commit>, its starting commit, with nothing
+  changed." `fix`: "run an item's own tests with vibe64-helper plan check
+  --item N".
+- Answers `null` when `treeRoot` is the plan's starting tree (a checkout of
+  the commit its changes start from, with nothing changed or added): any plan
+  may measure the code before its changes. Its record answers a run of the same
+  code after.
 - Answers `null` otherwise: the host runs it.
 
 ### `namedCheckRecord(sessionId, check)`
@@ -446,8 +453,12 @@ itself); given only `check` and `files`, before a check of named files.
 - Given `argv`, answers one of, each with `key` (the check's key, or null),
   which goes back with the run's record:
   - `{ answer, key }`: `answer` is the record of the pass of exactly what it
-    checks, `{ key, tree, command, counts, exit, runId, at, … }`. The host
-    prints it, says it is that earlier run's result, and runs nothing (exit 0).
+    checks, `{ key, tree, command, counts, exit, runId, at, report?, … }`. The
+    host prints it, says it is that earlier run's result, and runs nothing (exit
+    0). `report`, kept for a whole Verification part's pass (one reported with
+    `failureCap`), is the end of its output, where its runner's end-of-run report
+    is (its wall time and slowest files): the host prints it too, so a run it
+    answers still gives its times.
   - `{ narrow, key }`: its last run failed. `narrow` holds `runArgv` (the
     command that runs only what failed: run it instead of the check's own,
     after the check's listing of its named files, if any; for a whole check
@@ -525,7 +536,7 @@ export const HostChecksFeature = {
       }
     };
     // In the host's own `vibe64-helper check` group, inside its run():
-    //   const refused = files.length ? null : await checkPolicy.wholeCheckRefusal(request.sessionId);
+    //   const refused = files.length ? null : await checkPolicy.wholeCheckRefusal(request.sessionId, { treeRoot });
     //   if (refused) { output.stderr(`${refused.refusal.reason}\n`); return { exit: 2 }; }
     //   const earlier = files.length ? await checkPolicy.namedCheckRecord(request.sessionId, { check, files }) : null;
     //   if (earlier) { output.stdout(`Passed on this tree already: ${earlier.command} (run ${earlier.runId})\n`); return { exit: 0 }; }

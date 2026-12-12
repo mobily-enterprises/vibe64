@@ -584,6 +584,40 @@ test("the check policy passes the host's failure cap on: a run that reached it i
   assert.deepEqual([capped.run, capped.narrow], [true, undefined], "20 failures at a cap of 20: whole");
 });
 
+// 12 Dec 2026: a plan's measurement before its changes, answered by the previous plan's final check's pass, had no times.
+test("a whole part's pass keeps its runner's end-of-run report, which the pass answering it again gives; a named check's keeps none", async (t) => {
+  const root = await scratch(t);
+  const session = path.join(root, "session");
+  await repository(session, { "b.test.js": "export {};\n" });
+  const store = { readSessionSourceDescriptor: async () => ({ sessionId: "session-1", metadata: { source_path: session } }), readSession: async () => ({}) };
+  const policy = createCheckPolicy({
+    project: {
+      createSessionStore: async () => store,
+      createRuntimeWithoutSource: async () => ({ stateRoot: path.join(root, "state") }),
+      projectInspectionEnvironment: async () => ({})
+    },
+    stack: async () => ({ verification: [] })
+  });
+  const command = ["node", "--test"];
+  const asked = { check: null, files: [], argv: command, cwd: session, treeRoot: session, narrowable: true, command, filter: [] };
+  const timeReport = "Slowest files:\n  b.test.js 4.2 s\nWall time 5.0 s\n";
+  const output = `${"✔ a passes (1ms)\n".repeat(1000)}${timeReport}`;
+  const report = { argv: command, cwd: session, treeRoot: session, command: "node --test", exit: 0, runnerCommand: command, output };
+  const { key } = await policy.namedCheckRecord("session-1", asked);
+  await policy.recordNamedCheck("session-1", { ...report, key, runId: "chk_whole", failureCap: 20 });
+  const answered = await policy.namedCheckRecord("session-1", asked);
+  assert.equal(answered.answer?.runId, "chk_whole");
+  assert.ok(answered.answer.report.endsWith(timeReport), "the end of its output, its runner's report");
+  assert.ok(answered.answer.report.length <= 8 * 1024 && answered.answer.report.startsWith("✔ a passes"), "from its first whole line");
+
+  // A check of named files never runs with the failure limit: its pass keeps no report.
+  await writeFile(path.join(session, "b.test.js"), "export const b = 1;\n");
+  const named = { ...asked, argv: [...command, "b.test.js"] };
+  const { key: namedKey } = await policy.namedCheckRecord("session-1", named);
+  await policy.recordNamedCheck("session-1", { ...report, argv: named.argv, key: namedKey, runId: "chk_named" });
+  assert.equal((await policy.namedCheckRecord("session-1", named)).answer?.report, undefined);
+});
+
 // Review, 10 Dec 2026: a final check's parts were kept only once its runner answered, so a Retry right after Stop, while
 // the stopped part was still being torn down, ran the finished parts again.
 test("each final-check part the host finishes is kept at once: Retry answers it though the stopped check never answered its parts", async (t) => {

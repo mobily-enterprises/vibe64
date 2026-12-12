@@ -83,12 +83,14 @@ function createCheckPolicy({ project, stack = readStackChecks }) {
 
   /**
    * Whether the host's check refuses the whole Verification now: `{ refusal: { reason, fix } }` while the session's
-   * plan is in Implementation, or Building once every item is proven (a plan's turns never run it), else null.
+   * plan is in Implementation, or Building once every item is proven (a plan's turns never run it), unless it runs from
+   * the plan's starting tree (`treeRoot`, the checkout it runs from), else null.
    * @param {string} sessionId
+   * @param {{ treeRoot?: string }} [check]
    */
-  async function checkWholeRefusal(sessionId) {
-    const { context } = await sessionOf(sessionId);
-    const reason = await wholeCheckRefusal(context);
+  async function checkWholeRefusal(sessionId, { treeRoot } = {}) {
+    const { context, session } = await sessionOf(sessionId);
+    const reason = await wholeCheckRefusal(context, { session, treeRoot });
     return reason ? { refusal: { reason, fix: "run an item's own tests with vibe64-helper plan check --item N" } } : null;
   }
 
