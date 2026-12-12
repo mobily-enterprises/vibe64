@@ -47,7 +47,8 @@ const MAX_CONNECTIONS = 200;
 const INSTRUCTIONS = [
   "Vibe64: drive this workspace's coding sessions for the person who signed you in, with exactly their access.",
   "list_projects, then list_sessions; read_chat shows a chat and the questions it waits on; send_message and",
-  "answer_question reach its AI as if typed (shown as from the orchestrator, for the person); stop_turn stops it.",
+  "answer_question reach its AI as if typed (shown as from the orchestrator, for the person); stop_turn stops it;",
+  "retry_plan presses a stopped plan's Retry or Fix it, when the person asks.",
   "watch tells you when a chat replies, asks, finishes, fails or saves, as notifications/message (logger \"vibe64.watch\")",
   "on this connection; wait_for_events gives the same events to a client that does not show notifications. Never poll.",
   "Saving needs the person's confirmation and secrets go only through Vibe64's own one-time pages; access, Env values,",

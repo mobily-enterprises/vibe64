@@ -88,7 +88,8 @@ function publishSession(sessionId) {
 const optionalText = { type: "string", noTrim: false, required: false };
 const SESSION_INPUT = createSchema({
   sessionId: optionalText, messageId: optionalText, message: optionalText, submissionKind: optionalText, limit: optionalText, reason: optionalText,
-  projectSlug: optionalText, destinationReview: { type: "object", additionalProperties: true, required: false }
+  // A stopped plan's Retry (continue) or Fix it (fix), as the real send's input (inputSchemas.js) takes it.
+  passAction: optionalText, projectSlug: optionalText, destinationReview: { type: "object", additionalProperties: true, required: false }
 });
 const DESTINATION = Object.freeze({ mode: "github", repository: "example/shop", branch: "main" });
 
@@ -142,7 +143,8 @@ function standInActions() {
       // As the Main chat send does, its own steps act through the context the send carries (mainConversationRequestContext).
       await actions.execute({ actionId: "vibe64.sessions.inspect", input: { sessionId: input.sessionId },
         context: { ...mainConversationRequestContext(context), projectSlug: context.projectSlug } });
-      sent.push({ sessionId: input.sessionId, message: input.message, orchestrator: context.orchestrator, user: context.testUser.username });
+      sent.push({ sessionId: input.sessionId, message: input.message, orchestrator: context.orchestrator, user: context.testUser.username,
+        ...(input.passAction ? { passAction: input.passAction, submissionKind: input.submissionKind } : {}) });
       if (value.active) {
         value.turns.at(-1).messages.push({ id: input.messageId, role: "user", text: input.message });
         return { ok: true, messageId: input.messageId, delivered: true };
@@ -346,7 +348,7 @@ test("an MCP client signs in by OAuth, lists sessions, sends a message and gets 
   t.after(() => client.close());
 
   const tools = (await client.listTools()).tools.map(tool => tool.name);
-  for (const name of ["list_projects", "list_sessions", "read_chat", "send_message", "answer_question", "stop_turn", "watch", "wait_for_events"]) {
+  for (const name of ["list_projects", "list_sessions", "read_chat", "send_message", "answer_question", "stop_turn", "retry_plan", "watch", "wait_for_events"]) {
     assert.ok(tools.includes(name), name);
   }
   assert.deepEqual((await call(client, "list_projects")).value.projects, [{ slug: "shop", name: "shop" }]);
@@ -766,6 +768,44 @@ test("a session whose plan is Stopped is waiting for the person, with why it sto
   assert.deepEqual([done.needsUser, done.waitsFor], [undefined, undefined]);
   const description = (await client.listTools()).tools.find(tool => tool.name === "list_sessions").description;
   assert.match(description, /waitsFor/u);
+});
+
+test("a stopped plan's Retry and Fix it are pressed as their buttons press them, and the router's refusal says why", { timeout: 30000 }, async t => {
+  projectAccess.retries = new Set(["ada"]);
+  const failed = chat("retries-failed", "retries");
+  failed.planStopped = { reason: "check-failed", summary: "unit tests failed", message: "unit tests (npm test) exited 1" };
+  const stalled = chat("retries-stalled", "retries");
+  stalled.planStopped = { reason: "stalled", summary: "2 turns without progress", message: "the tests need a database" };
+  const answering = chat("retries-answering", "retries");
+  answering.planStopped = failed.planStopped;
+  answering.active = true;
+  t.after(() => {
+    delete projectAccess.retries;
+    for (const [sessionId, value] of chats) if (value.projectSlug === "retries") chats.delete(sessionId);
+  });
+  const { client } = await signIn("Retry presser", "ada");
+  t.after(() => client.close());
+
+  assert.equal((await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-failed" })).value.ok, true);
+  assert.deepEqual(sent.at(-1), { sessionId: "retries-failed", message: "Resume the plan where it stopped.", user: "ada",
+    orchestrator: { client: "Retry presser", forPerson: "Ada" }, passAction: "continue", submissionKind: "send" });
+  // Retry started the AI's turn: a second press while it works is refused, as the button is.
+  assert.match((await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-failed" })).value, /started another turn/u);
+  assert.equal((await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-stalled", action: "fix" })).value.ok, true);
+  assert.deepEqual(sent.at(-1), { sessionId: "retries-stalled", message: "Fix what stopped the plan.", user: "ada",
+    orchestrator: { client: "Retry presser", forPerson: "Ada" }, passAction: "fix", submissionKind: "send" });
+
+  const before = sent.length;
+  const busy = await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-answering" });
+  assert.equal(busy.isError, true);
+  assert.match(busy.value, /started another turn/u);
+  const unknown = await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-failed", action: "restart" });
+  assert.equal(unknown.isError, true);
+  const elsewhere = await call(client, "retry_plan", { projectSlug: "other", sessionId: "retries-failed" });
+  assert.equal(elsewhere.isError, true);
+  assert.equal(sent.length, before, "a refused press sends nothing");
+  // The turns the presses started end before the chats go.
+  for (const value of [failed, stalled]) while (value.active) await new Promise(resolve => setTimeout(resolve, 10));
 });
 
 test("refusals: no token, excluded actions, a secret argument, another project, a removed person and revoked access", { timeout: 30000 }, async t => {

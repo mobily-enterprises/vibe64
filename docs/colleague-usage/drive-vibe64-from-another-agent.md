@@ -54,6 +54,9 @@ same page, and you approve it.
   option, or in its own words, with optional context, as the question panel
   does.
 - **stop_turn**: stops the running AI turn, as **Stop** does.
+- **retry_plan**: presses a stopped plan's **Retry** (the default) or **Fix it**
+  (`action: fix`), as the buttons above the message box do, when you ask. A plan
+  that is building or checking, or a chat whose AI is working, refuses it.
 - **watch**: tells the agent when a chat replies, asks a question or stops its
   plan for you (with why, `waitsFor`), finishes
   (including any background commands it waits on, such as the plan's full test

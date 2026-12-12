@@ -52,6 +52,13 @@ const CONDITIONS = Object.freeze({
   save: "the session's Save finishes, fails or starts"
 });
 
+// A stopped plan's buttons above the message box, sent as they send them (useVibe64Passes.js planRetry and planFix):
+// the router decides, as for the person's press, whether the plan is stopped and where it goes on.
+const PLAN_BUTTONS = Object.freeze({
+  retry: { passAction: "continue", message: "Resume the plan where it stopped.", verb: "Plan retried" },
+  fix: { passAction: "fix", message: "Fix what stopped the plan.", verb: "Plan fix started" }
+});
+
 const MAX_TEXT = 20000;
 const MAX_LIST_SESSIONS = 30;
 const SESSION_READS_AT_ONCE = 4;
@@ -459,6 +466,38 @@ function createMcpTools({
         const result = await run(call, ACTIONS.TURN_INTERRUPT, { sessionId }, { projectSlug });
         audit(call, "stop", { projectSlug, sessionId }, "Turn stopped");
         return { ok: true, stopped: result.interrupted !== false };
+      }
+    },
+    {
+      name: "retry_plan",
+      title: "Retry or fix a stopped plan",
+      description: "Press a stopped plan's Retry or Fix it, as the buttons above its message box do, when the person asks: " +
+        "retry goes on where the plan stopped (its next turn, or its final check again); fix builds again, the AI told what " +
+        "stopped it. A plan that is building or checking, or a chat whose AI is working, refuses it.",
+      inputSchema: object({
+        projectSlug: PROJECT,
+        sessionId: SESSION,
+        action: stringField("retry (the default) or fix.", { enum: Object.keys(PLAN_BUTTONS) })
+      }, ["projectSlug", "sessionId"]),
+      async run(call, args) {
+        const projectSlug = text(args, "projectSlug");
+        const sessionId = text(args, "sessionId");
+        const action = text(args, "action", { required: false }) || "retry";
+        if (!Object.hasOwn(PLAN_BUTTONS, action)) throw refuse("Choose retry or fix.");
+        const button = PLAN_BUTTONS[action];
+        const result = await run(call, ACTIONS.MESSAGE_SEND, {
+          sessionId,
+          messageId: `mcp-${randomUUID()}`,
+          message: button.message,
+          passAction: button.passAction,
+          submissionKind: "send"
+        }, { projectSlug, orchestrator: true });
+        audit(call, `plan.${action}`, { projectSlug, sessionId }, button.verb);
+        return {
+          ok: true,
+          messageId: String(result.messageId || ""),
+          ...(result.approvalId ? { waitingForApproval: true, note: "The workspace owner approves this before the plan goes on." } : {})
+        };
       }
     },
     {
