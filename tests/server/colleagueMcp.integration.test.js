@@ -136,10 +136,15 @@ function standInActions() {
     scoped("vibe64.sessions.agent-message.send", async (input, context) => {
       const value = session(input, context);
       // As the router admits it (assistantRoutingAdmission.js): a "send" while a turn runs is refused, and a message
-      // without a kind joins the running turn.
-      if (value.active && input.submissionKind === "send") {
+      // without a kind joins the running turn. A stopped plan's Retry or Fix it joins the running turn too, the plan
+      // building again; a plan that builds refuses them.
+      if (input.passAction && value.planBuilding) {
+        throw new AppError(409, "The plan is building: Retry goes on once it stops.", { code: "vibe64_assistant_routing_plan_running" });
+      }
+      if (value.active && input.submissionKind === "send" && !input.passAction) {
         throw new AppError(409, "The assistant started another turn. Review it before sending.", { code: "vibe64_assistant_routing_turn_started" });
       }
+      if (input.passAction) value.planBuilding = true;
       // As the Main chat send does, its own steps act through the context the send carries (mainConversationRequestContext).
       await actions.execute({ actionId: "vibe64.sessions.inspect", input: { sessionId: input.sessionId },
         context: { ...mainConversationRequestContext(context), projectSlug: context.projectSlug } });
@@ -776,9 +781,11 @@ test("a stopped plan's Retry and Fix it are pressed as their buttons press them,
   failed.planStopped = { reason: "check-failed", summary: "unit tests failed", message: "unit tests (npm test) exited 1" };
   const stalled = chat("retries-stalled", "retries");
   stalled.planStopped = { reason: "stalled", summary: "2 turns without progress", message: "the tests need a database" };
+  // The person's message after the plan stopped: its turn runs.
   const answering = chat("retries-answering", "retries");
   answering.planStopped = failed.planStopped;
   answering.active = true;
+  answering.turns.push({ turnId: "turn-1", messages: [{ id: "continue-1", role: "user", text: "Continue!" }] });
   t.after(() => {
     delete projectAccess.retries;
     for (const [sessionId, value] of chats) if (value.projectSlug === "retries") chats.delete(sessionId);
@@ -789,16 +796,25 @@ test("a stopped plan's Retry and Fix it are pressed as their buttons press them,
   assert.equal((await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-failed" })).value.ok, true);
   assert.deepEqual(sent.at(-1), { sessionId: "retries-failed", message: "Resume the plan where it stopped.", user: "ada",
     orchestrator: { client: "Retry presser", forPerson: "Ada" }, passAction: "continue", submissionKind: "send" });
-  // Retry started the AI's turn: a second press while it works is refused, as the button is.
-  assert.match((await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-failed" })).value, /started another turn/u);
+  // Retry started the plan's turn: a second press while the plan builds is refused, as the router refuses it.
+  assert.match((await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-failed" })).value,
+    /The plan is building: Retry goes on once it stops\./u);
   assert.equal((await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-stalled", action: "fix" })).value.ok, true);
   assert.deepEqual(sent.at(-1), { sessionId: "retries-stalled", message: "Fix what stopped the plan.", user: "ada",
     orchestrator: { client: "Retry presser", forPerson: "Ada" }, passAction: "fix", submissionKind: "send" });
 
+  // A stopped plan whose chat's AI works (the person's message after the stop): Retry joins that turn, as the button does,
+  // and starts no turn of its own.
+  const joined = await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-answering" });
+  assert.equal(joined.value.ok, true);
+  assert.deepEqual(sent.at(-1), { sessionId: "retries-answering", message: "Resume the plan where it stopped.", user: "ada",
+    orchestrator: { client: "Retry presser", forPerson: "Ada" }, passAction: "continue", submissionKind: "send" });
+  assert.deepEqual(answering.turns.map(({ messages }) => messages.map(({ text }) => text)), [["Continue!", "Resume the plan where it stopped."]]);
+  const description = (await client.listTools()).tools.find(tool => tool.name === "retry_plan").description;
+  assert.match(description, /While the chat's AI works on a turn that builds work, it joins that turn/u);
+  assert.doesNotMatch(description, /AI is working, refuses it/u);
+
   const before = sent.length;
-  const busy = await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-answering" });
-  assert.equal(busy.isError, true);
-  assert.match(busy.value, /started another turn/u);
   const unknown = await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-failed", action: "restart" });
   assert.equal(unknown.isError, true);
   const elsewhere = await call(client, "retry_plan", { projectSlug: "other", sessionId: "retries-failed" });

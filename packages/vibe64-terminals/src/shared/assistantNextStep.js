@@ -1,7 +1,7 @@
 import { assistantRoutingRequestCanBeReplaced, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { workPlanCurrent, workPlanStatusLine, workPlanTitles, workPlanWaitingWork, workPlanWork } from "./assistantWorkPlan.js";
-import { planStopFailed, planStopLine, planStopWhy, workPlanState } from "./planState.js";
+import { planActionJoinsTurn, planStopFailed, planStopLine, planStopWhy, workPlanState } from "./planState.js";
 
 // When an action held by other work becomes available: during the assistant's turn, while the person's message is
 // sent, or while their spoken message is taken. A stopped plan's card shows it only as the held action's tooltip and
@@ -192,12 +192,16 @@ function assistantNextStep({
   // goal holds it, or a team member's chat) it only says so.
   if (planNow?.state === "stopped") {
     const { reason, part = "" } = planNow.stopped;
-    // A message paused it (the owner, 8 Dec 2026: one line and Resume, which goes on as Retry does). Resume is held
-    // while the answer runs, with no line saying so.
+    // While an answer runs, Fix it and Retry join its turn where that turn can carry the plan on (planActionJoinsTurn),
+    // and are held until it ends everywhere else.
+    const joins = (kind) => busy === "turn" && planActionJoinsTurn(request, step, kind === "fix" ? "fix" : "continue");
+    const planAction = (kind, label) => hold(kind, label, { ...options, holds: !joins(kind) });
+    // A message paused it (the owner, 8 Dec 2026: one line and Resume, which goes on as Retry does). A held Resume has no
+    // line saying so.
     if (reason === "message") {
       return {
         ...facts("stopped", "$pending", MESSAGE_PAUSE, ""),
-        primary: planContinues ? { ...hold("retry", "Resume", options), waits: "" } : null,
+        primary: planContinues ? { ...planAction("retry", "Resume"), waits: "" } : null,
         stopped: { part: "" }
       };
     }
@@ -207,8 +211,8 @@ function assistantNextStep({
     const fixable = planStopFailed(planNow.stopped);
     return {
       ...facts("stopped", fixable ? "$stopCircle" : "$pending", planStopLine(planNow.stopped), planStopWhy(planNow.stopped), behindLine(freshness)),
-      primary: planContinues ? hold(fixable ? "fix" : "retry", fixable ? "Fix it" : "Retry", options) : null,
-      secondary: planContinues && fixable ? hold("retry", "Retry", options) : null,
+      primary: planContinues ? planAction(fixable ? "fix" : "retry", fixable ? "Fix it" : "Retry") : null,
+      secondary: planContinues && fixable ? planAction("retry", "Retry") : null,
       stopped: { part }
     };
   }

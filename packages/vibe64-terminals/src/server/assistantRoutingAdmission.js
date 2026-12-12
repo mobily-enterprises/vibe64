@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { manageWorkPlan, readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { workPlanStep, workPlanWork } from "../shared/assistantWorkPlan.js";
-import { workPlanState } from "../shared/planState.js";
+import { planActionJoinsTurn, workPlanState } from "../shared/planState.js";
 import { listSessionPasses, passesRunRequest } from "./planPasses.js";
 import {
   VIBE64_ASSISTANT_SELECTION_METADATA,
@@ -29,6 +29,7 @@ import {
   worksPlan,
   read,
   readCancelled,
+  receiptTurnId,
   runsFullTestSuite
 } from "./assistantRoutingRequests.js";
 import { continuable, createAssistantRoutingContinue } from "./assistantRoutingContinue.js";
@@ -265,6 +266,61 @@ async function joinPlan({ records, continueRequest }, sessionId, context, state,
   return continueRequest(sessionId, context, state).then(() => receipt, () => receipt);
 }
 
+// The person's Retry or Fix it at a stopped plan whose running turn can't carry it (planActionJoinsTurn): it waits for that
+// turn to end, as the held buttons say.
+const PLAN_ACTION_AFTER_TURN = "This answer can't carry the plan on: choose Retry or Fix it once it ends.";
+// What the running turn that the person's Retry or Fix it joined hears before that request's words: it no longer answers
+// a stopped plan's message (assistantRoutingDelivery.js, PLAN_STOPPED_NOTE), it works the plan.
+const PLAN_JOINED_NOTE = "[Vibe64: the person chose to go on with this chat's plan, and your running turn carries it from now " +
+  "on: what you were told about the stopped plan no longer applies. Report this turn's outcome with the plan's revisions.]";
+
+/**
+ * The person's Retry or Fix it at a stopped plan while the chat's AI works (shared/planState.js, planActionJoinsTurn):
+ * the words that request would send go into the running turn as their steer does, and the dispatch makes the plan
+ * Building again once the turn has them (`resumesPlan`): that turn's request is the plan's, its next report moving the
+ * plan on, as after Retry's own request. Nothing second starts, no turn and no final check of its own. Refused, unsent,
+ * where it can't join: the plan builds or checks already (no second turn or check beside it), isn't stopped, its next
+ * step is its final check, or the running turn can't carry it; null where the action is no plan action (a goal holds the
+ * chat, or a temporary chat), which goes on as any message does. An automatic Fix it never joins a turn: it waits, owed,
+ * for the person's turn to end (assistantRoutingPlanChecks.js). Called under the session's lock.
+ * @param {{ records: AssistantRoutingRecords, allowAuto: boolean }} routing
+ * @param {object} context
+ * @param {object} input the person's Retry or Fix it (`passAction`)
+ * @param {object | null} state the saved request, whose turn runs
+ * @param {{ turn: { id?: string } }} native the running turn
+ * @returns {Promise<{ steer: object, steeringRequestId: string, steeredTurnId: string, resumesPlan: true } | null>}
+ */
+async function planActionInTurn({ records, allowAuto }, context, input, state, native) {
+  if (!allowAuto || assistantGoalIsActive((await records.currentGoal(context.session.sessionId, context)).goal)) return null;
+  const planNow = (await readPlanState(context).catch(() => null))?.state;
+  if (["building", "checking"].includes(planNow)) {
+    const busy = planNow === "checking" ? PLAN_SUITE_RUNNING : "The plan is building";
+    throw notSent(`${busy}: Retry goes on once it stops.`, "vibe64_assistant_routing_plan_running");
+  }
+  const plan = planNow === "stopped" ? await readWorkPlan(context) : null;
+  if (!planActionJoinsTurn(state, workPlanStep(plan), input.passAction) || native.turn.id && native.turn.id !== state.turnId) {
+    throw notSent(PLAN_ACTION_AFTER_TURN, "vibe64_assistant_routing_plan_action_after_turn");
+  }
+  // Its refusals (a Custom chat's, say) are the action's own; Fix it at a completed plan reopens it, as without a turn.
+  const action = await planActionStep(context, input.passAction, state.mode, state, state.reviewsPlan === true);
+  const current = await readWorkPlan(context);
+  const words = action.fix ? fixRequest(action.fix, state.mode, current, runsFullTestSuite(context.session.metadata))
+    : implementationContinued(workPlanStep(current), state.mode, current);
+  const steer = { ...input, message: `${PLAN_JOINED_NOTE}\n\n${words.message}`, displayMessage: words.displayMessage, submissionKind: "steer" };
+  delete steer.passAction;
+  return { steer, steeringRequestId: state.messageId, steeredTurnId: native.turn.id, resumesPlan: true };
+}
+
+/**
+ * Whether the request still runs the turn the person's Retry or Fix it was steered into (planActionInTurn), so it carries
+ * the plan: it wasn't stopped or ended meanwhile, and a steer its engine started as a turn of its own is its turn
+ * (joinSteering). Otherwise the plan stays stopped, as it truly is.
+ * @param {object} request the saved request, after joinSteering
+ * @param {object} result the engine's receipt for the steer
+ */
+const carriesSteeredTurn = (request, result) => !request.stopped && request.status === "working" && request.delivery === "accepted" &&
+  (result?.deliveryMode !== "new_turn" || request.turnId === receiptTurnId(result));
+
 /**
  * The request's `unanswered` steering (joinPlan, or an answer that carried the plan on), taken once no turn of the plan
  * will receive it: its request ended, its host check runs, or the plan stopped. A plan's turn still takes it while one
@@ -493,7 +549,8 @@ function createAssistantRoutingAdmission({
     // A retry of an existing request keeps that request's own delivery state, and the person's No to the whole-project
     // checks is no message at all.
     let refusedBeforeAdmission = !input.reviewAction;
-    if (input.submissionKind === "steer" && !explicitTask) {
+    // The person's Retry or Fix it is the plan's action, decided under the lock (planActionInTurn), never a bare steer.
+    if (input.submissionKind === "steer" && !explicitTask && !input.passAction) {
       const steered = await writesWhileAssistantWorks.withoutLock(sessionId, () => steerWithoutLock(sessionId, input, options));
       if (steered) return steered;
     }
@@ -591,6 +648,15 @@ function createAssistantRoutingAdmission({
             `${explicit.name} uses the Senior model in its own turn. Finish or stop the current turn, then send ${explicit.name} again.`,
             `vibe64_assistant_routing_${explicit.code}_turn_active`
           );
+        }
+        // The person's Retry or Fix it at a stopped plan joins the running turn as their steer does, the plan Building
+        // again with it, where that turn can carry the plan; otherwise it waits for the turn to end (planActionInTurn).
+        const joining = input.passAction && !options.automaticFix
+          ? await planActionInTurn({ records, allowAuto: routingState.allowAuto }, context, input, state, native) : null;
+        if (joining) {
+          Object.assign(task, joining);
+          direct = true;
+          return;
         }
         if (input.submissionKind === "send") throw failure("The assistant started another turn. Review it before sending.", "vibe64_assistant_routing_turn_started");
         // A steered message joins the running turn on that turn's mode and model,
@@ -836,7 +902,9 @@ function createAssistantRoutingAdmission({
             { delivery: "not-sent" }
           );
         }
-        const result = await dispatch(sessionId, input, current);
+        // A Retry or Fix it that joins the running turn sends that action's words (planActionInTurn).
+        const sent = task.steer || input;
+        const result = await dispatch(sessionId, sent, current);
         records.mark(input.messageId, "dispatched");
         // A Cancel that arrived during dispatch stops the turn this message started.
         if (result?.delivered === true && records.isCancelling(sessionId, current, input.messageId)) {
@@ -846,8 +914,16 @@ function createAssistantRoutingAdmission({
           const persisted = await read(current.runtime.store, sessionId);
           if (persisted?.messageId === task.steeringRequestId &&
             !persisted.steering.some(({ messageId }) => messageId === input.messageId)) {
-            joinSteering(persisted, input, task.steeredTurnId, result, serverRun.id);
+            joinSteering(persisted, sent, task.steeredTurnId, result, serverRun.id);
+            // The Retry or Fix it reached the turn its request still runs: that request is the plan's, as Retry's own
+            // would be, and the plan Building again, so the turn's end goes on with the plan or stops it, never leaving it
+            // Building with nothing running. A turn that ended meanwhile leaves the plan stopped.
+            const plan = task.resumesPlan && carriesSteeredTurn(persisted, result) &&
+              (await readPlanState(current).catch(() => null))?.state === "stopped" ? await readWorkPlan(current).catch(() => null) : null;
+            const carries = plan?.status === "active";
+            if (carries) Object.assign(persisted, { planInvolved: true, workPlan: plan, stalledTurns: 0 });
             await records.save(current, persisted);
+            if (carries) await records.recordPlanState(current, { state: "building" });
           }
         }
         return result;

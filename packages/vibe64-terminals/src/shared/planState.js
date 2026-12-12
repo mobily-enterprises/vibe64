@@ -101,6 +101,26 @@ function planStopWhy(stopped) {
   return String(stopped.message || "").trim();
 }
 
+/**
+ * Whether the person's Retry or Fix it at a stopped plan joins the chat's running turn instead of waiting for it to end
+ * (12 Dec 2026: the AI engine stopped a plan to change the signed-in account; the person's "Continue!" started a turn
+ * that went on with the plan's work for hours, while Retry waited for it and the bar said the plan was stopped). It joins
+ * as their message does (item 31): the plan is Building again with that turn's request, whose next report moves it on,
+ * so nothing second starts. Only a turn that builds a plan's items can carry it: Main chat's implementation request that
+ * may report its plan finished (Auto's, or one that reviews its plan), never a pass, the final check's report, another
+ * session's message or a reply that may only answer. Retry at a plan whose next step is its final check waits for the
+ * turn to end: the check never runs beside one.
+ * @param {object | null} request the saved routing request, whose turn runs
+ * @param {{ step: string } | null} step the plan's step (workPlanStep)
+ * @param {"continue" | "fix"} action Retry (`continue`) or Fix it (`fix`)
+ */
+function planActionJoinsTurn(request, step, action) {
+  if (!request || !step || action === "continue" && step.step === "completed") return false;
+  return !request.stopped && request.status === "working" && request.delivery === "accepted" && request.workflow === true &&
+    request.stage === "implementation" && (request.mode === "auto" || request.reviewsPlan === true);
+}
+
 export {
-  PLAN_STATES, PLAN_STOP_AFTER_FIX, PLAN_STOP_SUMMARIES, checkLog, planStopFailed, planStopLine, planStopRecord, planStopWhy, workPlanState
+  PLAN_STATES, PLAN_STOP_AFTER_FIX, PLAN_STOP_SUMMARIES, checkLog, planActionJoinsTurn, planStopFailed, planStopLine, planStopRecord,
+  planStopWhy, workPlanState
 };

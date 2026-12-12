@@ -581,6 +581,22 @@ it("a held Retry says why as its tooltip and its accessible description", async 
   expect(free).not.toMatch(/class="vibe64-next-step__held"[^>]*aria-describedby/u);
 });
 
+// 12 Dec 2026: the person's message after the AI engine stopped a plan started a turn that went on with the plan's work,
+// while Retry was greyed out. A turn that can carry the plan takes the press (planActionJoinsTurn): Retry is not held.
+it("a stopped plan's Retry can be pressed while a turn that can carry the plan runs", async () => {
+  const running = { messageId: "continue-1", status: "working", delivery: "accepted", workflow: true, stage: "implementation",
+    mode: "auto", reviewsPlan: true, turnId: "turn-2" };
+  const step = assistantNextStep({ step: stoppedPlan("interrupted"), planContinues: true, busy: "turn", running: true, request: running });
+  const html = await renderStopped(step);
+  const button = html.match(/<button\b([^>]*)>[\s\S]*?Retry[\s\S]*?<\/button>/u);
+  expect(button[1]).not.toMatch(/\bdisabled\b/u);
+  expect(html).not.toContain("available when this answer ends");
+  // A reply that may only answer can't carry it: Retry waits for that answer to end.
+  const answering = assistantNextStep({ step: stoppedPlan("interrupted"), planContinues: true, busy: "turn", running: true,
+    request: { ...running, workflow: false, stage: null } });
+  expect(answering.primary).toMatchObject({ kind: "retry", enabled: false, waits: "available when this answer ends" });
+});
+
 it("cuts a long stopped headline at two lines, keeping the compact row and its whole text for screen readers and its tooltip", async () => {
   const summary = `${["database tests", "browser tests", "public-address browser tests", "unit tests", "client tests"].join(", ")} and ${LONG_TITLE} failed`;
   const step = assistantNextStep({ step: stoppedPlan("check-failed", summary), planContinues: true });

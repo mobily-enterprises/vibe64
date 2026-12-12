@@ -473,7 +473,9 @@ function createMcpTools({
       title: "Retry or fix a stopped plan",
       description: "Press a stopped plan's Retry or Fix it, as the buttons above its message box do, when the person asks: " +
         "retry goes on where the plan stopped (its next turn, or its final check again); fix builds again, the AI told what " +
-        "stopped it. A plan that is building or checking, or a chat whose AI is working, refuses it.",
+        "stopped it. While the chat's AI works on a turn that builds work, it joins that turn, as a message does, and the " +
+        "plan builds again with it; any other running turn, or a retry whose next step is the final check, refuses it until " +
+        "that turn ends. A plan that is building or checking refuses it.",
       inputSchema: object({
         projectSlug: PROJECT,
         sessionId: SESSION,

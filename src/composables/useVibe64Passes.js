@@ -120,7 +120,8 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
 
   /**
    * Sends one Passes message as the person's own: it shows in the chat, Stop pauses the pass it
-   * runs, and Main chat refuses it while a turn or goal is running. starting holds key meanwhile.
+   * runs, and Main chat refuses it while a turn or goal is running, except a stopped plan's Retry or Fix it, which joins
+   * a running turn that can carry the plan on (shared/planState.js, planActionJoinsTurn). starting holds key meanwhile.
    * @param {string} key
    * @param {object} input
    * @param {string} failed what the error says when the server gives no reason
@@ -171,7 +172,7 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
 
   /**
    * A stopped plan's Retry (Resume after a message): the plan goes on with the step it was in (its turn, or its final
-   * check from the part where it stopped). The person's message says that, never "Retry the plan" (E79, 8 Dec 2026: a
+   * check from the part where it stopped); while the AI works, it joins that turn, which then carries the plan on. The person's message says that, never "Retry the plan" (E79, 8 Dec 2026: a
    * plan whose items were all done and reviewed read as no plan to retry).
    */
   function planRetry() {

@@ -107,7 +107,7 @@ one line, and **More** shows the whole of it.
 | **Plan: waiting on background commands · the full test suite, part 2 of 4 (unit tests)** (or **Plan: waiting on background commands · the full test suite**, when the host doesn't say which part runs) ▶ and **Stop**, with or without an AI turn | Vibe64 runs the project's whole Verification, one part after another, every part, and reports every part that fails; **Stop** stops it and reports no failure. See [The plan's final check](full-test-suite.md) |
 | **Plan stopped: tests still failing after one fix** (or **Plan stopped: the final check couldn't run**), the AI's explanation in the chat | **Fix it**, **Retry** | Something stopped the plan; see [When the plan stops](#when-the-plan-stops) |
 | **Plan stopped: the AI needs your answer: reply, then press Retry** | **Retry** | The AI asked you something, or said it waits for you (an OK, a choice): reply in chat, then press **Retry**; your reply alone doesn't carry the plan on |
-| **Plan is paused. A message was received. Press 'Resume'.** | **Resume** | Your message arrived while the final check ran in an AI turn rather than on the host's check runner, between that check's turns: it went to the AI at once, and the plan paused. **Resume** carries the plan on from where it paused, as **Retry** does for other stops; while the AI's answer runs it is greyed out, with no line under it. A plan being built never pauses for a message |
+| **Plan is paused. A message was received. Press 'Resume'.** | **Resume** | Your message arrived while the final check ran in an AI turn rather than on the host's check runner, between that check's turns: it went to the AI at once, and the plan paused. **Resume** carries the plan on from where it paused, as **Retry** does for other stops; while the AI's answer runs it is greyed out, with no line under it, since the final check it runs again never runs beside an answer. A plan being built never pauses for a message |
 | **Needs you: 1 of 6 built, 0 tested · Replies join their thread** and **It asked 2 questions. Answer below; your reply goes back to it.** | **Stop**, while the work waits for your reply | The AI asked you something; your reply goes back to it |
 | **Did the AI get …?** | **Check delivery** | Vibe64 couldn't confirm the AI got the step; **Check delivery** asks again without sending it twice |
 | **Plan done** | none | The plan passed its final check and is completed |
@@ -173,10 +173,27 @@ does: nothing goes to the AI. Any other message goes to the AI as usual.
 
 Pressed, the button keeps its place and says **Starting…** until Vibe64
 takes it; refused (the plan isn't stopped any more, say), the
-reason shows beside the buttons and at the bottom of the screen. While an
-answer is running or your message is sent, the buttons stay greyed out, and
-pointing at one (or reaching it with Tab) shows why, such as **Fix it is
-available when this answer ends.**; screen readers read it too. A stopped plan
+reason shows beside the buttons and at the bottom of the screen.
+
+**Retry** and **Fix it** work while the AI's answer runs, when that answer
+builds work: the answer to the message you sent after the plan stopped (such as
+**Continue!**), say. Pressed, the button joins that answer, as a message you
+send while the AI works does, and nothing starts beside it. The plan is
+building again at once: its card shows **Plan: building · …** with **Stop**,
+and the AI hears that its answer now carries the plan on (after **Fix it**,
+with what stopped it). That answer's next report moves the plan on, to its
+next turn or its Review and Deslop, as any of the plan's own turns does; if it
+ends without saying how far it got, the plan stops again and says so, and
+**Retry** goes on as usual. **Stop** stops the plan as it stops any plan being
+built.
+
+The buttons stay greyed out while an answer that can't carry the plan runs (the
+AI's explanation of a failed final check, a pass, a reply that only answers),
+**Retry** stays greyed out while any answer runs when its next step is the
+final check (the check never runs beside an answer), and both stay greyed out
+while your message is sent. Pointing at a greyed-out button (or reaching it
+with Tab) shows why, such as **Retry is available when this answer ends.**;
+screen readers read it too. A stopped plan
 never stops you talking: the message box stays in view, and whatever you send
 is answered as a conversation of its own, without moving the plan; where the
 plan stopped for your answer, the AI takes it and reminds you to press

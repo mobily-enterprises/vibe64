@@ -1231,6 +1231,151 @@ test("a message at a plan whose first turn never left (refused) is answered, nev
   assert.notEqual((await readPlanState(f.context)).state, "building", "no plan reads Building with nothing to build it");
 });
 
+// 12 Dec 2026: the AI engine stopped a building plan to change the signed-in account; the person's "Continue!" started a
+// turn that went on with the plan's work for hours, while Retry was greyed out and refused ("The assistant started another
+// turn") and the plan bar said the plan was stopped. The person's Retry and Fix it now join such a turn as their message
+// does (item 31): the plan is Building again with that turn's request, and the turn's end goes on with the plan, or stops
+// it, as a building plan's own turn's end does. Nothing second starts, and the plan's states stay its own.
+const ENGINE_STOPPED = "The signed-in Claude account changed.";
+/** A building plan the AI engine stopped, then the person's message: a request of its own, whose turn now runs. */
+async function messageAfterEngineStop(t, mode = "auto", runner = hostRunner(PASSED)) {
+  const f = await fixture(t, { mode }, { readyPlan: false, checkRunner: runner });
+  await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
+  if (mode === "auto") {
+    const { revision } = await readWorkPlan(f.context);
+    await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
+  } else {
+    await f.service.send("session-1", message("request-1", "Build the plan."), f.context);
+    await startPlan(f);
+  }
+  await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "interrupted", error: ENGINE_STOPPED,
+    providerTurnId: f.state().turnId } } }, f.context);
+  assert.deepEqual(fields((await readPlanState(f.context)).stopped, ["reason", "summary"]), { reason: "interrupted", summary: "the AI engine stopped" });
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("continue-1", "Continue!"), f.context);
+  assert.match(f.sends.at(-1).input.message, /This chat's plan is stopped, and your reply doesn't change that/u, "a request of its own");
+  assert.deepEqual(fields(f.state(), ["messageId", "status", "workflow", "stage", "planInvolved"]),
+    { messageId: "continue-1", status: "working", workflow: true, stage: "implementation", planInvolved: false });
+  return f;
+}
+/** A stopped plan's Retry (or Fix it), as the browser sends it (no submission kind), while the request's turn runs. */
+async function pressWhileWorking(f, passAction = "continue", messageId = "retry-1", options = {}) {
+  const native = f.agent.sessionState;
+  f.agent.sessionState = async () => ({ turn: { active: true, id: f.state().turnId } });
+  try {
+    return await f.service.send("session-1", { messageId, message: "Resume the plan where it stopped.", passAction, ...options.input },
+      { ...f.context, ...options.routing });
+  } finally { f.agent.sessionState = native; }
+}
+const PLAN_JOINED = /^\[Vibe64: the person chose to go on with this chat's plan, and your running turn carries it from now on/u;
+const AFTER_TURN = { code: "vibe64_assistant_routing_plan_action_after_turn", delivery: "not-sent",
+  message: "This answer can't carry the plan on: choose Retry or Fix it once it ends." };
+
+test("Retry while the person's message's turn runs joins that turn: the plan builds again, nothing second starts, and its next report moves the plan on", async (t) => {
+  for (const mode of ["auto", "senior"]) {
+    const runner = hostRunner(PASSED);
+    const f = await messageAfterEngineStop(t, mode, runner);
+    const { turnId } = f.state();
+    const sends = f.sends.length;
+    const answer = await pressWhileWorking(f);
+    assert.equal(answer.delivered, true, mode);
+    // One steer into the running turn: no turn, request or final check of its own.
+    assert.equal(f.sends.length, sends + 1, mode);
+    const steer = f.sends.at(-1).input;
+    assert.deepEqual([steer.submissionKind, steer.passAction, steer.displayMessage], ["steer", undefined, "Continue implementing the plan."], mode);
+    assert.match(steer.message, PLAN_JOINED, mode);
+    assert.match(steer.message, /The person resumed the plan where it stopped; nothing failed\. Continue implementing the plan/u, mode);
+    assert.deepEqual(fields(f.state(), ["messageId", "turnId", "status", "planInvolved"]),
+      { messageId: "continue-1", turnId, status: "working", planInvolved: true }, mode);
+    assert.deepEqual(f.state().steering.map(({ messageId }) => messageId), ["retry-1"], mode);
+    assert.equal((await readPlanState(f.context)).state, "building", "the plan bar no longer says stopped");
+    assert.equal(runner.calls.whole, 0, mode);
+    // A second press while the plan builds starts nothing.
+    await assert.rejects(pressWhileWorking(f, "continue", "retry-2"), { code: "vibe64_assistant_routing_plan_running", delivery: "not-sent",
+      message: "The plan is building: Retry goes on once it stops." });
+    assert.equal(f.sends.length, sends + 1, mode);
+    // The turn's report, with the plan's revisions as a plan's turn reports, moves the plan on: its next turn starts, as
+    // after a building plan's own turn.
+    await finish(f, "continue");
+    assert.equal(f.sends.length, sends + 2, "the plan's next turn");
+    assert.match(f.sends.at(-1).input.message, STEERED("retry-1", "Continue implementing the plan."));
+    assert.deepEqual(fields(f.state(), ["messageId", "status", "stage"]), { messageId: "continue-1", status: "working", stage: "implementation" });
+    assert.equal((await readPlanState(f.context)).state, "building", mode);
+    assert.equal(runner.calls.whole, 0, mode);
+  }
+});
+
+test("the turn Retry joined ends as a building plan's own turn does: an earlier report goes on, none stops the plan, and Stop stops it", async (t) => {
+  // The turn reported its own outcome, without the plan's revisions as a stopped plan's message does, before the person
+  // pressed Retry: that report went stale, and the turn ending without another goes on with the plan (item 31).
+  const f = await messageAfterEngineStop(t);
+  await reportOutcome(f, "continue", { involved: false });
+  await pressWhileWorking(f);
+  assert.equal(f.state().outcome, undefined, "the earlier report went stale");
+  const sends = f.sends.length;
+  f.context.runtime.store.readConversationTail = turnTail(f);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(f.sends.length, sends + 1, "the plan's next turn");
+  assert.match(f.sends.at(-1).input.message, STEERED("retry-1", "Continue implementing the plan."));
+  assert.deepEqual([f.state().status, (await readPlanState(f.context)).state], ["working", "building"]);
+
+  // A turn that ends without reporting stops the plan, saying so, as a building plan's own turn does: never Building with
+  // nothing running. Retry, with no turn running, goes on as it always has.
+  const g = await messageAfterEngineStop(t);
+  await pressWhileWorking(g);
+  const before = g.sends.length;
+  g.context.runtime.store.readConversationTail = turnTail(g);
+  await g.service.afterTurn("session-1", end(g.state()), g.context);
+  assert.deepEqual(fields((await readPlanState(g.context)).stopped, ["reason", "summary", "stoppedIn"]),
+    { reason: "ended", summary: "the AI ended its turn without reporting", stoppedIn: "building" });
+  assert.deepEqual([g.sends.length, g.state().status], [before, "complete"], "nothing goes on by itself");
+  await g.service.send("session-1", message("retry-2", "Resume the plan where it stopped.", { passAction: "continue" }), g.context);
+  assert.deepEqual([g.state().messageId, g.sends.length, (await readPlanState(g.context)).state], ["retry-2", before + 1, "building"]);
+
+  // The person's Stop after Retry joined the turn stops the plan, as it stops any building plan.
+  const h = await messageAfterEngineStop(t);
+  await pressWhileWorking(h);
+  await h.service.stop("session-1", h.context);
+  assert.deepEqual(fields((await readPlanState(h.context)).stopped, ["reason", "summary", "stoppedIn"]),
+    { reason: "stop", summary: "you pressed Stop", stoppedIn: "building" });
+  assert.equal(h.state().status, "complete");
+});
+
+test("a press while a turn that can't carry the plan runs, or a Retry whose next step is the final check, waits for that turn; Fix it joins a message's turn", async (t) => {
+  const runner = hostRunner(FAILED);
+  const f = await checked(t, runner);
+  await fixedOnce(f);
+  const record = await readPlanState(f.context);
+  assert.equal(record.stopped.summary, AFTER_ONE_FIX);
+  // The report turn only explains, so it can't carry the plan: Retry and Fix it wait for it to end.
+  assert.equal(f.state().workflow, false);
+  const reporting = f.sends.length;
+  for (const passAction of ["continue", "fix"]) await assert.rejects(pressWhileWorking(f, passAction, `press-${passAction}`), AFTER_TURN);
+  assert.equal(f.sends.length, reporting);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  // The person's message after the report: its turn builds, but Retry's next step is the final check, which never runs
+  // beside a turn.
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("m-3", "Why did it fail?"), f.context);
+  const asked = f.sends.length;
+  await assert.rejects(pressWhileWorking(f, "continue", "retry-3"), AFTER_TURN);
+  // The failed check's automatic Fix it never joins a person's turn: it is refused as before, owed for the turn's end.
+  await assert.rejects(pressWhileWorking(f, "fix", "automatic-fix", { input: { submissionKind: "send" }, routing: { automaticFix: true } }),
+    { code: "vibe64_assistant_routing_turn_started" });
+  assert.equal(f.sends.length, asked, "nothing sent");
+  assert.deepEqual(await readPlanState(f.context), record, "the plan stays Stopped, its record unchanged");
+  assert.equal(runner.calls.whole, 2, "no final check beside the turn");
+  // The person's Fix it reopens the plan and joins that turn, telling the AI what failed, as Fix it's own request does.
+  await pressWhileWorking(f, "fix", "fix-3");
+  assert.equal(f.sends.length, asked + 1);
+  const steer = f.sends.at(-1).input;
+  assert.deepEqual([steer.submissionKind, steer.displayMessage], ["steer", FIX_IT]);
+  assert.match(steer.message, PLAN_JOINED);
+  assert.match(steer.message, /The plan stopped: /u);
+  assert.deepEqual([(await readPlanState(f.context)).state, (await readWorkPlan(f.context)).status, f.state().messageId], ["building", "active", "m-3"]);
+  assert.equal(runner.calls.whole, 2);
+});
+
 // Senior's change to a building plan works the plan (worksPlan: it is Building): its question stops the plan, which never reads
 // Building with nothing to build it (10 Dec 2026); the person's reply, then Retry, carries the plan on (11 Dec 2026).
 test("Senior's question while it changes a building plan stops the plan: the reply is a request of its own, and Retry carries it on", async (t) => {

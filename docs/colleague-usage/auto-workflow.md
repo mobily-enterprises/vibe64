@@ -246,9 +246,12 @@ A separate delivery or cleanup error retains its own **Details** and recovery
 actions until resolved. Clicking a workflow action immediately shows **Starting…**,
 **Retrying…**, or **Checking…** on that button while it is submitted. Other
 workflow submissions are disabled until it settles. While the assistant answers
-a message, **Implement plan** and **Retry** stay greyed out, their reason in
-their tooltip (**available when this answer ends**, or **… once your message is
-sent** while your message is sent); **Check delivery** stays available.
+a message, **Implement plan** stays greyed out, its reason in its tooltip
+(**available when this answer ends**, or **… once your message is sent** while
+your message is sent); so do a stopped plan's **Retry** and **Fix it**, except
+while an answer that builds work runs, which they join, the plan building again
+with it ([Plan steps](plan-steps.md#when-the-plan-stops)); **Check delivery**
+stays available.
 **Check delivery** inspects the saved
 attempt without starting another copy. If a control cannot start or the saved
 plan has changed, Vibe64 says why in a message at the bottom of the screen and

@@ -113,6 +113,21 @@ it("shows the owner's plan item that stopped when its AI account signed out as t
   expect(mocks.hints.held?.value).toBe(true);
 });
 
+// 12 Dec 2026: the AI engine stopped a plan; the person's "Continue!" started a turn that went on with the plan's work,
+// while Retry stayed greyed out. A running turn that can carry the plan takes the press: Retry goes, as the plan's own
+// action, and the server joins it to that turn.
+it("a stopped plan's Retry can be pressed while the person's message's turn, which can carry the plan, runs", async () => {
+  const answering = { messageId: "continue-1", status: "working", stage: "implementation", workflow: true, delivery: "accepted",
+    mode: "senior", reviewsPlan: true, resolvedMode: "senior", turnId: "turn-2", input: { message: "Continue!" } };
+  const { chat, passes } = await renderChat({ request: answering, step: SIGNED_OUT, running: true });
+  expect(chat.nextStep.primary).toMatchObject({ kind: "retry", label: "Retry", enabled: true, waits: "" });
+  await chat.sendRoutingAction("retry");
+  expect(passes.planRetry).toHaveBeenCalledOnce();
+  // A reply that may only answer can't carry it: Retry waits for that answer.
+  const replying = await renderChat({ request: { ...answering, workflow: false, stage: null }, step: SIGNED_OUT, running: true });
+  expect(replying.chat.nextStep.primary).toMatchObject({ kind: "retry", enabled: false, waits: "available when this answer ends" });
+});
+
 // whs2, 10 Dec 2026: a request outside a plan waited for a Continue that only brought the same answer. It ends now, saying
 // why, and the person's next message goes on.
 it("offers no Continue for a request outside a plan that ended early, and none while nothing waits", async () => {

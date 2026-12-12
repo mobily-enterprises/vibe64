@@ -306,6 +306,9 @@ on background commands · the full test suite, part 2 of 4 (unit tests)**,
 stopped plan's card shows its short headline, why it stopped where no AI
 explains it, and **Fix it** and **Retry**; a final check's stop is explained by
 the AI in the chat, and its commands and error lines are the AI's to read.
+**Fix it** and **Retry** work while the AI answers your message after the stop,
+when that answer builds work: they join it, and the plan is **Building** again
+with it (see [When the plan stops](plan-steps.md#when-the-plan-stops)).
 While the final check runs, the session is waiting on
 background commands: its tab shows a busy sign with the tooltip **Waiting on
 background commands**, and the session list, Colleague and agents driving

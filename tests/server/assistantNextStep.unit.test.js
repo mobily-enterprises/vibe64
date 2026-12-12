@@ -353,6 +353,41 @@ test("a stopped plan offers Fix it and Retry under its headline, and why it stop
   assert.deepEqual([elsewhere.state, elsewhere.primary, elsewhere.secondary], ["stopped", null, null]);
 });
 
+// 12 Dec 2026: the AI engine stopped a building plan; the person's "Continue!" started a turn that went on with the plan's
+// work, while Retry stayed greyed out ("available when this answer ends") and the bar said the plan was stopped. While a
+// turn runs that can carry the plan (an implementation request that may report its plan finished), Fix it and Retry
+// join it (planActionJoinsTurn); every other running turn holds them, and so does Retry whose next step is the final check.
+test("a stopped plan's Fix it and Retry go while a turn that can carry the plan runs, and wait for any other", () => {
+  const working = (fields = {}) => request("implementation", "accepted", { status: "working", mode: "auto", reviewsPlan: true, ...fields });
+  const stoppedAt = (step, reason) => ({ ...step, planState: { state: "stopped", stopped: { reason, summary: reason, message: "" } } });
+  const free = (kind, label) => ({ kind, label, enabled: true, waits: "", progress: "" });
+  const held = (kind, label) => ({ kind, label, enabled: false, waits: "available when this answer ends", progress: "" });
+  const during = (step, input = {}) => next({ step, planContinues: true, running: true, busy: "turn", request: working(), ...input });
+  // The person's message after the stop: its turn builds, so Retry joins it.
+  for (const step of [implementing, built]) {
+    assert.deepEqual(during(stoppedAt(step, "interrupted")).primary, free("retry", "Retry"), step.step);
+    const failed = during(stoppedAt(step, "check-failed"));
+    assert.deepEqual([failed.primary, failed.secondary], [free("fix", "Fix it"), free("retry", "Retry")], step.step);
+  }
+  // A Senior chat's request that reviews its plan carries it too; a message's pause goes on with Resume.
+  assert.deepEqual(during(stoppedAt(implementing, "stop"), { request: working({ mode: "senior" }) }).primary, free("retry", "Retry"));
+  assert.deepEqual(during(stoppedAt(implementing, "message")).primary, free("retry", "Resume"));
+  // A completed plan's Retry runs its final check, never beside a turn: it waits; its Fix it reopens the plan and joins.
+  const completed = during(stoppedAt({ step: "completed" }, "check-failed"));
+  assert.deepEqual([completed.primary, completed.secondary], [free("fix", "Fix it"), held("retry", "Retry")]);
+  // A turn that can't carry the plan holds both: a pass, the report turn, a reply that may only answer, a lesson's Senior
+  // turn that doesn't review its plan, a stopped request, one not yet accepted, and no request at all.
+  for (const request of [working({ workflow: false, task: "deslop" }), working({ workflow: false, stage: null, reason: "conversation" }),
+    working({ stage: "planning" }), working({ stage: "review" }), working({ mode: "senior", reviewsPlan: false }), working({ stopped: true }),
+    working({ delivery: "sending" }), null]) {
+    const card = during(stoppedAt(implementing, "check-failed"), { request });
+    assert.deepEqual([card.primary, card.secondary], [held("fix", "Fix it"), held("retry", "Retry")], JSON.stringify(request));
+  }
+  // A message being sent holds them whatever runs.
+  const sending = next({ step: stoppedAt(implementing, "interrupted"), planContinues: true, busy: "message", request: working() });
+  assert.deepEqual(sending.primary, { ...held("retry", "Retry"), waits: "available once your message is sent" });
+});
+
 // Who or what stopped a request, and when, on the viewer's clock, for everyone who reads the chat: the person who pressed
 // Stop by name, never "you"; a stop no person made says what made it. A request the person stopped has ended, so it has
 // no card of its own (10 Dec 2026): its chat's stop entry and the snackbar say it, with these words, and its status says
