@@ -168,6 +168,15 @@ each tool's own setting from it, for example:
   temporary folder beside it and renamed into place, then linked or copied
   into the working copy.
 
+A program the project's commands or tests need that the machines running them
+lack (a command-line tool such as OpenBao's `bao`, a sandbox runtime) is the
+project's to install in its Workspace setup, as a downloaded tool above: one
+pinned version, checked against its published SHA-256 before use. Workspace
+setup runs wherever the session's commands and checks run, so every one of them
+then has it, and a test that needs it never has to skip. Only a general system
+tool any project's runs could need is the host's to provide: report that one to
+the host rather than installing it.
+
 `vibe64-helper spec workspace-setup` (`npx vibe64 spec workspace-setup`
 outside a session) prints the contract. Colleague can explain it; changing the
 project's steps or scripts belongs to the coding assistant or the person.

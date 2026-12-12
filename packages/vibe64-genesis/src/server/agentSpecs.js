@@ -212,6 +212,8 @@ Steps run without a shell, so a script of the project's that a step runs sets ea
 - pip: \`PIP_CACHE_DIR=$VIBE64_SETUP_CACHE_DIR/pip\`.
 - Cargo: \`CARGO_HOME=$VIBE64_SETUP_CACHE_DIR/cargo\` (its registry and Git caches).
 - A downloaded or built tool: \`$VIBE64_SETUP_CACHE_DIR/tools/<name>-<sha256 of its inputs>\`, built in a temporary folder beside it and renamed into place, then linked or copied into the working copy.
+
+A program the project's commands or tests need that the machines running them lack (a command-line tool such as OpenBao's \`bao\`, a sandbox runtime) is the project's to install here, as a downloaded tool above: one pinned version, checked against its published SHA-256 before use. Workspace setup runs wherever the session's commands and checks run, so every one of them then has it, and a test that needs it never has to skip. Only a general system tool any project's runs could need is the host's to provide: report that one to the host rather than installing it.
 `,
     example: `
 - Prepare \`Install dependencies\` from \`package.json\` \`package-lock.json\` with \`nodejs\`: \`npm\` \`ci\`
