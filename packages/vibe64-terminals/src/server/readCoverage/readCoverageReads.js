@@ -732,7 +732,9 @@ async function claudeTranscripts({ configRoot, workdir, conversationId }) {
   const main = await claudeHistoryPath({ configRoot, workdir, conversationId }).catch(() => null);
   if (!main) return { main: [], helpers: [] };
   const directory = path.join(main.path.replace(/\.jsonl$/u, ""), "subagents");
-  const names = await readdir(directory).catch(() => []);
+  // At any depth: a Workflow's agents keep theirs in `subagents/workflows/<run>/` (12 Dec 2026: a deep run's 14 readers,
+  // Workflow agents whose briefs carried its `Deep run:` line, read 1,030 files and none counted).
+  const names = await readdir(directory, { recursive: true }).catch(() => []);
   return { main: [main.path], helpers: names.filter((name) => name.endsWith(".jsonl")).sort().map((name) => path.join(directory, name)) };
 }
 

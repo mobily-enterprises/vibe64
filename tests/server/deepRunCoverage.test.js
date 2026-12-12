@@ -330,7 +330,7 @@ test("Codex: a thread's rollout and its spawned threads' are found and their she
   await f.tick(1);
 });
 
-test("Claude Code: a conversation's transcript and its helper agents' are found where Claude Code keeps them", async (t) => {
+test("Claude Code: a conversation's transcript and its helper agents', a Workflow's included, are found where Claude Code keeps them", async (t) => {
   const f = await fixture(t);
   const configRoot = path.join(f.root, "claude-config");
   const id = "6f1d9a52-3c1b-4e43-9a7e-2f8f4c1b0a11";
@@ -340,8 +340,12 @@ test("Claude Code: a conversation's transcript and its helper agents' are found 
   await writeFile(path.join(project, id, "subagents", "agent-b.jsonl"), "{}\n");
   await writeFile(path.join(project, id, "subagents", "agent-a.jsonl"), "{}\n");
   await writeFile(path.join(project, id, "subagents", "agent-a.meta.json"), "{}\n");
+  // A Workflow's agents keep theirs a folder deeper.
+  await mkdir(path.join(project, id, "subagents", "workflows", "wf_1"), { recursive: true });
+  await writeFile(path.join(project, id, "subagents", "workflows", "wf_1", "agent-c.jsonl"), "{}\n");
   assert.deepEqual(await claudeTranscripts({ configRoot, workdir: f.source, conversationId: id }), {
     main: [path.join(project, `${id}.jsonl`)],
-    helpers: [path.join(project, id, "subagents", "agent-a.jsonl"), path.join(project, id, "subagents", "agent-b.jsonl")]
+    helpers: [path.join(project, id, "subagents", "agent-a.jsonl"), path.join(project, id, "subagents", "agent-b.jsonl"),
+      path.join(project, id, "subagents", "workflows", "wf_1", "agent-c.jsonl")]
   });
 });
