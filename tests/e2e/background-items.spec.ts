@@ -166,9 +166,8 @@ test("lists a background command with its ticking time and Stop, stops it, and t
   const clock = row(page, label).locator(".vibe64-background-item__time");
   const first = await clock.textContent();
   expect(first).toMatch(/^\d+:\d\d$/u);
-  // The one fixed wait: a second and a bit, to see the clock tick.
-  await page.waitForTimeout(1_100);
-  expect(await clock.textContent()).not.toBe(first);
+  // The clock ticks: its text moves on from the first reading within its next second.
+  await expect(clock).not.toHaveText(first ?? "");
   await expect(stop(page, label)).toBeVisible();
 
   const answer = Promise.withResolvers<void>();
