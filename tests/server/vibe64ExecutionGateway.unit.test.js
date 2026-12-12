@@ -20,6 +20,7 @@ import {
   assertActorHomeEnv,
   assertManagedSourceFilesystemActor,
   hostIsManaged,
+  processMatchesActor,
   realUserActorRequiresInstalledHelper
 } from "../../packages/vibe64-execution/src/server/policy/permissionPolicy.js";
 import { pathInsideOrEqual } from "../../packages/vibe64-execution/src/server/normalize.js";
@@ -69,6 +70,15 @@ after(async () => {
   configureVibe64Host(null);
   await rm(HOST_ROOT, { recursive: true, force: true });
 });
+
+// These tests describe a person's own computer, where Vibe64 runs as its person, in their account's own group. A host
+// may start them in another (a host machine may run a session's commands in a shared group), where this
+// process is not the account's own identity: a command as the account then needs the helper, and none keeps the
+// launching shell's PATH or runtime directory. Such a test runs in the account's own group, on any machine.
+function inAccountsOwnGroup(t) {
+  const { gid } = os.userInfo();
+  t.mock.method(process, "getgid", () => gid);
+}
 
 function useHost(t, profile) {
   configureVibe64Host(profile);
@@ -545,7 +555,8 @@ test("execution gateway does not let request env override shared tool cache poli
   });
 });
 
-test("execution gateway owner-user actor exposes matching real-user env", async () => {
+test("execution gateway owner-user actor exposes matching real-user env", async (t) => {
+  inAccountsOwnGroup(t);
   const currentUser = os.userInfo();
   const result = await runVibe64Command({
     actor: "owner-user",
@@ -730,6 +741,7 @@ test("execution gateway gives preview and terminal commands the same runtime PAT
 });
 
 test("standalone capture and dynamic PTY find tools on the launching shell PATH", async (t) => {
+  inAccountsOwnGroup(t);
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-local-tool-path-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   await writeExecutable(path.join(root, "local-editor-tool"), "#!/bin/sh\nprintf 'local-tool-found:%s\\n' \"$TERMINAL_ID\"\n");
@@ -837,12 +849,15 @@ test("commands never get the server's own NODE_ENV, and the project's own NODE_E
 });
 
 test("everything a session runs gets APP_ENV=development and V64_MACHINE_PROFILE=development, Preview NODE_ENV=development by default, and a staging command only its host's", async (t) => {
-  // A host that serves the editor itself as a production application.
-  const saved = process.env.APP_ENV;
-  process.env.APP_ENV = "production";
+  // A host that serves the editor itself as a production application, on a machine profile of its own (an editor
+  // started by a session's Preview has the session's development profile).
+  const saved = { APP_ENV: process.env.APP_ENV, V64_MACHINE_PROFILE: process.env.V64_MACHINE_PROFILE };
+  Object.assign(process.env, { APP_ENV: "production", V64_MACHINE_PROFILE: "editor-machine" });
   t.after(() => {
-    if (saved === undefined) delete process.env.APP_ENV;
-    else process.env.APP_ENV = saved;
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   });
   const print = "process.stdout.write(JSON.stringify([process.env.APP_ENV ?? 'unset', process.env.NODE_ENV ?? 'unset', "
     + "process.env.V64_MACHINE_PROFILE ?? 'unset']))";
@@ -1326,7 +1341,8 @@ test("execution gateway env policies keep staging commands away from session-onl
   });
 });
 
-test("execution gateway gives staging commands staging DB env, Git identity, shared cache, and GitHub transport", async () => {
+test("execution gateway gives staging commands staging DB env, Git identity, shared cache, and GitHub transport", async (t) => {
+  inAccountsOwnGroup(t);
   const currentUser = os.userInfo();
   const result = await runVibe64Command({
     env: NO_PERSON_GIT_CONFIG_ENV,
@@ -2327,7 +2343,8 @@ test("execution gateway rejects an actor HOME mismatch", () => {
   });
 });
 
-test("execution gateway owner-user actor resolves to the OS user home", async () => {
+test("execution gateway owner-user actor resolves to the OS user home", async (t) => {
+  inAccountsOwnGroup(t);
   const user = os.userInfo();
   const result = await runVibe64Command({
     actor: "owner-user",
@@ -2878,18 +2895,46 @@ test("execution gateway helper-backed pty evaluates terminal args and env factor
 });
 
 
-test("execution gateway retains the runtime directory only for the same OS identity", async () => {
+// 12 Dec 2026: a managed host ran the editor in a shared group, not the one its account record names, and the
+// editor's own commands counted as another identity: they lost their runtime folder (and, off a managed host, the
+// launching shell's PATH). A runtime folder and a shell's PATH belong to the account's uid, so the editor's own commands
+// keep them; its actor still names the record's group, the only one the host's helper accepts for a managed start
+// (executionIdentity.js), and a person's command in the wrong group still counts as another identity.
+test("the editor's own commands keep their runtime folder in a group the account record doesn't name, and its actor keeps the record's group", async (t) => {
+  const record = os.userInfo();
+  t.mock.method(process, "getgid", () => record.gid + 1000);
+  assert.equal(currentActorUser().gid, record.gid, "the record's group, which the host's helper checks");
+  const runtimeDir = await mkdtemp(path.join(os.tmpdir(), "v64-editor-group-"));
+  t.after(() => rm(runtimeDir, { recursive: true, force: true }));
+  for (const actor of ["daemon", "app"]) {
+    const result = await runVibe64Command({ actor, command: process.execPath,
+      args: ["-e", "console.log(JSON.stringify({ runtime: process.env.XDG_RUNTIME_DIR }))"],
+      baseEnv: { XDG_RUNTIME_DIR: runtimeDir }, gitIdentity: "none"
+    });
+    assert.equal(result.ok, true, result.error || result.output);
+    assert.deepEqual(JSON.parse(result.stdout), { runtime: runtimeDir }, actor);
+  }
+  const person = { actor: "owner-user", requiresRealUser: true, user: currentActorUser() };
+  assert.equal(processMatchesActor(person), false, "a person's command in another group is still another identity");
+  assert.equal(realUserActorRequiresInstalledHelper(person), true);
+});
+
+test("execution gateway retains the runtime directory only for the same OS identity", async (t) => {
+  inAccountsOwnGroup(t);
   const runtimeDir = await mkdtemp(path.join(os.tmpdir(), "v64-runtime-env-"));
   try {
+    // These commands name no one, so nothing reads the account's Git identity.
     for (const actor of ["daemon", "app"]) {
       const result = await runVibe64Command({ actor, command: process.execPath,
         args: ["-e", "console.log(JSON.stringify({ runtime: process.env.XDG_RUNTIME_DIR }))"],
-        baseEnv: { XDG_RUNTIME_DIR: runtimeDir }
+        baseEnv: { XDG_RUNTIME_DIR: runtimeDir }, gitIdentity: "none"
       });
       assert.equal(result.ok, true, result.error || result.output);
       assert.deepEqual(JSON.parse(result.stdout), { runtime: runtimeDir });
     }
-    const user = currentActorUser();
+    // This OS identity with a home of the test's own, where its Git config is read, never the account's own home.
+    const user = { ...currentActorUser(), home: path.join(runtimeDir, "home") };
+    await mkdir(user.home);
     assert.equal(resolveCommandEnv({ actor: { user: { ...user, uid: user.uid + 1 } },
       baseEnv: { XDG_RUNTIME_DIR: runtimeDir } }).XDG_RUNTIME_DIR, undefined);
     assert.equal(resolveCommandEnv({ actor: { user },

@@ -39,6 +39,20 @@ function backgroundItemsKey(items) {
   return JSON.stringify(items.map(({ id, status }) => [id, status]));
 }
 
+/**
+ * A session read's Main turn with the background items its working line last showed live, while that same turn is
+ * active. Only live updates carry the list, and a page that reads the session again (after a stop of one item, say)
+ * shows that read in place of the last published turn, so the read must carry the list too.
+ * @param {Record<string, any> | null | undefined} turn the turn as the session's read has it
+ * @param {({ turnId?: string } & Record<string, unknown>) | null | undefined} shown the turn the list was shown for, and
+ *   the turn's fields that show it
+ */
+function withShownBackgroundItems(turn, shown) {
+  if (!turn?.active || !shown?.turnId || shown.turnId !== turn.id) return turn;
+  const { turnId: _turnId, ...fields } = shown;
+  return { ...turn, ...fields };
+}
+
 const CODEX_BACKGROUND_ITEMS_REASON = "codex-background-items";
 
 /**
@@ -98,12 +112,27 @@ function createCodexBackgroundItems({ createStore }) {
     return { ...event, payload: { ...event.payload, agentSession: withItems(agentSession, items) } };
   }
 
-  return Object.freeze({ applicationEvent });
+  /**
+   * A session read's Main turn with the background commands last listed for it (withShownBackgroundItems).
+   * @param {string} sessionId
+   * @param {Record<string, any> | null | undefined} turn
+   */
+  function readTurn(sessionId, turn) {
+    const shown = sessions.get(sessionId);
+    // With nothing listed the read goes as it is, as the turn snapshot does.
+    if (!shown?.items.length) return turn;
+    return withShownBackgroundItems(turn, { turnId: shown.agentSession?.turn?.id, backgroundItems: shown.items });
+  }
+
+  return Object.freeze({
+    applicationEvent,
+    readTurn
+  });
 }
 
 export {
   backgroundItemsFrom,
   backgroundItemsKey,
   createCodexBackgroundItems,
-  CODEX_BACKGROUND_ITEMS_REASON
+  withShownBackgroundItems
 };

@@ -30,6 +30,60 @@ import { runVibe64Command } from "../../packages/vibe64-execution/src/server/ind
 
 const execFileAsync = promisify(execFile);
 
+// A file's ACL is set and read through tar's own ACL support, the archive's (tar --acls), so the rehearsal needs no ACL
+// tools, which a host may lack (12 Dec 2026: no setfacl or getfacl where the editor ran its tests).
+function tarHeader(name, size, type) {
+  const header = Buffer.alloc(512);
+  header.write(name, 0, 100);
+  header.write("0000600\0", 100);
+  header.write("0000000\0", 108);
+  header.write("0000000\0", 116);
+  header.write(`${size.toString(8).padStart(11, "0")}\0`, 124);
+  header.write(`${Math.floor(Date.now() / 1000).toString(8).padStart(11, "0")}\0`, 136);
+  header.write("        ", 148);
+  header.write(type, 156);
+  header.write("ustar\0", 257);
+  header.write("00", 263);
+  const sum = header.reduce((total, byte) => total + byte, 0);
+  header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+  return header;
+}
+
+function tarBlocks(buffer) {
+  return Buffer.concat([buffer, Buffer.alloc((512 - (buffer.length % 512)) % 512)]);
+}
+
+/** Writes `text` to `file` with an ACL entry giving `group` read and write, as tar --acls restores one. */
+async function writeFileWithGroupAcl(file, text, group) {
+  const acl = `user::rw-,group::r--,group:${group}:rw-,mask::rw-,other::---`;
+  const body = ` SCHILY.acl.access=${acl}\n`;
+  let length = body.length + 1;
+  while (String(length).length + body.length !== length) length = String(length).length + body.length;
+  const pax = Buffer.from(`${length}${body}`);
+  const data = Buffer.from(text);
+  const name = path.basename(file);
+  const archive = path.join(path.dirname(file), `.${name}.acl.tar`);
+  await writeFile(archive, Buffer.concat([tarHeader(`PaxHeaders/${name}`, pax.length, "x"), tarBlocks(pax),
+    tarHeader(name, data.length, "0"), tarBlocks(data), Buffer.alloc(1024)]));
+  try {
+    await execFileAsync("tar", ["--acls", "-xf", archive, "-C", path.dirname(file)]);
+  } finally {
+    await rm(archive, { force: true });
+  }
+}
+
+/** The file's access ACL as tar --acls archives it, one entry a line. */
+async function accessAclOf(file) {
+  const { stdout } = await execFileAsync("tar", ["--acls", "--format=pax", "-cf", "-", "-C", path.dirname(file),
+    path.basename(file)], { encoding: "latin1", maxBuffer: 16 * 1024 * 1024 });
+  const key = " SCHILY.acl.access=";
+  const at = stdout.indexOf(key);
+  if (at === -1) return "";
+  // A pax record is "<its length> <key>=<value>\n", the length counting its own digits.
+  const digits = /\d+$/u.exec(stdout.slice(Math.max(0, at - 20), at))?.[0] || "";
+  return stdout.slice(at + key.length, at - digits.length + Number(digits) - 1);
+}
+
 async function withArchiveTest(callback) {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-project-delete-"));
   try {
@@ -325,15 +379,14 @@ test("archive recovery rehearsal restores session source and conversation ACLs a
         recursive: true
       })
     ]);
-    await Promise.all([
-      writeFile(sessionSourceFile, "export const city = 'recoverable';\n", "utf8"),
-      writeFile(conversationFile, "{\"role\":\"user\",\"content\":\"recover me\"}\n", "utf8")
-    ]);
     const currentGroup = String((await execFileAsync("id", ["-gn"])).stdout || "").trim();
     await Promise.all([
-      execFileAsync("setfacl", ["-m", `g:${currentGroup}:rw`, sessionSourceFile]),
-      execFileAsync("setfacl", ["-m", `g:${currentGroup}:rw`, conversationFile])
+      writeFileWithGroupAcl(sessionSourceFile, "export const city = 'recoverable';\n", currentGroup),
+      writeFileWithGroupAcl(conversationFile, "{\"role\":\"user\",\"content\":\"recover me\"}\n", currentGroup)
     ]);
+    for (const file of [sessionSourceFile, conversationFile]) {
+      assert.match(await accessAclOf(file), new RegExp(`^group:${currentGroup}:rw-$`, "mu"), "the source has the ACL");
+    }
     const service = createProjectArchiveService({
       clock: () => new Date("2026-08-16T12:34:56.789Z"),
       closeProjectRuntime: async () => ({
@@ -398,11 +451,7 @@ test("archive recovery rehearsal restores session source and conversation ACLs a
       "{\"role\":\"user\",\"content\":\"recover me\"}\n"
     );
     for (const restoredFile of [restoredSessionSourceFile, restoredConversationFile]) {
-      const acl = String((await execFileAsync("getfacl", [
-        "--omit-header",
-        restoredFile
-      ])).stdout || "");
-      assert.match(acl, new RegExp(`^group:${currentGroup}:rw-`, "mu"));
+      assert.match(await accessAclOf(restoredFile), new RegExp(`^group:${currentGroup}:rw-$`, "mu"));
     }
 
     await appendFile(path.join(archived.bundlePath, "runtime-state.tgz"), "corrupt", "utf8");

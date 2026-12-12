@@ -111,6 +111,7 @@
       "tests/e2e/ai-task-presence.spec.ts": 160000,
       "tests/e2e/ai-task-window.spec.ts": 840000,
       "tests/e2e/assistant-status.spec.ts": 900000,
+      "tests/e2e/background-items.spec.ts": 190000,
       "tests/e2e/database-erd-sharing.spec.ts": 1320000,
       "tests/e2e/direct-chat.spec.ts": 1620000,
       "tests/e2e/file-area-links.spec.ts": 360000,

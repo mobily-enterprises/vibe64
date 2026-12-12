@@ -32,6 +32,12 @@
     @resend-turn="resendOptimisticMessage"
     @reload="reloadChatPane"
   >
+    <template #hints-overlay>
+      <!-- What the turn runs in the background, in a panel over the chat just above the message box and its voice
+           controls, which the running figure icon beside the tests icon opens and closes; the working line keeps its
+           one line. -->
+      <Vibe64BackgroundTasksPanel :id="backgroundTasksPanelId" :state="backgroundItems" :button-id="backgroundTasksButtonId" />
+    </template>
     <template #hints>
       <AssistantComposerSupport
         :activity="{ label: composerAssistantLabel, animated: composerActivityAnimated }"
@@ -48,8 +54,6 @@
           <span>Assistant is working<span class="studio-autopilot__reasoning-dots" aria-hidden="true"><span class="studio-autopilot__reasoning-dot">.</span><span class="studio-autopilot__reasoning-dot">.</span><span class="studio-autopilot__reasoning-dot">.</span></span></span>
         </template>
       </AssistantComposerSupport>
-      <!-- What the turn waits on in the background, under the working line while it says so, each with its own Stop. -->
-      <Vibe64BackgroundItems :state="backgroundItems" />
     </template>
     <template #composer="{ composerBlocked, setVoiceFeedbackTarget }">
       <div
@@ -96,7 +100,13 @@
           :pending-action="routingActionSending"
           @primary="sendRoutingAction"
           @secondary="pressNextStepSecondary"
-        />
+        >
+          <!-- Right of the host's tests icon on the plan line, in its place where there is none; its place is kept while
+               the turn works, so the actions after it never slide. -->
+          <template v-if="backgroundTasksPlaced" #background-tasks>
+            <Vibe64BackgroundTasksButton :state="backgroundItems" :panel-id="backgroundTasksPanelId" :button-id="backgroundTasksButtonId" />
+          </template>
+        </Vibe64NextStep>
         <div v-if="composerHeldReason" :id="composerHeldReasonId" class="text-body-small mb-1 px-2" role="status" data-testid="vibe64-composer-held">{{ composerHeldReason }}</div>
         <Vibe64PassSuggestion v-if="passSuggestionVisible" :passes="passes" :pass="passes.recommendation.value" />
         <Vibe64AutopilotPromptTextarea
@@ -153,6 +163,12 @@
               <!-- Where the host's session-checks icon goes when no next step shows: after the chat mode button, before
                    Add to message. -->
               <span v-if="sessionChecks && !nextStep" :id="checksComposerHostId" class="studio-autopilot__composer-checks" />
+              <!-- While the AI has background tasks: right of the tests icon, or in its place where there is none; its place
+                   is kept while the turn works, so the icons after it never slide. -->
+              <Vibe64BackgroundTasksButton
+                v-if="!nextStep && backgroundTasksPlaced"
+                :state="backgroundItems" :panel-id="backgroundTasksPanelId" :button-id="backgroundTasksButtonId"
+              />
               <v-menu eager location="top start" :close-on-content-click="false">
                 <template #activator="{ props: menuProps }">
                   <v-btn
@@ -283,7 +299,8 @@ import { vibe64AssistantSelectionLabel } from "@local/vibe64-runtime/shared";
 import { computed, inject, nextTick, onScopeDispose, ref, useId, watch } from "vue";
 import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
 import Vibe64AgentPlanUsage from "@/components/studio/vibe64-session/Vibe64AgentPlanUsage.vue";
-import Vibe64BackgroundItems from "./Vibe64BackgroundItems.vue";
+import Vibe64BackgroundTasksButton from "./Vibe64BackgroundTasksButton.vue";
+import Vibe64BackgroundTasksPanel from "./Vibe64BackgroundTasksPanel.vue";
 import Vibe64NextStep from "./Vibe64NextStep.vue";
 import Vibe64ProblemConsents from "./Vibe64ProblemConsents.vue";
 import Vibe64SecretQuestions from "./Vibe64SecretQuestions.vue";
@@ -361,6 +378,9 @@ const composerHeldReasonId = `studio-autopilot-held-${useId()}`;
 // Where the host's session-checks icon goes: beside the plan line's actions, or after the message box's chat mode button.
 const checksPlanHostId = `studio-autopilot-checks-plan-${useId()}`;
 const checksComposerHostId = `studio-autopilot-checks-composer-${useId()}`;
+// The background tasks panel, and the icon that opens it, where focus goes back as the person closes it.
+const backgroundTasksPanelId = `studio-autopilot-background-tasks-${useId()}`;
+const backgroundTasksButtonId = `studio-autopilot-background-tasks-icon-${useId()}`;
 const composerAttachmentState = ref({
   count: 0,
   hasUnresolved: false,
@@ -436,17 +456,22 @@ const composerAssistantLabel = computed(() => {
 // The label pulses only while work is in progress; waiting, approval, restriction, typing and status labels stay still.
 const composerActivityAnimated = computed(() => testApproval.value?.state !== "waiting" && thinkingVisible.value &&
   !props.conversationLog?.error && !assistantRestrictionMessage.value && thinkingAnimated.value);
-// What the turn runs in the background (public #64), listed under the working line while the line speaks for the turn
-// (no restriction, approval or error label in its place), each item with its own Stop beside the turn's.
+// What the turn runs in the background (public #64): the running-figure icon and its panel show while the working line
+// speaks for the turn (no restriction, approval or error label in its place), each item with its own Stop beside the
+// turn's.
 const agentTurn = computed(() => props.session?.agentSession?.turn || {});
 const backgroundItems = useVibe64BackgroundItems({
   active: () => backgroundItemsOnWorkingLine({ active: agentActive.value, observationLost: agentObservationLost.value,
     reconnecting: connectionRecoveryVisible.value, phase: agentTurn.value.phase }) &&
     composerAssistantLabel.value === thinkingLabel.value,
   items: () => agentTurn.value.backgroundItems,
+  count: () => agentTurn.value.backgroundTasks,
   unknown: () => agentTurn.value.backgroundItemsUnknown === true,
   stop: (itemId) => props.conversationRuntime.stopBackgroundItem(itemId)
 });
+// The icon's place: kept, unseen, for the whole of a working turn, so it appears and goes without moving the icons
+// after it; shown while the turn has background tasks.
+const backgroundTasksPlaced = computed(() => backgroundItems.visible || agentActive.value);
 function showApprovedMessage(entry) {
   mainChat.value?.querySelector(`.vibe64-conversation-log [data-approval-id="${CSS.escape(entry.id)}"]`)
     ?.scrollIntoView({ block: "center", behavior: "smooth" });

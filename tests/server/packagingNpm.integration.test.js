@@ -4,7 +4,7 @@
 // the CLI building the same tarball bytes outside the editor.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { readFile, readdir } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -57,8 +57,21 @@ function canaryFiles(body = "export const answer = 42;\n", version = "0.1.0") {
   };
 }
 
+// A managed host's PATH starts with a guard whose `npm` refuses any command that
+// declared no runtime (a host machine's own npm wrapper): the `npm` Vibe64
+// runs must be the one it is given, never whatever PATH finds first.
+async function refusingNpmEnvironment(t) {
+  const bin = path.join(await temporaryFolder(t, "vibe64-npm-guard-"), "bin");
+  await mkdir(bin);
+  const npm = path.join(bin, "npm");
+  await writeFile(npm, `#!${process.execPath}\nprocess.stderr.write("Vibe64 runtime error: npm requires runtime node26.\\nDeclared runtimes: (none).\\n");\nprocess.exit(127);\n`);
+  await chmod(npm, 0o755);
+  return { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH || ""}` };
+}
+
 test("an npm library is built once, dry-run, published, read back and re-released safely", { timeout: 600_000 }, async (t) => {
   const registry = await startVerdaccio(t);
+  const hostEnvironment = await refusingNpmEnvironment(t);
   const project = await gitProject(t, canaryFiles());
   const store = await temporaryFolder(t, "vibe64-npm-results-");
   const userconfig = npmTokenUserconfig({ registry: registry.url, token: registry.token });
@@ -87,18 +100,20 @@ test("an npm library is built once, dry-run, published, read back and re-release
   assert.equal(verified.ok, true);
   assert.equal(verified.account, "canary");
 
-  // Dry run first: the exact tarball, its contents, nothing published. A host
-  // may run its own npm (here this Node with its bundled npm CLI).
-  const npmCli = path.join(path.dirname(process.execPath), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js");
-  const dryTarget = { ...target, settings: { ...target.settings, npm: [process.execPath, npmCli] } };
+  // Dry run first: the exact tarball, its contents, nothing published. The host
+  // runs its own npm, as a host's publisher does (here this Node with the npm CLI
+  // running these tests, which need not sit beside Node: Nix ships them as
+  // separate packages); the `npm` first on PATH refuses.
+  assert.ok(process.env.npm_execpath, "Run this test through npm test so its npm entry point is supplied.");
+  const hostTarget = { ...target, settings: { ...target.settings, npm: [process.execPath, process.env.npm_execpath] } };
   const dry = await withStageCredentials({ credentials: npmDestination.credentials, obtainCredential }, (credentials) => npmDestination.dryRun({
-    baseEnvironment: process.env,
-    target: dryTarget, version: "0.1.0", artifacts: built.artifacts, credentials
+    baseEnvironment: hostEnvironment,
+    target: hostTarget, version: "0.1.0", artifacts: built.artifacts, credentials
   }));
   assert.equal(dry.alreadyPublished, false);
   assert.equal(dry.previousVersion, null);
   await assert.rejects(withStageCredentials({ credentials: npmDestination.credentials, obtainCredential }, (credentials) => npmDestination.dryRun({
-    baseEnvironment: process.env,
+    baseEnvironment: hostEnvironment,
     target: { ...target, settings: { ...target.settings, npm: [process.execPath, "-e", "process.exit(3)"] } }, version: "0.1.0", artifacts: built.artifacts, credentials
   })), /dry run refused/u, "the host's npm command is the one that runs");
   assert.deepEqual(dry.files.map(({ path: file }) => file), ["index.js", "package.json", "README.md", "stamp.txt"]);
@@ -107,24 +122,24 @@ test("an npm library is built once, dry-run, published, read back and re-release
   assert.equal(before.published, false);
 
   // Publish, proven by the registry's own integrity value.
-  const published = await publishTarget({ baseEnvironment: process.env, destination: npmDestination, target, version: "0.1.0", artifacts: built.artifacts, obtainCredential });
+  const published = await publishTarget({ baseEnvironment: hostEnvironment, destination: npmDestination, target: hostTarget, version: "0.1.0", artifacts: built.artifacts, obtainCredential });
   assert.equal(published.status, "proven");
   assert.equal(published.alreadyPublished, false);
   assert.equal(published.proof.integrity, dry.integrity);
   assert.equal(published.proof.channelVersion, "0.1.0");
 
   // Idempotent: re-running finds the same bytes already published.
-  const rerun = await publishTarget({ baseEnvironment: process.env, destination: npmDestination, target, version: "0.1.0", artifacts: built.artifacts, obtainCredential });
+  const rerun = await publishTarget({ baseEnvironment: hostEnvironment, destination: npmDestination, target: hostTarget, version: "0.1.0", artifacts: built.artifacts, obtainCredential });
   assert.equal(rerun.alreadyPublished, true);
   assert.equal(rerun.checksum, published.checksum);
-  assert.equal(await publishTarget({ baseEnvironment: process.env, destination: npmDestination, target, version: "0.1.0", artifacts: built.artifacts, previous: published, obtainCredential }), published);
+  assert.equal(await publishTarget({ baseEnvironment: hostEnvironment, destination: npmDestination, target: hostTarget, version: "0.1.0", artifacts: built.artifacts, previous: published, obtainCredential }), published);
 
   // Different contents under the same version are refused, never overwritten.
   const changed = await commitFiles(project.root, { "index.js": "export const answer = 43;\n" }, "Change without a version bump");
   const changedPackaging = await inspectVibe64Packaging({ projectRoot: project.root });
   const mismatched = await buildPackage({ baseEnvironment: process.env, projectRoot: project.root, commit: changed.commit, packaging: changedPackaging, packageId: "sdk", version: "0.1.0", resultStore: store });
   await assert.rejects(
-    publishTarget({ baseEnvironment: process.env, destination: npmDestination, target, version: "0.1.0", artifacts: mismatched.artifacts, obtainCredential }),
+    publishTarget({ baseEnvironment: hostEnvironment, destination: npmDestination, target: hostTarget, version: "0.1.0", artifacts: mismatched.artifacts, obtainCredential }),
     (error) => error.code === "VIBE64_PUBLISH_VERSION_CONFLICT" && /different contents/u.test(error.message)
   );
 
@@ -135,12 +150,12 @@ test("an npm library is built once, dry-run, published, read back and re-release
   const next = await commitFiles(project.root, Object.fromEntries(change.files.map((file) => [file.path, file.after])), "Release 0.2.0");
   const nextBuilt = await buildPackage({ baseEnvironment: process.env, projectRoot: project.root, commit: next.commit, packaging: changedPackaging, packageId: "sdk", version: "0.2.0", resultStore: store });
   const nextDry = await withStageCredentials({ credentials: npmDestination.credentials, obtainCredential }, (credentials) => npmDestination.dryRun({
-    baseEnvironment: process.env,
-    target, version: "0.2.0", artifacts: nextBuilt.artifacts, credentials
+    baseEnvironment: hostEnvironment,
+    target: hostTarget, version: "0.2.0", artifacts: nextBuilt.artifacts, credentials
   }));
   assert.equal(nextDry.previousVersion, "0.1.0");
   assert.deepEqual(nextDry.diff, { added: [], removed: [], changed: ["index.js", "package.json"] });
-  const nextPublished = await publishTarget({ baseEnvironment: process.env, destination: npmDestination, target, version: "0.2.0", artifacts: nextBuilt.artifacts, obtainCredential });
+  const nextPublished = await publishTarget({ baseEnvironment: hostEnvironment, destination: npmDestination, target: hostTarget, version: "0.2.0", artifacts: nextBuilt.artifacts, obtainCredential });
   assert.equal(nextPublished.proof.channelVersion, "0.2.0");
 
   // The CLI, outside the editor, builds the same tarball bytes from the same commit.

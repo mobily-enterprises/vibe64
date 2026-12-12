@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
 import {
   beginTerminalNamespaceOperation,
   closeTerminalSession,
@@ -544,7 +545,7 @@ test("terminal close stops its process tree but stays pending until stop cleanup
   try {
     await waitFor(() => /SHELL:\d+ CHILD:\d+/u.test(
       readTerminalSession(session.id, { namespace }).output
-    ));
+    ), { describe: () => JSON.stringify(readTerminalSession(session.id, { namespace })) });
     const processIds = /SHELL:(\d+) CHILD:(\d+)/u.exec(
       readTerminalSession(session.id, { namespace }).output
     ).slice(1).map(Number);
@@ -1258,7 +1259,8 @@ test("terminal sessions surface close hook failures", async () => {
   }
 });
 
-function waitFor(predicate, { timeoutMs = 2000, intervalMs = 25 } = {}) {
+// describe(): what the timeout's error adds, so a run that times out says what it found instead.
+function waitFor(predicate, { timeoutMs = 2000, intervalMs = 25, describe = () => "" } = {}) {
   return new Promise((resolve, reject) => {
     const startedAt = Date.now();
     const timer = setInterval(() => {
@@ -1269,20 +1271,30 @@ function waitFor(predicate, { timeoutMs = 2000, intervalMs = 25 } = {}) {
       }
       if (Date.now() - startedAt > timeoutMs) {
         clearInterval(timer);
-        reject(new Error("Timed out waiting for terminal output."));
+        const found = describe();
+        reject(new Error(`Timed out waiting for terminal output.${found ? ` ${found}` : ""}`));
       }
     }, intervalMs);
   });
 }
 
+// A killed process nobody has reaped yet is a zombie, and has ended all the same (processEnded): an orphan waits for
+// its init, and a host's may never reap one (12 Dec 2026: a host ran the tests under an init that reaps none, and a
+// terminal's ended child stayed listed).
 function processIsAlive(pid) {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     if (error?.code === "ESRCH") {
       return false;
     }
+    throw error;
+  }
+  if (process.platform !== "linux") return true;
+  try {
+    return !processEnded(linuxProcessStat(readFileSync(`/proc/${pid}/stat`, "utf8")));
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
     throw error;
   }
 }

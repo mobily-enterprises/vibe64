@@ -75,7 +75,9 @@ test("the full server suite loads the host path guard and the skipped disk flush
   const flush = `--import=${new URL("../../tooling/test-skip-disk-flush.mjs", import.meta.url).href}`;
   const blocking = `--import=${new URL("../../tooling/test-report-blocking-stdout.mjs", import.meta.url).href}`;
   const { args, env } = serverTestRun({ [BUDGET_VARIABLE]: "3", NODE_OPTIONS: "--no-warnings" });
-  assert.equal(env.NODE_OPTIONS, `--no-warnings ${guard} ${flush} ${blocking}`);
+  // The guard's entry names the run's TMPDIR, which a command a test starts with a TMPDIR of its own still counts.
+  const runTemp = `${guard}?run-tmpdir=${encodeURIComponent(os.tmpdir())}`;
+  assert.equal(env.NODE_OPTIONS, `--no-warnings ${runTemp} ${flush} ${blocking}`);
   assert.ok(args.includes("--test-concurrency=3"));
   assert.equal(args.at(-1), "tests/server/*.test.js");
   // Preloads already in NODE_OPTIONS are not added twice.
@@ -117,6 +119,12 @@ test("every test run is APP_ENV=test, as jskit test runs it, and none runs where
   }
 });
 
+test("the full server suite gives its run a home of its own inside its TMPDIR, never the account's", () => {
+  const { env } = serverTestRun({ ...process.env, HOME: "/etc/codex/someone", TMPDIR: os.tmpdir() });
+  assert.ok(env.HOME.startsWith(`${os.tmpdir()}/`), env.HOME);
+  assert.equal(env.XDG_CACHE_HOME, undefined, "the account's cache folder is not named, so it follows the run's HOME");
+});
+
 test("tests run without the Vibe64 session the shell belongs to, keeping the rest of its environment", () => {
   const wrapper = path.join(os.tmpdir(), "v64-managed-git");
   const shell = {
@@ -127,6 +135,8 @@ test("tests run without the Vibe64 session the shell belongs to, keeping the res
     GENESIS_SESSION_ID: "host-session",
     VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR: wrapper,
     VIBE64_CODEX_GIT_COMMAND_SOCKET: "/host/git.sock",
+    // The record where the host's runtime guard notes the tools it refuses the check running the tests.
+    VIBE64_BLOCKED_TOOLS_FILE: "/host/tmp/vibe64-blocked-tools-check",
     VIBE64_PROJECTS_ROOT: "/kept/projects",
     HOME: "/kept/home",
     PATH: [`${wrapper}${path.sep}`, "/usr/local/bin", "", "/usr/bin"].join(path.delimiter)
@@ -141,7 +151,7 @@ test("tests run without the Vibe64 session the shell belongs to, keeping the res
   // The full server suite takes the same environment.
   const { env } = serverTestRun(shell);
   for (const name of ["VIBE64_SYSTEM_ROOT", "VIBE64_APP_ROOT", "GENESIS_PROJECT_ROOT", "GENESIS_SESSION_ID", "VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR",
-    "VIBE64_CODEX_GIT_COMMAND_SOCKET"]) {
+    "VIBE64_CODEX_GIT_COMMAND_SOCKET", "VIBE64_BLOCKED_TOOLS_FILE"]) {
     assert.equal(name in env, false, name);
   }
   assert.equal(env.PATH, kept.PATH);

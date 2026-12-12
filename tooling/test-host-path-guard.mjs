@@ -17,20 +17,24 @@ const SYSTEM_ROOTS = Object.freeze(["/var/lib", "/var/cache", "/opt", "/etc", "/
 // readable-check: allow optional-call - platform object: process.getuid() and process.getgid() exist only on POSIX
 const OWN_RUNTIME_ROOT = `/run/user/${process.getuid?.() ?? os.userInfo().uid}`;
 // So is the temporary folder the tests were given (TMPDIR), wherever the host keeps it, even in a system location
-// (a host may keep a session's TMPDIR below /var/lib), unless it is a system root itself.
+// (a host may keep a session's TMPDIR below /var/lib), unless it is a system root or holds one.
 const OWN_TEMP_ROOT = path.resolve(os.tmpdir());
+// And the run's TMPDIR, which the runner names in this module's address (withHostPathGuard in
+// tooling/run-targeted-tests.mjs), so it reaches every Node child as NODE_OPTIONS does: a command a test starts may run
+// with a TMPDIR of its own (a session's Preview) and still change the folders the test gave it below the run's.
+const RUN_TEMP_ROOT = runTempRoot(new URL(import.meta.url).searchParams.get("run-tmpdir"));
 // And the checkout whose tests these are, wherever it is kept: a host may keep a session's checkout below /var/lib.
 // Its tests start the tools its own node_modules holds (esbuild) and change files below it, as they may wherever a
 // checkout lives; everything else in a system location stays refused.
 const OWN_CHECKOUT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
-// And the account's own home and cache folders, wherever the host keeps them: a host's test machine keeps its check
-// account's home and XDG folders below /var/cache (11 Dec 2026: Git's identity read in the home was refused 207 times).
-// On a person's computer they are their own folders, which no system root holds, so nothing more is allowed there.
-const OWN_ACCOUNT_ROOTS = [os.homedir(), process.env.XDG_CACHE_HOME, process.env.XDG_CONFIG_HOME, process.env.XDG_DATA_HOME,
-  process.env.XDG_STATE_HOME].filter(Boolean).map((root) => path.resolve(root));
 // The Node running the tests, and the npm and npx beside it, are the tests'
 // own runtime wherever it is installed: CI keeps it under /opt.
 const OWN_NODE_FOLDER = path.dirname(process.execPath);
+// And Playwright's own browsers, which the browser tests start, wherever the host keeps them (PLAYWRIGHT_BROWSERS_PATH:
+// a test machine's are under /opt), unless the path is a system root or holds one.
+// A host may name them through links (its release's pack folder, or each browser's own folder) to where they really
+// are, which is where Playwright starts them from, so the folder, its real place and each browser's real place count.
+const OWN_BROWSERS = browserFolders(process.env.PLAYWRIGHT_BROWSERS_PATH).filter(ownable);
 // Functions that change a path, with the argument indexes of the paths they change.
 const WRITES = Object.freeze({
   appendFile: [0], chmod: [0], chown: [0], copyFile: [1], cp: [1], createWriteStream: [0], lchmod: [0],
@@ -39,6 +43,27 @@ const WRITES = Object.freeze({
 });
 const CHILD_PROCESS_FUNCTIONS = ["exec", "execSync", "execFile", "execFileSync", "fork", "spawn", "spawnSync"];
 const GUARDED = Symbol.for("vibe64.testHostPathGuard");
+
+/** A folder may be the tests' own unless it is a system root or holds one (/ and /var hold /var/lib). */
+function ownable(root) {
+  return Boolean(root) && !SYSTEM_ROOTS.some((system) => system === root || system.startsWith(`${root === "/" ? "" : root}/`));
+}
+
+function runTempRoot(named) {
+  return named && path.isAbsolute(named) ? path.resolve(named) : "";
+}
+
+function realFolder(folder) {
+  try { return fs.realpathSync(folder); } catch { return ""; }
+}
+
+function browserFolders(named) {
+  if (!named) return [];
+  const folder = path.resolve(named);
+  let entries = [];
+  try { entries = fs.readdirSync(folder); } catch { entries = []; }
+  return [...new Set([folder, realFolder(folder), ...entries.map((name) => realFolder(path.join(folder, name)))])];
+}
 
 function pathText(value) {
   if (typeof value === "string") return value;
@@ -52,9 +77,9 @@ function systemPathOf(value) {
   if (!text || text.includes("\0")) return "";
   const resolved = path.resolve(text);
   const inside = (root) => resolved === root || resolved.startsWith(`${root}/`);
-  const own = root => !SYSTEM_ROOTS.includes(root) && root !== "/" && inside(root);
-  return SYSTEM_ROOTS.some(inside) && !inside(OWN_RUNTIME_ROOT) && !own(OWN_TEMP_ROOT) && !own(OWN_CHECKOUT) &&
-    !OWN_ACCOUNT_ROOTS.some(own) ? resolved : "";
+  const own = root => ownable(root) && inside(root);
+  return SYSTEM_ROOTS.some(inside) && !inside(OWN_RUNTIME_ROOT) && !own(OWN_TEMP_ROOT) &&
+    !(RUN_TEMP_ROOT && own(RUN_TEMP_ROOT)) && !own(OWN_CHECKOUT) ? resolved : "";
 }
 
 // Each refusal says what the test did in the system location and where tests may do it instead.
@@ -104,6 +129,11 @@ function checkOpen(args, operation) {
   if (systemPath) refuse(systemPath, operation, "change");
 }
 
+function ownBrowser(program) {
+  const resolved = path.resolve(program);
+  return OWN_BROWSERS.some((root) => resolved.startsWith(`${root}/`));
+}
+
 function checkChildProcess(args, operation) {
   const [command, second, third] = args;
   const options = Array.isArray(second) ? third : second;
@@ -111,7 +141,8 @@ function checkChildProcess(args, operation) {
   const program = operation === "exec" || operation === "execSync"
     ? String(command || "").trim().split(/\s+/u)[0]
     : pathText(command);
-  const systemPath = program.startsWith("/") && path.dirname(program) !== OWN_NODE_FOLDER && systemPathOf(program);
+  const systemPath = program.startsWith("/") && path.dirname(program) !== OWN_NODE_FOLDER && !ownBrowser(program) &&
+    systemPathOf(program);
   if (systemPath) refuse(systemPath, operation, "start");
   const cwd = options && typeof options === "object" ? systemPathOf(options.cwd) : "";
   if (cwd) refuse(cwd, `${operation} cwd`, "cwd");

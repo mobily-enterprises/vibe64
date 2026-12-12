@@ -1,4 +1,4 @@
-import { onScopeDispose, ref, shallowRef, toValue, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, toValue, watch } from "vue";
 
 // How long a finger rests on a cut label before its tooltip shows, and how long the tooltip stays once it lifts:
 // Material 3's plain tooltip on a touch screen, which shows on a long press, never on a tap.
@@ -24,9 +24,16 @@ function useTruncatedTooltip(text) {
   let press = 0;
   let linger = 0;
 
+  // Whether the label has keyboard focus: it stays focusable (focusable) until focus leaves it, even once it is no
+  // longer cut (a wider column, a new text), so focus never falls to the page.
+  const focused = ref(false);
+  const focusable = computed(() => truncated.value || focused.value);
+
   function measure() {
     const label = element.value;
     truncated.value = Boolean(label) && (label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight);
+    // A label shown whole keeps no tooltip open.
+    if (!truncated.value) open.value = false;
   }
 
   /** Vuetify's hover and focus ask the tooltip to open or close. */
@@ -47,6 +54,12 @@ function useTruncatedTooltip(text) {
   }
 
   const on = {
+    focusin() {
+      focused.value = true;
+    },
+    focusout() {
+      focused.value = false;
+    },
     pointerenter(event) {
       if (event.pointerType !== "touch") touch = false;
     },
@@ -108,7 +121,7 @@ function useTruncatedTooltip(text) {
     clearTimeout(linger);
   });
 
-  return { element, truncated, open, request, measure, on, activatorProps };
+  return { element, truncated, focusable, open, request, measure, on, activatorProps };
 }
 
 export { useTruncatedTooltip };

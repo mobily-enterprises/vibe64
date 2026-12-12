@@ -27,17 +27,19 @@
             <p
               v-bind="headlineProps(tooltip)"
               class="text-title-small vibe64-next-step__headline vibe64-next-step__headline--clamped"
-              :tabindex="headlineCut ? 0 : undefined"
+              :tabindex="headlineFocusable ? 0 : undefined"
               v-on="headlineEvents"
             >
               {{ step.headline }}
             </p>
           </template>
         </v-tooltip>
-        <div v-if="checksHostId || stoppedActions.length" class="vibe64-next-step__stopped-actions">
+        <div v-if="checksHostId || $slots['background-tasks'] || stoppedActions.length" class="vibe64-next-step__stopped-actions">
           <!-- The host's session-checks icon, teleported here (vibe64SessionChecks.js); empty, it takes no room. Among the
-               actions, so where they wrap under the headline it goes with Retry. -->
+               actions, so where they wrap under the headline it goes with Retry. The chat's background tasks icon comes
+               straight after it. -->
           <span v-if="checksHostId" :id="checksHostId" class="vibe64-next-step__checks" data-testid="vibe64-next-step-checks" />
+          <slot name="background-tasks" />
           <v-tooltip v-for="entry in stoppedActions" :key="entry.place" :text="entry.reason" :disabled="!entry.reason" location="top">
             <!-- A disabled button takes no hover: the tooltip's activator is the button's own wrapper. -->
             <template #activator="{ props: tooltip }">
@@ -69,7 +71,7 @@
             v-bind="whyProps(tooltip)"
             class="text-body-small text-on-surface-variant vibe64-next-step__stopped-why"
             data-testid="vibe64-plan-stopped-why"
-            :tabindex="whyCut ? 0 : undefined"
+            :tabindex="whyFocusable ? 0 : undefined"
             v-on="whyEvents"
           >
             {{ step.supporting }}
@@ -88,7 +90,7 @@
             <p
               v-bind="headlineProps(tooltip)"
               class="text-title-small text-truncate vibe64-next-step__headline"
-              :tabindex="headlineCut ? 0 : undefined"
+              :tabindex="headlineFocusable ? 0 : undefined"
               v-on="headlineEvents"
             >
               {{ step.headline }}
@@ -109,9 +111,11 @@
         variant="text"
         @click="open = !open"
       />
-      <div v-if="checksHostId || rowSecondary || step.primary || reportOnRow" class="vibe64-next-step__actions">
-        <!-- The host's session-checks icon, teleported here (vibe64SessionChecks.js); empty, it takes no room. -->
+      <div v-if="checksHostId || $slots['background-tasks'] || rowSecondary || step.primary || reportOnRow" class="vibe64-next-step__actions">
+        <!-- The host's session-checks icon, teleported here (vibe64SessionChecks.js); empty, it takes no room. The chat's
+             background tasks icon comes straight after it. -->
         <span v-if="checksHostId" :id="checksHostId" class="vibe64-next-step__checks" data-testid="vibe64-next-step-checks" />
+        <slot name="background-tasks" />
         <v-btn v-if="reportOnRow" size="small" variant="text" data-vibe64-report-problem @click="problemReport.open({ includeChat: true })">
           Report a problem
         </v-btn>
@@ -278,11 +282,11 @@ watch(() => [props.step?.state, props.step?.headline, props.request?.messageId],
   open.value = false;
 });
 const {
-  activatorProps: headlineProps, truncated: headlineCut, open: headlineOpen, request: requestHeadline, on: headlineEvents
+  activatorProps: headlineProps, focusable: headlineFocusable, open: headlineOpen, request: requestHeadline, on: headlineEvents
 } = useTruncatedTooltip(() => props.step?.headline);
 // A stopped plan's why, cut at its third line, has the same tooltip as its headline.
 const {
-  activatorProps: whyProps, truncated: whyCut, open: whyOpen, request: requestWhy, on: whyEvents
+  activatorProps: whyProps, focusable: whyFocusable, open: whyOpen, request: requestWhy, on: whyEvents
 } = useTruncatedTooltip(() => (props.step?.stopped ? props.step.supporting : ""));
 watch(() => [props.request?.messageId, props.request?.status], ([id, status], [previousId, previousStatus]) => {
   if (!props.active || !id || id !== previousId || status !== "complete" || previousStatus === "complete" || !props.request.stopped) return;

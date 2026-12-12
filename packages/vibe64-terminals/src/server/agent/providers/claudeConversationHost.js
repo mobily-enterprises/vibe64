@@ -226,7 +226,7 @@ function createClaudeConversationHost({
   function publishTurnEvent(entry, event) {
     // Nothing waits for it: a refresh that fails leaves the next idle admission to render.
     if (event.type === "state" && !event.active) refreshGuidance(entry).catch(() => undefined);
-    return turnEvents(entry, event);
+    return turnEvents.onEvent(entry, event);
   }
   const terminalAccess = createTerminalAccess(conversations, recordGitActor);
   async function contextFor(context) {
@@ -270,6 +270,7 @@ function createClaudeConversationHost({
   async function sessionState(context, nativeState) {
     return {
       ...nativeState,
+      ...(nativeState?.turn ? { turn: turnEvents.withBackgroundItems(context.sessionId, nativeState.turn) } : {}),
       terminal: listTerminalSessions({ namespace: claudeTerminalNamespace(context.sessionId), runningOnly: true })[0] || null
     };
   }

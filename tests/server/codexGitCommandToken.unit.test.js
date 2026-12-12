@@ -19,10 +19,9 @@ process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
 const TOKEN = "secret-github-token";
 const REFUSED = "vibe64_codex_git_command_token_refused";
 
-function githubSession(root) {
+function githubSession(root, username = currentOsUser().username) {
   const sessionId = "token-session";
   const sourcePath = path.join(root, "managed", "sessions", "active", sessionId, "source");
-  const user = currentOsUser();
   return {
     id: sessionId,
     metadata: {
@@ -32,7 +31,7 @@ function githubSession(root) {
       session_git_command_actor_session_id: sessionId,
       session_git_command_actor_source_root: sourcePath,
       session_git_command_actor_thread_id: "thread-1",
-      session_git_command_actor_user_key: user.username,
+      session_git_command_actor_user_key: username,
       session_git_command_actor_workdir: sourcePath,
       source_kind: "session_clone",
       source_path: sourcePath,
@@ -227,16 +226,43 @@ test("only Git commands that reach GitHub carry the token; the rest are real Git
   });
 });
 
+// Git's "not set" is Git's own exit 1. The gateway refusing to run the read at all (here, no helper to run a command as
+// the person's account) answers exit 1 as well, with its code, and is a failed read: the AI's commit stops, as Save does,
+// rather than naming a stand-in that a push with the token then refuses.
+test("a person's Git identity read the gateway could not run stops the AI's commit, never reading as \"not set\"", async () => {
+  await withTemporaryRoot(async (root) => {
+    const session = githubSession(root, "fixture-person");
+    const source = session.metadata.source_path;
+    await mkdir(source, { recursive: true });
+    const home = path.join(root, "home");
+    await mkdir(home);
+    const service = serviceForSession(session, async (request) => request.actor === "owner-user"
+      ? { code: "vibe64_exec_helper_unavailable", error: "no helper", exitCode: 1, ok: false, stderr: "no helper", stdout: "" }
+      : { exitCode: 0, ok: true, stdout: "" }, { osUserResolver: async (username) => ({ ...currentOsUser(), home, username }) });
+    const result = await service.run({
+      args: ["commit", "--allow-empty", "-m", "x"], command: "git", cwd: source, runsLocally: true, sessionId: session.sessionId
+    });
+    assert.equal(result.code, "vibe64_session_git_author_unavailable", `${result.code || "ran"} ${result.error || ""}`);
+    assert.equal(session.metadata.session_git_identities, undefined, "no stand-in was recorded");
+  });
+});
+
 // The session's source served by a stand-in GitHub (githubTokenTransportFixture.js), through the AI's managed Git.
+// The session's person has an account of their own, as each person does where the AI runs as none of them, whose home
+// is the test's own: their Git config there is the fixture's, which names Fixture.
+const PERSON = "fixture-person";
+
 async function tokenTransportFixture(root, serviceOptions = {}) {
-  const session = githubSession(root);
+  const session = githubSession(root, PERSON);
   const source = session.metadata.source_path;
   const fixture = await githubTokenTransportFixture(root, source);
+  const home = path.join(root, "home");
+  await mkdir(home);
   const calls = [];
   const service = serviceForSession(session, async (request) => {
     calls.push(request);
     return isTokenRead(request) ? { exitCode: 0, ok: true, stdout: `${TOKEN}\n` } : fixture.runGateway(request);
-  }, serviceOptions);
+  }, { osUserResolver: async (username) => ({ ...currentOsUser(), home, username }), ...serviceOptions });
   const run = (args, { command = "git", env = {} } = {}) => service.run({ args, command, cwd: source, env, runsLocally: true, sessionId: session.sessionId });
   return { ...fixture, calls, root, run, session, source };
 }

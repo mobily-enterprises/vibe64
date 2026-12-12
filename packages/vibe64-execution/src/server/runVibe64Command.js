@@ -34,6 +34,7 @@ import {
   assertManagedSourceFilesystemActor,
   hostIsManaged,
   processMatchesActor,
+  processRunsAsActorAccount,
   realUserActorRequiresInstalledHelper
 } from "./policy/permissionPolicy.js";
 import {
@@ -191,11 +192,16 @@ async function runVibe64Command(input = {}) {
           ...request.baseEnv
         }
       : { ...request.baseEnv };
-    const executionEnv = (value = {}) => ({
-      ...value,
-      VIBE64_EXECUTION_ID: request.execution.id,
-      ...(blockedTools ? { [BLOCKED_TOOLS_FILE_ENV]: blockedTools.path } : {})
-    });
+    // A command's blocked-tools record is its own or none: one inherited from the process that started this editor
+    // (a finite command of the host's, whose guard records there) is that command's, which this one never writes.
+    const executionEnv = (value = {}) => {
+      const { [BLOCKED_TOOLS_FILE_ENV]: _inherited, ...own } = value;
+      return {
+        ...own,
+        VIBE64_EXECUTION_ID: request.execution.id,
+        ...(blockedTools ? { [BLOCKED_TOOLS_FILE_ENV]: blockedTools.path } : {})
+      };
+    };
     const provider = vibe64ManagedExecutionProvider();
     const managedRequired = vibe64ManagedExecutionRequired(baseEnv) ||
       vibe64ManagedExecutionRequired(process.env);
@@ -203,7 +209,7 @@ async function runVibe64Command(input = {}) {
     // A standalone editor uses the tools on its owner's shell PATH. A managed
     // host and commands crossing Unix identities keep the host policy.
     const managedHost = Boolean(provider) || managedRequired || hostIsManaged();
-    const localPath = !managedHost && processMatchesActor(actor)
+    const localPath = !managedHost && processRunsAsActorAccount(actor)
       ? [baseEnv.PATH, process.env.PATH].filter(Boolean).join(":")
       : "";
     const env = executionEnv(withUsageRecordingEnvironment(request, await resolveCommandEnvAsync({

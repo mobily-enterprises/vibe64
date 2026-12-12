@@ -100,7 +100,11 @@ if (process.argv.slice(-2).join(" ") === "login status") console.log("Not logged
 process.exit(1);
 `, { mode: 0o700 });
   let logs = "";
-  const env = resolveCommandEnv({ actor: { actor: "daemon", user: currentActorUser() },
+  // The editor's own login, with a home of the test's own: the account's real home, its settings and Git identity stay
+  // out of the example.
+  const home = path.join(root, "home");
+  await mkdir(home);
+  const env = resolveCommandEnv({ actor: { actor: "daemon", user: { ...currentActorUser(), home } },
       localPath: process.env.PATH, baseEnv: { ...process.env, VIBE64_MANAGED_EXECUTION_REQUIRED: "1", VIBE64_RUNTIME_NAMESPACE: "parent-editor",
       VIBE64_SYSTEM_ROOT: path.join(root, "parent-state"), VIBE64_TARGET_ROOT: "/invalid-parent-project",
       VIBE64_CLAUDE_COMMAND: claudeCommand, LOG_LEVEL: "debug",

@@ -233,9 +233,10 @@ password) fails instead of waiting for an answer no one can give. The stop and t
   same user, groups, cgroup, umask, resource limits and no-new-privileges flag,
   all inherited. It sets and raises nothing: no setuid, no uid or gid of its
   own. Identity changes still happen only in the host's helper through sudo.
-  Its own environment holds only the editor's `NODE_OPTIONS`, as any Node
-  process the editor starts would read it (the test hosts' path guard reaches
-  it that way). A command gets only the environment it was given.
+  Its own environment holds only the editor's `NODE_OPTIONS` and `TMPDIR`, as
+  any Node process the editor starts would read them (the test hosts' path
+  guard reaches it that way, and judges a command's folder by that `TMPDIR`).
+  A command gets only the environment it was given.
 - **Honestly, what that protects.** The spawner gives nothing beyond what a
   process of the same user already has against the editor itself. A same-uid
   process that could take the channel (with `pidfd_getfd` or ptrace) could
@@ -554,7 +555,9 @@ on stderr and exits 127. A tool can hide what its child printed (node-gyp keeps
 only `find Python - executable path is ''` of a refused `python3`), so the
 refusal also has a record. A finite (`capture`) command on a host with packs
 gets an empty file of its own in its temporary folder, named by
-`VIBE64_BLOCKED_TOOLS_FILE`, which only the editor's identity may write; a
+`VIBE64_BLOCKED_TOOLS_FILE` (never one the editor itself inherited, which is
+the record of the command that started it), which only the editor's identity
+may write; a
 guard shim that finds that variable naming an existing regular file it may
 write appends one line to it:
 

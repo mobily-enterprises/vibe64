@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import { hostIsManaged, processMatchesActor } from "../policy/permissionPolicy.js";
+import { hostIsManaged, processRunsAsActorAccount } from "../policy/permissionPolicy.js";
 import {
   homeEnvForUser
 } from "../actor/userIdentity.js";
@@ -86,6 +86,10 @@ const BASE_ENV_POLICY_NAMES = new Set([
 // does the editor's say-so that it runs as one server
 // (JSKIT_ASSISTANT_CONVERSATIONS_STAGING_OR_PRODUCTION_ACK), which its features
 // get: a project's JSKIT app on Staging or Production says that of itself.
+// Nor does the editor's own machine profile (V64_MACHINE_PROFILE), which an
+// editor started by a session's Preview has as development: a session's
+// commands get the development profile below, and a staging command only what
+// its Staging Env names.
 const EDITOR_ONLY_ENV_NAMES = new Set([
   "APP_ENV",
   "HOST",
@@ -96,7 +100,8 @@ const EDITOR_ONLY_ENV_NAMES = new Set([
   "NODE_ENV",
   "PORT",
   "SERVER_SURFACE",
-  "TRUSTED_PROXIES"
+  "TRUSTED_PROXIES",
+  "V64_MACHINE_PROFILE"
 ]);
 // Nor do the editor's own sign-in settings. The editor is itself a JSKIT
 // application, and a project's JSKIT application reads the same AUTH_* names
@@ -287,7 +292,7 @@ function commandEnvWithoutGitIdentity({
     ...commandBaseEnv(ownBaseEnv),
     ...tools.env,
     // Runtime sockets belong to the OS identity, not its configurable HOME.
-    ...(processMatchesActor(actor) && path.isAbsolute(runtimeDir)
+    ...(processRunsAsActorAccount(actor) && path.isAbsolute(runtimeDir)
       ? { XDG_RUNTIME_DIR: runtimeDir } : {}),
     ...previewNodeEnv(request),
     ...databaseEnv(...databaseEnvRecordsForPolicy(ownBaseEnv, request)),

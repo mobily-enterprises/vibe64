@@ -73,9 +73,10 @@ async function addPeople(project, sessionId, people) {
  * @param {import("@jskit-ai/kernel/server/types").RuntimeEnv} dependencies.env
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  * @param {() => number} [dependencies.now]
+ * @param {Function} [dependencies.osUserResolver] finds a person's account (resolveGithubHomeForStoredActor's)
  * @param {import("@local/vibe64-project/server/types").ProjectService} dependencies.project
  */
-function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.now, project }) {
+function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.now, osUserResolver, project }) {
   const answers = new Map();
   const remembered = new Set();
 
@@ -87,7 +88,9 @@ function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.n
     if (actor.githubRequired === false || !actor.actorUserKey) return {};
     let toolHome;
     try {
-      toolHome = await resolveGithubHomeForStoredActor({ accountMode: actor.actorScope, env, ownerUserKey: actor.actorUserKey });
+      toolHome = await resolveGithubHomeForStoredActor({
+        accountMode: actor.actorScope, env, osUserResolver, ownerUserKey: actor.actorUserKey
+      });
     } catch (error) {
       // A person with no account here (removed since they spoke) has no Git config of their own to read.
       logOperationalEvent(logger, "warn", {

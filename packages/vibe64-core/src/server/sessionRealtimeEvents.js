@@ -60,6 +60,8 @@ const PRESENTATION_REASONS = Object.freeze([
   "codex-app-server-turn-claimed",
   "codex-app-server-turn-finalizing",
   "codex-app-server-turn-state",
+  // A Codex turn's background items, which its change carries as the turn's state does.
+  "codex-background-items",
   "opencode-server-assistant-message",
   "opencode-server-message-delivered",
   "opencode-server-progress",

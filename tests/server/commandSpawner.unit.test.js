@@ -448,7 +448,7 @@ test("a spawner that dies mid-command fails each of its commands naming it and e
   }, { capture: false, plain: true, execFile: true }, "every command the dead spawner started has ended");
   // The next command goes to a new spawner: once a process uses a spawner, it never runs a command itself.
   const next = await runCaptureCommand("sh", ["-c", "echo $PPID"], { env });
-  assert.equal(next.ok, true);
+  assert.equal(next.ok, true, next.error);
   assert.notEqual(Number(next.stdout.trim()), deadSpawner);
   assert.notEqual(Number(next.stdout.trim()), process.pid);
   assert.match(readFileSync(`/proc/${Number(next.stdout.trim())}/cmdline`, "utf8"), /commandSpawnerProcess\.js/u);
@@ -619,8 +619,12 @@ test("a request made long after the spawner's last answer gets its full time to 
   });
 });
 
+// The started shell lists its own descriptors through a child it waits for: a shell that runs a lone command by
+// exec'ing it (bash, the test machines' sh) would leave ls listing its own, with the folder it reads open as fd 3.
+const LIST_SHELL_DESCRIPTORS = "ls /proc/$$/fd & wait";
+
 test("a started command holds no channel to the spawner: its only open files are its stdin, stdout and stderr", linux, async () => {
-  const { stdout } = await execFileCommand("sh", ["-c", "ls /proc/$$/fd"], { env });
+  const { stdout } = await execFileCommand("sh", ["-c", LIST_SHELL_DESCRIPTORS], { env });
   assert.deepEqual(stdout.split(/\s+/u).filter(Boolean).sort(), ["0", "1", "2"]);
 });
 
@@ -637,7 +641,7 @@ test("a started command gets no descriptor its editor inherited open across exec
     import { execFileCommand, startCommandSpawner } from ${JSON.stringify(SPAWNER_MODULE)};
     const flags = /^flags:\\s*([0-7]+)$/mu.exec(readFileSync("/proc/self/fdinfo/${inherited}", "utf8"))[1];
     startCommandSpawner();
-    const { stdout } = await execFileCommand("sh", ["-c", "ls /proc/$$/fd"], { env: { PATH: process.env.PATH } });
+    const { stdout } = await execFileCommand("sh", ["-c", ${JSON.stringify(LIST_SHELL_DESCRIPTORS)}], { env: { PATH: process.env.PATH } });
     process.stdout.write(JSON.stringify({
       editorHoldsItOpenAcrossExec: (Number.parseInt(flags, 8) & 0o2000000) === 0,
       commandDescriptors: stdout.split(/\\s+/u).filter(Boolean).sort()
@@ -664,7 +668,7 @@ test("a started command gets no descriptor its editor inherited open across exec
   }
 });
 
-test("no other process can open the spawner's channel through /proc, and the spawner's environment holds only its channel's names and the editor's NODE_OPTIONS", linux, async () => {
+test("no other process can open the spawner's channel through /proc, and the spawner's environment holds only its channel's names and the editor's NODE_OPTIONS and TMPDIR", linux, async () => {
   const pid = await spawnerPid();
   const channel = readdirSync(`/proc/${pid}/fd`).find((fd) => fd === "3");
   assert.equal(channel, "3");
@@ -672,9 +676,9 @@ test("no other process can open the spawner's channel through /proc, and the spa
   // Node names the channel to the child in these two, and removes them from its process.env as it starts.
   const entries = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean);
   const names = entries.map((entry) => entry.split("=")[0]);
-  const nodeOptions = process.env.NODE_OPTIONS ? ["NODE_OPTIONS"] : [];
-  assert.deepEqual(names.sort(), ["NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE", ...nodeOptions].sort());
-  if (process.env.NODE_OPTIONS) assert.ok(entries.includes(`NODE_OPTIONS=${process.env.NODE_OPTIONS}`));
+  const passed = ["NODE_OPTIONS", "TMPDIR"].filter((name) => process.env[name]);
+  assert.deepEqual(names.sort(), ["NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE", ...passed].sort());
+  for (const name of passed) assert.ok(entries.includes(`${name}=${process.env[name]}`));
 });
 
 test("the test host's path guard reaches the spawner: no command runs in a system location through it either", {
@@ -687,6 +691,31 @@ test("the test host's path guard reaches the spawner: no command runs in a syste
     message: "test ran a command inside a system location: /etc (spawn cwd). Tests run commands only below their TMPDIR or their own checkout.",
     pid: undefined
   });
+});
+
+// A host may keep a run's TMPDIR in a system location (a host machine may keep it below /var/lib): the guard allows it
+// in the editor, and so in its spawner, which judges a command's folder by the same TMPDIR. This editor's TMPDIR is
+// such a folder that does not exist, so a command there fails as Node fails one in a missing folder, not as refused.
+test("the spawner judges a command's folder by its editor's TMPDIR, even one a host keeps in a system location", {
+  skip: !String(process.env.NODE_OPTIONS || "").includes("test-host-path-guard") &&
+    "runs where the tests load the host path guard (tooling/run-targeted-tests.mjs)"
+}, async () => {
+  const temporaryFolder = `/var/lib/mysql/guard-proof-spawner-tmpdir-${process.pid}/tmp`;
+  const editor = spawn(process.execPath, ["--input-type=module", "--eval", `
+    import path from "node:path";
+    import os from "node:os";
+    import { spawnCommand, startCommandSpawner } from ${JSON.stringify(SPAWNER_MODULE)};
+    startCommandSpawner();
+    const command = spawnCommand("pwd", [], { cwd: path.join(os.tmpdir(), "work"), env: { PATH: process.env.PATH } });
+    const error = await new Promise((resolve) => { command.once("error", resolve); command.once("close", () => resolve(null)); });
+    process.stdout.write(JSON.stringify({ code: error?.code ?? null, message: error?.message ?? null }));
+    process.exit(0);
+  `], { env: { ...process.env, TMPDIR: temporaryFolder }, stdio: ["ignore", "pipe", "inherit"] });
+  let output = "";
+  editor.stdout.on("data", (chunk) => { output += chunk; });
+  await within(new Promise((resolve) => editor.once("close", resolve)), 10_000);
+  const { code, message } = JSON.parse(output);
+  assert.deepEqual({ code, refused: /system location/u.test(message) }, { code: "ENOENT", refused: false }, message);
 });
 
 test("the spawner refuses a message it does not know: it runs nothing and stops", posix, async () => {

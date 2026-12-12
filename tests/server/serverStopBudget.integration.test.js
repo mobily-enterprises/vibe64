@@ -149,12 +149,28 @@ function stopTimeline(events) {
     sent: (group, signal) => signals.filter((entry) => entry.group === group && entry.signal === signal) };
 }
 
-/** The signal events in the same synchronous step as the one at `index`: those straight after it, up to another event. */
+// The events the server's commands and terminal append from their own processes, at any moment: one can land between
+// two of the server's own lines of one synchronous step (12 Dec 2026: a poll's "poll-ran" between the drain's SIGKILL
+// and its SIGTERMs, on a busy host).
+const COMMAND_EVENTS = new Set(["child-running", "poll-ran", "terminal-running"]);
+
+/**
+ * The signal events in the same synchronous step as the one at `index`: the server's own lines straight after it, up to
+ * another of its events.
+ */
 function sameStep(events, index) {
-  const after = events.slice(index + 1);
+  const after = events.slice(index + 1).filter(({ event }) => !COMMAND_EVENTS.has(event));
   const end = after.findIndex(({ event }) => event !== "signal");
   return after.slice(0, end === -1 ? after.length : end);
 }
+
+test("a command's line appended between the server's lines of one step leaves that step whole", () => {
+  // The order a busy host's run wrote (12 Dec 2026).
+  const events = [["signal", "53020 SIGKILL"], ["poll-ran", "14"], ["signal", "53045 SIGTERM"],
+    ["signal", "53073 SIGTERM"], ["poll-call", "23"], ["signal", "53269 SIGTERM"]]
+    .map(([event, detail], at) => ({ at, event, detail }));
+  assert.deepEqual(sameStep(events, 0).map(({ detail }) => detail), ["53045 SIGTERM", "53073 SIGTERM"]);
+});
 
 test("a busy editor's stop closes its listener and gate at once, starts nothing new, gives its terminals and commands the drain, then kills them from the drain's own timer, leaves none running, and records a planned stop", {
   skip: process.platform !== "linux",

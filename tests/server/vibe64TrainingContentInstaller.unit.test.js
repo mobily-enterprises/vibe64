@@ -46,7 +46,7 @@ async function fixture(t) {
   await write("training/exercises/app/genesis/stack.md", '# Stack\n\n## Workspace setup\n\n- Prepare `Check syntax` with `nodejs`: `node` `--check` `server.mjs`\n\n## Outputs\n\n### Target `app`: Practice app\n\n- Default.\n- Mode: `interactive`\n- Workdir: `.`\n- Runtimes: `nodejs`\n- Run `Start`: `node` `server.mjs` `--host` `{host}` `--port` `{port}`\n\n#### Presentation\n\n- Kind: `web`\n- Preferred port: `8080`\n- URL path: `/`\n- Ready when: `GET` `/` returns `200`\n');
   await write("training/checks/response.mjs", `${executionMarker}console.log(JSON.stringify({ outcome: "verified" }));\n`);
   function git(...args) {
-    return execFileSync("/usr/bin/git", ["-C", sourceRoot, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Training fixture", "-c", "user.email=training@example.invalid", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return execFileSync("git", ["-C", sourceRoot, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Training fixture", "-c", "user.email=training@example.invalid", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   }
   git("init", "-b", "main");
   async function commit() {
@@ -218,9 +218,12 @@ test("a commit changed after bundling cannot publish, owned staging is cleaned a
   const toolsRoot = path.join(f.root, "tools");
   await mkdir(toolsRoot);
   const shim = path.join(toolsRoot, "git");
+  // The real Git the shim hands each call to: the one on the PATH before the shim's folder goes first (a test machine
+  // has no /usr/bin/git, 11 Dec 2026).
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
   // A controlled Git process changes only this disposable fixture when a full
   // staged bundle exists. No installer callbacks or production failure hooks.
-  await writeFile(shim, `#!${process.execPath}\nimport { existsSync, readdirSync, writeFileSync } from "node:fs";\nimport { execFileSync } from "node:child_process";\nimport path from "node:path";\nconst trainingRoot = ${JSON.stringify(path.join(f.systemRoot, "training"))};\nconst marker = ${JSON.stringify(path.join(toolsRoot, "source-changed"))};\nif (!existsSync(marker) && existsSync(trainingRoot) && readdirSync(trainingRoot).some(name => existsSync(path.join(trainingRoot, name, "training/content", ${JSON.stringify(f.pin.topicId)}, ${JSON.stringify(f.pin.commit)}, "bundle.json")))) {\n  execFileSync("/usr/bin/git", ["-C", ${JSON.stringify(f.sourceRoot)}, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Training fixture", "-c", "user.email=training@example.invalid", "commit", "--allow-empty", "-m", "Concurrent source revision"], { stdio: "ignore" });\n  writeFileSync(marker, "changed");\n}\ntry { execFileSync("/usr/bin/git", process.argv.slice(2), { stdio: "inherit" }); } catch (error) { process.exit(error.status || 1); }\n`, { mode: 0o700 });
+  await writeFile(shim, `#!${process.execPath}\nimport { existsSync, readdirSync, writeFileSync } from "node:fs";\nimport { execFileSync } from "node:child_process";\nimport path from "node:path";\nconst trainingRoot = ${JSON.stringify(path.join(f.systemRoot, "training"))};\nconst marker = ${JSON.stringify(path.join(toolsRoot, "source-changed"))};\nif (!existsSync(marker) && existsSync(trainingRoot) && readdirSync(trainingRoot).some(name => existsSync(path.join(trainingRoot, name, "training/content", ${JSON.stringify(f.pin.topicId)}, ${JSON.stringify(f.pin.commit)}, "bundle.json")))) {\n  execFileSync(${JSON.stringify(realGit)}, ["-C", ${JSON.stringify(f.sourceRoot)}, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Training fixture", "-c", "user.email=training@example.invalid", "commit", "--allow-empty", "-m", "Concurrent source revision"], { stdio: "ignore" });\n  writeFileSync(marker, "changed");\n}\ntry { execFileSync(${JSON.stringify(realGit)}, process.argv.slice(2), { stdio: "inherit" }); } catch (error) { process.exit(error.status || 1); }\n`, { mode: 0o700 });
   // The tools directory is outside the source. Make the shim an ESM program.
   await writeFile(path.join(toolsRoot, "package.json"), '{"type":"module"}\n');
   const originalPath = process.env.PATH;

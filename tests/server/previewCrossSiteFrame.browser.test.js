@@ -16,6 +16,7 @@ import {
   createLaunchPreviewProxyRegistry,
   previewPublicSocketPath
 } from "../../packages/vibe64-terminals/src/server/launchPreviewProxy.js";
+import { connectPreviewSocket } from "../../packages/vibe64-terminals/src/server/launchPreviewListening.js";
 
 // A host that gives Previews a domain of their own (vibe64.app beside the editors' vibe64.studio) makes each Preview
 // a cross-site frame of the editor that shows it. In Chromium, an editor page on one site frames, as the editor's
@@ -169,7 +170,9 @@ async function startFront(t, certificate, routes) {
         headers: request.headers,
         method: request.method,
         path: request.url,
-        socketPath: routes.socketPath
+        // Through the socket's folder, as the proxy listens: its path below the test's TMPDIR may pass the 107 bytes a
+        // socket address holds (12 Dec 2026: a host's TMPDIR left it at 111, and every Preview request got no answer).
+        createConnection: () => connectPreviewSocket(routes.socketPath)
       }, (answer) => {
         response.writeHead(answer.statusCode, answer.headers);
         answer.pipe(response);

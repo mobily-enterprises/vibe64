@@ -6,7 +6,7 @@ import { claudeConversationError } from "./terminalShared.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
-import { backgroundItemsFrom, backgroundItemsKey } from "./backgroundItems.js";
+import { backgroundItemsFrom, backgroundItemsKey, withShownBackgroundItems } from "./backgroundItems.js";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 /** @typedef {ReturnType<typeof import("./claudeConversationStorage.js").createClaudeConversationStorage>} ClaudeConversationStorage */
@@ -43,6 +43,13 @@ function createClaudeConversationEvents({
 }) {
   const { save } = storage;
   const { snapshot } = owner;
+  /**
+   * Each session's active Main turn as its working line last showed it: its id and its background tasks. The session's
+   * read carries them too (withBackgroundItems), as a page that reads the session again (after a stop of one task, say)
+   * shows that read in place of the last published turn.
+   * @type {Map<string, { turnId: string, backgroundTasks: number, backgroundItems: ReturnType<typeof backgroundItemsFrom> }>}
+   */
+  const shownBackground = new Map();
 
   async function publishRun(entry, { state, active, message }) {
     if (!entry.main || entry.renewal) {
@@ -58,6 +65,13 @@ function createClaudeConversationEvents({
       return;
     }
     const { runtime, sessionId, selection } = entry.context;
+    // Kept before the write: a read that lands with this write's revision, before its publish, then shows this list, as
+    // the page ignores the publish of a revision it already holds.
+    const native = entry.nativeTurn?.read();
+    const backgroundTasks = native?.backgroundTasks || 0;
+    const backgroundItems = backgroundItemsFrom(native?.tasks);
+    if (active) shownBackground.set(sessionId, { turnId: entry.turn.id, backgroundTasks, backgroundItems });
+    else shownBackground.delete(sessionId);
     // The client applies a turn overlay only with the session revision this
     // write produced; without it the working state waits for a later refresh.
     const { run, revision } = await runtime.store.mutateSession(sessionId, async () => ({
@@ -80,11 +94,6 @@ function createClaudeConversationEvents({
         }
       })
     }));
-    const native = entry.nativeTurn?.read();
-    const backgroundTasks = native?.backgroundTasks || 0;
-    const backgroundItems = backgroundItemsFrom(native?.tasks);
-    entry.shownBackgroundTasks = backgroundTasks;
-    entry.shownBackgroundItems = backgroundItemsKey(backgroundItems);
     // The page merges the run's fields; its events are the store's journal, which no page reads.
     const { events, ...shownRun } = run;
     void events;
@@ -177,8 +186,7 @@ function createClaudeConversationEvents({
     // The working line follows the turn's background items, whether its reply is written or it still works: a new or
     // ended item, or one whose stop was asked for.
     if (event.type === "diagnostic" && event.stage === "background_tasks" && entry.turn?.active &&
-      (event.backgroundTasks !== entry.shownBackgroundTasks ||
-        backgroundItemsKey(backgroundItemsFrom(event.tasks)) !== entry.shownBackgroundItems)) {
+      backgroundChanged(entry.context.sessionId, event)) {
       return publishRun(entry, { state: entry.turn.state, active: true, message: "" });
     }
     if (event.type === "goal-updated") return publishSessionChanged(entry.context.sessionId, { reason: "claude-goal" });
@@ -222,7 +230,23 @@ function createClaudeConversationEvents({
     }
   }
 
-  return function onEvent(entry, event) {
+  /**
+   * A session read's Main turn with the background tasks its working line last showed, while that turn is active.
+   * @param {string} sessionId
+   * @param {Record<string, any> | null | undefined} turn the turn as the session's read has it
+   */
+  /** Whether Claude's word about its tasks differs from what the session's working line shows. */
+  function backgroundChanged(sessionId, event) {
+    const shown = shownBackground.get(sessionId);
+    return event.backgroundTasks !== (shown?.backgroundTasks ?? 0) ||
+      backgroundItemsKey(backgroundItemsFrom(event.tasks)) !== backgroundItemsKey(shown?.backgroundItems || []);
+  }
+
+  function withBackgroundItems(sessionId, turn) {
+    return withShownBackgroundItems(turn, shownBackground.get(sessionId));
+  }
+
+  function onEvent(entry, event) {
     if (event.type === "admit-message" && messagePolicy.skipAdmission(entry, event)) return;
     if (event.type !== "before-state") return receiveTurnEvent(entry, event);
     if (!event.active && entry.turn.active && !entry.context.assistantScope && !entry.profile && !entry.renewal) {
@@ -238,7 +262,12 @@ function createClaudeConversationEvents({
         trackShutdownWork
       });
     }
-  };
+  }
+
+  return Object.freeze({
+    onEvent,
+    withBackgroundItems
+  });
 }
 
 export { createClaudeConversationEvents };

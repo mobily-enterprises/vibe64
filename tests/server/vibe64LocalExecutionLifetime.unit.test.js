@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   createVibe64ConversationExecution,
+  processGroupHasLiveMember,
   runVibe64Command,
   stopVibe64Execution,
   stopVibe64RestoredService
@@ -85,7 +86,9 @@ test("a local detached service ends with the server that started it, even when i
     assert.equal(started.ok, true);
     assert.equal(Number.isSafeInteger(started.pid), true);
     // The reaper sends SIGTERM, waits 3 s for the group and then sends SIGKILL.
-    assert.equal(await waitFor(() => !groupExists(started.pid), 8_000), true,
+    // A member that has ended counts for nothing though nobody has reaped it: the earlier server's service is an orphan,
+    // which waits for its init, and a host's may never reap one (12 Dec 2026: the group stayed listed there).
+    assert.equal(await waitFor(async () => !await processGroupHasLiveMember(started.pid), 8_000), true,
       "the earlier server's service is still running after that server ended");
 
     // A restarted server never saw this ID. A restored service stop proves it

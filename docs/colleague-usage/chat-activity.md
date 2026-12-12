@@ -98,25 +98,32 @@ the number running) means Claude has posted its answer, but commands it started
 in the background are still running. The answer above is complete and readable.
 The turn stays active until that command finishes or times out, and Claude may
 then add a short follow-up reply after the answer; earlier replies stay visible.
-Temporary chats and an AI task's Chat show the same text without the number.
+Temporary chats and an AI task's Chat say **Still working · waiting on background
+commands…**, without the number.
 
-In Main, under the working line, **Background tasks** lists what the AI runs in
-the background, whether its answer is written or it still works: a terminal icon
-for a command, a robot icon for a helper agent, the AI's one-line reason for it
-(hover, long-press or focus a cut one to read all of it), how long it has run,
-and its own **Stop**. More than three stay closed behind **Show
-tasks** (then **Hide tasks**) when the list first appears; one that grows past
-three while you look at it stays open. **Stop** on an item ends only that item:
-it reads **Stopping…** until the item goes, and the turn and the other items run
-on. If the AI refuses, the reason shows under the item in red, and you can press
-**Stop** again; the reason stays until a stop works. If an item is still listed
+In Main, while the AI runs anything in the background, whether its answer is
+written or it still works, a running-person icon shows right of the tests icon
+(beside the plan line's buttons, or among the message box's icons), with the
+number running on it. Pressing it opens **Background tasks** over the chat, just
+above the message box, without moving the chat; pressing it again, its **Close**
+button, Escape or a press in the chat above it closes it. The list shows up to ten
+tasks (fewer when the window is short), then scrolls in place. Each
+has a terminal icon for a command or a robot icon for a helper agent, the AI's
+one-line reason for it (hover, long-press or focus a cut one to read all of it),
+how long it has run, and its own **Stop**. The working line keeps its one line,
+and the list closes by itself when the last task ends. **Stop** on an item ends
+only that item: it reads **Stopping…** until the item goes, and the turn and the
+other items run on, still listed. If the AI refuses, the reason shows under the item,
+marked as an error, and you can press **Stop** again; the reason stays until a stop works. If an item is still listed
 15 seconds after the AI accepted its stop, Stop comes back with **The AI didn't
 stop it. Try again or stop the whole turn.** Screen readers hear **Stopping**
 with the item's name when the stop is accepted, **Stopped** when the item goes,
-or the reason it did not stop. Claude lists its commands and helpers, and Codex
+or the reason it did not stop; they also hear each task that ends on its own, and
+**All background tasks finished.** as the list closes. Claude lists its commands and helpers, and Codex
 its commands (by the command itself) while its turn works. An AI that reports a
-count but no list says **This AI doesn't say what it's running.** (the working
-line keeps the count), with no Stop for an item. OpenCode runs nothing in the
+count but no list shows the icon with that count, or without a number when it
+gives none, and opening it says **This AI doesn't list its background tasks.**, with no Stop
+for an item. OpenCode runs nothing in the
 background, so it never shows the list. Colleague can explain the list; stopping
 an item is the person's own action.
 

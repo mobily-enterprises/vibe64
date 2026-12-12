@@ -6,7 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
-import { withHostPathGuard, withoutHostSession, withPreload, withSkippedDiskFlush, withTestAppEnvironment } from "./run-targeted-tests.mjs";
+import { withHostPathGuard, withoutHostSession, withPreload, withRunHome, withSkippedDiskFlush, withTestAppEnvironment } from "./run-targeted-tests.mjs";
 import { sessionTestsRefusal } from "./session-tests.mjs";
 import { loadTimeBudgets } from "./test-time-budgets.mjs";
 import { testConcurrency } from "@jskit-ai/jskit-catalog/test-budget";
@@ -70,9 +70,9 @@ export function serverTestRun(env = process.env, budgets = loadTimeBudgets("serv
       ...(files.length ? files : [SERVER_TEST_FILES])
     ],
     deadlineMs: budgets.wallMs,
-    env: withPreload(withSkippedDiskFlush(withHostPathGuard(withTestAppEnvironment(withoutHostSession(
+    env: withPreload(withSkippedDiskFlush(withHostPathGuard(withTestAppEnvironment(withRunHome(withoutHostSession(
       stopsFile ? { ...env, [STOPS_VARIABLE]: stopsFile } : env
-    )))), REPORT_BLOCKING_STDOUT)
+    ))))), REPORT_BLOCKING_STDOUT)
   };
 }
 

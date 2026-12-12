@@ -144,6 +144,10 @@ test("a PHP launch follows its scan folder with the one its runtime's PHP wrappe
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-usage-php-bin-"));
   const saved = process.env.VIBE64_USAGE_PHP_MODULE_CACHE;
   process.env.VIBE64_USAGE_PHP_MODULE_CACHE = path.join(root, "cache");
+  // A server started without a PHP_INI_SCAN_DIR of its own, whichever the host's tests run with (12 Dec 2026: a host
+  // running its editor with its PHP pack's folder there gave that folder instead of the launched php's).
+  const savedScanFolder = process.env.PHP_INI_SCAN_DIR;
+  delete process.env.PHP_INI_SCAN_DIR;
   // The execution gateway's provider: the environment it resolved for the launch, and for one of its terminals.
   let observed = null;
   const release = installVibe64ManagedExecutionProvider({
@@ -160,6 +164,7 @@ test("a PHP launch follows its scan folder with the one its runtime's PHP wrappe
     configureVibe64Host(null);
     if (saved === undefined) delete process.env.VIBE64_USAGE_PHP_MODULE_CACHE;
     else process.env.VIBE64_USAGE_PHP_MODULE_CACHE = saved;
+    if (savedScanFolder !== undefined) process.env.PHP_INI_SCAN_DIR = savedScanFolder;
     await rm(root, { force: true, recursive: true });
   });
   const ours = phpUsageScanDirectory();

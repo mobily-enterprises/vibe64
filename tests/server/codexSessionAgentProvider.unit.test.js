@@ -8,6 +8,7 @@ import { createConversationRuntime } from "@jskit-ai/assistant-core/server/conve
 import { prepareSessionConversationActivity, prepareSessionConversationDisposal, prepareSessionConversationRenewalProof, prepareSessionDetachedConversationCleanup, prepareSessionDetachedConversationRun } from "../../packages/vibe64-terminals/src/server/mainConversationBinding.js";
 import { codexTerminalNamespace } from "../../packages/vibe64-terminals/src/server/terminalShared.js";
 import { createSessionAgentManager } from "../../packages/vibe64-terminals/src/server/agent/sessionAgentManager.js";
+import { createCodexBackgroundItems } from "../../packages/vibe64-terminals/src/server/backgroundItems.js";
 
 import {
   effectiveVibe64AgentExecutionSettings,
@@ -392,6 +393,45 @@ test("Codex adapter never presents an unconfirmed delivery claim as active assis
   assert.equal(confirmed.turn?.phase, "compacting");
   providerTurn.active = false;
   assert.equal((await manager.sessionState("session-1")).turn.phase, "");
+});
+
+// The page reads the session again once a stop of one background command answers, and shows that read in place of the
+// last published turn: Codex's live list (JSKIT's background_tasks diagnostic) must reach the read too.
+test("a stop of one of two Codex background commands leaves the other listed in the session's read, which the page shows after it", async () => {
+  let revision = 1;
+  const backgroundItems = createCodexBackgroundItems({ createStore: async () => ({
+    async mutateSession(sessionId) { return { sessionId, revision: ++revision }; }
+  }) });
+  const stops = [];
+  const conversationRuntime = {
+    async open() {
+      return { async read() {
+        return { codexAgentTurn: { active: true, state: "active", status: "inProgress", threadId: "thread-1", turnId: "turn-1" }, ok: true };
+      } };
+    },
+    async stopPersistentConversationBackgroundTask(request) {
+      stops.push(request.taskId);
+      return { ok: true, stopped: true };
+    }
+  };
+  const provider = createCodexSessionAgentProvider({ controller: {}, conversationRuntime, backgroundItems });
+  const manager = createSessionAgentManager({ ...sessionAgentManagerDefaults, providers: [provider], conversationRuntime });
+  await backgroundItems.applicationEvent("session-1", { reason: "codex-app-server-turn-state", payload: { agentSession: {
+    providerId: "codex", thread: { id: "thread-1" }, turn: { active: true, id: "turn-1", state: "active" }
+  } } });
+  const command = (id, description) => ({ id, kind: "command", description, startedAt: "2026-12-12T10:00:00.000Z", status: "running" });
+  const listed = (...tasks) => ({ type: "diagnostic", stage: "background_tasks", threadId: "thread-1", backgroundTasks: tasks.length, tasks });
+  await backgroundItems.applicationEvent("session-1", listed(command("sleep-120", "sleep 120"), command("sleep-180", "sleep 180")));
+  const shown = async () => ((await manager.sessionState("session-1")).turn?.backgroundItems || []).map(({ id, label }) => [id, label]);
+  assert.deepEqual(await shown(), [["sleep-120", "sleep 120"], ["sleep-180", "sleep 180"]]);
+
+  const stop = await manager.stopBackgroundTask("session-1", { itemId: "sleep-180" });
+  assert.deepEqual([stop.ok, stop.stopped], [true, true]);
+  assert.deepEqual(stops, ["sleep-180"]);
+  await backgroundItems.applicationEvent("session-1", listed(command("sleep-120", "sleep 120")));
+  const read = await manager.sessionState("session-1");
+  assert.deepEqual([read.turn.active, read.turn.id], [true, "turn-1"]);
+  assert.deepEqual(await shown(), [["sleep-120", "sleep 120"]]);
 });
 
 test("Codex adapter preserves the hydrated session context when sending a message", async () => {

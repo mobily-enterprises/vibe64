@@ -95,7 +95,12 @@ the files given (`tests/server/testCommand.unit.test.js` refuses one that does).
 
 - `tooling/test-host-path-guard.mjs`, in every test process,
   `npm run test:full` included, which runs with `APP_ENV=test`, as `jskit test`
-  gives it, whatever the shell says.
+  gives it, whatever the shell says. It allows a test's own `TMPDIR` and
+  checkout wherever a host keeps them, and the run's `TMPDIR` too, which the
+  runner names in the guard's `NODE_OPTIONS` entry (`withHostPathGuard`): a
+  command a test starts with a `TMPDIR` of its own (a session's Preview) still
+  changes the folders the test gave it there; a sibling, or a system root
+  named as either, stays refused.
 - `tooling/test-skip-disk-flush.mjs`, in every server test process and each
   Node child it starts: a durable write's flush (fsync, fdatasync) still checks
   its descriptor but no longer waits for the disk. Nothing a test writes has to
@@ -106,6 +111,14 @@ the files given (`tests/server/testCommand.unit.test.js` refuses one that does).
   runner (`withoutHostSession` in `tooling/run-targeted-tests.mjs`): no
   `VIBE64_SYSTEM_ROOT`, `GENESIS_*` or `VIBE64_CODEX_GIT_COMMAND_*`, and no
   managed Git wrapper on `PATH`. A test that needs one of these sets its own.
+- A home of the run's own, from every runner (`withRunHome` in
+  `tooling/run-targeted-tests.mjs`): `HOME`, the XDG config, cache, data and
+  state folders (which follow `HOME`) and npm's cache inside the run's `TMPDIR`, removed when the
+  runner ends, so no test reads the account's Git identity, npm or tool
+  settings. A test that needs a Git identity, or a person's home, gives its
+  own. Only Playwright's browsers stay the account's (`PLAYWRIGHT_BROWSERS_PATH`),
+  and the guard lets a test start a browser from that folder, as it lets it
+  start the Node running it.
 
 ## Tests that start Playwright
 

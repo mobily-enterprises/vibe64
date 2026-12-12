@@ -7,6 +7,7 @@ export function createCodexSessionAgentProvider({ controller, ...options } = {})
     connectionStatus: async () => true,
     env: process.env,
     listConnections: async () => [],
+    backgroundItems: { readTurn: (_sessionId, turn) => turn },
     ...options,
     catalog: controller,
     terminals: controller,

@@ -1,17 +1,19 @@
 // Throwaway registries for the publishing integration tests: a Verdaccio npm
 // registry and a pypiserver Python index, each on a free loopback port with its
 // storage in a temp folder, stopped and removed when the test ends. The tools
-// themselves are installed once into a user cache folder (never system-wide).
+// themselves are installed once into the checkout's own cache (never system-wide,
+// nor in a run's home, which each run makes anew).
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { portBelowEphemeralRange } from "../fixtures/portBelowEphemeralRange.js";
 
 const run = promisify(execFile);
-const TOOLS = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "vibe64-test-tools");
+const TEST_TOOLS_ROOT = fileURLToPath(new URL("../../node_modules/.cache/vibe64-test-tools", import.meta.url));
 const VERDACCIO_VERSION = "6.1.6";
 const PYTHON_PACKAGES = ["pypiserver[passlib]==2.3.2", "twine==6.1.0", "build==1.2.2.post1", "setuptools==80.9.0", "wheel==0.45.1"];
 const exists = (file) => stat(file).then(() => true, () => false);
@@ -49,12 +51,15 @@ async function startServer(t, { command, args, cwd, env = process.env, url, labe
 }
 
 async function verdaccioBinary() {
-  const root = path.join(TOOLS, `verdaccio-${VERDACCIO_VERSION}`);
+  const root = path.join(TEST_TOOLS_ROOT, `verdaccio-${VERDACCIO_VERSION}`);
   const binary = path.join(root, "node_modules", ".bin", "verdaccio");
   if (!await exists(binary)) {
     await mkdir(root, { recursive: true });
     await writeFile(path.join(root, "package.json"), "{\"private\":true}\n");
-    await run("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error", `verdaccio@${VERDACCIO_VERSION}`], { cwd: root, timeout: 300_000 });
+    // The npm running these tests: on a managed host the `npm` first on PATH
+    // is a guard that refuses commands which declared no runtime.
+    if (!process.env.npm_execpath) throw new Error("Run this test through npm test so its npm entry point is supplied.");
+    await run(process.execPath, [process.env.npm_execpath, "install", "--no-audit", "--no-fund", "--loglevel=error", `verdaccio@${VERDACCIO_VERSION}`], { cwd: root, timeout: 300_000 });
   }
   return binary;
 }
@@ -99,7 +104,7 @@ async function startVerdaccio(t) {
 }
 
 async function pythonTools() {
-  const root = path.join(TOOLS, "python-registry");
+  const root = path.join(TEST_TOOLS_ROOT, "python-registry");
   const python = path.join(root, "bin", "python");
   // The standard library's venv and pip, so CI needs no extra Python tooling.
   if (!await exists(python)) {
@@ -162,4 +167,4 @@ async function commitFiles(root, files, message) {
   return { commit: stdout.trim() };
 }
 
-export { commitFiles, gitProject, startPypiServer, startVerdaccio, temporaryFolder };
+export { commitFiles, gitProject, startPypiServer, startVerdaccio, temporaryFolder, TEST_TOOLS_ROOT };

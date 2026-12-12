@@ -23,7 +23,8 @@ test("a stored GitHub actor in local mode uses the daemon runner real home", asy
   assert.equal(result.accountMode, GITHUB_ACCOUNT_MODE_LOCAL);
   assert.equal(result.credentialScope, "app");
   assert.equal(result.ownerUserKey.length > 0, true);
-  assert.equal(result.toolHomeSource, path.resolve(os.homedir()));
+  // The daemon runner's real home, from its account record: a test run's HOME is a folder of its own (withRunHome).
+  assert.equal(result.toolHomeSource, path.resolve(os.userInfo().homedir));
 });
 
 test("a stored GitHub actor reads its account mode from env", async () => {

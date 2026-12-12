@@ -15,14 +15,18 @@ const MANAGED_EXECUTION_RELEASE_KEEP_MAX = 4096;
 // The most executions one stop names: a workspace's running work, many times over.
 const MANAGED_EXECUTION_STOP_MANY_MAX = 256;
 
-/** The runner's own control group's folder, or "" when it has none. */
+/**
+ * The runner's own control group's folder, or "" when it has none. A runner at the root of a cgroup namespace (in a
+ * container, `0::/`) is in the container's own group, which /sys/fs/cgroup shows; the host hierarchy's root is no
+ * one's own group, and it alone has no cgroup.type.
+ */
 function managedRunnerCgroupPath() {
   const membership = String(readFileSync("/proc/self/cgroup", "utf8") || "")
     .split("\n")
     .find((line) => line.startsWith("0::"));
-  const relative = String(membership || "").slice(3).replace(/^\/+/, "");
-  const cgroupPath = relative ? path.join("/sys/fs/cgroup", relative) : "";
-  return cgroupPath && existsSync(cgroupPath) ? cgroupPath : "";
+  if (!membership) return "";
+  const cgroupPath = path.join("/sys/fs/cgroup", membership.slice(3).replace(/^\/+/, ""));
+  return existsSync(path.join(cgroupPath, "cgroup.type")) ? cgroupPath : "";
 }
 
 function managedRunnerCgroupMeasurements() {

@@ -25,9 +25,12 @@ vi.mock("/src/composables/useVibe64Terminal.js", async () => {
 });
 import AiWaitStatus from "../../packages/vibe64-accounts/src/client/studio/AiWaitStatus.vue";
 import { useProviderAccountsSetup } from "../../packages/vibe64-accounts/src/client/composables/useProviderAccountsSetup.js";
-import BackgroundItems from "../../src/components/studio/vibe64-session/Vibe64BackgroundItems.vue";
-import { ANNOUNCE_GAP_MS, STOP_UNCONFIRMED, STOP_UNCONFIRMED_MS, backgroundItemClock, backgroundItemSpokenTime,
-  backgroundItemsOnWorkingLine, useVibe64BackgroundItems } from "../../src/composables/useVibe64BackgroundItems.js";
+import BackgroundTasksPanel from "../../src/components/studio/vibe64-session/Vibe64BackgroundTasksPanel.vue";
+import { readFileSync } from "node:fs";
+import { ALL_FINISHED, ANNOUNCE_CLEAR_MS, ANNOUNCE_GAP_MS, STOP_UNCONFIRMED, STOP_UNCONFIRMED_MS, backgroundItemClock,
+  backgroundItemSpokenTime, backgroundItemsOnWorkingLine, backgroundTaskCount, useVibe64BackgroundItems }
+  from "../../src/composables/useVibe64BackgroundItems.js";
+import { backgroundTasksLabel } from "../../src/lib/vibe64BackgroundWorkLabel.js";
 
 let app;
 afterEach(() => {
@@ -107,8 +110,9 @@ it("names each sign-in phase and spins only while Vibe64 or the provider is work
     .toEqual([true, "Sign in with Claude", "Sign-in in progress…"]);
 });
 
-// Public #64: while the AI waits on background work, the working line lists each item it waits on, with what it is, how
-// long it has run and its own Stop (useVibe64BackgroundItems, Vibe64BackgroundItems.vue).
+// Public #64: while the AI waits on background work, its background tasks panel lists each item it waits on, with what it
+// is, how long it has run and its own Stop (useVibe64BackgroundItems, Vibe64BackgroundTasksPanel.vue); the icon that
+// opens it is vibe64BackgroundTasksPanel.vitest.js's.
 const NOW = new Date("2026-12-11T10:00:00.000Z");
 const ago = (seconds) => new Date(NOW.getTime() - seconds * 1000).toISOString();
 const command = (id, label, seconds = 65, extra = {}) => ({ id, kind: "local_bash", label, startedAt: ago(seconds), status: "running", ...extra });
@@ -120,6 +124,7 @@ function backgroundItems(turn, { stop = vi.fn(), active = true } = {}) {
   const items = scope.run(() => useVibe64BackgroundItems({
     active: () => state.active,
     items: () => state.turn.backgroundItems,
+    count: () => state.turn.backgroundTasks,
     unknown: () => state.turn.backgroundItemsUnknown === true,
     stop
   }));
@@ -142,8 +147,10 @@ function heard(items) {
   return values;
 }
 
+// The panel as the person sees it once they open it with the icon.
 async function renderBackground(items) {
-  const view = createSSRApp(BackgroundItems, { state: items });
+  if (items.visible && !items.open) items.toggleOpen();
+  const view = createSSRApp(BackgroundTasksPanel, { state: items, id: "background-tasks", buttonId: "background-tasks-icon" });
   // The app's own Vuetify, so the kinds' icons are the app's.
   view.use(createVuetify({ ...createMaterialVuetifyOptions(vibe64Theme), ssr: true }));
   return renderToString(view);
@@ -160,11 +167,14 @@ it("lists one background command with what it is, how long it has run and its ow
   expect(items.rows[0]).toMatchObject({ id: "bg-1", icon: "$terminal", label: "Run the full test suite", clock: "1:05",
     stopName: "Stop Run the full test suite", busy: false, refusal: "" });
   const html = await renderBackground(items);
-  // A labelled region holding a list, inside the working line's own place.
-  expect(html).toMatch(/<section[^>]*role="region"[^>]*aria-label="Background tasks"/u);
+  // A region named by its heading, holding a list.
+  const region = html.match(/<section[^>]*role="region"[^>]*>/u)?.[0] || "";
+  expect(region).toBeTruthy();
+  expect(region).toMatch(/aria-labelledby="[^"]+"/u);
   expect(html).toContain("<ul");
   expect(listItems(html)).toBe(1);
-  expect(html).toMatch(/class="[^"]*text-body-medium[^"]*"[^>]*>[\s\S]*Run the full test suite/u);
+  // The label: body-large, as an M3 list item's headline is.
+  expect(html).toMatch(/class="[^"]*text-body-large[^"]*"[^>]*>[\s\S]*Run the full test suite/u);
   // The time: label-small on on-surface-variant, tabular figures, hidden from screen readers so it is never read out.
   expect(html).toMatch(/<span[^>]*class="[^"]*text-label-small[^"]*text-on-surface-variant[^"]*vibe64-background-item__time[^"]*"[^>]*aria-hidden="true"[^>]*>1:05<\/span>/u);
   // A text button, never filled, named for what it stops.
@@ -187,64 +197,32 @@ it("gives a helper agent its own icon, and every item a label even when the AI g
   ] });
   expect(items.rows.map((row) => [row.icon, row.kindName, row.label])).toEqual([
     ["$smartToy", "Helper", "Review the plan"],
-    ["$terminal", "Command", "background command"],
-    ["$smartToy", "Helper", "background helper"]
+    ["$terminal", "Command", "background task"],
+    ["$smartToy", "Helper", "background task"]
   ]);
-  expect(items.rows.map((row) => row.stopName)).toEqual(["Stop Review the plan", "Stop background command", "Stop background helper"]);
+  // One noun in every state: an unlabelled one is a background task, whatever its kind, told apart by its place.
+  expect(items.rows.map((row) => row.stopName)).toEqual(["Stop Review the plan", "Stop background task 1 of 2", "Stop background task 2 of 2"]);
 });
 
 it("tells apart items that share a name by their place among them", async () => {
   vi.useFakeTimers({ now: NOW });
   const stop = vi.fn(async () => ({ ok: true, stopped: true }));
-  const { items } = backgroundItems({ backgroundTasks: 4, backgroundItems: [
+  const unlabelled = [
     { id: "a", kind: "command", label: "", startedAt: ago(3), status: "running" },
     command("b", "Lint"),
     { id: "c", kind: "local_bash", label: " ", startedAt: ago(3), status: "running" },
     { id: "d", kind: "command", startedAt: ago(3), status: "running" }
-  ] }, { stop });
-  expect(items.rows.map((row) => row.stopName)).toEqual(["Stop background command 1 of 3", "Stop Lint",
-    "Stop background command 2 of 3", "Stop background command 3 of 3"]);
+  ];
+  const { items, state } = backgroundItems({ backgroundTasks: 4, backgroundItems: unlabelled }, { stop });
+  expect(items.rows.map((row) => row.stopName)).toEqual(["Stop background task 1 of 3", "Stop Lint",
+    "Stop background task 2 of 3", "Stop background task 3 of 3"]);
   // What is shown stays the label; the place is only in what is said.
-  expect(items.rows[2].label).toBe("background command");
+  expect(items.rows[2].label).toBe("background task");
   await items.stopItem("c");
-  await said();
-  expect(items.announcement).toBe("Stopping background command 2 of 3…");
-});
-
-it("shows up to three items in full, and collapses more to a count with an expander", async () => {
-  vi.useFakeTimers({ now: NOW });
-  const three = [command("a", "Build"), command("b", "Lint"), command("c", "Test")];
-  const { items, state } = backgroundItems({ backgroundTasks: 3, backgroundItems: three });
-  expect(items.collapsible).toBe(false);
-  let html = await renderBackground(items);
-  expect(listItems(html)).toBe(3);
-  expect(stopButtons(html).map((match) => match[1])).toEqual(["Stop Build", "Stop Lint", "Stop Test"]);
-  expect(html).not.toContain("aria-expanded");
-
-  state.turn = { backgroundTasks: 4, backgroundItems: [...three, command("d", "Deploy preview")] };
-  await nextTick();
-  expect(items.collapsible).toBe(true);
-  // A fourth arriving while three show keeps them all shown.
-  expect(items.expanded).toBe(true);
-  expect(items.expanderLabel).toBe("Hide tasks");
-  items.toggle();
-  expect(items.expanderLabel).toBe("Show tasks");
-  html = await renderBackground(items);
-  const expander = html.match(/<button[^>]*aria-expanded="false"[^>]*>/u)?.[0];
-  expect(expander).toBeTruthy();
-  const controls = expander.match(/aria-controls="([^"]+)"/u)[1];
-  expect(html).toContain(`id="${controls}"`);
-  expect(html).toContain("Show tasks");
-  // Collapsed: the list is there for aria-controls, but not shown.
-  expect(html).toMatch(new RegExp(`id="${controls}"[^>]*style="display:none;?"`, "u"));
-
-  items.toggle();
-  expect(items.expanded).toBe(true);
-  html = await renderBackground(items);
-  expect(html).toMatch(/<button[^>]*aria-expanded="true"/u);
-  expect(html).toContain("Hide tasks");
-  expect(html).not.toMatch(new RegExp(`id="${controls}"[^>]*style="display:none`, "u"));
-  expect(stopButtons(html)).toHaveLength(4);
+  state.turn = { backgroundTasks: 3, backgroundItems: unlabelled.filter((item) => item.id !== "c") };
+  // "Stopping background task 2 of 3." as the stop is accepted, then this.
+  await said(2);
+  expect(items.announcement).toBe("Stopped background task 2 of 3.");
 });
 
 it("keeps a long label to one cut line, whole in the tooltip and in the accessible names", async () => {
@@ -276,9 +254,12 @@ it("keeps Stop's place while its stop is pending, and sends it only once", async
   expect(button[1]).toMatch(/vibe64-background-item__stop-word--hidden[^>]*>Stop</u);
   expect(button[1]).toMatch(/vibe64-background-item__stop-word"[^>]*>Stopping…</u);
   expect(button[0]).not.toMatch(/\sdisabled/u);
-  // Unavailable while pending, yet still focusable: no disabled, no focus moved away.
-  expect(button[0]).toContain('aria-disabled="true"');
+  // Unavailable while pending, yet still focusable: JSKIT's v-pending (aria-disabled, a second press ignored, focus kept,
+  // as the plan line's Stop), never disabled, and no hand-made styling of its own.
   expect(stopButtons(html)[0][0]).not.toContain("v-btn--disabled");
+  const item = readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64BackgroundItem.vue", import.meta.url), "utf8");
+  expect(item).toContain('v-pending="row.busy"');
+  expect(item).not.toContain("aria-disabled");
 });
 
 it("says a stop worked through the polite live region, and the item shows stopping until it goes", async () => {
@@ -288,22 +269,28 @@ it("says a stop worked through the polite live region, and the item shows stoppi
     backgroundItems: [command("bg-1", "Run the full test suite"), command("bg-2", "Watch the build")] }, { stop });
   expect(await items.stopItem("bg-1")).toBe(true);
   await said();
-  // Accepted is not yet stopped: "Stopping", then "Stopped" once the item has gone.
-  expect(items.announcement).toBe("Stopping Run the full test suite…");
+  // Accepted is not yet stopped: it is said as stopping (its Stop's name says so too), and stopped once it has gone.
+  expect(items.announcement).toBe("Stopping Run the full test suite.");
   expect(items.rows[0]).toMatchObject({ busy: true, stopName: "Stopping Run the full test suite", refusal: "" });
   let html = await renderBackground(items);
-  expect(liveRegion(html)).toBe("Stopping Run the full test suite…");
+  expect(liveRegion(html)).toBe("Stopping Run the full test suite.");
   state.turn = { backgroundTasks: 1, backgroundItems: [command("bg-2", "Watch the build")] };
   await said();
   expect(items.announcement).toBe("Stopped Run the full test suite.");
-  // The last item ends: the list goes, the announcement stays for screen readers to finish.
+  // A few seconds on, the region is emptied, so no old result waits there.
+  await vi.advanceTimersByTimeAsync(ANNOUNCE_CLEAR_MS);
+  expect(items.announcement).toBe("");
+  // The last item ends on its own: the list goes, the panel closes itself, and that is always said.
   state.turn = { backgroundTasks: 0, backgroundItems: [] };
   await nextTick();
   expect(items.visible).toBe(false);
+  await said();
   html = await renderBackground(items);
-  expect(html).not.toContain('aria-label="Background tasks"');
+  // The panel has gone: no region of it is drawn.
+  expect(html).not.toContain('role="region"');
   expect(stopButtons(html)).toHaveLength(0);
-  expect(liveRegion(html)).toBe("Stopped Run the full test suite.");
+  expect(liveRegion(html)).toBe(ALL_FINISHED);
+  expect(ALL_FINISHED).toBe("All background tasks finished.");
 });
 
 it("shows a refused stop under its item, in the error colour, says why, and lets Stop be pressed again", async () => {
@@ -323,8 +310,10 @@ it("shows a refused stop under its item, in the error colour, says why, and lets
     // Said with the item's name, so it is clear which one did not stop.
     expect(items.announcement).toBe(`Run the full test suite: ${expected[index]}`);
     const html = await renderBackground(items);
-    const refusalText = html.match(/<p[^>]*id="([^"]+)"[^>]*class="[^"]*text-error[^"]*"[^>]*>([^<]*)<\/p>/u);
-    expect(refusalText[2]).toBe(expected[index]);
+    // A compact row on the error container, its error icon and its text.
+    const refusalText = html.match(/<p[^>]*id="([^"]+)"[^>]*class="[^"]*vibe64-background-item__refusal[^"]*"[^>]*>([\s\S]*?)<\/p>/u);
+    expect(refusalText[2]).toContain("v-icon");
+    expect(refusalText[2]).toMatch(new RegExp(`<span[^>]*>${expected[index].replace(/[.]/gu, "\\.")}</span>`, "u"));
     const button = stopButtons(html)[0][0];
     expect(button).toContain(`aria-describedby="${refusalText[1]}"`);
     expect(liveRegion(html)).toBe(`Run the full test suite: ${expected[index]}`);
@@ -380,6 +369,7 @@ it("says each of two stops that never took effect in turn, each with its item's 
   const values = heard(items);
   await vi.advanceTimersByTimeAsync(STOP_UNCONFIRMED_MS);
   await said(2);
+  // "Stopping Lint.", said as it was accepted, is emptied a few seconds on; then each in turn.
   expect(values).toEqual(["", `Build: ${STOP_UNCONFIRMED}`, "", `Lint: ${STOP_UNCONFIRMED}`]);
   expect(items.rows.map((row) => row.refusal)).toEqual([STOP_UNCONFIRMED, STOP_UNCONFIRMED]);
 });
@@ -396,16 +386,25 @@ it("shows an item the server is stopping as Stopping…, with nothing to press",
   expect(html).toContain("Stopping…");
 });
 
-it("says the AI doesn't say what it runs, for an engine that can't list them", async () => {
+it("says the AI doesn't list its background tasks, for an engine that can't, with its count where it gives one", async () => {
   vi.useFakeTimers({ now: NOW });
-  const { items } = backgroundItems({ backgroundTasks: 2, backgroundItems: null, backgroundItemsUnknown: true });
+  const { items, state } = backgroundItems({ backgroundTasks: 2, backgroundItems: null, backgroundItemsUnknown: true });
   expect(items.visible).toBe(true);
   expect(items.unknown).toBe(true);
-  expect(items.unknownText).toBe("This AI doesn't say what it's running.");
+  expect(items.unknownText).toBe("This AI doesn't list its background tasks.");
+  expect([items.count, items.heading, items.buttonLabel]).toEqual([2, "Background tasks · 2", "Background tasks, 2 running"]);
   const html = await renderBackground(items);
-  expect(html).toMatch(/<section[^>]*aria-label="Background tasks"/u);
-  expect(html).toContain("This AI doesn&#39;t say what it&#39;s running.");
-  expect(html).toMatch(/class="[^"]*text-on-surface-variant[^"]*"/u);
+  expect(html).toMatch(/<section[^>]*role="region"/u);
+  // An info icon and body-medium text.
+  const sentence = html.match(/<p[^>]*class="([^"]*vibe64-background-tasks-panel__unknown[^"]*)"[^>]*>([\s\S]*?)<\/p>/u);
+  expect(sentence[1]).toContain("text-body-medium");
+  expect(sentence[1]).toContain("text-on-surface-variant");
+  expect(sentence[2]).toContain("v-icon");
+  expect(sentence[2]).toContain("This AI doesn&#39;t list its background tasks.");
+  // No count from the engine: none shown.
+  state.turn = { backgroundTasks: 0, backgroundItems: null, backgroundItemsUnknown: true };
+  await nextTick();
+  expect([items.count, items.heading, items.buttonLabel]).toEqual([null, "Background tasks", "Background tasks"]);
   expect(stopButtons(html)).toHaveLength(0);
   expect(listItems(html)).toBe(0);
 });
@@ -447,6 +446,9 @@ it("ticks every item's time each second from one interval, only while there are 
   expect(liveRegion(html)).not.toContain("0:06");
   state.turn = { backgroundTasks: 0, backgroundItems: [] };
   await nextTick();
+  // What is said as they end is emptied a few seconds later; then nothing runs.
+  await said();
+  await vi.advanceTimersByTimeAsync(ANNOUNCE_CLEAR_MS);
   expect(vi.getTimerCount()).toBe(0);
   state.turn = { backgroundTasks: 1, backgroundItems: [command("c", "Lint", 1)] };
   await nextTick();
@@ -466,24 +468,6 @@ it("reads a duration as a clock that never jumps width within its unit", () => {
 it("says how long an item has run in words a screen reader reads", () => {
   expect([0, 1_000, 41_000, 60_000, 125_000, 3_600_000, 3_900_000, 7_260_000].map(backgroundItemSpokenTime))
     .toEqual(["0 seconds", "1 second", "41 seconds", "1 minute", "2 minutes", "1 hour", "1 hour 5 minutes", "2 hours 1 minute"]);
-});
-
-it("collapses more than three when the list first appears, and keeps it as the person left it", async () => {
-  vi.useFakeTimers({ now: NOW });
-  const four = [command("a", "Build"), command("b", "Lint"), command("c", "Test"), command("d", "Deploy preview")];
-  const { items, state } = backgroundItems({ backgroundTasks: 4, backgroundItems: four });
-  expect([items.collapsible, items.expanded, items.listShown, items.expanderLabel]).toEqual([true, false, false, "Show tasks"]);
-  // A fifth arriving while closed keeps it closed.
-  state.turn = { backgroundTasks: 5, backgroundItems: [...four, command("e", "Watch")] };
-  await nextTick();
-  expect(items.expanded).toBe(false);
-  // The list going and coming back with more than three starts closed again.
-  items.toggle();
-  state.turn = { backgroundTasks: 0, backgroundItems: [] };
-  await nextTick();
-  state.turn = { backgroundTasks: 4, backgroundItems: four };
-  await nextTick();
-  expect(items.expanded).toBe(false);
 });
 
 it("brings Stop back with why when an accepted stop never takes effect", async () => {
@@ -509,6 +493,49 @@ it("brings Stop back with why when an accepted stop never takes effect", async (
   expect(await items.stopItem("a")).toBe(true);
   state.turn = { backgroundTasks: 0, backgroundItems: [] };
   await said(3);
-  expect(items.announcement).toBe("Stopped Build. Stopped Lint.");
+  expect(items.announcement).toBe(`Stopped Build. Stopped Lint. ${ALL_FINISHED}`);
+  await vi.advanceTimersByTimeAsync(ANNOUNCE_CLEAR_MS);
+  expect(items.announcement).toBe("");
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("says tasks that finish on their own, in one sentence, and all of them as the last one goes", async () => {
+  vi.useFakeTimers({ now: NOW });
+  const seven = ["npm run build", "npm run lint", "npm test", "tail -f log", "npm run e2e", "npm run watch", "npm run dev"]
+    .map((label, index) => command(`t-${index}`, label));
+  const { items, state } = backgroundItems({ backgroundTasks: 7, backgroundItems: seven });
+  const values = heard(items);
+  state.turn = { backgroundTasks: 6, backgroundItems: seven.slice(0, 6) };
+  await said();
+  state.turn = { backgroundTasks: 4, backgroundItems: seven.slice(2, 6) };
+  await said();
+  state.turn = { backgroundTasks: 1, backgroundItems: seven.slice(5, 6) };
+  await said();
+  expect(values.filter(Boolean)).toEqual(["npm run dev finished.", "npm run build and npm run lint finished.",
+    "3 background tasks finished."]);
+  state.turn = { backgroundTasks: 0, backgroundItems: [] };
+  await said();
+  expect(items.announcement).toBe(ALL_FINISHED);
+});
+
+it("says nothing for the tasks a turn that has ended takes with it", async () => {
+  vi.useFakeTimers({ now: NOW });
+  const { items, state } = backgroundItems({ backgroundTasks: 1, backgroundItems: [command("a", "npm run build")] });
+  state.active = false;
+  state.turn = { backgroundTasks: 0, backgroundItems: [] };
+  await said();
+  expect(items.announcement).toBe("");
+});
+
+it("counts background tasks one way for the working line, the icon and the panel", () => {
+  const listed = (count) => Array.from({ length: count }, (_, index) => command(`t-${index}`, `Task ${index}`));
+  expect(backgroundTaskCount({ backgroundTasks: 3, backgroundItems: listed(2) })).toBe(3);
+  expect(backgroundTaskCount({ backgroundTasks: 1, backgroundItems: listed(2) })).toBe(2);
+  // An emptied list runs none, in the same update, whatever count the engine still says.
+  expect(backgroundTaskCount({ backgroundTasks: 1, backgroundItems: [] })).toBe(0);
+  // An engine that can't list them runs its own count.
+  expect(backgroundTaskCount({ backgroundTasks: 2, backgroundItems: null })).toBe(2);
+  expect(backgroundTaskCount({})).toBe(0);
+  expect([0, 1, 2].map(backgroundTasksLabel)).toEqual(["Still working · waiting on background tasks…",
+    "Still working · waiting on 1 background task…", "Still working · waiting on 2 background tasks…"]);
 });

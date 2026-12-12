@@ -13,7 +13,7 @@ import {
   utimes,
   writeFile
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import test from "node:test";
@@ -39,6 +39,10 @@ import {
   renewCodexAttachments,
   storeCodexAttachment
 } from "../../packages/vibe64-terminals/src/server/codexAttachments.js";
+import {
+  acquireAttachmentSessionLock,
+  attachmentHostDirectory
+} from "../../packages/vibe64-terminals/src/server/codexAttachmentFolders.js";
 import {
   VIBE64_CODEX_ATTACHMENTS_ROOT_ENV,
   codexAttachmentHostRoot,
@@ -1235,6 +1239,13 @@ test("busy session cleanup preserves the attachment for its eventual expiry retr
 
     await waitForMissing(result.path, 2_500);
     assert.deepEqual(await attachmentIds(root), []);
+    // The retry goes on after the file is gone: it removes the session's emptied folder under the session's lock. Once
+    // the folder is gone and that lock is free, nothing of it still runs in the root this test removes (12 Dec 2026:
+    // removing it while the retry still did failed with ENOTEMPTY).
+    await waitForMissing(attachmentHostDirectory("/source/project", "busy-expiry-session", "", { env }), 2_500);
+    const sessionLock = await acquireAttachmentSessionLock("/source/project", "busy-expiry-session", { env }, { waitMs: 2_500 });
+    assert.ok(sessionLock.release, "the retry let go of the session's lock");
+    await sessionLock.release();
   } finally {
     await holder?.dispose();
     await rm(root, { force: true, recursive: true });
@@ -1664,10 +1675,12 @@ test("the exact binary 500 MiB boundary succeeds and one extra byte is rejected"
 });
 
 test("Codex attachment root comes from the caller's env and isolates files from sibling state", async () => {
-  // An env that names no root uses the local state root, never temporary space.
+  // An env that names no root uses the local state root in the account's home, never temporary space. A test run's
+  // HOME is a folder of its own inside its TMPDIR (withRunHome, tooling/run-targeted-tests.mjs), so the root is
+  // checked against that home, not against temporary space.
   const defaultRoot = codexAttachmentHostRoot({ env: {} });
   assert.equal(defaultRoot, path.join(resolveDefaultLocalEditorSystemRoot({ env: {} }), "attachments"));
-  assert.equal(defaultRoot.startsWith(tmpdir()), false);
+  assert.equal(defaultRoot.startsWith(path.join(homedir(), path.sep)), true);
 
   const configuredRoot = await mkdtemp(path.join(tmpdir(), "vibe64-attachment-root-test-"));
   const attachmentRoot = path.join(configuredRoot, "owner", "state", "attachments");

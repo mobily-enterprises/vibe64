@@ -46,6 +46,9 @@ function conversationRuntime(calls) {
         throw failure("This assistant cannot stop a single background task.", "conversation_background_task_unsupported", 400,
           "assistant.conversation.backgroundTaskUnsupported");
       }
+      if (request.taskId === "closing") {
+        throw failure("This conversation handle is closed.", "conversation_handle_closed", 409, "assistant.conversation.handleClosed");
+      }
       if (request.taskId === "refused") return { ok: false, stopped: false, messageCode: "assistant.claude.backgroundTaskStopRefused", error: "no" };
       if (request.taskId !== "watch") {
         throw failure("This Claude background task is not running.", "assistant_claude_background_task_not_running", undefined,
@@ -83,4 +86,7 @@ test("an item that is not running, a stop the AI did not confirm, and an AI that
   assert.match(refused.error, /didn't confirm that it stopped this item/u);
   await assert.rejects(inProject(() => manager("opencode", calls).stopBackgroundTask("session-1", { itemId: "watch" }, {})),
     { code: "vibe64_background_item_unsupported", message: "This AI can't stop a single background item. Use Stop to end the whole turn." });
+  // The chat closing as the stop is asked for says so, never JSKIT's own words.
+  await assert.rejects(inProject(() => manager("claude", calls).stopBackgroundTask("session-1", { itemId: "closing" }, {})),
+    { code: "vibe64_background_item_chat_closed", message: "This chat closed before its background item could be stopped." });
 });

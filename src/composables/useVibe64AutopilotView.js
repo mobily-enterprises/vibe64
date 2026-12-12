@@ -29,13 +29,14 @@ import {
 } from "@/lib/vibe64WelcomeName.js";
 import { useVibe64AgentTurnState } from "@/composables/useVibe64AgentTurnState.js";
 import { emptyConversationWelcomeText, useVibe64AutopilotChatPane } from "@/composables/useVibe64AutopilotChatPane.js";
+import { backgroundTaskCount } from "@/composables/useVibe64BackgroundItems.js";
 import { useVibe64MainChatDelivery } from "@/composables/useVibe64MainChatDelivery.js";
 import { useVibe64PreviewAttachmentState } from "@/composables/useVibe64PreviewAttachmentState.js";
 import { useVibe64SessionSaveWork } from "@/composables/useVibe64SessionSaveWork.js";
 import { useVibe64SessionToolPane } from "@/composables/useVibe64SessionToolPane.js";
 import { useVibe64ShortActionDismissals } from "@/composables/useVibe64ShortActionDismissals.js";
 import { useVibe64WorkspaceSetupActivity } from "@/composables/useVibe64WorkspaceSetupActivity.js";
-import { backgroundWorkLabel } from "@/lib/vibe64BackgroundWorkLabel.js";
+import { backgroundTasksLabel, backgroundWorkLabel } from "@/lib/vibe64BackgroundWorkLabel.js";
 
 const NUMBERED_QUESTION_UNSURE_VALUE = "I am not sure";
 const NUMBERED_QUESTION_UNSURE_CHOICE = Object.freeze({
@@ -44,6 +45,11 @@ const NUMBERED_QUESTION_UNSURE_CHOICE = Object.freeze({
   selectLabel: NUMBERED_QUESTION_UNSURE_VALUE,
   value: NUMBERED_QUESTION_UNSURE_VALUE
 });
+
+/** The AI's list of background tasks is known and empty, and it counts none either: the last one has ended. */
+function backgroundTasksAllEnded(turn) {
+  return Array.isArray(turn?.backgroundItems) && turn.backgroundItems.length === 0 && !Number(turn?.backgroundTasks);
+}
 
 function agentConnectionThinkingLabel({
   active = false,
@@ -380,8 +386,8 @@ function useVibe64AutopilotView(props, emit, {
       status: composerConnectionStatus.value
     }) ||
     (agentActive.value && activeAgentTurn.value.phase === "compacting" ? "Compacting conversation context…" : "") ||
-    (agentActive.value && activeAgentTurn.value.phase === "background"
-      ? backgroundWorkLabel(Number(activeAgentTurn.value.backgroundTasks) || 0) : "") ||
+    (agentActive.value && activeAgentTurn.value.phase === "background" && !backgroundTasksAllEnded(activeAgentTurn.value)
+      ? backgroundTasksLabel(backgroundTaskCount(activeAgentTurn.value)) : "") ||
     (unref(props.conversationRuntime?.phase) === "compacting" ? "Summarising the assistant's memory before sending…" : "") ||
     (agentActive.value ? unref(assistantProgressLabel) : "") ||
     (agentActive.value ? "Assistant is working..." : "") ||

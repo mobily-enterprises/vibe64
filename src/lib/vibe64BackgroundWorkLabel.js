@@ -15,4 +15,13 @@ function backgroundWorkLabel(count = 0, detail = "") {
     : `Still working · ${BACKGROUND_WORK_SHORT.toLowerCase()}…`;
 }
 
-export { BACKGROUND_WORK_SHORT, backgroundWorkLabel };
+/**
+ * The Main chat's working line while its AI turn waits on background tasks (public #64), in the noun its background
+ * tasks icon and panel use: "waiting on 2 background tasks", or "waiting on background tasks" before it can count them.
+ * @param {number} count how many background tasks run (backgroundTaskCount), 0 when not known
+ */
+function backgroundTasksLabel(count) {
+  return count > 0 ? backgroundWorkLabel(count) : "Still working · waiting on background tasks…";
+}
+
+export { BACKGROUND_WORK_SHORT, backgroundTasksLabel, backgroundWorkLabel };

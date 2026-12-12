@@ -52,10 +52,14 @@
   --v64-type-body-md: 400 0.875rem/1.25rem var(--v64-font-family);
   --v64-type-label-lg: 500 0.875rem/1.25rem var(--v64-font-family);
   --v64-type-label-md: 500 0.75rem/1rem var(--v64-font-family);
+  --v64-type-label-sm: 500 0.6875rem/1rem var(--v64-font-family);
 
   /* Focus ring shared by custom (non-Vuetify) controls */
   --v64-focus-ring-width: 2px;
   --v64-focus-ring-offset: 2px;
+
+  /* A plain tooltip's widest, for whole labels shown over cut ones */
+  --v64-tooltip-max-width: 30rem;
 
   /* Top app bar */
   --v64-app-bar-height: 56px;

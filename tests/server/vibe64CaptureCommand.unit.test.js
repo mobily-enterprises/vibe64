@@ -144,7 +144,8 @@ test("output past maxBuffer stops being read and fails the command with its firs
   if (result.signal === "SIGPIPE") {
     assert.equal(result.stderr, "started\n");
   } else {
-    assert.equal(result.signal, undefined);
+    // A capture's result names no signal as "" (commandResult).
+    assert.equal(result.signal, "");
     assert.notEqual(result.exitCode, 0);
     assert.match(result.stderr, /^started\nyes: standard output: [^\n]+\n$/u);
   }

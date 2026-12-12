@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runSourceDevelopment, sourceDevelopmentSelected } from "./development/run.mjs";
 import { runWithDeadline } from "./run-server-tests.mjs";
-import { withHostPathGuard, withoutHostSession } from "./run-targeted-tests.mjs";
+import { withHostPathGuard, withoutHostSession, withRunHome } from "./run-targeted-tests.mjs";
 import { loadTimeBudgets } from "./test-time-budgets.mjs";
 import { sessionTestsRefusal } from "./session-tests.mjs";
 
@@ -32,7 +32,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 1;
   } else {
     const require = createRequire(import.meta.url);
-    const env = withHostPathGuard(withoutHostSession());
+    const env = withHostPathGuard(withRunHome(withoutHostSession()));
     if (sourceDevelopmentSelected()) {
       process.exitCode = await runSourceDevelopment({
         publicRoot: dirname(dirname(fileURLToPath(import.meta.url))),

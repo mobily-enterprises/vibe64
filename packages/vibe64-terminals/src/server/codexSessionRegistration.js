@@ -555,7 +555,8 @@ function createCodexSessionRegistration({
     env,
     publishSessionChanged: publishCodexConversationEvent,
     checkpoint: checkpointCodexAppServerTurn,
-    shutdownStoppedRun: (context, stop) => shutdownStoppedRun({ project, publishSessionChanged, trackShutdownWork }, context, stop)
+    shutdownStoppedRun: (context, stop) => shutdownStoppedRun({ project, publishSessionChanged, trackShutdownWork }, context, stop),
+    backgroundItems: codexBackgroundItems
   });
   return Object.freeze({
     provider,

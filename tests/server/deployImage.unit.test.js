@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { gunzipSync, gzipSync } from "node:zlib";
 
-import { CONTAINERFILE, imagePackages, imagePackagesProblem, imageUpload } from "../../packages/vibe64-deploy/src/image.js";
+import { CONTAINERFILE, DEPLOY_SCRIPT_TOOLS, imagePackages, imagePackagesProblem, imageUpload } from "../../packages/vibe64-deploy/src/image.js";
 import { settingsPerService, withRootFile } from "../../packages/vibe64-deploy/src/package.js";
 import { workersStack } from "../fixtures/deployWorkersApp.js";
 
@@ -53,6 +53,24 @@ test("each service's declaration names its image's packages, port, health path, 
   for (const name of ["vibe64-app/serve-web.sh", "vibe64-app/serve-workers.sh"]) {
     assert.doesNotMatch(scripts[name], /settings\.json|_mobilynet|\/run\//u);
   }
+});
+
+// 12 Dec 2026: public's whole suite on a test machine failed these files' tests with "jq: command not found": the tools
+// the deploy scripts run beyond bash and the core utilities were declared only as an image's packages. They are declared
+// once: every image and every AWS machine installs them, and whatever runs the scripts outside an image (these tests)
+// must have them too.
+test("the tools the deploy scripts run are declared once, and every image and every AWS machine installs them", async () => {
+  assert.deepEqual(DEPLOY_SCRIPT_TOOLS, ["jq"]);
+  const stack = workersStack();
+  // A database URL binding, which the serve script makes with jq.
+  const needs = { ...stack.needs, resources: stack.needs.resources.map((one) => (one.id === "database" ? { ...one, bindings: { url: "DATABASE_URL" } } : one)) };
+  const { declarations, scripts } = imagePackages({ app: "shop", deployment: stack.deployment, needs, settings: settingsPerService(needs) });
+  for (const tool of DEPLOY_SCRIPT_TOOLS) {
+    for (const service of Object.values(declarations)) assert.ok(service.packages.includes(tool), `${service.name} installs ${tool}`);
+    assert.match(scripts["vibe64-app/serve-web.sh"], new RegExp(`(?:^|[\\s($])${tool} `, "mu"), `the serve script runs ${tool}`);
+  }
+  const machine = await readFile(new URL("../../packages/vibe64-deploy/src/adapters/aws/machine.sh", import.meta.url), "utf8");
+  assert.match(machine, new RegExp(`^dnf install -y -q docker ${DEPLOY_SCRIPT_TOOLS.join(" ")}$`, "mu"), "an AWS machine installs them");
 });
 
 test("a service's upload carries its Containerfile: nixpkgs at one commit, the build, its own serve script as a user of its own", () => {

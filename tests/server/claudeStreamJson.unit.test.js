@@ -1132,6 +1132,43 @@ test("a Claude Main turn shows each background item, and the person's stop of on
   assert.deepEqual({ active: ended.active, state: ended.state }, { active: false, state: "completed" });
 });
 
+// Claude's frames as a live stop of one of two background sleeps sent them: its full list without the stopped one, then
+// the stopped one's notification. The page reads the session again once the stop answers, and that read is what it shows.
+test("a stop of one of two Claude background items leaves the other listed in the session's read, which the page shows after it", async t => {
+  const f = await fixture(t);
+  await f.provider.sendMessage(f.context, { message: "Go", messageId: "go" });
+  const event = f.processes[0].options.onEvent;
+  await event({ type: "system", subtype: "task_started", task_id: "sleep-120", task_type: "local_bash", description: "Sleep 120 seconds" });
+  await event({ type: "system", subtype: "task_started", task_id: "sleep-180", task_type: "local_bash", description: "Sleep 180 seconds" });
+  await event({ type: "result", subtype: "success", result: "Both sleeps run.", uuid: "done" });
+  const listed = turn => [turn.backgroundTasks, (turn.backgroundItems || []).map(({ id, label }) => [id, label])];
+  assert.deepEqual(listed((await f.provider.sessionState(f.context)).turn),
+    [2, [["sleep-120", "Sleep 120 seconds"], ["sleep-180", "Sleep 180 seconds"]]]);
+
+  await f.provider.manager.stopBackgroundTask("test", { itemId: "sleep-180" }, f.context);
+  // A read that lands with the write's new revision, before its publish (the page then ignores that publish), already
+  // shows the list without the stopped one.
+  const store = f.context.runtime.store;
+  const write = store.mutateSession;
+  const duringWrite = [];
+  store.mutateSession = async (...args) => {
+    const written = await write.apply(store, args);
+    duringWrite.push(listed((await f.provider.sessionState(f.context)).turn));
+    return written;
+  };
+  t.after(() => { store.mutateSession = write; });
+  await event({ type: "system", subtype: "background_tasks_changed", tasks: [
+    { task_id: "sleep-120", task_type: "local_bash", description: "Sleep 120 seconds" }
+  ] });
+  await event({ type: "system", subtype: "task_notification", task_id: "sleep-180", status: "stopped" });
+  const published = f.publications.filter(publication => publication.reason === "claude-stream-turn-active").at(-1);
+  assert.deepEqual(listed(published.payload.agentSession.turn), [1, [["sleep-120", "Sleep 120 seconds"]]]);
+  assert.deepEqual(duringWrite[0], [1, [["sleep-120", "Sleep 120 seconds"]]]);
+  const read = (await f.provider.sessionState(f.context)).turn;
+  assert.deepEqual([read.active, read.phase], [true, "background"]);
+  assert.deepEqual(listed(read), [1, [["sleep-120", "Sleep 120 seconds"]]]);
+});
+
 test("Claude automatic continuation restores Main activity and Stop while logging only lifecycle facts", async t => {
   const f = await fixture(t);
   await f.provider.sendMessage(f.context, { message: "private prompt marker", messageId: "automatic" });

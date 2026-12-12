@@ -13,6 +13,7 @@ import {
   githubMirrorRefreshInvocation
 } from "../../packages/vibe64-execution/src/server/repositoryStorage.js";
 import {
+  withSystemGitConfigWithoutHooks,
   withTemporaryRoot
 } from "./vibe64TestHelpers.js";
 
@@ -46,7 +47,9 @@ async function createRepositoryWithCommit(repositoryRoot, contents = "one\n") {
 }
 
 test("canonical repository pushes are guarded and copy the old ref to backup storage", async () => {
-  await withTemporaryRoot(async (root) => {
+  // A host's system Git config may point every repository's hooks at a folder of none (12 Dec 2026: the canonical
+  // repository's guard never ran there, and its pushes kept no backup).
+  await withTemporaryRoot((root) => withSystemGitConfigWithoutHooks(root, async () => {
     const sourceRoot = path.join(root, "source");
     const canonicalPath = path.join(root, "canonical-repository", "repository.git");
     const backupPath = canonicalRepositoryBackupPath(canonicalPath);
@@ -123,7 +126,7 @@ test("canonical repository pushes are guarded and copy the old ref to backup sto
       "refs/heads/one",
       "refs/heads/two"
     ], root), "");
-  });
+  }));
 });
 
 test("canonical administrative installs back up old refs and require fast-forwards by default", async () => {

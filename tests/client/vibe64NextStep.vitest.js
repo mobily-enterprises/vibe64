@@ -351,6 +351,25 @@ it("shows every status on one line, cut with an ellipsis, with a tooltip of the 
   }
 });
 
+it("keeps a focused label focusable once it is shown whole, and closes its tooltip then", async () => {
+  const { effectScope } = await import("vue");
+  const { useTruncatedTooltip } = await import("../../src/composables/useTruncatedTooltip.js");
+  const tip = effectScope().run(() => useTruncatedTooltip(() => "status"));
+  const element = { scrollWidth: 900, clientWidth: 300, matches: () => true };
+  tip.activatorProps({ ref: vi.fn() }).ref(element);
+  tip.measure();
+  expect(tip.focusable.value).toBe(true);
+  tip.on.focusin();
+  tip.request(true);
+  expect(tip.open.value).toBe(true);
+  // A wider column, or a new text: whole now, yet still focusable while it has focus, so focus never falls to the page.
+  element.scrollWidth = 120;
+  tip.measure();
+  expect([tip.truncated.value, tip.focusable.value, tip.open.value]).toEqual([false, true, false]);
+  tip.on.focusout();
+  expect(tip.focusable.value).toBe(false);
+});
+
 it("opens the status's tooltip as Material 3 does: on hover and keyboard focus when cut, on a long press on a touch screen, never on a tap", async () => {
   vi.useFakeTimers();
   try {

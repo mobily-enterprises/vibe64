@@ -39,8 +39,8 @@
 // (every command gets its own stdin, stdout and stderr, and Node marks both close-on-exec as the spawner starts), nor
 // any descriptor the editor inherited (the spawner closes, as it starts, each one open across exec that Node's own
 // marking missed; commandSpawnerProcess.js says why). It runs as the editor (the same user, groups, cgroup, umask and
-// limits, nothing set or raised) with an environment holding only the editor's NODE_OPTIONS, so a command gets only
-// the env sent with it. It refuses any message it does not know by exiting. The editor refuses a call it cannot carry
+// limits, nothing set or raised) with an environment holding only the editor's NODE_OPTIONS and TMPDIR, so a command
+// gets only the env sent with it. It refuses any message it does not know by exiting. The editor refuses a call it cannot carry
 // out (a command or argument that is not a string, input that is neither text nor bytes, a relative working directory,
 // an option or stdio it does not take, an unknown signal) by throwing to that caller, before anything is sent.
 //
@@ -333,8 +333,10 @@ function startSpawner() {
   const spawnerProcess = spawn(process.execPath, [SPAWNER_PATH], {
     cwd: "/",
     // Only what Node itself reads: the test host's path guard reaches the spawner this way, as it reaches every Node
-    // process a test starts.
-    env: process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {},
+    // process a test starts, and judges its commands' folders by the editor's own TMPDIR (os.tmpdir()), which a host
+    // may keep in a system location (a host machine may keep it below /var/lib). No command inherits either.
+    env: Object.fromEntries(["NODE_OPTIONS", "TMPDIR"].filter((name) => process.env[name])
+      .map((name) => [name, process.env[name]])),
     serialization: "advanced",
     stdio: ["ignore", "ignore", "inherit", "ipc", "pipe"],
     windowsHide: true

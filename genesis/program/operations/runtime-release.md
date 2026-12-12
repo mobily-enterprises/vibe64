@@ -61,7 +61,8 @@ so the same command works without a source checkout in the relocated runtime.
 
 ## Public contract
 
-Standalone same-user commands retain the launching shell PATH after the runtime
+Standalone same-account commands (the process's UID; the editor's own actor also
+in another group) retain the launching shell PATH after the runtime
 and project command paths, including dynamic terminal environments. This makes
 personally installed coding tools available when opening a local directory.
 Managed execution, managed workspace processes and commands crossing identities
@@ -253,7 +254,8 @@ proxy as its client. Its forwarded host retains the configured Studio hostname
 for proxied output routing.
 Proxied Preview routing and socket placement are retained from the host, with a
 per-example routing namespace. The execution gateway preserves the trusted absolute `XDG_RUNTIME_DIR` for
-children retaining the same OS identity, so the existing Preview resolver uses
+children retaining the same OS identity, or the editor's own account in another
+group (its UID), so the existing Preview resolver uses
 the same host default. Cross-identity children do not inherit it, and callers
 cannot override it. The launcher needs no separate host socket resolver. Standalone Preview socket housekeeping uses
 `preview-sockets` under the example's state directory.

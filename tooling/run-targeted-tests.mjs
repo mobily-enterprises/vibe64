@@ -1,7 +1,8 @@
-import { statSync } from "node:fs";
+import { mkdirSync, rmSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import os from "node:os";
 import path from "node:path";
 import { readTestTimeBounds } from "@jskit-ai/jskit-catalog/test-time-bounds";
 import { runSourceDevelopment, sourceDevelopmentSelected } from "./development/run.mjs";
@@ -18,9 +19,15 @@ export function withPreload(env, moduleUrl) {
   return { ...env, NODE_OPTIONS: current.includes(option) ? current : `${current} ${option}`.trim() };
 }
 
-// Every test process, and each Node child it starts, loads the host path guard.
+// Every test process, and each Node child it starts, loads the host path guard. Its entry names the run's TMPDIR, which
+// a command a test starts keeps as it keeps NODE_OPTIONS (even through the command spawner, which passes a command only
+// NODE_OPTIONS and TMPDIR of the editor's): such a command may run with a TMPDIR of its own (a session's Preview), yet
+// change the folders the test gave it below the run's (12 Dec 2026: a host keeps a run's TMPDIR below /var/lib, and
+// every Preview a test-target test started was refused its own source folder). An entry already there stays.
 export function withHostPathGuard(env = process.env) {
-  return withPreload(env, HOST_PATH_GUARD);
+  if (String(env.NODE_OPTIONS || "").includes(`--import=${HOST_PATH_GUARD}`)) return { ...env };
+  const runTemp = encodeURIComponent(path.resolve(String(env.TMPDIR || os.tmpdir())));
+  return withPreload(env, `${HOST_PATH_GUARD}?run-tmpdir=${runTemp}`);
 }
 
 // Every server test process returns from a file flush without waiting for the disk (test-skip-disk-flush.mjs).
@@ -47,13 +54,16 @@ export function withTestAppEnvironment(env = process.env) {
 // application folder (VIBE64_APP_ROOT, which a server under test would take as its own and boot the host's installed
 // release instead of this checkout: its realtime socket answered 404), nor does its managed
 // Git wrapper, first on its PATH, which sends each Git call through the editor (2026-12-05: 0.66 s a call against
-// 6 ms for plain Git; a test file on throwaway repositories took 915 s with it and 119 s without). A test that needs
-// one of these sets its own.
+// 6 ms for plain Git; a test file on throwaway repositories took 915 s with it and 119 s without), nor the record
+// where the host's runtime guard notes a tool it refuses the check running these tests (VIBE64_BLOCKED_TOOLS_FILE, set
+// on a host machine): a test's own refused tools would be written into the check's failure, and the code under test
+// would hand it to its commands (12 Dec 2026). A test that needs one of these sets its own.
 export function withoutHostSession(env = process.env) {
   const own = { ...env };
   const managedGitDirectory = String(own.VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR || "").trim();
   for (const name of Object.keys(own)) {
-    if (name === "VIBE64_SYSTEM_ROOT" || name === "VIBE64_APP_ROOT" || name.startsWith("GENESIS_") || name.startsWith("VIBE64_CODEX_GIT_COMMAND_")) {
+    if (name === "VIBE64_SYSTEM_ROOT" || name === "VIBE64_APP_ROOT" || name === "VIBE64_BLOCKED_TOOLS_FILE" ||
+        name.startsWith("GENESIS_") || name.startsWith("VIBE64_CODEX_GIT_COMMAND_")) {
       delete own[name];
     }
   }
@@ -63,6 +73,46 @@ export function withoutHostSession(env = process.env) {
       .join(path.delimiter);
   }
   return own;
+}
+
+// The run homes this process made, removed when it exits.
+const RUN_HOMES = new Set();
+
+// Each test run's own home, inside its TMPDIR, so no test reads the account's Git identity, npm or tool settings, on a
+// test machine or a person's computer (11 Dec 2026: a test machine keeps its check account's home under /var/cache, and
+// 207 tests running Git there for its identity were refused). The account's XDG config, cache, data and state folders
+// are dropped rather than named, so each follows HOME: the run's, or the one a test gives itself (12 Dec 2026: with
+// XDG_STATE_HOME named, a test that set its own HOME still kept its state in the run's shared home). A test that needs
+// a Git identity sets its own. What tests truly need from the account stays reachable, each with its reason:
+// - PLAYWRIGHT_BROWSERS_PATH: Playwright's browsers, installed once in the account's cache (or where the host names them),
+//   which the browser tests start.
+// npm's cache is the run's too (a host may name the account's in npm_config_cache, which npm then writes). Nor does a
+// test inherit the account's npm prefix (12 Dec 2026: a host named the account's tool home in NPM_CONFIG_PREFIX, and the
+// execution gateway's commands took it for the prefix a test gives them); npm's default prefix, or the one a test names,
+// is what tests see. Nor the account's npm or Git settings files, or the Git identity its environment names (npm passes
+// its own userconfig and globalconfig to the scripts it runs; a person may name their Git identity in GIT_AUTHOR_*).
+const RUN_HOME_DROPPED = new Set(["npm_config_cache", "npm_config_prefix", "npm_config_userconfig",
+  "npm_config_globalconfig", "npm_config_init_module", "xdg_config_home", "xdg_cache_home", "xdg_data_home",
+  "xdg_state_home", "git_config_global", "git_author_name", "git_author_email", "git_committer_name",
+  "git_committer_email", "email"]);
+// The home goes when the runner's process ends.
+export function withRunHome(env = process.env) {
+  const accountHome = String(env.HOME || os.homedir());
+  const accountCache = String(env.XDG_CACHE_HOME || (process.platform === "darwin"
+    ? path.join(accountHome, "Library", "Caches") : path.join(accountHome, ".cache")));
+  const home = path.join(String(env.TMPDIR || os.tmpdir()), `vibe64-test-home-${process.pid}`);
+  if (!RUN_HOMES.has(home)) {
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    if (!RUN_HOMES.size) process.once("exit", () => { for (const made of RUN_HOMES) rmSync(made, { recursive: true, force: true }); });
+    RUN_HOMES.add(home);
+  }
+  const own = Object.fromEntries(Object.entries(env).filter(([name]) => !RUN_HOME_DROPPED.has(name.toLowerCase())));
+  return {
+    ...own,
+    HOME: home,
+    npm_config_cache: path.join(home, ".npm"),
+    PLAYWRIGHT_BROWSERS_PATH: String(env.PLAYWRIGHT_BROWSERS_PATH || path.join(accountCache, "ms-playwright"))
+  };
 }
 
 export function targetedTestArguments(cliArguments) {
@@ -119,7 +169,7 @@ async function run() {
     throw new Error(`Targeted test path is not a file: ${target}`);
   }
 
-  const env = withTestAppEnvironment(withSkippedDiskFlush(withHostPathGuard(withoutHostSession())));
+  const env = withTestAppEnvironment(withSkippedDiskFlush(withHostPathGuard(withRunHome(withoutHostSession()))));
   if (sourceDevelopmentSelected()) {
     // The same command, in the app composed from the selected sources.
     process.exitCode = await runSourceDevelopment({

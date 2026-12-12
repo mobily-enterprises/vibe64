@@ -49,8 +49,13 @@ const APP_HOME = "/home/app";
 const NIXPKGS_REVISION = /^[0-9a-f]{40}$/u;
 // Where the image's build puts the machine setup script while it runs it, outside the release.
 const MACHINE_SETUP_PATH = `/${MACHINE_SETUP_FILE}`;
-// What every image needs beside a machine's own: jq makes a resource's URL from its fields in the serve script.
-const IMAGE_BASE_PACKAGES = Object.freeze([...BASE_PACKAGES, "jq"]);
+// The tools the deploy engine's own scripts run beyond bash and the core utilities, by their nixpkgs names: jq, with which
+// the serve script makes a resource's URL from its fields (bindingExportLines) and an AWS machine's script reads its
+// facts (adapters/aws/machine.sh, which installs it with dnf). Every image installs them, and whatever runs the
+// scripts outside an image must have them too: public's tests of them do.
+const DEPLOY_SCRIPT_TOOLS = Object.freeze(["jq"]);
+// What every image needs beside a machine's own.
+const IMAGE_BASE_PACKAGES = Object.freeze([...BASE_PACKAGES, ...DEPLOY_SCRIPT_TOOLS]);
 
 /** The variable a container provider gives a resource's field: `<AS>_<FIELD>`, camelCase as UPPER_SNAKE. @param {string} as @param {string} field */
 function needSetting(as, field) {
@@ -274,4 +279,4 @@ function imageUpload(archive, declaration, source) {
   return withRootFile(archive, CONTAINERFILE, containerfileOf(declaration, source));
 }
 
-export { APP_ROOT, CONTAINERFILE, NIX_IMAGE, bindingExportLines, containerfileOf, imagePackages, imagePackagesProblem, imageUpload, needSetting };
+export { APP_ROOT, CONTAINERFILE, DEPLOY_SCRIPT_TOOLS, NIX_IMAGE, bindingExportLines, containerfileOf, imagePackages, imagePackagesProblem, imageUpload, needSetting };

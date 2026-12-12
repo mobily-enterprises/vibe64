@@ -144,7 +144,10 @@
       </v-card>
       <Vibe64PageLinkCards :text="message.text || ''" @opened="emit('open-page')" />
     </template>
-    <template v-if="$slots.hints || voiceSession || voiceError" #hints>
+    <template v-if="$slots.hints || $slots['hints-overlay'] || voiceSession || voiceError" #hints>
+      <!-- What lies over the chat from just above the voice controls (the background tasks panel), so it never covers
+           them or a voice error. -->
+      <slot name="hints-overlay" />
       <div v-if="voiceSession && voiceBinding.presentation === 'inline'" v-show="!voice.controller.state.nextTarget">
         <VoiceConversationHost :controller="voice.controller" presentation="inline">
           <template #conversation="{ session, disabled }">

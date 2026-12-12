@@ -40,6 +40,7 @@ import { vibe64Host } from "../../packages/vibe64-execution/src/server/hostProfi
 import { createSessionSource } from "../../packages/vibe64-terminals/src/server/sessionSource.js";
 import { endChildInput } from "./childInputTestHelpers.js";
 import { withSessionWorkOperationsInProcess } from "./sessionWorkOperationsInProcess.js";
+import { withSystemGitConfigWithoutHooks } from "./vibe64TestHelpers.js";
 
 const { canonicalRepositoryBackupPath } = repositoryStorageTestables;
 
@@ -2700,61 +2701,64 @@ test("Save keeps a file the AI deleted that Save itself regenerates deleted", as
 
 test("managed-Git Save uses the guarded canonical push and preserves its backup", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-save-"));
+  // A host's system Git config may turn every repository's hooks off: the canonical repository's guard still runs.
   try {
-    const requests = [];
-    const fixture = await createRemoteFixture(root);
-    const canonicalRepositoryPath = path.join(root, "canonical-repository", "repository.git");
-    await runScript(canonicalRepositoryInitializeScript({
-      defaultBranch: "main",
-      repositoryPath: canonicalRepositoryPath
-    }), root);
-    await runScript(canonicalRepositoryInstallRefScript({
-      repositoryPath: canonicalRepositoryPath,
-      sourceRef: "refs/heads/main",
-      sourceRepository: fixture.seed,
-      targetRef: "refs/heads/main"
-    }), root);
-    const session = await sessionForRemote(root, {
-      ...fixture,
-      remote: canonicalRepositoryPath
-    }, "managed-session");
-    await writeFile(path.join(session.sourcePath, "managed.txt"), "managed\n", "utf8");
+    await withSystemGitConfigWithoutHooks(root, async () => {
+      const requests = [];
+      const fixture = await createRemoteFixture(root);
+      const canonicalRepositoryPath = path.join(root, "canonical-repository", "repository.git");
+      await runScript(canonicalRepositoryInitializeScript({
+        defaultBranch: "main",
+        repositoryPath: canonicalRepositoryPath
+      }), root);
+      await runScript(canonicalRepositoryInstallRefScript({
+        repositoryPath: canonicalRepositoryPath,
+        sourceRef: "refs/heads/main",
+        sourceRepository: fixture.seed,
+        targetRef: "refs/heads/main"
+      }), root);
+      const session = await sessionForRemote(root, {
+        ...fixture,
+        remote: canonicalRepositoryPath
+      }, "managed-session");
+      await writeFile(path.join(session.sourcePath, "managed.txt"), "managed\n", "utf8");
 
-    const result = await saveSessionWork({
-      operationId: "save-managed",
-      project: managedGitProject(root, canonicalRepositoryPath),
-      runCommand: async (request) => {
-        requests.push(request);
-        return commandRunner(request);
-      },
-      session
-    });
+      const result = await saveSessionWork({
+        operationId: "save-managed",
+        project: managedGitProject(root, canonicalRepositoryPath),
+        runCommand: async (request) => {
+          requests.push(request);
+          return commandRunner(request);
+        },
+        session
+      });
 
-    assert.equal(result.mode, "managed_git");
-    assert.equal(result.status, "saved");
-    assert.deepEqual(result.cacheMaintenance, {
-      attempted: false,
-      kind: "none",
-      retryable: false,
-      status: "not_applicable"
+      assert.equal(result.mode, "managed_git");
+      assert.equal(result.status, "saved");
+      assert.deepEqual(result.cacheMaintenance, {
+        attempted: false,
+        kind: "none",
+        retryable: false,
+        status: "not_applicable"
+      });
+      assert.equal(requests.some((request) => request.command === "bash"), false);
+      assert.equal(
+        await git(root, ["--git-dir", canonicalRepositoryPath, "rev-parse", "refs/heads/main"]),
+        result.saveCommit
+      );
+      assert.equal(
+        await git(root, [
+          "--git-dir",
+          canonicalRepositoryBackupPath(canonicalRepositoryPath),
+          "for-each-ref",
+          "--format=%(objectname)",
+          "refs/vibe64/backups/heads/main"
+        ]),
+        fixture.baseCommit
+      );
+      assert.equal(await readFile(path.join(session.sourcePath, "managed.txt"), "utf8"), "managed\n");
+      assert.equal(await git(session.sourcePath, ["status", "--porcelain"]), "");
     });
-    assert.equal(requests.some((request) => request.command === "bash"), false);
-    assert.equal(
-      await git(root, ["--git-dir", canonicalRepositoryPath, "rev-parse", "refs/heads/main"]),
-      result.saveCommit
-    );
-    assert.equal(
-      await git(root, [
-        "--git-dir",
-        canonicalRepositoryBackupPath(canonicalRepositoryPath),
-        "for-each-ref",
-        "--format=%(objectname)",
-        "refs/vibe64/backups/heads/main"
-      ]),
-      fixture.baseCommit
-    );
-    assert.equal(await readFile(path.join(session.sourcePath, "managed.txt"), "utf8"), "managed\n");
-    assert.equal(await git(session.sourcePath, ["status", "--porcelain"]), "");
   } finally {
     await rm(root, { force: true, recursive: true });
   }

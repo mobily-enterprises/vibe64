@@ -266,7 +266,10 @@ function canonicalRepositoryInitializeScript({
     "git --git-dir \"$CANONICAL_REPOSITORY_PATH\" config receive.advertisePushOptions true",
     "git --git-dir \"$CANONICAL_REPOSITORY_PATH\" config receive.denyDeletes true",
     "git --git-dir \"$CANONICAL_REPOSITORY_PATH\" config receive.denyNonFastForwards true",
-    "git --git-dir \"$CANONICAL_REPOSITORY_PATH\" config --unset-all core.hooksPath >/dev/null 2>&1 || true",
+    // Its own hooks folder, named in its own config: a host whose system Git config points core.hooksPath elsewhere
+    // (a folder of no hooks, to keep other repositories' hooks from running) would otherwise skip the pre-receive
+    // guard below and accept any push. "hooks" is the bare repository's own folder wherever the repository is.
+    "git --git-dir \"$CANONICAL_REPOSITORY_PATH\" config --replace-all core.hooksPath hooks",
     "git --git-dir \"$CANONICAL_BACKUP_PATH\" config core.logAllRefUpdates always",
     "git --git-dir \"$CANONICAL_BACKUP_PATH\" config gc.reflogExpire never",
     "git --git-dir \"$CANONICAL_BACKUP_PATH\" config gc.reflogExpireUnreachable never",

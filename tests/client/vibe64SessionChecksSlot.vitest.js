@@ -49,7 +49,8 @@ function renderComposer({ sessionChecks, session = { sessionId: "s-7" }, session
     setup: () => ({ sessionChecks, projectSlug: "shop", sessionId: session?.sessionId || "", props: { session, sessionSelectionArchived },
       checksPlanHostId: "plan-checks", checksComposerHostId: "composer-checks", planChecksPlace,
       nextStep, routingRequest: null, conversationLogVisible: true, routingActionError: "", nextStepStopping: false,
-      interrupting: false, routingActionSending: "", sendRoutingAction() {}, pressNextStepSecondary() {} }),
+      interrupting: false, routingActionSending: "", sendRoutingAction() {}, pressNextStepSecondary() {},
+      backgroundItems: { visible: false }, backgroundTasksPlaced: false }),
     render
   }));
   return renderToString(app);
@@ -113,7 +114,8 @@ it("gives a stopped plan's place and a running plan's place their own ids, so th
 });
 
 // The message box's icons read [chat mode ✦] [checks] [+ Add to message] [☆ Starred] … (the owner, 10 Dec 2026): the chat
-// mode button stays first, and the checks icon comes straight after it.
+// mode button stays first, and the checks icon comes straight after it, then, while the AI has background tasks, their
+// icon (vibe64BackgroundTasksPanel.vitest.js).
 it("keeps the message box's place for the host's icon right after the chat mode button, before Add to message, only with a host and no next step", () => {
   const actions = findElement(descriptor.template.ast, (node) =>
     node.tag === "div" && node.props.some((prop) => prop.name === "class" && prop.value?.content === "studio-autopilot__composer-actions"));
@@ -124,9 +126,10 @@ it("keeps the message box's place for the host's icon right after the chat mode 
   expect(place.props.find((prop) => prop.name === "if")?.exp?.content).toBe("sessionChecks && !nextStep");
   expect(place.props.find((prop) => prop.name === "bind" && prop.arg?.content === "id")?.exp?.content).toBe("checksComposerHostId");
   expect(place.props.find((prop) => prop.name === "class")?.value?.content).toBe("studio-autopilot__composer-checks");
+  expect(row[2].tag).toBe("Vibe64BackgroundTasksButton");
   // Then Add to message: the menu whose activator is the + button.
-  expect(row[2].tag).toBe("v-menu");
-  expect(row[2].loc.source).toMatch(/aria-label="Add to message"[^>]*icon="\$add"/u);
+  expect(row[3].tag).toBe("v-menu");
+  expect(row[3].loc.source).toMatch(/aria-label="Add to message"[^>]*icon="\$add"/u);
   // Chat mode draws one button in the row, its menu's activator; its dialogs open over the page, so nothing of it comes
   // between that button and the checks icon.
   const modes = parse(readFileSync(new URL("../../src/components/studio/vibe64-session/Vibe64ChatModeControls.vue", import.meta.url),

@@ -124,9 +124,17 @@ describe("the chat's working line while the session waits on background commands
     expect(view.thinkingVisible.value).toBe(true);
     expect(view.thinkingLabel.value).toBe("Still working · waiting on background commands (the full test suite, part 2 of 9)…");
     expect(view.thinkingAnimated.value).toBe(true);
-    // An AI turn keeps priority: waiting on its own commands it reads exactly today's label.
+    // An AI turn keeps priority: waiting on its own background tasks it says so in the noun its icon and panel use.
     props.session.agentSession.turn = { active: true, id: "turn-1", state: "active", phase: "background" };
-    expect(view.thinkingLabel.value).toBe("Still working · waiting on background commands…");
+    expect(view.thinkingLabel.value).toBe("Still working · waiting on background tasks…");
+    // The AI's list says its last task has ended, with no count of its own: the line no longer says it waits on them.
+    props.session.agentSession.turn = { active: true, id: "turn-1", state: "active", phase: "background",
+      backgroundTasks: 0, backgroundItems: [] };
+    expect(view.thinkingLabel.value).toBe("Assistant is working...");
+    // Its list unknown but a count given, it still waits on them.
+    props.session.agentSession.turn = { active: true, id: "turn-1", state: "active", phase: "background",
+      backgroundTasks: 2, backgroundItems: null };
+    expect(view.thinkingLabel.value).toBe("Still working · waiting on 2 background tasks…");
     props.session.agentSession.turn = {};
     view.backgroundWork.value = "";
     expect(view.thinkingVisible.value).toBe(false);

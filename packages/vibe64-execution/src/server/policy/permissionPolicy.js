@@ -19,6 +19,20 @@ function processMatchesActor(actor = {}) {
 }
 
 /**
+ * Whether a command runs as this process's own account: the same OS identity, or the editor's own actor (the daemon
+ * or the app, never a person or a staging account) under the same uid in another group. A host may start the editor
+ * in another group than its account record names (a managed host may run it in a shared group, 12 Dec 2026); the
+ * account's runtime folder and shell PATH are still the editor's own. Whether a command needs the helper stays
+ * processMatchesActor's, and the actor keeps the record's group, the one the helper checks.
+ */
+function processRunsAsActorAccount(actor = {}) {
+  if (processMatchesActor(actor)) return true;
+  const editorsOwn = (actor.actor === "daemon" || actor.actor === "app") &&
+    actor.requiresRealUser !== true && actor.stagingAccount !== true;
+  return editorsOwn && currentProcessIdentity().uid === actor.user?.uid;
+}
+
+/**
  * A host that provisions its own machines declares a privileged helper in its
  * host profile. Such a host is managed: it never borrows the launching shell's
  * PATH, and every real-user command goes through the helper.
@@ -76,5 +90,6 @@ export {
   assertManagedSourceFilesystemActor,
   hostIsManaged,
   realUserActorRequiresInstalledHelper,
-  processMatchesActor
+  processMatchesActor,
+  processRunsAsActorAccount
 };

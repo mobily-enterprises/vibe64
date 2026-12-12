@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 
+import { withHostPathGuard } from "../../tooling/run-targeted-tests.mjs";
+
 const GUARD = new URL("../../tooling/test-host-path-guard.mjs", import.meta.url).href;
 
 // Each change aims inside a folder that does not exist, so a missing guard fails with ENOENT instead of writing. The
@@ -92,29 +94,78 @@ catch (error) { console.log(error.message.includes("system location") ? "refused
   assert.equal(root.stdout.trim(), "refused", root.stderr);
 });
 
-// A host's test machine keeps its check account's home and XDG folders below /var/cache (11 Dec 2026: Git's identity
-// read in the home was refused 207 times). They are the account's own wherever they are kept, as on a person's computer;
-// a sibling of them, or a system root given as one, stays refused.
-// A system location the guard refuses writes in; the folders the test names under it are its own probes.
-const SYSTEM_CACHE = "/var/cache";
-
-test("the test host path guard lets tests use the account's own home and XDG folders wherever the host keeps them", () => {
+// A command a test starts may run with a temporary folder of its own (a session's Preview, under the gateway), yet the
+// test gives it folders below the run's TMPDIR, which a host may keep in a system location (12 Dec 2026: a host's
+// run TMPDIR below /var/lib refused every Preview a test-target test started). The runner names the run's TMPDIR in the
+// guard's own NODE_OPTIONS entry, which every guarded child inherits: a child whose TMPDIR differs still changes files
+// below the run's (a folder that does not exist: ENOENT, not the guard), and a sibling of it stays refused.
+test("the test host path guard lets a command a test starts change files below the run's TMPDIR, not only its own", () => {
+  const runTemp = path.join("/var/lib/mysql", `guard-proof-run-tmpdir-${process.pid}`, "tmp");
   const probe = `
 import fs from "node:fs";
-const outcome = (file) => { try { fs.writeFileSync(file, ""); return "ran"; } catch (error) { return error.message.includes("system location") ? "refused" : "allowed"; } };
+const outcome = (file) => { try { fs.writeFileSync(file, ""); return "ran"; } catch (error) { return error.message.includes("system location") ? "refused" : error.code; } };
+console.log(JSON.stringify({ run: outcome(${JSON.stringify(path.join(runTemp, "session", "file"))}), sibling: outcome(${JSON.stringify(`${runTemp}-other/file`)}) }));
+`;
+  const { NODE_OPTIONS } = withHostPathGuard({ TMPDIR: runTemp });
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", probe], {
+    encoding: "utf8", env: { ...process.env, NODE_OPTIONS, TMPDIR: path.join("/var/lib/mysql", "guard-proof-command-tmpdir") }
+  });
+  assert.deepEqual(JSON.parse(result.stdout || "{}"), { run: "ENOENT", sibling: "refused" }, result.stderr);
+  // A system root named as the run's TMPDIR is never the tests' own.
+  const root = spawnSync(process.execPath, ["--input-type=module", "--eval", probe.replaceAll(runTemp, "/var/lib")], {
+    encoding: "utf8", env: { ...process.env, NODE_OPTIONS: withHostPathGuard({ TMPDIR: "/var/lib" }).NODE_OPTIONS }
+  });
+  assert.equal(JSON.parse(root.stdout || "{}").run, "refused", root.stderr);
+});
+
+// The browser tests start Playwright's own browser, which a host may keep in a system location (11 Dec 2026: a test
+// machine's under /opt was refused as "a program from a system location").
+// A program under PLAYWRIGHT_BROWSERS_PATH starts, as the Node running the tests does; a sibling folder, or a system
+// root given as the path, stays refused. None of the programs exists, so a start the guard lets through is ENOENT.
+test("the guard lets a test start Playwright's own browser from its folder, wherever the host keeps it", () => {
+  const probe = `
+import childProcess from "node:child_process";
+const outcome = (program) => {
+  try { return childProcess.spawnSync(program, ["--version"]).error?.code || "ran"; }
+  catch (error) { return error.message.includes("system location") ? "refused" : error.message; }
+};
 console.log(JSON.stringify({
-  home: outcome(process.env.HOME + "/vibe64-guard-proof-missing/file"),
-  xdgCache: outcome(process.env.XDG_CACHE_HOME + "/vibe64-guard-proof-missing/file"),
-  sibling: outcome("${SYSTEM_CACHE}/guard-proof-other/vibe64-guard-proof-missing/file")
+  browser: outcome("/opt/homebrew/guard-proof-browsers/chromium-1/chrome-linux64/chrome"),
+  sibling: outcome("/opt/homebrew/guard-proof-browsers-other/chrome")
 }));
 `;
-  const run = (env) => spawnSync(process.execPath, [`--import=${GUARD}`, "--input-type=module", "--eval", probe], {
-    encoding: "utf8", env: { ...process.env, ...env }
+  const run = (browsers) => spawnSync(process.execPath, [`--import=${GUARD}`, "--input-type=module", "--eval", probe], {
+    encoding: "utf8", env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: browsers }
   });
-  const kept = run({ HOME: `${SYSTEM_CACHE}/guard-proof/home`, XDG_CACHE_HOME: `${SYSTEM_CACHE}/guard-proof/xdg` });
-  assert.deepEqual(JSON.parse(kept.stdout), { home: "allowed", xdgCache: "allowed", sibling: "refused" }, kept.stderr);
-  const root = run({ HOME: SYSTEM_CACHE, XDG_CACHE_HOME: SYSTEM_CACHE });
-  assert.deepEqual(JSON.parse(root.stdout), { home: "refused", xdgCache: "refused", sibling: "refused" }, root.stderr);
+  const kept = run("/opt/homebrew/guard-proof-browsers");
+  assert.deepEqual(JSON.parse(kept.stdout), { browser: "ENOENT", sibling: "refused" }, kept.stderr);
+  const root = run("/opt");
+  assert.deepEqual(JSON.parse(root.stdout), { browser: "refused", sibling: "refused" }, root.stderr);
+});
+
+// A folder that holds a system location (/var holds /var/lib) is never the tests' own, however it is named: as TMPDIR,
+// as the run's TMPDIR or as Playwright's browsers. A file below the system location it holds stays refused, written or
+// started.
+test("a folder above a system location is never the tests' own, as TMPDIR, the run's TMPDIR or the browsers' folder", () => {
+  const probe = `
+import childProcess from "node:child_process";
+import fs from "node:fs";
+const refused = (run) => { try { run(); return "ran"; } catch (error) { return error.message.includes("system location") ? "refused" : error.code; } };
+console.log(JSON.stringify({
+  write: refused(() => fs.writeFileSync("/var/lib/mysql/vibe64-guard-proof-missing/file", "")),
+  start: refused(() => childProcess.spawnSync("/var/lib/mysql/vibe64-guard-proof-missing/chrome", ["--version"]))
+}));
+`;
+  const run = (env) => {
+    const result = spawnSync(process.execPath, ["--input-type=module", "--eval", probe], {
+      encoding: "utf8", env: { ...process.env, NODE_OPTIONS: `--import=${GUARD}`, ...env }
+    });
+    return JSON.parse(result.stdout || "{}");
+  };
+  assert.deepEqual(run({ TMPDIR: "/var" }), { write: "refused", start: "refused" }, "TMPDIR");
+  assert.deepEqual(run({ NODE_OPTIONS: withHostPathGuard({ TMPDIR: "/var" }).NODE_OPTIONS }), { write: "refused", start: "refused" },
+    "the run's TMPDIR");
+  assert.deepEqual(run({ PLAYWRIGHT_BROWSERS_PATH: "/var" }), { write: "refused", start: "refused" }, "the browsers' folder");
 });
 
 // The checkout the guard belongs to, and what a guarded process says when it starts a program: the program's start

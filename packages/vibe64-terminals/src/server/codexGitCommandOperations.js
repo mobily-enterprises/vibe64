@@ -358,7 +358,10 @@ async function commitAuthorOptions({
     timeout: CODEX_GIT_COMMAND_TIMEOUT_MS,
     userKey
   });
-  const unset = result?.ok !== true && Number(result?.exitCode) === 1 && result?.timedOut !== true;
+  // Git's own exit 1 is "not set". A gateway that could not run the read (no helper to run it as the person, a refused
+  // folder) answers exit 1 too, with its code: that is a failed read, never "not set".
+  const unset = result?.ok !== true && Number(result?.exitCode) === 1 && result?.timedOut !== true &&
+    !normalizeText(result?.code);
   if (result?.ok !== true && !unset) {
     const answered = answeredAuthors.get(authorKey);
     logOperationalEvent(logger, "warn", {

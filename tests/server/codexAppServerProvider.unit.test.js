@@ -69,8 +69,10 @@ process.on("exit", () => rmSync(RUNTIME_PACK_ROOT, { force: true, recursive: tru
 configureVibe64Host({ runtimePackRoot: RUNTIME_PACK_ROOT, sharedGroupAccess: true });
 const MANAGED_CODEX_COMMAND = path.join(RUNTIME_PACK_ROOT, "managed-bin", "codex");
 
+// A short name: an app-server's socket is <this folder>/<runtime folder>/app-server.sock, and a socket address holds 107
+// bytes (12 Dec 2026: a host's 30-byte TMPDIR left the longest at 108, refused as too long).
 async function withTemporaryDirectory(callback) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "vibe64-codex-provider-"));
+  const dir = await mkdtemp(path.join(os.tmpdir(), "v64c-"));
   try {
     return await callback(dir);
   } finally {
@@ -2864,7 +2866,7 @@ test("codex helper provider retires a started child when metadata persistence fa
           throw new Error("metadata-secret-must-not-escape");
         }
       }), (error) => {
-        assert.equal(error.code, "vibe64_codex_helper_runtime_metadata_failed");
+        assert.equal(error.code, "vibe64_codex_helper_runtime_metadata_failed", error.stack);
         assert.equal(error.cleanupRequired, false);
         assert.doesNotMatch(error.message, /metadata-secret/u);
         return true;

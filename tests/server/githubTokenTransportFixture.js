@@ -99,9 +99,13 @@ async function githubTokenTransportFixture(root, source) {
     program,
     programsRun: async () => (await readFile(log, "utf8")).split("\n").filter(Boolean),
     // This computer's Git, apart from the person's own config, with the
-    // stand-in transport.
+    // stand-in transport. A command as the session's person, whose account a
+    // host's helper would switch to, runs as this process's own account: a test
+    // has no helper, and this account may be in another group than its record
+    // names, where a command as its person needs one too.
     runGateway: (request) => runVibe64Command({
       ...request,
+      ...(request.actor === "owner-user" ? { actor: "app" } : {}),
       env: { ...request.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_EXEC_PATH: execPath }
     }),
     upstream

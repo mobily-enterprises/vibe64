@@ -671,11 +671,20 @@ describe("useVibe64AutopilotView direct chat", () => {
     props.session.agentSession.turn.phase = "";
     expect(view.thinkingLabel.value).toBe("Assistant is working...");
     props.session.agentSession.turn.phase = "background";
-    expect(view.thinkingLabel.value).toBe("Still working · waiting on background commands…");
+    expect(view.thinkingLabel.value).toBe("Still working · waiting on background tasks…");
     props.session.agentSession.turn.backgroundTasks = 1;
     expect(view.thinkingLabel.value).toBe("Still working · waiting on 1 background task…");
     props.session.agentSession.turn.backgroundTasks = 3;
     expect(view.thinkingLabel.value).toBe("Still working · waiting on 3 background tasks…");
+    // The line counts what the icon and the panel count, from the same turn: more than it lists where the engine's count
+    // says more, and none, in the same update, once its list is empty, whatever count it still says.
+    props.session.agentSession.turn.backgroundItems = [{ id: "a", label: "Build" }, { id: "b", label: "Lint" }];
+    expect(view.thinkingLabel.value).toBe("Still working · waiting on 3 background tasks…");
+    props.session.agentSession.turn.backgroundTasks = 1;
+    expect(view.thinkingLabel.value).toBe("Still working · waiting on 2 background tasks…");
+    props.session.agentSession.turn.backgroundItems = [];
+    expect(view.thinkingLabel.value).toBe("Still working · waiting on background tasks…");
+    delete props.session.agentSession.turn.backgroundItems;
     props.session.agentSession.turn.phase = "compacting";
     props.session.agentSession.turn.status = "observation_lost";
     expect(view.thinkingLabel.value).toContain("not yet confirmed");

@@ -158,6 +158,26 @@ function projectServiceCollaborators() {
   };
 }
 
+/**
+ * Runs callback while Git reads a system config that points every repository's hooks at a folder of none, as a host
+ * may set in its /etc/gitconfig to keep repositories' own hooks from running: a repository that needs its hooks has
+ * to name them in its own config. Git started from this process meanwhile reads it instead of the machine's own.
+ */
+async function withSystemGitConfigWithoutHooks(root, callback) {
+  const folder = path.join(root, "system-git-config");
+  await mkdir(path.join(folder, "no-hooks"), { recursive: true });
+  const config = path.join(folder, "gitconfig");
+  await writeFile(config, `[core]\n\thooksPath = ${JSON.stringify(path.join(folder, "no-hooks"))}\n`, "utf8");
+  const previous = process.env.GIT_CONFIG_SYSTEM;
+  process.env.GIT_CONFIG_SYSTEM = config;
+  try {
+    return await callback();
+  } finally {
+    if (previous === undefined) delete process.env.GIT_CONFIG_SYSTEM;
+    else process.env.GIT_CONFIG_SYSTEM = previous;
+  }
+}
+
 export {
   markHistoricalConversationRewound,
   seedConversationRecord,
@@ -169,5 +189,6 @@ export {
   sourcePath,
   sourceMetadata,
   underActionPolicy,
+  withSystemGitConfigWithoutHooks,
   withTemporaryRoot
 };

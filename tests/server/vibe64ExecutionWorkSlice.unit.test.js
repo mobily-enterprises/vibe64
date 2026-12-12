@@ -132,6 +132,8 @@ test("creating an execution's receipt keeps the daemon's runtime directory with 
 test("the daemon's runtime directory is made or kept its own, mode 2750, never through a link", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-runtime-base-"));
   try {
+    // In a set-group-ID folder, as a host may keep its temporary folder: a folder made in it is set-group-ID too.
+    await chmod(root, 0o2700);
     const identity = { gid: process.getgid(), uid: process.getuid() };
     const base = path.join(root, "vibe64-test");
     ensureWorkspaceRuntimeBase(base, identity);
@@ -145,10 +147,11 @@ test("the daemon's runtime directory is made or kept its own, mode 2750, never t
     assert.equal(stats.mode & 0o7777, 0o2750);
     const elsewhere = path.join(root, "elsewhere");
     await mkdir(elsewhere, { mode: 0o700 });
+    const elsewhereMode = (await stat(elsewhere)).mode & 0o7777;
     await symlink(elsewhere, path.join(root, "linked"));
     assert.throws(() => ensureWorkspaceRuntimeBase(path.join(root, "linked"), identity),
       (error) => ["ELOOP", "ENOTDIR"].includes(error.code));
-    assert.equal((await stat(elsewhere)).mode & 0o7777, 0o700);
+    assert.equal((await stat(elsewhere)).mode & 0o7777, elsewhereMode, "the link's folder is left as it was");
   } finally {
     await rm(root, { force: true, recursive: true });
   }

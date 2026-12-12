@@ -250,6 +250,8 @@ function normalizeCodexSessionResult(result = {}) {
  * @param {CodexSessionTurnCheckpoint} dependencies.checkpoint
  * @param {(context: object, stop: object | undefined) => object | null} dependencies.shutdownStoppedRun
  *   A temporary chat's run a previous server's shutdown stopped, as its read takes it.
+ * @param {{ readTurn: (sessionId: string, turn: object | null) => object | null }} dependencies.backgroundItems
+ *   The background commands Codex's live updates last listed (backgroundItems.js), which the session's read carries too.
  */
 function createCodexSessionAgentProvider({
   connectionStatus,
@@ -267,7 +269,8 @@ function createCodexSessionAgentProvider({
   env,
   publishSessionChanged,
   checkpoint: checkpointCodexAppServerTurn,
-  shutdownStoppedRun
+  shutdownStoppedRun,
+  backgroundItems
 }) {
   if (!codexAssistantCatalog) {
     throw new TypeError("Codex session agent provider requires its catalogue facility.");
@@ -542,7 +545,7 @@ function createCodexSessionAgentProvider({
     };
   }
 
-  async function projectConversationResult(method, perform) {
+  async function projectConversationResult(method, perform, context = {}) {
     if (method === "hasActiveTemporaryConversation") return { active: await perform(), ok: true };
     if (method === "invalidateRuntimes") {
       const operation = perform();
@@ -551,10 +554,14 @@ function createCodexSessionAgentProvider({
     if (method === "readGoal" || method === "updateGoal") return perform();
     if (["inspectMessageAdmission", "closeProject", "reconcileSessions",
       "generateSessionRenewalHandover", "seedSessionRenewalHandover"].includes(method)) return vibe64Result(perform);
-    return normalizeCodexSessionResult(await vibe64Result(async () => {
+    const projected = normalizeCodexSessionResult(await vibe64Result(async () => {
       const result = await perform();
       return method === "sendMessage" || method === "interruptTurn" ? nativeSessionResult(result) : result;
     }));
+    // Only live updates list the turn's background commands; a page that reads the session again (once a stop of one
+    // answers, say) shows the read in place of the last published turn, so the read lists them too.
+    if (method !== "sessionState" || !projected.turn) return projected;
+    return { ...projected, turn: backgroundItems.readTurn(context.sessionId, projected.turn) };
   }
 
   function runDetachedChatTurn(context, input = {}) {

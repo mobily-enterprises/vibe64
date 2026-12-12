@@ -93,7 +93,7 @@ approve it before it gets there, and the few direct callers of the starters
 (Vibe64's own fixed tools) are listed in a test with their reasons. A call it
 cannot carry out throws to its caller alone. The spawner talks only through its
 private IPC channel and a pipe of start records only the editor reads, runs as
-the editor with only the editor's `NODE_OPTIONS` in its environment, and ends
+the editor with only the editor's `NODE_OPTIONS` and `TMPDIR` in its environment, and ends
 with the editor. Every command leads its own process group and holds only its
 stdin, stdout and stderr: the editor as it boots, and the spawner as it starts,
 close every descriptor they inherited open across exec, which Node leaves open
@@ -343,8 +343,13 @@ The terminal-session registry keeps a namespace only while it holds a session.
 Listing, reading, subscribing to, stopping or closing a namespace records nothing.
 The command environment resolver (`packages/vibe64-execution/src/server/env/resolveCommandEnv.js`)
 retains a trusted absolute host `XDG_RUNTIME_DIR` only when the resolved child
-UID/GID matches the current process. Runtime sockets therefore retain their host
-location across same-identity execution, independently of private credential HOME.
+UID/GID matches the current process, or when the child is the editor's own actor
+(`daemon` or `app`, never a person's or a staging account) with the process's UID
+in another group (`processRunsAsActorAccount` in `policy/permissionPolicy.js`: a
+host may start the editor in another group than its account record, which the
+actor keeps for the exec helper's checks; a runtime folder is the UID's). Runtime
+sockets therefore retain their host location across same-identity execution,
+independently of private credential HOME.
 Cross-identity execution does not receive that directory; request and project
 configuration still cannot override this policy-owned setting.
 The resolver never takes `NODE_ENV` from the editor's environment or a caller's

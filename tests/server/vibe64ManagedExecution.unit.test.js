@@ -174,7 +174,13 @@ test("staging account commands run as that account and never fall back to local 
 test("an installed provider's command names the runtime guard's record, and its failure names the tool recorded there; an application's command gets none", async (t) => {
   const packRoot = await mkdtemp(path.join(os.tmpdir(), "v64-managed-guard-record-"));
   configureVibe64Host({ runtimePackRoot: packRoot });
+  // The editor itself runs inside a host command with a record of its own (a test run under a host machine's guard): that
+  // record is its command's, never one its commands get.
+  const hostRecord = process.env.VIBE64_BLOCKED_TOOLS_FILE;
+  process.env.VIBE64_BLOCKED_TOOLS_FILE = path.join(packRoot, "host-command-record");
   t.after(async () => {
+    if (hostRecord === undefined) delete process.env.VIBE64_BLOCKED_TOOLS_FILE;
+    else process.env.VIBE64_BLOCKED_TOOLS_FILE = hostRecord;
     configureVibe64Host(null);
     await rm(packRoot, { force: true, recursive: true });
   });

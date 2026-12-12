@@ -66,6 +66,20 @@ test("streamed work reaches only the session's viewers", async () => {
 
 // Viewers receive a conversation's live text and transcript through its
 // conversation subscription, so a session change does not carry them again.
+// 12 Dec 2026: each start, stop or end of a Codex command made every page read the session's detail, list and access
+// again. Its new list of background items is in the change itself, as the turn's state that carries it is.
+test("a change of Codex's background items reaches only the session's viewers and makes no page read again", async () => {
+  const { events, published } = recordingEvents();
+  await createSessionChangedPublisher({ events })("s1", {
+    reason: "codex-background-items",
+    payload: { agentSession: { turn: { active: true, backgroundTasks: 1, backgroundItems: [{ id: "c1" }] } } },
+    session: { sessionId: "s1", projectSlug: "alpha", revision: 8 }
+  });
+  assert.deepEqual(published.map(({ realtime }) => [realtime.audience.room, realtime.payload.clientRefresh]), [
+    ["vibe64:project:alpha:session:s1", { includeAccess: false, includeDetail: false, includeList: false }]
+  ]);
+});
+
 test("a session change never carries the conversation's stream or transcript", async () => {
   const { events, published } = recordingEvents();
   await createSessionChangedPublisher({ events })("s1", {

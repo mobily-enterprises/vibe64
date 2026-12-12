@@ -1822,7 +1822,14 @@ test("managed browser identity returns from the app port to the real Preview pro
     const { playwrightModule } = await createFakePlaywrightRuntime(runtimeRoot);
     const require = createRequire(import.meta.url);
     const playwrightPath = require.resolve("playwright");
-    const executablePath = require("playwright").chromium.executablePath();
+    // The worker runs with the fake pack's PLAYWRIGHT_BROWSERS_PATH, so the pack holds the real Chromium it launches,
+    // as a host's pack holds its browsers, linked from wherever this computer keeps it.
+    const installedChromium = require("playwright").chromium.executablePath();
+    const chromiumFolder = installedChromium.split(path.sep).findLastIndex((part) => part.startsWith("chromium"));
+    const browserFolder = installedChromium.split(path.sep).slice(0, chromiumFolder + 1).join(path.sep);
+    const packBrowserFolder = path.join(runtimeRoot, "playwright", "browsers", path.basename(browserFolder));
+    await symlink(browserFolder, packBrowserFolder);
+    const executablePath = path.join(packBrowserFolder, path.relative(browserFolder, installedChromium));
     await writeFile(path.join(playwrightModule, "index.js"), `
 const playwright = require(${JSON.stringify(playwrightPath)});
 exports.chromium = { launch(options) {

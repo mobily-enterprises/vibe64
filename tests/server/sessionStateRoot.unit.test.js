@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { access, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
@@ -23,7 +23,9 @@ function inside(child, parent) {
 test("live session state defaults to the local state root, never temporary space", () => {
   const root = codexAttachmentHostRoot({ env: {} });
   assert.equal(root, path.join(resolveDefaultLocalEditorSystemRoot({ env: {} }), "attachments"));
-  assert.equal(inside(root, tmpdir()), false, `${root} is inside ${tmpdir()}`);
+  // The local state root is in the account's home, never temporary space; a test run's HOME is a folder of its own
+  // inside its TMPDIR (withRunHome, tooling/run-targeted-tests.mjs), so the root is checked against that home.
+  assert.equal(inside(root, homedir()), true, `${root} is not inside ${homedir()}`);
 });
 
 test("the server places live session state below its system root and keeps an explicit root", () => {

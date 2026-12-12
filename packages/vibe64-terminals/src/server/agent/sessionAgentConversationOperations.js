@@ -169,7 +169,7 @@ function createSessionAgentConversationOperations({ conversationRuntime }) {
             context.canonicalGoal && goalOperation ? "canonical" : "native"
           );
           return command(conversation, request, stop);
-        });
+        }, context);
       };
       return prepared instanceof Promise ? prepared.then(dispatch) : dispatch(prepared);
     };

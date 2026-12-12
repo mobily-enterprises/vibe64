@@ -1236,26 +1236,28 @@ background run (JSKIT's native turn phase `background`): it can continue when th
 finish, and Stop still ends it. Main chat says “Still working · waiting on N
 background tasks…”, so the turn never looks finished. The count is the native
 turn's `backgroundTasks`, which `publishRun` in `claudeConversationEvents.js` adds to
-the published turn, again whenever the background tasks change during that phase; a
-turn read without it says “waiting on background commands…”. Temporary chats and AI
-tasks use the same words without the count (`src/lib/vibe64BackgroundWorkLabel.js`).
-They are the one wording for any work a session waits on in the background: while
+the published turn, again whenever its background tasks change while the turn is
+active; a turn without a count says “waiting on background tasks…”, and one whose list
+is empty and that gives no count waits on nothing, so it says “Assistant is working…”
+(`backgroundTasksLabel` in `src/lib/vibe64BackgroundWorkLabel.js`). Temporary chats
+and AI tasks say “waiting on background commands…” without the count. That is the
+wording for any work a session waits on in the background: while
 the plan's full test suite runs with no AI turn, Main chat's working line shows
 “Still working · waiting on background commands (the full test suite, part 2 of
 9)…” (the view's `backgroundWork` input; an AI turn's own label keeps priority).
 
 What each engine says of the background work its AI starts, as JSKIT's
-assistant-core 0.2.145 drives it (11 Dec 2026, for vibe64#64's list with a Stop for
-each item):
+assistant-core 0.2.145 drove it (11 Dec 2026, the findings behind vibe64#64's list
+with a Stop for each item; 0.2.146 added what the list needs, below):
 
 - **Claude:** its `system` frames name every task (`background_tasks_changed`,
   `task_started`, `task_notification`: `task_id`, `task_type`, `description`), and
-  the `stop_task` control stops one. JSKIT's native turn keeps only the ids today.
+  the `stop_task` control stops one. 0.2.145's native turn kept only the ids.
 - **Codex:** background shell commands are unified exec sessions. `item/started` and
   `item/completed` of a `commandExecution` with a `processId` and `source:
   "unifiedExecStartup"` give each one's id, command and end, but no start time
   (Vibe64 counts from when it sees the start). `thread/backgroundTerminals/terminate`
-  (`{ threadId, processId }`) stops one, though JSKIT calls it only while
+  (`{ threadId, processId }`) stops one, which 0.2.145 called only while
   interrupting the whole turn. Subagents are switched off (`multi_agent` and
   `multi_agent_v2` are disabled in `codexIsolation.js`), so there are none to list.
 - **OpenCode:** nothing to list or stop one by one. A shell command is an ordinary
@@ -1271,20 +1273,39 @@ With assistant-core 0.2.146, Main's working turn carries each open item as
 50, oldest first, the label the engine's own description cut to 200 characters,
 `backgroundItems.js`): Claude's on every `claude-stream-turn-active` publication when
 the count, ids or statuses change; Codex's on its turn snapshot, republished as
-`codex-background-items` under a new session revision when the list changes. The
-chat lists them under the working line whenever that line speaks for the turn
-(`backgroundItemsOnWorkingLine`: an active turn with no reconnection,
-unconfirmed-stop, compaction, restriction or error words in its place),
-so Codex's commands, whose turn has no background phase, show while it works
-(`Vibe64BackgroundItems.vue`,
-`useVibe64BackgroundItems.js`: one shared one-second clock, more than three collapsed,
-each Stop a polite live-region result) and **Stop** on one posts
+`codex-background-items` under a new session revision when the list changes (a
+presentation change: viewers apply it, and no page reads the session again for it).
+A session's read carries the same `backgroundTasks` and `backgroundItems` while its
+turn is active (`withShownBackgroundItems` in `backgroundItems.js`, the last list
+shown for that turn: Claude's `withBackgroundItems` in `claudeConversationEvents.js`,
+Codex's `readTurn` of `createCodexBackgroundItems`): the page reads the session again
+after each stop of one item, and a read without them hid every other item until the
+next change (12 Dec 2026, Stop on one of two sleeps emptied the list). Claude keeps
+the list it shows before its publish's session write, so a read that lands at that
+write's revision, whose publish the page then ignores, already shows it (12 Dec 2026
+review: a stopped sleep came back as running until the next change).
+Whenever the working line speaks for the turn (`backgroundItemsOnWorkingLine`: an
+active turn with no reconnection, unconfirmed-stop, compaction, restriction or error
+words in its place), so also while Codex's commands run, whose turn has no background
+phase, a running-figure icon with the count (`Vibe64BackgroundTasksButton.vue`, none
+when an engine that can't list them gives no count either) sits right of the host's
+tests icon, beside the
+plan line's actions or after the chat mode button, in its place where there is none.
+It opens and closes a panel over the chat just above the message box
+(`Vibe64BackgroundTasksPanel.vue`, `useVibe64BackgroundItems.js`: headed “Background
+tasks · N” with a Close, Escape or a press in the transcript closes it, up to ten
+whole rows, fewer where the chat is short, then it scrolls, one shared one-second
+clock, closed with the last task; one polite live region says “Stopping …” and
+“Stopped …” for each stop, each task that ends on its own, and “All background tasks
+finished.”, emptied 5 s later); the working line keeps its one line. Focus that leaves
+the icon or the panel stays in that chat (`vibe64ChatFocus.js`): each open session
+keeps its chat in the page, hidden but for the one shown. **Stop** on one posts
 `/sessions/:sessionId/agent-turn/background-items/stop` with `{ itemId }`
 (`vibe64.sessions.agent-turn.background-item.stop`, the turn Stop's member check
 before the input is read; `backgroundItemStop.js` calls JSKIT's
 `stopPersistentConversationBackgroundTask` and answers each refusal in a sentence:
-not running, this AI can't stop one item, the chat isn't open here, not yours,
-Claude unreachable, stop not confirmed). Stopping one item, the person's or the AI's
+not running, this AI can't stop one item, the chat isn't open here, the chat closed,
+not yours, Claude unreachable, stop not confirmed). Stopping one item, the person's or the AI's
 own, leaves the turn's outcome as it was (JSKIT 0.2.146), so the turn ends
 completed, never "Stopped before it finished.".
 

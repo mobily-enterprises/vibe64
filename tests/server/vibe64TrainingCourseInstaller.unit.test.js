@@ -19,7 +19,7 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 // Real local Git repositories stand in for GitHub: the installer's remote
 // resolver maps each canonical owner/name slug to a file:// URL.
 function git(cwd, ...args) {
-  return execFileSync("/usr/bin/git", ["-C", cwd, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+  return execFileSync("git", ["-C", cwd, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
     "-c", "user.name=Catalogue fixture", "-c", "user.email=catalogue@example.invalid", ...args],
   { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }

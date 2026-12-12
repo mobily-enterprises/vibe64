@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isVibe64DebugLoggingEnabled } from "@local/vibe64-core/shared";
 
-import { normalizeText, resolveGithubHomeForStoredActor, runVibe64Command } from "@local/vibe64-execution/server";
+import { normalizeText, resolveGithubHomeForStoredActor, resolveOsUser, runVibe64Command } from "@local/vibe64-execution/server";
 import {
   SESSION_GIT_COMMAND_ACTOR_METADATA_KEYS,
   sessionGitCommandActorFromMetadata,
@@ -218,6 +218,7 @@ function localGitCommandToolHome() {
  * @param {RuntimeLogger} dependencies.logger
  * @param {() => number} [dependencies.now]
  * @param {ProjectService} dependencies.project
+ * @param {typeof resolveOsUser} [dependencies.osUserResolver] finds a person's account, whose home holds their Git config
  * @param {string} [dependencies.pushCheckHooksDir] the hooks a push with the token runs (gitPushCheck.js)
  * @param {typeof runVibe64Command} [dependencies.runGatewayCommand]
  */
@@ -228,6 +229,7 @@ function createCodexGitCommandService({
   fetch: fetchRemote = globalThis.fetch,
   logger,
   now = Date.now,
+  osUserResolver = resolveOsUser,
   project,
   pushCheckHooksDir = PUSH_CHECK_HOOKS_DIR,
   runGatewayCommand: gatewayCommandRunner = runVibe64Command
@@ -238,7 +240,7 @@ function createCodexGitCommandService({
   // Each person's last answered Git identity read, used only when a read fails.
   // It lives in this process's memory, one entry per person and tool home.
   const answeredAuthors = new Map();
-  const identities = createSessionGitIdentities({ answeredAuthors, env, logger, now, project });
+  const identities = createSessionGitIdentities({ answeredAuthors, env, logger, now, osUserResolver, project });
 
   function readActorToken(credentialKey, request) {
     return actorCredentials.read(credentialKey, async () => {
@@ -323,6 +325,7 @@ function createCodexGitCommandService({
           session,
           toolHome: await resolveGithubHomeForStoredActor({
             env,
+            osUserResolver,
             ownerUserKey: normalizeText(vibe64User?.username || vibe64User?.osUsername)
           })
         })
@@ -340,6 +343,7 @@ function createCodexGitCommandService({
     const toolHome = await resolveGithubHomeForStoredActor({
       accountMode: actor.actorScope,
       env,
+      osUserResolver,
       ownerUserKey: actor.actorUserKey
     });
     if (toolHome.ok === false) {
@@ -619,6 +623,7 @@ function createCodexGitCommandService({
       : await resolveGithubHomeForStoredActor({
         accountMode: actor.actorScope,
         env,
+        osUserResolver,
         ownerUserKey: actor.actorUserKey
       });
     if (toolHome.ok === false) {

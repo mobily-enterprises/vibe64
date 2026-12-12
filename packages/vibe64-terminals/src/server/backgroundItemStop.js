@@ -28,6 +28,12 @@ const REFUSALS = Object.freeze({
     code: "vibe64_background_item_chat_unavailable",
     message: "This chat isn't open on this server, so its background items can't be stopped here. Use Stop to end the whole turn."
   },
+  // The chat closed while the stop was asked for (its engine stopped, or the chat was archived).
+  "assistant.conversation.handleClosed": {
+    status: 409,
+    code: "vibe64_background_item_chat_closed",
+    message: "This chat closed before its background item could be stopped."
+  },
   "assistant.conversation.backgroundTaskUnsupported": {
     status: 400,
     code: "vibe64_background_item_unsupported",
