@@ -314,7 +314,7 @@ it("the regular passes show in the order they run, then One-off passes: the Visu
     menu.openRun(menu.groups[1].passes[1]);
     expect([menu.choosing, menu.runTitle, menu.runSubtitle]).toEqual([true, "Run UI masterclass pass", ""]);
     await menu.runChosen();
-    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ message: "UI masterclass pass the whole app.", genesisTask: "ui-masterclass-pass" }));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ message: "UI masterclass pass the whole app deeply.", genesisTask: "ui-masterclass-pass" }));
     expect(menu.selected).toEqual(menu.groups[0].passes.map(({ id }) => id));
     expect(menu.choosing).toBe(false);
   }
