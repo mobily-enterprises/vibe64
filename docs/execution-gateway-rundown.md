@@ -68,7 +68,12 @@ Then it chooses:
   own variables, and a function `env` is resolved per terminal id with the
   same `VIBE64_EXECUTION_ID` stamp. A provider's `runLocal` context `env` is
   exactly the env its PTY starts with.
-- `mode: "detached"`: spawn a background process.
+- `mode: "detached"`: spawn a background process. The start answers the
+  command's pid, which leads its own process group (a Codex app-server's
+  process identity is that leader's). A managed host's provider answers its
+  unit's main process, the helper's runner, the init of the execution's own
+  process space; the gateway answers the command that runner started
+  (`managedDetachedCommandPid` in `managedExecution.js`).
 - real-user mismatch: run through the host's privileged helper via sudo. The
   helper acts only as a person root registered for the calling daemon's
   workspace, never as an administrator or system account, and runs that
@@ -431,7 +436,7 @@ clients, ripgrep, bubblewrap, every language runtime and Playwright.
 ```js
 "capture"  // command returns stdout/stderr/output
 "pty"      // command becomes an interactive terminal session
-"detached" // command starts and returns a pid/result
+"detached" // command starts and returns its result and pid: the command's, this host's, leading its own process group
 ```
 
 Capture example:

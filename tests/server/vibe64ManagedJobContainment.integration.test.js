@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
@@ -9,9 +9,12 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { createConversationProcessIdentity } from "@jskit-ai/assistant-core/server/conversation";
 import { managedExecutionExitType } from "../../packages/vibe64-execution/src/host/managedExecution.js";
 import { accountUnitLines } from "../../packages/vibe64-execution/src/host/systemdUnits.js";
+import { installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
+import { runVibe64Command } from "../../packages/vibe64-execution/src/server/runVibe64Command.js";
 import { execHelperSource as helperSource } from "../fixtures/execHelperSource.js";
 
 // An agent's command is a detached job, and a job is a task: nothing it starts outlives it. Its unit ends when its
@@ -171,9 +174,10 @@ async function controllerLease(t) {
 /**
  * Runs the helper's runner for SCRIPT in a transient unit, as the helper starts a KIND execution in MODE: a detached one
  * starts and is returned, an interactive one (pty) starts on its unit's terminal, which the returned `caller` holds as
- * the editor's systemd-run does, and a capture is waited for and answers its output and how long it took.
+ * the editor's systemd-run does, and a capture is waited for and answers its output and how long it took. ENV is added
+ * to the command's.
  */
-async function runner(t, { kind, mode, script, lease = "" }) {
+async function runner(t, { kind, mode, script, lease = "", env = {} }) {
   const receipt = await mkdtemp(path.join(os.tmpdir(), "v64-process-space-"));
   const unit = `v64-process-space-${randomUUID()}.service`;
   t.after(async () => {
@@ -183,7 +187,7 @@ async function runner(t, { kind, mode, script, lease = "" }) {
   });
   await writeFile(path.join(receipt, "command.json"), `${JSON.stringify({
     schema: "vibe64.managed-execution.command", schemaVersion: 1, executionId: randomUUID(), command: "/bin/sh",
-    args: ["-c", script], cwd: receipt, env: { PATH: process.env.PATH }, inputBase64: "", inputPresent: false,
+    args: ["-c", script], cwd: receipt, env: { PATH: process.env.PATH, ...env }, inputBase64: "", inputPresent: false,
     controllerLeaseName: lease, ...(mode === "pty" ? { terminal: true } : {})
   })}\n`);
   const args = ["--user", "--quiet", `--unit=${unit}`, "--service-type=exec", "--property=KillMode=control-group",
@@ -277,6 +281,64 @@ test("what a detached execution leaves running ends when its first process ends"
   await until(() => processes.every((pid) => !processStart(pid)), () =>
     `what the service left to end with it (still running: ${processes.filter((pid) => processStart(pid)).join(", ")})`);
   assert.deepEqual([service.result().execMainCode, service.result().execMainStatus], ["exited", "0"]);
+});
+
+// A detached start answers its command's pid, this host's, the leader of a process group of its own, as a start without
+// a provider answers its child; a Codex app-server's process identity records that leader and owns its group. A managed
+// host's provider answers its unit's main process, the helper's runner, which in its own process space is the init, in
+// a process group of systemd's outside the space: no app-server's ownership could be recorded with it, and Codex did not
+// start on a workspace (12 Dec 2026). Each app-server's identity finds its own group alone, and its unit's stop ends it.
+const CODEX_IDENTITY = Object.freeze({
+  runtimeTokenEnvironmentName: "VIBE64_CODEX_APP_SERVER_RUNTIME_TOKEN",
+  commandHashEnvironmentName: "VIBE64_CODEX_APP_SERVER_COMMAND_HASH",
+  label: "Vibe64 Codex app-server",
+  unavailableCode: "vibe64_codex_app_server_process_identity_unavailable"
+});
+
+test("a managed host's detached start answers its command, whose group alone a Codex app-server's identity owns", {
+  skip: processSpaceSkipReason()
+}, async (t) => {
+  const lease = await controllerLease(t);
+  const identity = createConversationProcessIdentity(CODEX_IDENTITY);
+  const { runtimeTokenEnvironmentName: tokenName, commandHashEnvironmentName: hashName } = CODEX_IDENTITY;
+  const mainPid = (unit) => Number(spawnSync("systemctl", ["--user", "show", "--property=MainPID", "--value", unit],
+    { encoding: "utf8" }).stdout.trim());
+  let unit = "";
+  // As a managed host's provider does: the helper starts the execution's unit, and one inspection right after answers
+  // the unit's main process, while its runner may still be starting.
+  t.after(installVibe64ManagedExecutionProvider({
+    async runCommand(request, context) {
+      ({ unit } = await runner(t, { kind: request.execution.kind, mode: "detached", script: "exec sleep 300", lease,
+        env: { [tokenName]: context.env[tokenName], [hashName]: context.env[hashName] } }));
+      return { execution: request.execution, ok: true, pid: mainPid(unit) };
+    },
+    stopExecution: async () => ({ ok: true })
+  }));
+  async function start() {
+    const owner = { commandHash: randomBytes(6).toString("hex"), runtimeToken: randomUUID() };
+    const started = await runVibe64Command({
+      command: "/bin/sh", args: ["-c", "exec sleep 300"], mode: "detached", runtimes: [],
+      execution: { kind: "assistant", ownerId: "codex-app-server" },
+      baseEnv: { [tokenName]: owner.runtimeToken, [hashName]: owner.commandHash }
+    });
+    assert.equal(started.ok, true, started.output);
+    const processIdentity = await identity.capture({ ...owner, pid: started.pid });
+    const runnerPid = mainPid(unit);
+    const stat = linuxProcessStat(readFileSync(`/proc/${started.pid}/stat`, "utf8"));
+    assert.deepEqual([processSpaces(runnerPid).at(-1), stat.parentId, stat.groupId], [1, runnerPid, started.pid]);
+    // An app-server answers on its socket, running its own program, before its identity is checked.
+    await until(() => readFileSync(`/proc/${started.pid}/environ`, "utf8").includes(owner.runtimeToken), "the command's own program");
+    return { pid: started.pid, processIdentity, processState: "running", unit };
+  }
+  const first = await start();
+  const second = await start();
+  assert.deepEqual(await identity.inspect(first), { processGroupIds: [first.pid], status: "exact" });
+  assert.deepEqual(await identity.inspect(second), { processGroupIds: [second.pid], status: "exact" });
+
+  // A managed host stops an app-server by its unit, which ends its group and no other.
+  spawnSync("systemctl", ["--user", "stop", first.unit], { timeout: 30_000 });
+  assert.deepEqual(await identity.inspect(first), { processGroupIds: [], status: "absent" });
+  assert.deepEqual(await identity.inspect(second), { processGroupIds: [second.pid], status: "exact" });
 });
 
 // An interactive execution (a terminal, a Preview) runs on its unit's terminal, which the editor's `systemd-run --pty`

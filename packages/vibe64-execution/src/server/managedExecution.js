@@ -1,4 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { constants } from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   stopCaptureExecution
 } from "./engines/capture.js";
@@ -12,11 +15,17 @@ import {
 import {
   commandErrorResult
 } from "./result.js";
+import { linuxProcessStat, processEnded } from "./runtime/processEnded.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
 let installedProvider = null;
 const VIBE64_MANAGED_EXECUTION_REQUIRED_ENV = "VIBE64_MANAGED_EXECUTION_REQUIRED";
+// How long a managed detached start waits for its runner to start its command, and how often it looks. The runner
+// starts it as soon as it has started itself and reached its controller's lease, which it waits for at most 3 s
+// (connectManagedExecutionController, in the helper).
+const MANAGED_COMMAND_START_WAIT_MS = 10_000;
+const MANAGED_COMMAND_READ_MS = 25;
 
 function installVibe64ManagedExecutionProvider(provider = null) {
   // readable-check: allow method-probe - input validation: a host's managed execution provider is checked when it is installed
@@ -140,6 +149,54 @@ function vibe64CapacityRejectedResult(execution = {}, options = {}) {
   });
 }
 
+/** /proc/<pid>/<name>, or "" when the process has gone or this process may not read it. */
+function procText(pid, name) {
+  return readFile(`/proc/${pid}/${name}`, "utf8").catch(() => "");
+}
+
+/** The pids a process has in each process space it is in, this host's first (/proc/<pid>/status's NSpid). */
+async function processSpacePids(pid) {
+  return /^NSpid:\s+(.+)$/mu.exec(await procText(pid, "status"))?.[1].trim().split(/\s+/u).map(Number) || [];
+}
+
+/**
+ * The pid a detached start on a managed host answers: its command's, this host's, which leads a process group of its
+ * own, as a start without a provider answers the child it spawned (runDetachedCommand). The provider answers its unit's
+ * main process, the helper's runner. Each execution of the daemon or a person runs in a process space of its own
+ * (PrivatePIDs=, accountUnitLines), whose init is that runner, in a process group of systemd's outside the space, and
+ * its command is the child it starts as the leader of a group of its own (runManagedExecutionPayload). What owns a
+ * command by its process group needs that leader: with the runner's pid a Codex app-server's ownership could not be
+ * recorded, so Codex did not start on a managed host (12 Dec 2026). The runner may still be starting when its unit's
+ * start returns, so this waits for its command to lead its group: of the runner's children (an init also adopts what
+ * its command's processes leave), the first it started, which has the lowest pid in their space. A pid that is no
+ * process space's init, or that cannot be read, is answered as it was given; a runner that ends, or starts no command
+ * in time, ran none, and is answered as null.
+ * @param {unknown} pid what the provider answered
+ */
+async function managedDetachedCommandPid(pid) {
+  const runner = Number(pid);
+  if (!Number.isSafeInteger(runner) || runner <= 1) return pid;
+  const spaces = await processSpacePids(runner);
+  if (spaces.length < 2 || spaces.at(-1) !== 1) return pid;
+  const group = /^0::(\/\S*)$/mu.exec(await procText(runner, "cgroup"))?.[1] || "";
+  const deadline = Date.now() + MANAGED_COMMAND_START_WAIT_MS;
+  for (;;) {
+    const listed = String(await readFile(path.join("/sys/fs/cgroup", group, "cgroup.procs"), "utf8").catch(() => ""))
+      .split("\n").map(Number).filter((id) => Number.isSafeInteger(id) && id > 1 && id !== runner);
+    let command = null;
+    for (const candidate of new Set(listed)) {
+      const stat = linuxProcessStat(await procText(candidate, "stat"));
+      if (stat?.parentId !== runner || stat.groupId !== candidate || processEnded(stat)) continue;
+      const order = (await processSpacePids(candidate)).at(-1);
+      if (Number.isSafeInteger(order) && (!command || order < command.order)) command = { order, pid: candidate };
+    }
+    if (command) return command.pid;
+    const own = linuxProcessStat(await procText(runner, "stat"));
+    if (!own || processEnded(own) || Date.now() >= deadline) return null;
+    await delay(MANAGED_COMMAND_READ_MS);
+  }
+}
+
 async function inspectVibe64Service(executionId) {
   if (!installedProvider) return inspectDetachedExecution(executionId);
   const result = await installedProvider.inspectExecution(executionId);
@@ -222,6 +279,7 @@ export {
   forgetVibe64SessionExecutions,
   inspectVibe64Service,
   finishVibe64Workflow,
+  managedDetachedCommandPid,
   noteVibe64SessionExecution,
   noteVibe64SharedExecution,
   VIBE64_MANAGED_EXECUTION_REQUIRED_ENV,

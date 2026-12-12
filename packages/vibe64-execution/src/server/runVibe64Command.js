@@ -44,6 +44,7 @@ import {
 } from "./result.js";
 import {
   forgetVibe64Execution,
+  managedDetachedCommandPid,
   noteVibe64SessionExecution,
   vibe64ManagedExecutionProvider,
   vibe64ManagedExecutionRequired
@@ -262,7 +263,7 @@ async function runVibe64Command(input = {}) {
       // Its unit is named by its id, which its session's controls admit callers by.
       noteVibe64SessionExecution(request.execution);
       try {
-        return await annotated(await provider.runCommand(request, {
+        const result = await provider.runCommand(request, {
           actor,
           baseEnv,
           cwd,
@@ -270,7 +271,11 @@ async function runVibe64Command(input = {}) {
           resolveArgs,
           resolveEnv,
           runLocal: local
-        }));
+        });
+        // A detached start answers its command, as without a provider; the provider answers its unit's runner.
+        return await annotated(request.mode === "detached" && result?.ok === true && result.pid
+          ? { ...result, pid: await managedDetachedCommandPid(result.pid) }
+          : result);
       } finally {
         if (request.mode === "capture") forgetVibe64Execution(request.execution.id);
       }
