@@ -1198,7 +1198,7 @@ test("the plan's Review and Deslop verifies every item, deslops the plan's chang
   assert.match(message, /each fix proven by a test that failed first/);
   assert.match(message, /Deslop: then simplify the same changes without changing what they do/);
   assert.match(message, /Run no whole-project checks, such as one whole run of the test suite, even where a pass's guidance asks for one/);
-  assert.match(message, /never take either pass's PASS RECORD step: Vibe64 records Review and Deslop as completed itself/);
+  assert.match(message, /never take either pass's PASS RECORD step: this plan's Review and Deslop never count as those passes/);
   assert.match(message, /complete the plan with the plan helper, and report complete with the returned revisions/);
   assert.match(message, /Needs you: numbered questions, each with a recommended answer, in your final reply and in Progress; report wait/);
   assert.match(message, /its next finished report starts a fresh Review and Deslop/);

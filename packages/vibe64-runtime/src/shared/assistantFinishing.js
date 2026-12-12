@@ -151,8 +151,8 @@ const PLAN_STEP_ENDINGS = "Never end with partial, for later, not run here or wo
  * reported finished. It reviews the plan's changes against Plan, Progress and the code, fixes what is wrong (each fix
  * proven by a test that failed first), deslops the same changes without changing behaviour, verifies every item, each
  * already proven, and completes the plan. Genesis's requests for Review and Deslop over those changes are the message's last
- * paragraphs, where Genesis recognises each run; Vibe64 records them as completed itself, only when it can prove they
- * cover the changes since their last recorded run, so the turn never takes their PASS RECORD step. With the chat's
+ * paragraphs, where Genesis recognises each run; they never count as those passes, so the turn never takes their PASS
+ * RECORD step and nothing records them. With the chat's
  * "Run full test suite after plan" switch off, it hears that the plan is Done once it completes it, and no final check is
  * promised.
  * @param {boolean} fullTestSuite the chat's "Run full test suite after plan" switch
@@ -165,7 +165,7 @@ const planReviewInstructions = (fullTestSuite) => [
   "Run no whole-project checks, such as one whole run of the test suite, even where a pass's guidance asks for one: run the focused tests for what you changed. " +
     (fullTestSuite ? "Vibe64 runs them once after this turn, as the plan's final check, so never run or ask about them yourself"
       : `${PLAN_NO_FULL_TEST_SUITE} Never run or ask about them yourself`) +
-    ", and never take either pass's PASS RECORD step: Vibe64 records Review and Deslop as completed itself when it can prove they cover the changes since their last recorded run." +
+    ", and never take either pass's PASS RECORD step: this plan's Review and Deslop never count as those passes." +
     " An item that asks for them (\"the whole suite passes\", in a plan made before this rule) is not proven by focused tests, so never tick it on them: rewrite it with the plan helper, as a plan change within the agreed outcome, into what this review can prove (the focused tests for the plan's changes pass), " +
     (fullTestSuite ? "record in Progress that the plan's final check runs the whole suite once after this review, " : "") +
     "and report continue with the returned revisions: your next turn reviews the plan as it now stands and ticks what the evidence proves.",
