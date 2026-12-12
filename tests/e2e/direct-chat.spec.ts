@@ -3143,24 +3143,16 @@ async function expectOneRow(card: Locator) {
 for (const width of [390, 1280]) {
   // The owner's Passes list was "intollerable" (5 Dec 2026): a block of ticks and notes per pass. Now each pass is one
   // line with a tick; its description waits behind its info button; the selected passes run from the bar's Run.
-  test(`@passes-menu Passes is one line per pass, with no pass after a plan, and Mark done for what a plan's review covered, at ${width}px`, async ({ page }, info) => {
+  test(`@passes-menu Passes is one line per pass, with no pass after a plan, at ${width}px`, async ({ page }, info) => {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     const { server, session } = await uiPassWorld(page, { width, preferences: { mode: "auto", ...SAVE_DEFAULTS } });
     const passes = [...GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS].map((pass) => ({ ...pass, lastRun: null, commitsSince: 3,
       snoozedUntil: "", dismissed: false }));
-    let markDone: Record<string, boolean> = { review: true, deslop: true };
-    const marked: unknown[] = [];
     // As the server reads it (projectPasses.js), with Genesis's Master pass order, which orders the list since 1dbcc6ba5.
     const read = () => ({ ok: true, sessionId: session.sessionId, unavailable: null, passes, master: { passes: GENESIS_MASTER_PASS.passes },
-      markDone, recommendation: "quality-pass" });
+      recommendation: "quality-pass" });
     await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/passes`, route => fulfillJson(route, read()));
-    // As the server does, Mark done answers with the passes read again.
-    await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/passes/done`, async route => {
-      marked.push(route.request().postDataJSON());
-      markDone = { deslop: true };
-      await fulfillJson(route, read());
-    });
     try {
       await page.goto(`${server.url}${DEVELOPMENT_PATH}`);
       await expect(page.getByLabel("Message AI assistant")).toBeVisible();
@@ -3212,12 +3204,6 @@ for (const width of [390, 1280]) {
       await list.getByRole("checkbox", { name: "Select all passes", exact: true }).click();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath(`passes-menu-${width}.png`), animations: "disabled" });
-      // Mark done: only Review and Deslop, which the plan's review covered; it records Review and the list reads again.
-      await expect(list.getByRole("button", { name: /^Mark .* done$/u })).toHaveCount(2);
-      await list.getByRole("button", { name: "Mark Review done", exact: true }).click();
-      await expect.poll(() => marked).toEqual([{ passIds: ["review"] }]);
-      await expect(list.getByRole("button", { name: "Mark Review done", exact: true })).toHaveCount(0);
-      await expect(list.getByRole("button", { name: "Mark Deslop done", exact: true })).toBeVisible();
       expect(server.state.messages).toHaveLength(0);
       expect(errors).toEqual([]);
     } finally {

@@ -67,7 +67,7 @@ afterEach(() => { mocks.chat = null; feedback.report.mockClear(); });
 async function renderChat({ request = null, step = BUILDING, running = false, goal = null, routing = ROUTING, purpose = "", revision = "" } = {}) {
   const { default: Chat } = await import("../../src/components/studio/vibe64-session/Vibe64AutopilotChat.vue");
   mocks.passes = { recommendation: ref(null), starting: ref(""), error: ref(""), passes: ref([]), unavailable: ref(""),
-    markDone: ref({}), planRetry: vi.fn(async () => true), planFix: vi.fn(async () => true) };
+    planRetry: vi.fn(async () => true), planFix: vi.fn(async () => true) };
   const props = reactive({
     active: true,
     session: { sessionId: "shop-session", ...(purpose ? { purpose } : {}), metadata: { assistant_routing: JSON.stringify(routing),

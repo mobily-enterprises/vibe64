@@ -58,8 +58,8 @@ function passes({ idle = ref(true), send = vi.fn(async () => ({ ok: true })) } =
 }
 beforeEach(() => {
   mocks.resource = {
-    // The order Genesis runs several passes in; nothing to mark done.
-    data: ref({ ok: true, passes: listed(), master: { passes: GENESIS_MASTER_PASS.passes }, markDone: {}, recommendation: "" }),
+    // The order Genesis runs several passes in.
+    data: ref({ ok: true, passes: listed(), master: { passes: GENESIS_MASTER_PASS.passes }, recommendation: "" }),
     isLoading: ref(false),
     loadError: ref(""),
     reload: vi.fn(async () => {}),
@@ -278,7 +278,7 @@ it("several selected passes run one after another in Genesis's order; the dialog
 it("the regular passes show in the order they run, then One-off passes: the Visual identity and the UI masterclass pass, run each from its row, never selected", async () => {
   for (const identity of [GENESIS_PASSES.find(({ id }) => id === "identity-pass"), EARLIER_GENESIS_IDENTITY_PASS]) {
     const master = identity.recommend.when === "on-request" ? GENESIS_MASTER_PASS : EARLIER_GENESIS_MASTER_PASS;
-    mocks.resource.data.value = { ok: true, master: { passes: master.passes }, markDone: {}, recommendation: "",
+    mocks.resource.data.value = { ok: true, master: { passes: master.passes }, recommendation: "",
       passes: [...listed({ "identity-pass": identity }), { ...GENESIS_UI_MASTERCLASS_PASS, commitsSince: 12, snoozedUntil: "", dismissed: false }] };
     const { state, send } = passes();
     const menu = mount(Vibe64PassesMenu, { passes: state });
@@ -315,30 +315,14 @@ it("no pass runs after a plan: the menu has no After a plan or Deeply, and a sto
   expect(state.planContinue, "the plan's only Continue is Retry").toBeUndefined();
 });
 
-it("Mark done shows only on the passes the server proved covered, records them through the session's passes, and keeps a refusal's reason", async () => {
-  mocks.resource.data.value.markDone = { review: true };
-  const { state, send } = passes();
+// The owner, 13 Dec 2026: a plan's Review and Deslop never count as a pass, so Passes has no Mark done, even on a read
+// that still offers one.
+it("Passes has no Mark done: a plan's Review and Deslop never count as a pass, whatever the read says", () => {
+  mocks.resource.data.value.markDone = { review: true, deslop: true };
+  const { state } = passes();
   const menu = mount(Vibe64PassesMenu, { passes: state });
-  expect(menu.list.filter(menu.markDone).map(({ id }) => id)).toEqual(["review"]);
-  expect(menu.marking(menu.list.find(({ id }) => id === "review")), "nothing is being marked").toBe(false);
-  let finishSave;
-  mocks.resource.save.mockImplementationOnce(() => new Promise((resolve) => { finishSave = resolve; }));
-  const marked = state.markPassesDone(["review"]);
-  expect(menu.marking(menu.list.find(({ id }) => id === "review")), "its own row shows it pending").toBe(true);
-  expect(menu.marking(menu.list.find(({ id }) => id === "deslop")), "no other row does").toBe(false);
-  expect(menu.markBlocked, "nothing else changes the list meanwhile").toBe(true);
-  finishSave({ ok: true });
-  expect(await marked).toBe(true);
-  expect(menu.markBlocked).toBe(false);
-  expect(mount(Vibe64PassesMenu, { passes: state, blockedReason: "The assistant is working." }).markBlocked,
-    "never while the AI is at work, as the server refuses it then").toBe(true);
-  expect(mocks.resource.save).toHaveBeenLastCalledWith({ passIds: ["review"] }, { path: "/api/sessions/session-1/passes/done", method: "POST" });
-  expect(mocks.resource.reload).toHaveBeenCalled();
-  mocks.resource.save.mockRejectedValueOnce(new Error("The session changed since the plan's Review and Deslop."));
-  expect(await state.markPassesDone(["review"])).toBe(false);
-  expect(state.error.value).toBe("The session changed since the plan's Review and Deslop.");
-  expect(state.changing.value).toBe("");
-  expect(send).not.toHaveBeenCalled();
+  expect(Object.keys(state).filter((key) => /mark/iu.test(key))).toEqual([]);
+  expect(Object.keys(menu).filter((key) => /mark/iu.test(key))).toEqual([]);
 });
 
 it("a suggestion offers one Run, since the pass last completed or the full codebase, never its deep run", () => {

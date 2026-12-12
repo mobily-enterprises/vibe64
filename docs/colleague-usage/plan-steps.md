@@ -53,10 +53,10 @@ runs after it: run passes from [Passes](passes.md) when you want them.
   completes it.
 - **Done**: the final check passed (or was off for this chat). Vibe64 archives the plan and saves the work
   when **Automatically save changes** is on; nothing asks you anything more.
-  Where the host runs checks, Vibe64 records Review and Deslop as completed in
-  Genesis, but only when it can prove the plan's review covered exactly what
-  Genesis's own **Since last** runs would have; see [Mark Review and Deslop done
-  after a plan](passes.md#mark-review-and-deslop-done-after-a-plan).
+  The plan's Review and Deslop never counts as Genesis's **Review** or
+  **Deslop** pass: their marks in Passes move only when you run those passes
+  (see [A plan's Review and Deslop is not a
+  pass](passes.md#a-plans-review-and-deslop-is-not-a-pass)).
 - **Stopped**: a part of the final check failed again after its one automatic
   fix, the check couldn't run, you
   pressed **Stop**, the AI asked you something, the AI ended its turn without

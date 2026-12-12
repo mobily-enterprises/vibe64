@@ -569,13 +569,10 @@ its turns, does a message pause the plan: the line above the message box reads
 which goes on as Retry does and is disabled, with no line, while the answer
 runs; a Retry or Fix it sent while the plan runs starts nothing. Nothing asks the person about the check, and a
 question an earlier release left in a chat ("Run the full test suite?") is no
-longer shown or answered. When the final check passed on the host's runner and the plan
-finishes, Vibe64 records Review and Deslop as completed in Genesis, but only when Git
-proves the plan's Review and Deslop covered exactly what Genesis's own Review
-and Deslop since their last recorded run would have: the plan's changes started
-at each pass's last recorded commit, and the source is clean and unchanged since
-the review, only Genesis's own record of completed passes differing in either
-comparison. Otherwise they stay unrecorded and the chat says why. An item that
+longer shown or answered. The plan's Review and Deslop stays light and never counts as
+Genesis's Review or Deslop pass: when the plan finishes, whatever its final check
+found, Vibe64 records neither, and a pass's record moves only when the pass itself
+runs. An item that
 names the whole run, in a plan made before this rule, is never ticked on focused
 tests: the plan's Review and Deslop rewrites it into what the review proves and
 records in Progress that the plan's final check runs the whole suite after it. Chat links to that session's plan
@@ -1927,13 +1924,6 @@ marker, a time or a turn) and a helper's brief narrow who read and when. Agents
 ask with `vibe64-helper coverage` and the editor through a read-only API. It
 sees only the session's recorded transcripts, never reads in other sessions or
 transcripts an engine no longer keeps, and names an engine it cannot measure.
-
-Review and Deslop show Mark done only when the server proves that a finished
-plan's Review and Deslop covered exactly what Genesis's own run since their last
-recorded run would have (the same Git proof that records them once the plan's
-final check passes; see Plans); Mark done records them through
-Genesis, is refused with the reason before anything is written otherwise, and
-Save commits the record.
 
 Now and then a gentle, dismissible suggestion heads the list, offering a pass
 that was never completed or is overdue: the interval Vibe64 picks from Genesis's

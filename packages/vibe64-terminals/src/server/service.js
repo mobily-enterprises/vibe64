@@ -114,16 +114,12 @@ function logRoutingTiming(logger, event) {
 }
 
 /**
- * The chat's Passes list, whose Mark done writes Genesis's pass record into the session's source as any source write
- * does: under the session's agent-write lock, refused while a Save or Update holds it.
+ * The chat's Passes list, read from the session's source.
  * @param {import("./types.js").ServiceSessionAccess} sessionAccess
  */
 function sessionPasses(sessionAccess) {
   return createProjectPasses({
-    sessionContext: (sessionId) => sessionAccess.sessionContext(sessionId),
-    runSessionWrite: async (sessionId, operation) => throwIfAgentWriteBusy(
-      await sessionAccess.runMainAgentWrite(sessionId, {}, operation, { operation: "mark-passes-done" })
-    )
+    sessionContext: (sessionId) => sessionAccess.sessionContext(sessionId)
   });
 }
 
@@ -728,7 +724,6 @@ function createService({
     readProblemReportSession: createProblemReportSessionReader({ sessionAccess, projectRuntime }).read,
     readSessionPasses: passes.readSessionPasses,
     changePassRecommendation: passes.changePassRecommendation,
-    markPassesDone: passes.markPassesDone,
     archiveSessionWorkPlan: agentConversations.archiveSessionWorkPlan,
     restoreSessionWorkPlan: agentConversations.restoreSessionWorkPlan,
     acceptSessionDeepRunPart: agentConversations.acceptSessionDeepRunPart,

@@ -1,9 +1,7 @@
 import { workPlanTitleInText } from "../shared/assistantWorkPlan.js";
 import { PLAN_STATE_CHANGED, readWorkPlan, manageWorkPlan } from "./assistantWorkPlan.js";
-import { afterPlanBase, rememberAfterPlanBase } from "./afterPlanBase.js";
-import { PLAN_REVIEW_PASSES, assistantAutoSaveNotice } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { COVERAGE_METADATA, recordCoveredPasses, rememberCleanHead, rememberCoverage } from "./planReviewCoverage.js";
-import { listSessionPasses } from "./planPasses.js";
+import { rememberAfterPlanBase } from "./afterPlanBase.js";
+import { assistantAutoSaveNotice } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { automaticSaveWait } from "./automaticSaveWait.js";
 import { endWithPlan, noticeKey, read, savesAutomatically, wasPlanStep } from "./assistantRoutingRequests.js";
 
@@ -12,20 +10,17 @@ import { endWithPlan, noticeKey, read, savesAutomatically, wasPlanStep } from ".
 
 /**
  * How a plan finishes, decided in one place: its Review and Deslop completes it, and Vibe64 archives it, moves the
- * next plan's base to the session's HEAD, saves the work when Automatically save changes is on and, when the plan's
- * Verification passed on the host's check runner, records its Review and Deslop as completed through Genesis where
- * Git proves they covered every change since their last recorded run. Nothing asks the person anything. A request
- * whose step belongs to the plan ends with it, however the plan ends:
- * finished here, ended by its own turn (endedWithPlan), or archived by the person (planEnded).
+ * next plan's base to the session's HEAD and saves the work when Automatically save changes is on. The plan's Review
+ * and Deslop never count as Genesis's Review or Deslop pass: nothing records either, and their marks move only when the
+ * passes themselves run. Nothing asks the person anything. A request whose step belongs to the plan ends with it,
+ * however the plan ends: finished here, ended by its own turn (endedWithPlan), or archived by the person (planEnded).
  * @param {object} dependencies
  * @param {AssistantRoutingRecords} dependencies.records
  * @param {PublishSessionChanged} dependencies.publish
  * @param {(sessionId: string, details: object) => unknown} dependencies.onPlanCompleted Automatically save changes'
  *   save of the finished work, answering with its chat note.
- * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} dependencies.listPasses Genesis's passes
- * @param {typeof import("@local/vibe64-genesis/server").recordGenesisPassDone} dependencies.recordPass Records one done.
  */
-function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, listPasses, recordPass }) {
+function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted }) {
   /**
    * Archives the completed plan once its work is finished, with a notice and a plan change; a plan
    * that cannot be archived leaves the request waiting with the reason.
@@ -61,50 +56,24 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, l
   }
 
   /**
-   * The plan's Review and Deslop completed it (`plan`, completed): Vibe64 archives it, keeps where its changes started
-   * and the commit it left (planReviewCoverage.js), moves the next plan's base to the session's HEAD, and saves the
-   * finished work when Automatically save changes is on; the passes its Verification earned are recorded after that.
-   * `saves` false: `state` is the check's own request as it was, which a message has replaced since (E81), so it is
-   * never written over the message's.
+   * The plan's Review and Deslop completed it (`plan`, completed): Vibe64 archives it, moves the next plan's base to the
+   * session's HEAD, and saves the finished work when Automatically save changes is on. `saves` false: `state` is the
+   * check's own request as it was, which a message has replaced since (E81), so it is never written over the message's.
    */
   async function finishPlan(context, state, plan, { saves = true } = {}) {
     if (!await archiveCompletedPlan(context, state, plan, saves)) return null;
-    const base = await afterPlanBase(context.session);
-    await rememberCoverage(context.runtime.store, context.session, base);
     await rememberAfterPlanBase(context.runtime.store, context.session);
     endWithPlan(state);
     if (saves) await records.save(context, state);
-    const passes = base && state.planVerification?.status === "passed" ? [...PLAN_REVIEW_PASSES] : [];
-    return { context, state, save: savesAutomatically(context.session.metadata), passes };
-  }
-
-  /**
-   * The plan's Verification passed on the host's check runner: Vibe64 records the finished plan's Review and Deslop as
-   * completed when it can still prove they cover the changes since their last recorded run (planReviewCoverage.js),
-   * and says which stay unrecorded, and why, otherwise.
-   */
-  async function recordPasses(context, state, passes) {
-    const store = context.runtime.store;
-    const coverage = await store.readMetadataValue(context.session.sessionId, COVERAGE_METADATA);
-    const session = { ...context.session, metadata: { ...context.session.metadata, [COVERAGE_METADATA]: coverage } };
-    let text;
-    try {
-      const listing = await listSessionPasses(listPasses, session);
-      await recordCoveredPasses(store, session, listing, passes, { recordPass });
-      text = "Review and Deslop recorded as completed: the plan's Review and Deslop covered every change since their last recorded run, and the plan's Verification passed.";
-    } catch (error) {
-      text = `Review and Deslop stay unrecorded: ${error.message}`;
-    }
-    await records.writeNotice(context, state, { messageId: `assistant-plan-review-recorded:${noticeKey(state)}`, text });
+    return { context, state, save: savesAutomatically(context.session.metadata) };
   }
 
   /**
    * After the lock: finished work's automatic save runs last, once the turn has ended; its start notice and short
    * result note join the chat. While a plan in the session (Main chat's or an open temporary chat's) is Checking or
-   * Stopped it saves nothing, whatever finished, and the chat says why instead (automaticSaveWait.js). A finished
-   * plan's passes its Verification earned are recorded after it.
+   * Stopped it saves nothing, whatever finished, and the chat says why instead (automaticSaveWait.js).
    * @param {string} sessionId
-   * @param {{ context: object, state: object, save?: boolean, passes?: string[] } | null} finished
+   * @param {{ context: object, state: object, save?: boolean } | null} finished
    */
   async function saveFinished(sessionId, finished) {
     if (!finished) return;
@@ -121,11 +90,6 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, l
         note = `Automatic save didn't run: ${error.message}`;
       }
       if (note) await records.writeNotice(context, state, { messageId: `assistant-plan-saved:${noticeKey(state)}`, text: note });
-    }
-    if (finished.passes?.length) {
-      // The commit the saved work left, which the plan's Review and Deslop's coverage is proven against.
-      await rememberCleanHead(context.runtime.store, context.session).catch(() => {});
-      await recordPasses(context, state, finished.passes);
     }
   }
 

@@ -131,17 +131,6 @@
                     Run
                   </v-btn>
                   <v-btn
-                    v-if="markDone(pass)"
-                    v-pending="marking(pass)"
-                    :aria-label="`Mark ${pass.title} done`"
-                    :disabled="markBlocked && !marking(pass)"
-                    size="small"
-                    variant="text"
-                    @click.stop="passes.markPassesDone([pass.id])"
-                  >
-                    Mark done
-                  </v-btn>
-                  <v-btn
                     :aria-controls="`vibe64-pass-about-${pass.id}`"
                     :aria-expanded="String(about === pass.id)"
                     :aria-label="`About ${pass.title}`"
@@ -202,12 +191,12 @@
 // The chat's Passes: one line per pass Genesis offers, with when it last completed in this project, a tick to select
 // it and an info button for its description and why it can't run. Selected passes, as emails are selected, run from
 // the bar above the list: its Run asks whether they cover their changes since each last ran (the default; a pass that
-// never ran covers the full codebase) or the full codebase. One selected runs as itself, several one after another in
-// one request. Genesis's deep run is never offered here. The one pass
+// never ran covers the full codebase) or the full codebase, which are Genesis's own since-last and whole runs, sent as
+// Genesis gives them. One selected runs as itself, several one after another in one request. The one pass
 // suggested now heads the list with Run, Later and Dismiss; the full test suite does when it is the suggestion ("Full
-// test suite is due"), and otherwise has its own row above the passes with when it last passed and its Run. Review and Deslop show Mark done when a finished plan's
-// Review and Deslop covered exactly their changes since their last recorded run. Every run is a request of its own: a
-// pass never joins a plan.
+// test suite is due"), and otherwise has its own row above the passes with when it last passed and its Run. Every run
+// is a request of its own: a pass never joins a plan, and nothing here marks a pass done (a plan's Review and Deslop
+// never count as a pass).
 import { computed, ref, watch } from "vue";
 import { useDisplay } from "vuetify";
 import { VBottomSheet, VMenu } from "vuetify/components";
@@ -244,10 +233,6 @@ const suiteLabel = computed(() => {
 // Run waits while the AI works and while another run is being sent.
 const runBlocked = computed(() => Boolean(props.blockedReason) || Boolean(props.passes.starting.value));
 const onlyWhenNamed = (pass) => passRunsOnlyWhenNamed(pass);
-const markDone = (pass) => Boolean(props.passes.markDone.value?.[pass.id]);
-// Mark done waits while the AI works, as the server refuses it then, and while another change to the list is pending.
-const markBlocked = computed(() => Boolean(props.blockedReason) || Boolean(props.passes.changing.value));
-const marking = (pass) => props.passes.changing.value === `done:${pass.id}`;
 // The passes that run together, in Genesis's order: Select all selects these.
 const runnable = computed(() => props.passes.order.value.filter((id) => list.value.some((pass) => pass.id === id && pass.runs.length)));
 // The regular passes in the order they run (Genesis's Master pass order, as Run runs them), then the one-off passes

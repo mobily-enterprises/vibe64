@@ -82,25 +82,18 @@ const recordedAt = (commit) => GENESIS_PASSES.map((pass) => ["review", "deslop"]
   ? { ...pass, runs: [...pass.runs, { id: "since-last", label: "Since last completed", commit: commit.slice(0, 7), request: `${pass.title} since ${commit}` }] }
   : pass);
 
-test("a plan whose Verification passed on the host's runner records its Review and Deslop through Genesis when they covered every change since their last recorded run; one an AI turn verified records nothing", async (t) => {
-  for (const host of [true, false]) {
-    const { f } = await toReview(t, { mode: "auto" }, PLAN, host ? {} : { checkRunner: null });
-    f.genesis.passes = recordedAt(f.source.canonical);
-    await writePlan(f, (text) => text.replace("- [~] Required-name", "- [x] Required-name"), "review");
-    await completePlan(f);
-    await finish(f, "complete");
-    // Without a host runner, the AI's own turn runs the final check and reports its pass.
-    if (!host) await finish(f, "complete", { explanation: "Every check passed." });
-    const notes = noticeTexts(f).filter((text) => text.startsWith("Review and Deslop"));
-    if (host) {
-      assert.deepEqual(f.recordedPasses, ["review", "deslop"]);
-      assert.deepEqual(notes, ["Review and Deslop recorded as completed: the plan's Review and Deslop covered every change since " +
-        "their last recorded run, and the plan's Verification passed."]);
-      assert.equal(f.metadata.plan_review_coverage, "", "the proof is used up");
-    } else {
-      assert.deepEqual([f.recordedPasses, notes], [[], []]);
-    }
-  }
+// The owner, 13 Dec 2026: a plan's end-of-plan Review and Deslop stay light and never count as a Review or Deslop pass,
+// even where Genesis's own runs since their last record would have covered exactly the plan's changes: their marks move
+// only when the passes themselves run.
+test("a plan whose Verification passed on the host's runner records neither Review nor Deslop: its Review and Deslop never count as those passes", async (t) => {
+  const { f } = await toReview(t, { mode: "auto" });
+  f.genesis.passes = recordedAt(f.source.canonical);
+  await writePlan(f, (text) => text.replace("- [~] Required-name", "- [x] Required-name"), "review");
+  await completePlan(f);
+  await finish(f, "complete");
+  assert.equal(await readWorkPlan(f.context), null, "the plan finished");
+  assert.deepEqual(noticeTexts(f).filter((text) => text.startsWith("Review and Deslop")), [], "the chat says nothing about recording them");
+  assert.equal(Object.hasOwn(f.metadata, "plan_review_coverage"), false, "no proof is kept for a pass");
 });
 
 test("an item that asks for the whole run, in a plan made before this rule: Senior rewrites it into what its review proves, never ticking it on focused tests", async (t) => {
@@ -205,7 +198,6 @@ test("with the full test suite off, a finished plan is archived and saved with t
     assert.equal(notices.filter((text) => text === SKIPPED).length, 1, notices.join("\n"));
     assert.ok(notices.indexOf(SKIPPED) < notices.indexOf("Saved automatically."), notices.join("\n"));
     assert.equal(await suitePass(f), null, "a skipped suite records no pass");
-    assert.deepEqual(f.recordedPasses, [], "nor Review and Deslop's passes");
   }
 });
 

@@ -1,6 +1,6 @@
 // Where the next plan's changes start: one commit per session, which a plan's passes over "the
 // plan's changes" name in their requests so each judges only the changes since then. Its Git reads of
-// the session source are also the ones the plan's review coverage makes (planReviewCoverage.js).
+// the session source are also the ones a plan's item checks make (planItemChecks.js).
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
 
@@ -75,8 +75,6 @@ async function rememberAfterPlanBase(store, session, { onlyWhenUnset = false } =
 }
 
 export {
-  AFTER_PLAN_BASE_METADATA,
-  COMMIT_ID,
   afterPlanBase,
   commitNamed,
   planStartCommit,

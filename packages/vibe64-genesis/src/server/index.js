@@ -108,7 +108,6 @@ const {
   listStackPieces,
   listTemplates,
   parserEnvironment: genesisParserEnvironment,
-  recordPassDone,
   setCollaboration,
   setEngineeringProfile,
   syncAgentIntegrations,
@@ -523,15 +522,6 @@ async function listGenesisPasses(options) {
   return { unavailable, passes, master };
 }
 
-/**
- * Records that a pass finished now in the project's committed pass record (Genesis's `passes done`): the record file
- * changes in the working tree, and the project's own Save commits it.
- * @param {{ projectRoot: string, pass: string }} options
- */
-function recordGenesisPassDone({ projectRoot, pass }) {
-  return runGenesisOperation(recordPassDone, { projectRoot, pass });
-}
-
 async function inspectGenesisProjectFormat(options = {}) {
   const result = await inspectGenesis(inspectProjectFormat, options);
   if (!normalizeText(result?.status)) {
@@ -772,7 +762,6 @@ export {
   inspectGenesisAgentIntegrations,
   inspectGenesisSkills,
   listGenesisPasses,
-  recordGenesisPassDone,
   listGenesisStackPieces,
   listGenesisTemplates,
   inspectGenesisStackComponents,

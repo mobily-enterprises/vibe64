@@ -261,18 +261,13 @@ stops.**), and while the session's plan still has items to build or is being
 built (**This chat's plan is still being built: run the full test suite once its
 items are built, or after it ends.**).
 
-## Review and Deslop recorded in Genesis
+## Review and Deslop are not recorded
 
-The plan's Review and Deslop never records itself in Genesis. When the plan's
-final check passed where the host runs checks, Vibe64 records Review and
-Deslop as completed once the plan is finished (completed, archived and, with
-**Automatically save changes** on, saved), and only when Git proves the plan's
-review covered exactly what Genesis's own **Since last** runs would have; the
-chat says so (**Review and Deslop recorded as completed: …**), or why they stay
-unrecorded (**Review and Deslop stay unrecorded: …**). A final check an AI
-turn ran records nothing; **Mark done** in Passes can still record them while
-the proof holds (see [Mark Review and Deslop done after a
-plan](passes.md#mark-review-and-deslop-done-after-a-plan)).
+The plan's Review and Deslop never counts as Genesis's **Review** or
+**Deslop** pass: nothing records them in Genesis when the plan finishes,
+whatever its final check found, and the chat says nothing about them. A pass's
+mark moves only when the pass itself runs (see [A plan's Review and Deslop is
+not a pass](passes.md#a-plans-review-and-deslop-is-not-a-pass)).
 
 ## A plan finished before this change
 

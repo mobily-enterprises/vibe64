@@ -1902,7 +1902,6 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/assistantActHandoff.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingHandoffs.js`
 - `packages/vibe64-terminals/src/server/planSourceChanges.js`
-- `packages/vibe64-terminals/src/server/planReviewCoverage.js`
 - `packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261205-plan-review-only.js`
 - `packages/vibe64-terminals/src/server/requestsNeverWaitUpgrade.js`
@@ -1944,7 +1943,6 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-core/src/server/stateUpgrades/20261123-passes-in-plans.js`
 - `tests/server/assistantPlanLifecycle.test.js`
 - `tests/server/assistantPlanReviewOnly.test.js`
-- `tests/server/planReviewCoverage.unit.test.js`
 - `tests/server/planReviewOnlyUpgrade.unit.test.js`
 
 - `tests/server/assistantPlanImplementation.test.js`
@@ -3334,7 +3332,8 @@ message's last paragraphs (`planReviewRequests` in `planPasses.js`: each pass's
 `sinceBase` request from the after-plan base, or its whole-app run when the
 session's history names no base), so Genesis recognises each run; a pass Genesis
 can't run here is named and the turn does that part itself. The turn never takes
-either pass's `PASS RECORD` step: Vibe64 records them (below). Its plan role is
+either pass's `PASS RECORD` step, and nothing records them: a plan's Review and
+Deslop never count as those passes (below). Its plan role is
 `review` (`assistantPlanRole`). Its complete is refused unless the plan is
 completed (`vibe64_assistant_workflow_plan_incomplete`) and its scope is the one
 the review found (`vibe64_assistant_workflow_plan_changed_in_review`), so an
@@ -3361,15 +3360,10 @@ work, explicit pass runs and a goal never run them.
 
 `finishPlan` (`assistantRoutingPlanFinish.js`) is how a plan finishes: once the
 Review and Deslop reports complete with the plan completed, routing archives it,
-keeps where its changes started and, once the source is clean, the commit it
-left or, left unsaved, the tree of the files it left, written through an index of
-its own (`rememberCoverage` in `planReviewCoverage.js`), so the person's own Save
-of exactly those files proves it as the automatic save does, records the next plan's
-base (`rememberAfterPlanBase`) and, while `autoSave` is on, writes the save
-notice and calls the Sessions-owned completion handler after its lock
-(`saveFinished`), which runs the ordinary Save once, connected copies included;
-routing writes its short result note to chat and then keeps the commit the save
-left (`rememberCleanHead`). The plan's changes are the changes since the base
+records the next plan's base (`rememberAfterPlanBase`) and, while `autoSave` is
+on, writes the save notice and calls the Sessions-owned completion handler after
+its lock (`saveFinished`), which runs the ordinary Save once, connected copies
+included; routing writes its short result note to chat. The plan's changes are the changes since the base
 (`afterPlanBase`): the `after_plan_base` metadata commit while HEAD's history
 still holds it, else the merge base of HEAD with the session's canonical
 commit. A Save that reconciles, or an Update, rebases the session's work and
@@ -3677,13 +3671,10 @@ switch is on: off, Fix it's words promise only the Review and Deslop). They are
 refused only where nothing can go on (`plan_missing`, `plan_not_approved`,
 `plan_not_stopped`, `plan_requires_role`, `plan_requires_auto`). A plan not
 running with items built (an earlier editor's half-built plan) offers Retry on
-the plan's line (`assistantNextStep`). Once the plan is finished,
-`finishPlan` records Review and Deslop through Genesis (`recordPasses`, through
-`recordCoveredPasses` in `planReviewCoverage.js`) only when the final check
-`passed` on the host's runner and Git proves the plan's Review and Deslop covered
-exactly what Genesis's own Review and Deslop since their last recorded run would
-have; the chat says **Review and Deslop recorded as completed: …** or **Review
-and Deslop stay unrecorded: <reason>**. A host's report of the machine reads each active plan's
+the plan's line (`assistantNextStep`). The plan's Review and Deslop stays light
+and never counts as Genesis's Review or Deslop pass (the owner, 13 Dec 2026):
+`finishPlan` records neither, whatever its final check found, and nothing else
+does; a pass's record moves only when the pass itself runs. A host's report of the machine reads each active plan's
 state (`readVibe64ActivePlans` in `workingTurns.js`). The Colleague guides
 `docs/colleague-usage/plans.md` and `docs/colleague-usage/full-test-suite.md`
 explain it to the person.
@@ -6954,10 +6945,8 @@ its last completed run in the project, `runs`, the runs Genesis offers for it
 now, `sinceBase`, the request for the changes since a base commit and its deep
 form (null when the pass can't run), and `unavailable` (`listGenesisPasses`, Genesis's `inspectPasses` for that
 source and the session's connected copies, through `listSessionPasses`, contract `genesis.passes.v1`). A pass's own last
-step records its run with `genesis passes done <id>`; Vibe64 writes that record
-only for a plan's Review and Deslop, through Genesis's own `passes done`
-(`recordGenesisPassDone`, from `recordCoveredPasses` in `planReviewCoverage.js`),
-and reads it only through Genesis's list;
+step records its run with `genesis passes done <id>`; Vibe64 never writes that
+record, and reads it only through Genesis's list;
 a malformed record fails the list (`PASS_RECORD_INVALID`), and the Passes list
 shows that error with Retry instead of an empty list.
 Each run is Genesis's: an `id`, a `label` such as `Whole app` or `Since last
@@ -6976,8 +6965,9 @@ of Genesis's order when none is selected and clears the selection otherwise
 **Since it last ran**, the default, and **The full codebase**. One pass sends its
 `since-last` run, or its `whole` run when it has none (it never completed) or the
 full codebase is chosen; the dialog says a pass that never ran covers the full
-codebase, and with several names those that never ran. The list never offers a
-`deep` run. The Genesis serving the project decides which passes it can run: Vibe64's
+codebase, and with several names those that never ran. The dialog has no option
+of its own for a `deep` run and labels nothing Deep: it sends Genesis's
+`since-last` and `whole` runs as Genesis gives them. The Genesis serving the project decides which passes it can run: Vibe64's
 own for every project, whatever `genesis-compiler` its source declares, which
 runs every pass, and only for Genesis's own source repository that source. When
 it cannot run one, that pass's `unavailable` says why and its `runs` are empty,
@@ -6992,17 +6982,8 @@ with several selected sends `passes` (the selected ids, in that order) and
 `passRun` (`since-last` or `whole`) with a message such as **Run Security pass,
 Data pass and Deslop since their last completed run.** (`seriesMessage` in
 `useVibe64Passes.js`), one request of its own that never joins a plan; a pass
-that never completed reads the whole app for `since-last` (`passesRunRequest`). Review and Deslop show **Mark done** when the read's `markDone`
-says a finished plan's Review and Deslop covered them exactly
-(`planReviewCoverage`); it posts their ids to `POST
-/sessions/:sessionId/passes/done` (`markPassesDone` in `projectPasses.js`, through
-`recordCoveredPasses`), which refuses, before any write, any other pass
-(`vibe64_plan_review_pass_unknown`) or one not covered
-(`vibe64_plan_review_not_covered`, with the reason) or any request while the AI
-works (`vibe64_plan_review_assistant_working`), runs under the session's
-agent-write lock, and leaves Genesis's record files for Save to commit. The
-proof remembers each pass it recorded and is used up only once both are, so
-marking one leaves the other offered. A stopped plan's Retry is the next step's, never the
+that never completed reads the whole app for `since-last` (`passesRunRequest`). Nothing in the list marks a
+pass done: the read carries no such field and no route records one. A stopped plan's Retry is the next step's, never the
 list's. During a goal the list says **A pass can't start during a
 goal. Continue it above the message box, or cancel it in Goal, first.** A
 `passAction: "continue"` (the next step's Retry, or Colleague's) at a built plan

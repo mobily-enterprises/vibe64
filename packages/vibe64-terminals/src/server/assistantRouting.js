@@ -1,4 +1,4 @@
-import { listGenesisPasses, recordGenesisPassDone } from "@local/vibe64-genesis/server";
+import { listGenesisPasses } from "@local/vibe64-genesis/server";
 import { createAssistantRoutingState } from "./assistantRoutingState.js";
 import { createAssistantRoutingRecords } from "./assistantRoutingRecords.js";
 import { createAssistantRoutingDecisions } from "./assistantRoutingDecisions.js";
@@ -62,8 +62,6 @@ async function chooseNoSessionStart() {
  *   The sessions owner's choice of a new session's AI, which the first message of a session with none records.
  * @param {typeof listGenesisPasses} [dependencies.listPasses] The passes Genesis offers for a
  *   project, which an explicit pass must be one of.
- * @param {typeof recordGenesisPassDone} [dependencies.recordPass] Records a pass as completed through Genesis, as a
- *   finished plan whose Verification passed does for the plan's Review and Deslop it covered.
  * @param {import("./types.js").ServerRun} [dependencies.serverRun] This editor process's run, which each delivered
  *   request names, so a later run can tell a turn an earlier one left behind and how that run ended.
  * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] the host's check runner, which runs a plan's
@@ -88,7 +86,6 @@ function createAssistantRouting({
   onPlanCompleted = followNoCompletedPlan,
   resolveSessionStart = chooseNoSessionStart,
   listPasses = listGenesisPasses,
-  recordPass = recordGenesisPassDone,
   serverRun = NO_SERVER_RUN,
   turnShellRuns = NO_TURN_SHELL_RUNS,
   checkRunner = NO_CHECK_RUNNER
@@ -154,7 +151,7 @@ function createAssistantRouting({
     logger
   });
   // How a plan finishes, one owner for a turn's end and the person's Continue alike.
-  const planFinish = createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, listPasses, recordPass });
+  const planFinish = createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted });
   const admission = createAssistantRoutingAdmission({
     routingState,
     records,

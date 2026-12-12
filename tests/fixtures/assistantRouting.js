@@ -249,8 +249,6 @@ async function fixture(t, preferences = { mode: "auto" }, {
   // make them fail.
   const genesis = { unavailable: null, passes: GENESIS_PASSES, master: GENESIS_MASTER_PASS };
   const passReads = { count: 0, failure: null, options: [] };
-  // The passes recorded as completed through Genesis, by id.
-  const recordedPasses = [];
   const routingOptions = { systemRoot: root, allowAuto, serverRun, agent, exclusive, logger: silentLogger, onPlanCompleted, prepareSelection: async () => {},
     ...(turnShellRuns ? { turnShellRuns } : {}),
     checkRunner,
@@ -261,7 +259,6 @@ async function fixture(t, preferences = { mode: "auto" }, {
       if (passReads.failure) throw passReads.failure;
       return genesis;
     },
-    recordPass: async ({ pass }) => { recordedPasses.push(pass); },
     open: async (_id, options) => ({ ...context, ...options }),
     interrupt: async () => { interrupts.push(Date.now()); return { ok: true, interrupted: true }; },
     discardPending: async (_id, messageId) => { discards.push(messageId); },
@@ -281,7 +278,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
     } };
   const service = createAssistantRouting(routingOptions);
   return { service, context, metadata, agent, router, sends, events, notices, catalog, catalogs, connections, assignments, configuration,
-    interrupts, discards, receipts, genesis, passReads, recordedPasses, source: sourceRepository, conversations,
+    interrupts, discards, receipts, genesis, passReads, source: sourceRepository, conversations,
     // Another operation (such as a sibling chat's slow startup) holds the agent-write lock until released.
     // The next native dispatch waits, inside the write lock, until released.
     holdDispatch() {

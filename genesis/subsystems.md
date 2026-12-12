@@ -854,11 +854,8 @@ test suite last passed (`fullTestSuiteRecord.js`, the project's `settings/full-t
 final check and, through the host check policy's `recordWholeRun` in `hostChecks.js`, by a whole run that passed every
 Verification entry on one tree). Owns the chat's Passes list (`projectPasses.js`:
 Genesis's passes and runs, each run an ordinary request, and the "Full test suite is due" reminder beside them; the
-suggestion's Later and Dismiss in the project's `settings/pass-suggestions.json`; Mark done) and the
-Git proof (`planReviewCoverage.js`, kept in the session's `plan_review_coverage`
-metadata through the Runtime session store) from which Vibe64 records a finished
-plan's Review and Deslop as completed through Genesis's own pass record, which
-Genesis owns.
+suggestion's Later and Dismiss in the project's `settings/pass-suggestions.json`). It never writes Genesis's
+own pass record, which Genesis owns: a plan's Review and Deslop never count as a pass.
 
 ### Source
 - Directory `packages/vibe64-terminals`
@@ -1149,9 +1146,8 @@ Genesis owns the portable explanation grammar, explicit directory ownership, Pro
 Its agent specs (`./server/agentSpecs`) print each section's grammar from the
 parsers' own entry tables for `vibe64 spec`.
 It is Vibe64's one reader of Genesis's passes and their committed record of runs
-(`listGenesisPasses`), and its one writer of that record (`recordGenesisPassDone`,
-Genesis's own `passes done`), which Terminals calls only when it proves a
-finished plan's Review and Deslop covered a pass's changes.
+(`listGenesisPasses`); it never writes that record, which a pass's own last step
+writes with Genesis's `passes done`.
 The boundary validates Connected development declarations with the existing
 Workspace setup command grammar. It returns an exact recipe identity; it does
 not allocate source, run treatment commands or certify source consumption.

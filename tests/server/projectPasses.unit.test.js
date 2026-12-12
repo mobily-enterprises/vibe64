@@ -95,7 +95,16 @@ test("the Passes list is Genesis's passes, each with its last completed run from
   assert.deepEqual(result.byId.deslop.runs, GENESIS_PASSES[0].runs, "each pass carries the runs Genesis offers");
   assert.deepEqual(result.master, { passes: GENESIS_MASTER_PASS.passes }, "Genesis's Master pass gives only the order several passes run in");
   assert.equal(result.plan, undefined, "a plan has no passes to list");
-  assert.deepEqual(result.markDone, { review: false, deslop: false }, "no finished plan's Review and Deslop to record");
+});
+
+// The owner, 13 Dec 2026: a plan's end-of-plan Review and Deslop stay light and never count as a Review or Deslop pass,
+// so the Passes list offers nothing that records one: a pass's mark moves only when the pass itself runs.
+test("the Passes list offers no Mark done: a plan's Review and Deslop never count as a pass", async (t) => {
+  const f = await project(t);
+  const result = await f.read();
+  assert.equal(result.ok, true);
+  assert.equal(Object.hasOwn(result, "markDone"), false, "nothing to mark done");
+  assert.deepEqual(Object.keys(f.passes).sort(), ["changePassRecommendation", "readSessionPasses"], "nothing records a pass");
 });
 
 test("the Passes list and a suggestion's Later give Genesis the session's connected copies, which a deep run is sized over too", async (t) => {

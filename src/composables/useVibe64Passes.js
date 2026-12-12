@@ -7,8 +7,8 @@ import { vibe64SessionPath } from "@/lib/vibe64SessionRequestConfig.js";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 
 /**
- * One run Genesis offers for a pass: its button's label and the request Run sends verbatim; a
- * deep run also carries the files and lines it reads, which its label shows.
+ * One run Genesis offers for a pass, as Genesis gives it: its label and the request Run sends verbatim; a run may also
+ * carry the files and lines it reads, which its label shows.
  * @typedef {{ id: string, label: string, request: string, files?: number, lines?: number }} Vibe64PassRun
  */
 
@@ -46,20 +46,20 @@ const runKey = (pass, passRun) => `${pass.id}:${passRun.id}`;
 const scopeRun = (pass, scope) => (scope === "since-last" && pass.runs.find(({ id }) => id === "since-last"))
   || pass.runs.find(({ id }) => id === "whole") || null;
 
-const SERIES_WORDS = Object.freeze({ whole: "on the whole app", "since-last": "since their last completed run", deep: "deeply" });
+const SERIES_WORDS = Object.freeze({ whole: "on the whole app", "since-last": "since their last completed run" });
 const titleList = (titles) => titles.length < 2 ? titles.join("") : `${titles.slice(0, -1).join(", ")} and ${titles.at(-1)}`;
 
 /**
- * The message a series of passes sends: "Run Security pass, Data pass and Deslop deeply."
+ * The message a series of passes sends: "Run Security pass, Data pass and Deslop since their last completed run."
  * @param {string[]} titles in the order they run
- * @param {"whole" | "since-last" | "deep"} runId the one run all of them take
+ * @param {"whole" | "since-last"} runId the one run all of them take
  */
 const seriesMessage = (titles, runId) => `Run ${titleList(titles)} ${SERIES_WORDS[runId]}.`;
 
 /**
- * The chat's Passes: the passes Genesis offers with their runs, the one the server's rule suggests now,
- * the suggestion's Later and Dismiss, and Mark done for Review and Deslop when a finished plan's Review
- * and Deslop covered them exactly. Run and a series of ticked passes each send the person's own message,
+ * The chat's Passes: the passes Genesis offers with their runs, the one the server's rule suggests now, and the
+ * suggestion's Later and Dismiss. Nothing here marks a pass done: a pass's last completed run moves only when the pass
+ * itself runs, never for a plan's Review and Deslop. Run and a series of ticked passes each send the person's own message,
  * a request of its own that never joins a plan; so does the full test suite's Run, which the server may suggest in place
  * of a pass; a stopped plan's Retry and Fix it act on the plan alone.
  * Nothing here ever runs a pass by itself.
@@ -95,8 +95,6 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   const passes = computed(() => resource.data.value?.passes || []);
   // Why the Genesis serving the project runs no pass; empty when it runs them.
   const unavailable = computed(() => resource.data.value?.unavailable || "");
-  // Review and Deslop a finished plan's Review and Deslop covered exactly, which Mark done records: { review, deslop }.
-  const markDone = computed(() => resource.data.value?.markDone || {});
   /** @type {import("vue").ComputedRef<Vibe64FullTestSuite | null>} */
   const fullTestSuite = computed(() => resource.data.value?.fullTestSuite || null);
   // The one suggestion: a pass, or the full test suite as a pass-shaped suggestion of its own, which has no runs.
@@ -161,7 +159,7 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   /**
    * Runs the ticked passes, in Genesis's order, each with the same run, one after another in one request.
    * @param {string[]} ticked pass ids
-   * @param {"whole" | "since-last" | "deep"} runId
+   * @param {"whole" | "since-last"} runId
    */
   function runSeries(ticked, runId) {
     const ids = order.value.filter((id) => ticked.includes(id));
@@ -185,10 +183,10 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   }
 
   /**
-   * One change to the list, saved through the session's passes and read again: Mark done, Later or Dismiss. changing
-   * holds key meanwhile, and nothing else changes the list until it settles.
+   * One change to the list, saved through the session's passes and read again: Later or Dismiss. changing holds key
+   * meanwhile, and nothing else changes the list until it settles.
    * @param {string} key
-   * @param {"done" | "recommendation"} route
+   * @param {"recommendation"} route
    * @param {object} body
    * @param {string} failed what the error says when the server gives no reason
    */
@@ -210,15 +208,6 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   }
 
   /**
-   * Mark done: records Review and Deslop as completed, when a finished plan's Review and Deslop covered them exactly.
-   * changing holds `done:` and the pass ids meanwhile.
-   * @param {string[]} passIds
-   */
-  function markPassesDone(passIds) {
-    return changePasses(`done:${passIds.join(",")}`, "done", { passIds }, "The passes could not be marked done.");
-  }
-
-  /**
    * @param {Vibe64Pass} pass
    * @param {"snooze" | "dismiss"} action Later hides the suggestion for a week; Dismiss until the pass completes again.
    */
@@ -231,7 +220,6 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     unavailable,
     recommendation,
     order,
-    markDone,
     fullTestSuite,
     loading: resource.isLoading,
     loadError: resource.loadError,
@@ -243,7 +231,6 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     runFullTestSuite,
     planRetry,
     planFix,
-    markPassesDone,
     snooze: (pass) => changeRecommendation(pass, "snooze"),
     dismiss: (pass) => changeRecommendation(pass, "dismiss"),
     reload: () => resource.reload()

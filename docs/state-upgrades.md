@@ -3172,7 +3172,10 @@ commit the plan's Review and Deslop started from, the clean commit it left or,
 left unsaved, the tree of the files it left, and
 which of Review and Deslop were already recorded from it, from which Vibe64
 proves it may record Review and Deslop in Genesis; cleared once both are) is
-new and optional: without it nothing is recorded, so no upgrade writes one. Focused
+new and optional: without it nothing is recorded, so no upgrade writes one.
+Since 13 Dec 2026 Vibe64 neither writes nor reads it (a plan's Review and
+Deslop never count as a pass); a value an earlier release left in a session's
+metadata is ignored, and no upgrade removes it. Focused
 evidence: `planReviewOnlyUpgrade.unit.test.js` and `stateUpgrades.unit.test.js`.
 
 ## A request never waits (`20261211-requests-never-wait`)

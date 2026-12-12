@@ -291,12 +291,6 @@ const passRecommendationInputValidator = validator({
   passId: { ...requiredText, pattern: /^[a-z][a-z0-9-]{0,63}$/u },
   action: { type: "string", enum: ["snooze", "dismiss"], required: true }
 });
-// Mark done for the passes a finished plan's Review and Deslop covered.
-const passesDoneInputValidator = validator({
-  sessionId: sessionIdField,
-  // Review and Deslop only: recordCoveredPasses refuses any other id, and none, before any write.
-  passIds: { type: "array", items: { type: "string", noTrim: false }, required: true }
-});
 const outputStatusInputValidator = validator({
   sessionId: sessionIdField,
   editorOrigin: optionalText,
@@ -344,7 +338,6 @@ function terminalControlActionInputValidator(global, control) {
 
 export {
   passRecommendationInputValidator,
-  passesDoneInputValidator,
   previewDiagnosticInputValidator,
   previewDiagnosticActionInputValidator,
   workPlanReadInputValidator,

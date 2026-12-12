@@ -35,7 +35,6 @@ import {
   ACTION_READ_AGENT_PLAN_USAGE,
   ACTION_READ_PASSES,
   ACTION_CHANGE_PASS_RECOMMENDATION,
-  ACTION_MARK_PASSES_DONE,
   ACTION_READ_AGENT_TERMINAL,
   ACTION_READ_AGENT_TERMINAL_CONTROL,
   ACTION_READ_GLOBAL_TERMINAL,
@@ -224,11 +223,6 @@ function registerRoutes(http, { fastify, localhostCheckBypassed, projectContext,
     actionId: ACTION_CHANGE_PASS_RECOMMENDATION,
     buildInput: (request) => withoutVibe64User(bodyWithSessionId(request)),
     summary: "Snooze a pass suggestion for a week, or dismiss it until the pass completes again."
-  });
-  routes.actionRoute("POST", "/sessions/:sessionId/passes/done", {
-    actionId: ACTION_MARK_PASSES_DONE,
-    buildInput: (request) => withoutVibe64User(bodyWithSessionId(request)),
-    summary: "Record Review and Deslop as completed when a finished plan's Review and Deslop covered exactly their changes."
   });
 
   routes.actionRoute("GET", "/sessions/:sessionId/work-plan", {

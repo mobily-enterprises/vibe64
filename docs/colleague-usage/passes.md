@@ -20,8 +20,10 @@ or by asking in the chat. No pass ever runs by itself, after a plan, at the end
 of a turn or on Save. A finished plan has one step of its own that Vibe64
 starts, its **Review and Deslop** (see [A plan's
 steps](plan-steps.md#a-plans-steps)); that is part of the plan, not a run from
-this list. Every pass you start is an ordinary request of its own: it never
-joins a plan, and a plan has no list of passes.
+this list, and it never counts as a **Review** or **Deslop** pass (see [A
+plan's Review and Deslop is not a pass](#a-plans-review-and-deslop-is-not-a-pass)).
+Every pass you start is an ordinary request of its own: it never joins a plan,
+and a plan has no list of passes.
 
 ## Open the Passes list
 
@@ -162,26 +164,16 @@ it stays on the plan in History. The AI can't accept a part, and neither can
 Colleague. If the part's files change (the AI splits it, say), the new part is
 judged again.
 
-## Mark Review and Deslop done after a plan
+## A plan's Review and Deslop is not a pass
 
-A finished plan's **Review and Deslop** reviews and deslops the plan's changes.
-When that is provably exactly what Genesis's own **Review** and **Deslop**
-**Since last** runs would have covered, Vibe64 records them as completed in
-Genesis by itself, once a plan whose final check passed where the host runs
-checks is finished (see [The plan's final check](full-test-suite.md)). The proof is
-Git's: the plan's changes started at each pass's last recorded commit, and the
-session's source is saved (by **Automatically save changes** or your own Save)
-exactly as the review left it, clean and unchanged since, only Genesis's own
-record files (`genesis/passes.json` and `genesis/passes-added.json`)
-differing. Otherwise they stay unrecorded, and the chat says why; work
-committed without a plan breaks the proof.
-
-While that proof holds and they aren't recorded yet (after **No**, say), the
-**Review** and **Deslop** lines show **Mark done**, which records them through
-Genesis; Save commits the record. **Mark done** appears only when the server
-proves the coverage, and a refusal says why before anything is written. Each
-line marks its own pass: marking Review done leaves Deslop's **Mark done**
-offered until you mark it too. **Mark done** waits while the AI is working.
+A finished plan's **Review and Deslop** is a light review and deslop of the
+plan's own changes, the plan's last step. It never counts as a run of the
+**Review** or **Deslop** pass, whatever it covered and whether or not the plan's
+final check passed: Vibe64 records neither in Genesis, the chat says nothing
+about recording them, and nothing in Passes marks a pass done. A pass's mark
+(**Last:** on its line, and the commits since) moves only when the pass itself
+runs: from this list, from a suggestion, or when you ask for it in the chat.
+To have Review or Deslop count after a plan, run that pass.
 
 ## Which Genesis runs the passes
 
@@ -269,8 +261,8 @@ any other message.
 ## Ask Colleague
 
 Colleague can explain the passes, selecting and running them, a
-plan's steps and its Review and Deslop, Mark done, how a deep run's parts are
-counted and how suggestions work, the Full test suite reminder included. Accepting a part as it is stays yours. It
+plan's steps and its Review and Deslop (which never counts as a pass), how a
+deep run's parts are counted and how suggestions work, the Full test suite reminder included. Accepting a part as it is stays yours. It
 can start passes for you by sending them to main chat, one or several with a
 run, each as a request of its own, and it can press a stopped plan's **Retry**
 at your word.

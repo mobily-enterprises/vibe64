@@ -31,6 +31,20 @@ function catalogue(terminals, projectContext, { resolveUser, authorizeProject } 
   return actions;
 }
 
+// The owner, 13 Dec 2026: a plan's Review and Deslop never count as a pass, so no route or action marks a pass done; a
+// pass's mark moves only when the pass itself runs.
+test("no route or action marks a pass done: the passes have only their list and a suggestion's Later and Dismiss", async () => {
+  await withRouteProject(async ({ apiRouteBase, projectContext }) => {
+    const app = testRouteApp();
+    registerRoutes(app.http, { localhostCheckBypassed: true, fastify: { get() {} }, projectContext, terminals: {} });
+    assert.equal(findRegisteredRoute(app, { method: "POST", path: `${apiRouteBase}/vibe64/sessions/:sessionId/passes/done` }), null);
+    assert.deepEqual(app.registeredRoutes.filter(({ path: route }) => route.includes("/passes")).map(({ method, path: route }) => `${method} ${route}`),
+      [`GET ${apiRouteBase}/vibe64/sessions/:sessionId/passes`, `POST ${apiRouteBase}/vibe64/sessions/:sessionId/passes/recommendation`]);
+    assert.deepEqual(createTerminalActions({ terminals: {} }).map(({ id }) => id).filter((id) => /\.pass/u.test(id)),
+      ["vibe64.terminals.passes.read", "vibe64.terminals.pass-recommendation.change"]);
+  });
+});
+
 test("terminal and output HTTP operations share validated actions and fresh authority with automation", async () => {
   await withRouteProject(async ({ apiRouteBase, projectContext, slug }) => {
     const owner = { username: "owner", role: "owner" };
@@ -102,7 +116,7 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       "global-terminal.control.snapshot", "global-terminal.control.text", "global-terminal.read", "global-terminal.start",
       "global-terminal.status", "main-goal.block", "main-goal.pause", "main-goal.resume", "output-result.read",
       "output-target.open", "output-target.start", "output-target.stop", "output-terminal.close",
-      "output-terminal.read", "outputs.read", "pass-recommendation.change", "passes.mark-done", "passes.read", "preview-diagnostics.record", "preview-identity.select",
+      "output-terminal.read", "outputs.read", "pass-recommendation.change", "passes.read", "preview-diagnostics.record", "preview-identity.select",
       "project-runtime.close", "project-runtime.open", "prompt-hints.cancel", "prompt-hints.generate", "read-coverage.read",
       "temporary-conversation.create", "temporary-conversation.delete", "temporary-conversation.list", "temporary-conversation.read",
       "temporary-conversation.stop", "temporary-conversation.turn.start", "temporary-conversation.update", "work-plan.accept-part",
