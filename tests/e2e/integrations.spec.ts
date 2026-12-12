@@ -887,7 +887,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           await eventScope.check();
         }
         await panel.getByRole("button", { name: "Save configuration" }).click();
-        await expect(panel.getByText("Length must be at least 1 characters.", { exact: true })).toBeVisible();
+        await expect(panel.getByText("Use at least 1 character.", { exact: true })).toBeVisible();
         await panel.getByRole("textbox", { name: "Client ID", exact: true }).fill("fixture.apps.googleusercontent.com");
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Team calendar");
         await panel.getByRole("button", { name: "Save configuration" }).click();

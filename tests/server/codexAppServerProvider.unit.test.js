@@ -371,7 +371,13 @@ function assertInteractiveCodexAppServerArgs(args = [], tail = []) {
     args[7],
     /^hooks\.PreToolUse=\[\{matcher="\^Bash\$",hooks=\[\{type="command",command=.*agentSessionCommandHook\.js.*timeout=30\}\]\}\]$/u
   );
-  assert.deepEqual(args.slice(8), [
+  // The read hook (JSKIT's readHookCommand): after each shell command, the session's read log records what it read.
+  assert.equal(args[8], "-c");
+  assert.match(
+    args[9],
+    /^hooks\.PostToolUse=\[\{matcher="\^Bash\$",hooks=\[\{type="command",command=.*agentSessionCommandHook\.js codex",timeout=30\}\]\}\]$/u
+  );
+  assert.deepEqual(args.slice(10), [
     "-c",
     STUDIO_MANAGED_CODEX_NO_UPDATE_CONFIG,
     // JSKIT launches every app-server without Codex's plugin and app syncs,
