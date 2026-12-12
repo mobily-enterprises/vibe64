@@ -204,7 +204,15 @@ the AI's running turn, or, between turns, the plan's next turn (where that
 turn's delivery is unconfirmed, it checks it, so the turn goes on once). If the
 plan ends, stops or starts
 its final check before a turn received it, the AI answers it as a request of
-your own, shown as **Answer my message above.** Asking to change the plan
+your own, shown as **Answer my message above.** Sent just as the AI's turn
+ends, your message may get an answer of its own (the AI's reply to it is a turn
+of its own, after Senior's change to the plan, say). That answer carries the
+plan: the card stays **Plan: building · …**, nothing starts beside it, and once
+it ends the plan's next step starts by itself, your message among what it reads:
+the implementation after Senior's change, the next turn, the Review and Deslop,
+Senior's change, or the final check where an AI turn runs it. Neither your
+answer, nor a turn your message reached after it had said how far it got,
+counts as one of the 2 turns without progress. Asking to change the plan
 mid-build hands the turn over to Senior, who changes the plan, and the build
 carries on by itself. Between the plan's turns a message with attachments, or a
 named pass, is refused unsent and says when to send it. A message during the

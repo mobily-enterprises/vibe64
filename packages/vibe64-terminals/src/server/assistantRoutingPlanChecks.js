@@ -23,7 +23,7 @@ import { PLAN_STOP_AFTER_FIX } from "../shared/planState.js";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { recordFullTestSuitePass } from "./fullTestSuiteRecord.js";
 import { treeIdentity } from "./planItemChecks.js";
-import { endWithPlan, noticeKey, read, runsFullTestSuite } from "./assistantRoutingRequests.js";
+import { endWithPlan, noticeKey, read, runsFullTestSuite, takePersonsTurn } from "./assistantRoutingRequests.js";
 
 /** A part of a run, as the plan keeps it. */
 const partFacts = ({ label, command, exit, runId }) => ({ label: label || "", command: command || "", exit: exit ?? null, runId: runId || "" });
@@ -138,6 +138,8 @@ function reportWords(stopped, fixed) {
  * @param {import("./types.js").CheckRunner | null} dependencies.checkRunner the host's, or null: an AI turn runs it
  * @param {(context: object, state: object, error: Error) => Promise<void>} dependencies.settleRefusedStep a refused
  *   step whose message may have left: it waits for Check delivery
+ * @param {import("./types.js").SessionAgentManager} dependencies.agent the chat's AI, whose running turn a refused step
+ *   may wait for (takePersonsTurn)
  * @param {import("./types.js").ServerRun} dependencies.serverRun this editor process's run, which a final check on the
  *   host's runner names, so the next run tells an orderly restart from a crash (outcomes' reconcile)
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger where a full test suite pass that
@@ -150,8 +152,11 @@ function reportWords(stopped, fixed) {
  *   send (admission's), which the automatic fix goes through as their Fix it does
  */
 function createAssistantRoutingPlanChecks({
-  records, delivery, planFinish, exclusiveAtTurnEnd, checkRunner, settleRefusedStep, serverRun, reviewFirst, logger, routingState, send
+  records, delivery, planFinish, exclusiveAtTurnEnd, checkRunner, settleRefusedStep, agent, serverRun, reviewFirst, logger, routingState,
+  send
 }) {
+  // A refused step the person's own running turn carries on once it ends.
+  const personsTurnCarries = (context, state, error) => takePersonsTurn({ agent, records, serverRun }, context, state, error);
   /**
    * Stops the plan (records.stopPlan) and ends the request that worked it: nothing is left to continue or wait for,
    * so only the person's Fix it or Retry goes on.
@@ -165,10 +170,12 @@ function createAssistantRoutingPlanChecks({
 
   /**
    * A plan's next turn the delivery refused: one whose message may have left waits for Check delivery
-   * (settleRefusedStep), as it may be running; one that never left stops the plan with why.
+   * (settleRefusedStep), as it may be running; one refused because the person's own turn runs waits for that turn's end,
+   * which carries the plan on (takePersonsTurn); any other that never left stops the plan with why.
    */
   async function refusedStep(context, state, error) {
     if (state.attemptedMessageId) return settleRefusedStep(context, state, error);
+    if (await personsTurnCarries(context, state, error)) return;
     await stopWithRequest(context, state, { reason: "ended", message: `The plan's next turn couldn't start: ${error.message}` });
   }
 
@@ -259,8 +266,11 @@ function createAssistantRoutingPlanChecks({
     try {
       await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
     } catch (error) {
-      if (state.attemptedMessageId) await settleRefusedStep(context, state, error);
-      else await stopWithRequest(context, state, { reason: "check-not-run", message: `The plan's final check couldn't start: ${error.message}` });
+      if (state.attemptedMessageId) {
+        await settleRefusedStep(context, state, error);
+      } else if (!await personsTurnCarries(context, state, error)) {
+        await stopWithRequest(context, state, { reason: "check-not-run", message: `The plan's final check couldn't start: ${error.message}` });
+      }
     }
     return null;
   }

@@ -263,6 +263,13 @@ stops it. Add something, correct the AI or steer it away from a mistake at any
 time:
 
 - While the AI's turn runs, your message joins that turn and the plan goes on.
+  Sent just as that turn ends, it may get an answer of its own instead (the AI
+  replies to it in a turn of its own). That answer carries the plan: nothing
+  starts beside it, and once it ends the plan's next step starts by itself
+  (the implementation after Senior's change, the next turn, the Review and
+  Deslop, Senior's change, or the final check where an AI turn runs it), your
+  message among what it reads. Neither your answer, nor a turn your message
+  reached after it had said how far it got, counts as a turn without progress.
 - Between two of the plan's turns, it joins the plan's next turn, which reads it
   before its own work. Where that turn's delivery is unconfirmed, your message
   checks it, so the turn goes on once. If the plan ends, stops or starts its

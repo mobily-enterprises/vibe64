@@ -136,6 +136,25 @@ resume the replaced turn's end prepared, so its agent can report the step's
 outcome and the step is decided when that turn ends. The replaced turn's end
 then matches no request. A request the person stopped, one that finished, and
 one whose next step is being sent or was sent stay as they are.
+A steer joins a workflow's request, and the person's own steer (never another
+session's message) also joins any request that works the plan (`joinsRequest`,
+`worksPlan`), Senior's change to a building plan included. The person's steer
+that its engine started as a turn of its own names that turn in its steering
+entry; where the request's turn had already decided its step as it ended (it
+reported, or handed the request on: `decidedStep`), the steer never reached that
+turn, so the step stands and the turn's end decides it. That step's delivery,
+refused because the person's turn runs (`CONVERSATION_BUSY`), stops nothing:
+the request takes the person's turn as its own (`takePersonsTurn`, at every step
+a turn's end sends: the next stage, the Review and Deslop, Senior's change or
+the acting turn a hand-over starts, and the AI turn that runs the final check),
+and that turn's end without a report goes on with the step as prepared
+(`reportSteered`), the final check's turn starting again. A turn that ends so
+(`goesOn`: the person's own, or one whose report their steer made stale) moves
+no count of turns without progress, which only reports move (12 Dec 2026: Senior's change to a
+building plan had reported, the person's message 9 s later started a turn of its
+own, and Junior's implementation, refused beside it, stopped the plan). A
+refusal beside any other turn (a goal's, another session's message's) settles
+as before.
 A steer the request's turn received makes the outcome that turn reported before
 it stale, whatever the step (`joinSteering` removes it), as the turn's answer to
 the steer may change the work. A workflow turn that ends without reporting
@@ -3438,7 +3457,8 @@ lesson, a goal, Fix it with AI) the plan stops there, and Retry starts it. Build
 person's Stop (`assistantRoutingCancellation.js`), a question the turn asked, a
 turn that waited or ended without a confirmed outcome, two turns without
 progress, a next turn that couldn't start (one whose message may have left
-waits for Check delivery instead), or an interruption (B2's
+waits for Check delivery instead, and one refused beside the person's own turn
+waits for that turn's end, `takePersonsTurn`), or an interruption (B2's
 `assistantRoutingInterruptions.js`, reason `interrupted`); each stop ends the
 request (`stopWithRequest`), so nothing continues it but the plan's actions.
 
@@ -3563,7 +3583,9 @@ The person's message never stops or pauses a plan that builds; only Stop stops a
 plan (items 31-34, 8 Dec 2026, the owner: "A plan continues when a person
 speaks"). Steered into the plan's running turn, it joins that turn
 (`joinSteering`, which makes the turn's report stale) and the plan goes on: the
-turn's next report moves it as any report does. One exception: a Review and
+turn's next report moves it as any report does. Steered as that turn ends, and
+started by the engine as a turn of its own, it carries the plan: the step the
+ended turn decided waits for its end (`takePersonsTurn`, above). One exception: a Review and
 Deslop that completed the plan, and whose final reply is there, goes to the
 final check at its turn's end, report stale or not (`afterTurn`; the owner, 11
 Dec 2026, after a status question ran public's whole review again). The plan's

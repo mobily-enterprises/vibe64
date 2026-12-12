@@ -1216,6 +1216,54 @@ test("a turn the person steered after its report, that ends without reporting ag
   assert.match(f.sends.at(-1).input.message, STEERED("steer-1", "Also keep the old label."));
 });
 
+// 12 Dec 2026: the turn a steer made end without a report of its own counted as a turn without progress, so the person's
+// message to a plan whose earlier turn made none stopped it ("Two turns reported no progress"). It counts as neither now.
+// And a steer into Senior's change to a building plan joined nothing, so the change's report stood whatever the person
+// said; it joins that change as any plan turn's steer does, and Senior goes on with it.
+test("a turn the person steered after its report moves no count of turns without progress, and Senior's change to a building plan takes the steer too", async (t) => {
+  const steer = { messageId: "steer-1", message: "Also keep the old label.", submissionKind: "steer" };
+  async function steered(f) {
+    const native = f.agent.sessionState;
+    f.agent.sessionState = async () => ({ turn: { active: true, id: f.state().turnId } });
+    await f.service.send("session-1", steer, f.context);
+    f.agent.sessionState = native;
+    f.context.runtime.store.readConversationTail = turnTail(f);
+    const [sent, stalled] = [f.sends.length, f.state().stalledTurns];
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
+    const record = await readPlanState(f.context);
+    assert.equal(record.state, "building", record.stopped?.message);
+    assert.equal(f.sends.length, sent + 1, "the step goes on with a turn of its own");
+    assert.match(f.sends.at(-1).input.message, STEERED(steer.messageId, steer.message));
+    assert.equal(f.state().stalledTurns, stalled, "the steered turn moves no count of turns without progress");
+  }
+  const building = async () => {
+    const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+    await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
+    const { revision } = await readWorkPlan(f.context);
+    await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
+    return f;
+  };
+  // An earlier turn made no progress; this one reports progress, then the person steers it.
+  const f = await building();
+  f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), stalledTurns: 1 });
+  await reportOutcome(f, "continue", { involved: true });
+  await steered(f);
+  assert.equal(f.sends.at(-1).input.displayMessage, "Continue implementation.");
+  // Senior's change, which reported no progress: the steer after its report joins it, and Senior goes on changing the
+  // plan with it, to hand the implementation back once saved.
+  const g = await building();
+  const { turnId } = g.state();
+  g.agent.sessionState = async () => ({ turn: { active: true, id: turnId } });
+  await g.service.handPlanToSenior("session-1", { messageId: "request-1", turnId, operation: "write" }, g.context);
+  g.agent.sessionState = async () => ({ turn: { active: false } });
+  await g.service.afterTurn("session-1", end(g.state()), g.context);
+  await writePlan(g, (text) => text.replace("- [ ] Required-name validation", "- [ ] Required-name validation\n- [ ] Blank surname"), "senior");
+  await reportOutcome(g, "handoff", { involved: true, progress: false });
+  await steered(g);
+  assert.deepEqual(fields(g.state(), ["stage", "resolvedMode", "resumeImplementation"]), { stage: "planning", resolvedMode: "senior", resumeImplementation: true });
+  assert.equal(g.sends.at(-1).input.displayMessage, "Continue planning.");
+});
+
 test("a message at a plan whose first turn never left (refused) is answered, never joined to a turn nobody sends", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));

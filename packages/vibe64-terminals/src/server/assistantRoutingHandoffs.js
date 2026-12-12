@@ -4,7 +4,7 @@
 // for the running turn; when that turn completes unstopped, the same request continues in the turn that may do it,
 // with no new message from the person, before any other outcome of the ended turn. The plan start too is the running
 // turn's plan command under the same lock: the person asked in chat to build the plan, so it is Building at once.
-import { read, failure, assistantActHandsOn, assistantPlanHandsOff } from "./assistantRoutingRequests.js";
+import { read, failure, assistantActHandsOn, assistantPlanHandsOff, takePersonsTurn } from "./assistantRoutingRequests.js";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { PLAN_HANDOFF_OPERATIONS, assistantPlanHandoffNotice } from "./assistantPlanHandoff.js";
@@ -23,8 +23,10 @@ import { assistantActHandoffNotice, assistantActingRole } from "./assistantActHa
  *   dependencies.exclusiveAfterWrites The lock for what a turn leaves behind, which waits out a Save or Update.
  * @param {(context: object, state: object, error: any) => Promise<void>} dependencies.settleRefusedStep a refused
  *   automatic step, which waits for the person's Continue (assistantRoutingOutcomes.js)
+ * @param {import("./types.js").ServerRun} dependencies.serverRun this editor's run, which a person's turn a refused step
+ *   of a plan waits for is read against (takePersonsTurn)
  */
-function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAfterWrites, settleRefusedStep }) {
+function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAfterWrites, settleRefusedStep, serverRun }) {
   /**
    * The plan command refused Auto's running turn a plan change only Senior may make (creating a plan, changing its
    * scope, reopening or archiving it), or the turn handed it over itself: the request is Senior's once this turn ends.
@@ -76,7 +78,8 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
     try {
       await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
     } catch (error) {
-      await settleRefusedStep(context, state, error);
+      // Refused beside the person's own turn, a plan's step waits for that turn's end, which carries the plan on.
+      if (!await takePersonsTurn({ agent, records, serverRun }, context, state, error)) await settleRefusedStep(context, state, error);
     }
   }
 
@@ -162,7 +165,8 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
     try {
       await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
     } catch (error) {
-      await settleRefusedStep(context, state, error);
+      // Refused beside the person's own turn, a plan's step waits for that turn's end, which carries the plan on.
+      if (!await takePersonsTurn({ agent, records, serverRun }, context, state, error)) await settleRefusedStep(context, state, error);
     }
   }
 

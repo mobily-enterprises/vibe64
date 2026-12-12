@@ -374,6 +374,18 @@ async function answerJoined({ exclusive, records, send, logger, isClosing }, ses
 }
 
 /**
+ * Whether a steer joins the saved request (joinSteering): a workflow's, as always, and the person's own into any request
+ * that works the chat's plan (worksPlan), Senior's change to a building plan included (12 Dec 2026: its steer joined
+ * nothing, so the turn the engine started for it was nobody's, and the plan's next step, refused beside it, stopped the
+ * plan). Another session's message joins only a workflow's, as before.
+ * @param {object} context the session's context
+ * @param {object | null} request the saved request, whose turn runs
+ * @param {object} input the steer
+ */
+const joinsRequest = async (context, request, input) => request?.workflow === true ||
+  !fromAnotherSession(input) && await worksPlan(context, request);
+
+/**
  * Stop ends the turn: the next message is a new request, which Router routes afresh. Sent while the stopped turn is
  * still ending, it waits for that turn to end rather than join it, and is refused, unsent, if it outlasts the wait.
  * @param {SessionAgentManager} agent
@@ -487,7 +499,7 @@ function createAssistantRoutingAdmission({
       await interrupt(sessionId, context).catch((error) => logInterruptFailure(sessionId, error));
     }
     let persisted = null;
-    if (result?.delivered === true && steered?.workflow === true) {
+    if (result?.delivered === true && await joinsRequest(context, steered, input)) {
       await store.mutateSession(sessionId, async () => {
         const latest = await read(store, sessionId);
         if (!latest || latest.stopped || latest.messageId !== steered.messageId ||
@@ -663,7 +675,9 @@ function createAssistantRoutingAdmission({
         // even after the saved Chat mode (or Custom model) changed.
         // Steered into the plan's running turn, a message joins it and the plan goes on (item 31, 8 Dec 2026, the owner:
         // "A plan continues when a person speaks"): the turn's report goes stale, and its next one moves the plan on.
-        if (state?.workflow === true) Object.assign(task, { steeringRequestId: state.messageId, steeredTurnId: native.turn.id });
+        if (await joinsRequest(context, state, input)) {
+          Object.assign(task, { steeringRequestId: state.messageId, steeredTurnId: native.turn.id });
+        }
         direct = true;
         return;
       }

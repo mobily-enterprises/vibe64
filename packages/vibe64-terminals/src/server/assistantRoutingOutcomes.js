@@ -184,6 +184,22 @@ async function finalReplyConfirmed(store, sessionId, state) {
 }
 
 /**
+ * What a plan's turn that ended without a report after the person's message (its report made stale by their steer, or
+ * the person's own turn the request took, takePersonsTurn) counts as: continue, at the plan as it is, so its step goes
+ * on (item 31: only Stop stops a plan). It reported nothing, so it moves no count of turns without progress.
+ * @param {object} state the saved routing request
+ * @param {{ revision?: string, progressRevision?: string } | null} plan the plan as the turn ended
+ */
+const steeredContinue = (state, plan) => ({
+  decision: "continue",
+  progress: false,
+  explanation: "The person's message came after the turn's report.",
+  turnId: state.turnId,
+  planRevision: plan?.revision || null,
+  progressRevision: plan?.progressRevision || null
+});
+
+/**
  * What follows a workflow turn: the outcome its agent reports, the next automatic step, and the
  * reconciliation of a request that a restart interrupted.
  * @param {object} dependencies
@@ -254,7 +270,7 @@ function createAssistantRoutingOutcomes({
   const interruptions = createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger });
   const { interruptionOf, afterInterruption, resumeUnsent, stopUnrecovered } = interruptions;
   // A turn's request handed on to the turn that may do it (assistantRoutingHandoffs.js).
-  const handoffs = createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAfterWrites, settleRefusedStep });
+  const handoffs = createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAfterWrites, settleRefusedStep, serverRun });
   // The plan's final check, Checking, and the stop that ends a plan's request (assistantRoutingPlanChecks.js).
   const planChecks = createAssistantRoutingPlanChecks({
     records,
@@ -263,6 +279,7 @@ function createAssistantRoutingOutcomes({
     exclusiveAtTurnEnd,
     checkRunner,
     settleRefusedStep,
+    agent,
     serverRun,
     reviewFirst,
     logger,
@@ -510,10 +527,15 @@ function createAssistantRoutingOutcomes({
         return;
       }
       let outcome = state.outcome;
-      // The AI's turn that ran the plan's final check, without a host runner: its report is the check's result.
+      // A turn whose report the person's steer made stale, or the person's own turn (takePersonsTurn), ended without one.
+      const goesOn = works && !state.stopped && run.state === "completed" && !outcome && state.reportSteered === state.turnId;
+      // The AI's turn that ran the plan's final check, without a host runner: its report is the check's result. One that
+      // goes on (goesOn) runs the check again.
       if (assistantRunsWholeChecks(state) && works) {
         const reported = !state.stopped && run.state === "completed" && outcome?.turnId === state.turnId ? outcome : null;
-        completed = await planChecks.checkTurnEnded(context, state, reported);
+        delete state.reportSteered;
+        if (goesOn) checking = await planChecks.beginPlanCheck(context, state);
+        else completed = await planChecks.checkTurnEnded(context, state, reported);
         return;
       }
       // A direct chat's implementation turn that ends without reporting is an ordinary reply: nothing follows it.
@@ -534,18 +556,8 @@ function createAssistantRoutingOutcomes({
         checking = await planChecks.beginPlanCheck(context, state);
         return;
       }
-      // The person's steer made the turn's report stale and the turn ended without another: its step goes on with a
-      // turn that reads the steer, as a report of continue without progress does (item 31: only Stop stops a plan).
-      if (works && !state.stopped && run.state === "completed" && !outcome && state.reportSteered === state.turnId) {
-        outcome = {
-          decision: "continue",
-          progress: false,
-          explanation: "The person's message came after the turn's report.",
-          turnId: state.turnId,
-          planRevision: plan?.revision || null,
-          progressRevision: plan?.progressRevision || null
-        };
-      }
+      // Its step goes on with a turn that reads the steer, the step as prepared (a refused step's next stage included).
+      if (goesOn) outcome = steeredContinue(state, plan);
       delete state.reportSteered;
       if (state.stopped || run.state !== "completed" || !outcome || outcome.turnId !== state.turnId ||
           (plan?.revision || null) !== outcome.planRevision || (plan?.progressRevision || null) !== outcome.progressRevision) {
@@ -599,7 +611,8 @@ function createAssistantRoutingOutcomes({
         await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
         return;
       }
-      state.stalledTurns = outcome.progress ? 0 : (state.stalledTurns || 0) + 1;
+      // A turn that reported nothing after the person's message (goesOn) moves no count: their message never stops a plan.
+      if (!goesOn) state.stalledTurns = outcome.progress ? 0 : (state.stalledTurns || 0) + 1;
       const stalled = state.stalledTurns >= 2 ? "Two turns reported no progress. Send a message to go on." : "";
       if (stalled && works) {
         await planChecks.stopWithRequest(context, state, { reason: "stalled", message: `Two turns reported no progress: ${outcome.explanation}` });

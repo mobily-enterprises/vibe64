@@ -2,7 +2,7 @@ import { assistantGoalIsActive } from "@local/vibe64-runtime/shared/assistantRou
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { trimSentenceEnd as trimEnd } from "../shared/turnInterruptionText.js";
-import { read, activeMessage, endWithPlan, worksPlan } from "./assistantRoutingRequests.js";
+import { CONVERSATION_BUSY, read, activeMessage, endWithPlan, worksPlan } from "./assistantRoutingRequests.js";
 import {
   INTERRUPTION_CAUSE,
   interruptionNotice,
@@ -20,11 +20,6 @@ import {
 // Retry).
 const notResumed = (error, action = "") => `Vibe64 could not resume this turn after the restart: ${trimEnd(error)}. ` +
   (action ? `Choose ${action} to try again.` : "Send a message to go on.");
-
-// A resume refused because a turn is already starting or running in the conversation, the person's message sent as the
-// editor came back (10 Dec 2026): JSKIT's refusal while that message is admitted, and routing's while its turn runs
-// (assistantRoutingDelivery.js).
-const CONVERSATION_BUSY = Object.freeze(["conversation_busy", "vibe64_assistant_routing_turn_active"]);
 
 /**
  * What follows a chat turn that an interruption ended (turnInterruptions.js): what ended it, its red entry in the
