@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -170,7 +170,8 @@ async function controllerLease(t) {
 
 /**
  * Runs the helper's runner for SCRIPT in a transient unit, as the helper starts a KIND execution in MODE: a detached one
- * starts and is returned, a capture is waited for and answers its output and how long it took.
+ * starts and is returned, an interactive one (pty) starts on its unit's terminal, which the returned `caller` holds as
+ * the editor's systemd-run does, and a capture is waited for and answers its output and how long it took.
  */
 async function runner(t, { kind, mode, script, lease = "" }) {
   const receipt = await mkdtemp(path.join(os.tmpdir(), "v64-process-space-"));
@@ -183,16 +184,21 @@ async function runner(t, { kind, mode, script, lease = "" }) {
   await writeFile(path.join(receipt, "command.json"), `${JSON.stringify({
     schema: "vibe64.managed-execution.command", schemaVersion: 1, executionId: randomUUID(), command: "/bin/sh",
     args: ["-c", script], cwd: receipt, env: { PATH: process.env.PATH }, inputBase64: "", inputPresent: false,
-    controllerLeaseName: lease
+    controllerLeaseName: lease, ...(mode === "pty" ? { terminal: true } : {})
   })}\n`);
   const args = ["--user", "--quiet", `--unit=${unit}`, "--service-type=exec", "--property=KillMode=control-group",
     `--property=ExitType=${managedExecutionExitType(kind, mode)}`, "--property=TimeoutStopSec=10s",
     ...PROCESS_SPACE.map((line) => `--property=${line}`),
-    ...(mode === "detached" ? [`--property=${DETACHED_SUCCESS}`] : ["--wait", "--pipe"]),
+    ...(mode === "detached" ? [`--property=${DETACHED_SUCCESS}`] : ["--wait", mode === "pty" ? "--pty" : "--pipe"]),
     process.execPath, HELPER, "run-managed", path.join(receipt, "command.json")];
+  const result = () => JSON.parse(readFileSync(path.join(receipt, "result.json"), "utf8"));
+  if (mode === "pty") {
+    const caller = spawn("systemd-run", args, { stdio: "ignore" });
+    t.after(() => caller.kill("SIGKILL"));
+    return { caller, result, unit };
+  }
   const startedAt = Date.now();
   const ran = spawnSync("systemd-run", args, { encoding: "utf8", timeout: 60_000 });
-  const result = () => JSON.parse(readFileSync(path.join(receipt, "result.json"), "utf8"));
   if (mode === "detached") assert.equal(ran.status, 0, ran.stderr);
   return { elapsedMs: Date.now() - startedAt, result, status: ran.status, stderr: ran.stderr, stdout: ran.stdout, unit };
 }
@@ -271,6 +277,26 @@ test("what a detached execution leaves running ends when its first process ends"
   await until(() => processes.every((pid) => !processStart(pid)), () =>
     `what the service left to end with it (still running: ${processes.filter((pid) => processStart(pid)).join(", ")})`);
   assert.deepEqual([service.result().execMainCode, service.result().execMainStatus], ["exited", "0"]);
+});
+
+// An interactive execution (a terminal, a Preview) runs on its unit's terminal, which the editor's `systemd-run --pty`
+// holds: when the editor ends, so does that systemd-run, the terminal hangs up, and the kernel's SIGHUP ends the command
+// as the editor's own terminals end. In its own process space the runner, the init, has no controlling terminal, so the
+// hangup reached no one: a session's Preview outlived its editor's restart, untracked, neither seen nor stopped by the
+// next editor, and still holding its dev machine (12 Dec 2026).
+test("an interactive execution's command ends when its terminal hangs up, as when its editor ends", {
+  skip: processSpaceSkipReason()
+}, async (t) => {
+  const preview = await runner(t, { kind: "preview", mode: "pty", script: "exec sleep 300" });
+  const processes = await unitProcesses(preview.unit, 2);
+  assert.deepEqual(processSpaces(processes[0]), [processes[0], 1]);
+
+  preview.caller.kill("SIGKILL");
+  await until(() => processes.every((pid) => !processStart(pid)), () =>
+    `the hung-up terminal's command and runner to end (still running: ${processes.filter((pid) => processStart(pid)).join(", ")})`);
+  assert.deepEqual([preview.result().execMainCode, preview.result().execMainStatus], ["killed", "SIGHUP"]);
+  // The helper's start says a pty execution runs on its unit's terminal, as this test's receipt does.
+  assert.match(await helperSource(), /\.\.\.\(mode === "pty" \? \{ terminal: true \} : \{\}\),/u);
 });
 
 // A finite command's caller waits for what the command left running, as it did while systemd kept the unit until its

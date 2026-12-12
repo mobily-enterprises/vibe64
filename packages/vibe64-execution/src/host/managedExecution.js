@@ -88,6 +88,8 @@ const MANAGED_EXECUTION_STOP_GRACE_MS = 5000;
 const MANAGED_EXECUTION_KILL_WAIT_MS = 5000;
 // How often a finite or interactive runner reads its unit's processes while its command's leftovers run.
 const MANAGED_EXECUTION_LEFTOVER_READ_MS = 200;
+// What starts an interactive execution's command in a session of its own, whose controlling terminal is its unit's.
+const TERMINAL_SESSION_COMMAND = Object.freeze(["/usr/bin/setsid", "--ctty", "--"]);
 
 function handleManagedExecutionOperation(payload = {}) {
   const owner = resolveOwnerUser();
@@ -261,6 +263,8 @@ function handleManagedExecutionOperation(payload = {}) {
     inputBase64: String(payload.inputBase64 || ""),
     inputPresent: payload.inputPresent === true,
     ...(stagingEnvironmentFile ? { stagingEnvironmentFile } : {}),
+    // An interactive execution's command runs on its unit's terminal (`--pty` below).
+    ...(mode === "pty" ? { terminal: true } : {}),
     executionId
   }, { privateDirectory: mode === "detached" });
   // The runner reads its command as the target user, with no privilege to lend.
@@ -405,8 +409,18 @@ async function runManagedExecutionPayload(payloadPath = "") {
   const startedAt = new Date().toISOString();
   // Root's JVM options name only the temporary folder; the staging environment's own follow them once.
   const { JAVA_TOOL_OPTIONS: _temporaryFolderOptions, ...requested } = payload.stagingEnvironmentFile ? payload.env : {};
+  const args = Array.isArray(payload.args) ? payload.args.map(String) : [];
+  // An interactive execution (a terminal, a Preview) ends when its unit's terminal hangs up, as the editor holding the
+  // terminal's other end (`systemd-run --pty`) ends: the kernel sends SIGHUP to the session the terminal controls. A
+  // runner outside a process space of its own leads that session, as systemd started it. One that is its space's init
+  // (accountUnitLines) is in no session with a terminal, since systemd's process that took the terminal left as the
+  // space began, so the hangup reached no one and a Preview outlived its editor's restart, where the next editor could
+  // neither see nor stop it (12 Dec 2026): its command leads that session instead.
+  const [file, ...fileArgs] = payload.terminal === true && process.pid === 1
+    ? [...TERMINAL_SESSION_COMMAND, command, ...args]
+    : [command, ...args];
   try {
-    child = spawn(command, Array.isArray(payload.args) ? payload.args.map(String) : [], {
+    child = spawn(file, fileArgs, {
       cwd: String(payload.cwd || "/"),
       detached: Boolean(controllerLease),
       // The runner, as the execution's own user, loads the staging environment.
