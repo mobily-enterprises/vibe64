@@ -108,6 +108,7 @@ const {
   listStackPieces,
   listTemplates,
   parserEnvironment: genesisParserEnvironment,
+  recordPassDone,
   setCollaboration,
   setEngineeringProfile,
   syncAgentIntegrations,
@@ -522,6 +523,25 @@ async function listGenesisPasses(options) {
   return { unavailable, passes, master };
 }
 
+/**
+ * Declares finished the pass or passes a completed plan ran, as Vibe64 does when it archives the plan: Genesis's
+ * `passes done --request <the plan's request> --commit`. Genesis alone decides from the request which passes it ran;
+ * it records them in the project's pass record and commits the record files alone ("Pass finished: ..."), with the
+ * Git it is run with. `recorded` names the passes it recorded, none for a request that is no pass run (Genesis's
+ * `not-a-pass`), which changes nothing, and `commit` is the record's commit, or null then.
+ * Run where listGenesisPasses runs Genesis: this Vibe64's own, over the session's source.
+ * @param {{ projectRoot: string, request: string }} options
+ * @returns {Promise<{ recorded: string[], commit: string | null }>}
+ */
+async function recordGenesisPassFinished({ projectRoot, request }) {
+  const result = await runGenesisOperation(recordPassDone, { projectRoot, request, commitRecord: true });
+  if (result?.status === "not-a-pass") return { recorded: [], commit: null };
+  if (result?.status !== "recorded" || !Array.isArray(result.recorded) || !normalizeText(result.committed)) {
+    throw new Error("Genesis did not say which passes it recorded as finished, or in which commit.");
+  }
+  return { recorded: result.recorded, commit: normalizeText(result.committed) };
+}
+
 async function inspectGenesisProjectFormat(options = {}) {
   const result = await inspectGenesis(inspectProjectFormat, options);
   if (!normalizeText(result?.status)) {
@@ -762,6 +782,7 @@ export {
   inspectGenesisAgentIntegrations,
   inspectGenesisSkills,
   listGenesisPasses,
+  recordGenesisPassFinished,
   listGenesisStackPieces,
   listGenesisTemplates,
   inspectGenesisStackComponents,

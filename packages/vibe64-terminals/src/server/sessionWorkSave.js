@@ -7,6 +7,7 @@ import { isFallbackGitIdentityEmail } from "@local/vibe64-execution/server/gitId
 import { createGitTurnCheckpoint } from "@local/vibe64-execution/server/gitTurnCheckpoint";
 import {
   assertBranch,
+  changedPathsBetween,
   commandProject,
   commitIsAncestor,
   commitTree,
@@ -206,6 +207,58 @@ async function assertSessionWorkSaveCheckpoint(runCommand, context, checkpoint, 
   return checkpoint;
 }
 
+// The subject Genesis gives the commit that records a pass finished (its `passes done --commit`), which Vibe64 asks
+// for when it archives the pass's completed plan (serviceSessionWork.js's finishArchivedPlan).
+const PASS_FINISHED_SUBJECT = "Pass finished: ";
+
+/**
+ * The commits Save makes on the saved branch, oldest first, each a tree and its message. Save folds the session's work
+ * into one commit, unless the session's own commits since the saved version include pass records (Genesis's "Pass
+ * finished: …" commits): then each record ends a commit of its own, its tree with the saved version's derived
+ * artifacts, under the record's own message, so the pass's work, and only it, comes before the saved commit that
+ * carries its record, where Genesis marks the pass. The work after the last record is the last commit, with this
+ * Save's message; a record with no work after it takes the regenerated tree itself.
+ */
+async function saveSegments(runCommand, context, {
+  canonicalCommit,
+  checkpointTree,
+  commandOptions,
+  derivedArtifactPaths,
+  mergedTree,
+  message,
+  project,
+  sessionHead
+}) {
+  const options = { commandOptions, project };
+  const listed = await gitOutput(runCommand, context, [
+    "log", "--first-parent", "--reverse", "--format=%H %T %s", `${canonicalCommit}..${sessionHead}`
+  ], options);
+  const segments = [];
+  let recordTree = "";
+  for (const line of listed.split("\n")) {
+    const [commit, tree, ...subject] = line.split(" ");
+    if (!subject.join(" ").startsWith(PASS_FINISHED_SUBJECT) ||
+        !await commitIsAncestor(runCommand, context, canonicalCommit, commit, options)) continue;
+    recordTree = tree;
+    segments.push({
+      message: await gitOutput(runCommand, context, ["log", "-1", "--format=%B", commit], options),
+      tree: await treeWithDerivedArtifactsFromCommit(runCommand, context, {
+        commandOptions,
+        derivedArtifactPaths,
+        project,
+        sourceCommit: canonicalCommit,
+        tree
+      })
+    });
+  }
+  const derived = new Set(normalizedDerivedArtifactPaths(derivedArtifactPaths));
+  const workAfter = !recordTree || (await changedPathsBetween(runCommand, context, recordTree, checkpointTree, options))
+    .some((filePath) => !derived.has(filePath));
+  if (workAfter) segments.push({ message, tree: mergedTree });
+  else segments.at(-1).tree = mergedTree;
+  return segments;
+}
+
 async function prepareSessionWorkSave(runCommand, context, options = {}) {
   const {
     checkpoint = {},
@@ -274,13 +327,26 @@ async function prepareSessionWorkSave(runCommand, context, options = {}) {
     refreshDerivedArtifacts,
     tree: sourceTree
   });
-  const saveCommit = await createSaveCommit(runCommand, context, {
+  const savedCommits = [];
+  for (const segment of await saveSegments(runCommand, context, {
     canonicalCommit,
+    checkpointTree,
     commandOptions,
+    derivedArtifactPaths,
     mergedTree,
     message,
-    project
-  });
+    project,
+    sessionHead
+  })) {
+    savedCommits.push(await createSaveCommit(runCommand, context, {
+      commandOptions,
+      mergedTree: segment.tree,
+      message: segment.message,
+      parentCommit: savedCommits.at(-1) || canonicalCommit,
+      project
+    }));
+  }
+  const saveCommit = savedCommits.at(-1);
   const preparedRef = await rememberPreparedSaveCommit(
     runCommand,
     context,
@@ -302,6 +368,7 @@ async function prepareSessionWorkSave(runCommand, context, options = {}) {
     mergedTree,
     preparedRef,
     saveCommit,
+    savedCommits,
     standInIdentity: isFallbackGitIdentityEmail(authorEmail)
   };
 }
@@ -340,6 +407,7 @@ function completedSessionWorkSave(context, checkpoint, prepared, verifiedCommit,
     operationId: checkpoint.operationId,
     preparedRef: prepared.preparedRef,
     saveCommit: prepared.saveCommit,
+    savedCommits: prepared.savedCommits,
     sessionHead: checkpoint.sessionHead,
     standInIdentity: prepared.standInIdentity === true,
     status: finalized.status,

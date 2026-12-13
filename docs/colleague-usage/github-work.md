@@ -135,6 +135,12 @@ failure status; the fallback notice remains in its progress history. Check the
 final Save result and the session's **All work is saved** indicator rather than
 treating the naming notice as a failed push.
 
+A session that holds a pass's **Pass finished** commit (Genesis made it when
+the pass's completed plan was archived) saves the pass's work, up to and
+including that record, as a commit of its own on main, named as the record is,
+before the commit for the rest of the work, named as above. See
+[When a pass is finished](passes.md#when-a-pass-is-finished).
+
 A Save that the server itself starts, rather than a person or the coding agent,
 can carry the version name it was given; no assistant writes one then, and the
 session AI's recorded message is kept, still only for the work it was recorded

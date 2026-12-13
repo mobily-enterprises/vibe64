@@ -5,6 +5,7 @@ import { deepRunSources } from "./deepRunSources.js";
 import { sessionReadCoverage } from "./readCoverage/sessionReadCoverage.js";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
+import { passFinishedNote } from "./assistantRoutingPlanFinish.js";
 import { planChangesSinceMark } from "./planSourceChanges.js";
 import {
   assistantRoutingGoalFromMetadata,
@@ -62,6 +63,9 @@ function ephemeralInput(input = {}) {
  * @param {WorkspaceSetupRunner} dependencies.workspaceSetup
  * @param {(context: object) => Promise<void>} dependencies.planEnded Ends the request waiting at one of the
  *   archived plan's steps, under the lock the archive holds (assistantRoutingPlanPasses.js).
+ * @param {(context: object, archivedPlan: object) => Promise<{ commit: string | null, error?: string } | null>}
+ *   dependencies.finishPlanPass Declares finished the pass a completed plan the person archives ran, if it ran one
+ *   (serviceSessionWork.js's finishArchivedPlan).
  */
 function createServiceAgentConversations({
   deepRunHomes = { claudeConfigRoot: () => "", codexHome: "" },
@@ -73,7 +77,8 @@ function createServiceAgentConversations({
   sessionAgent,
   sessionAttachments,
   workspaceSetup,
-  planEnded
+  planEnded,
+  finishPlanPass
 }) {
   function changeSessionWorkPlan(sessionId, operation, input) {
     const restoring = operation === "restore";
@@ -88,13 +93,17 @@ function createServiceAgentConversations({
             : "Wait for the assistant and its review to finish before archiving the plan."
         };
       }
-      const result = await manageWorkPlan(context, restoring
+      const { archivedPlan, ...result } = await manageWorkPlan(context, restoring
         ? { operation: "reopen", archiveId: input.archiveId }
         : {
             operation: "archive",
             expectedRevision: input.expectedRevision,
             expectedProgressRevision: input.expectedProgressRevision
           }, "user");
+      // A completed plan the person closes is finished: the pass it ran, if any, is recorded in a commit of its own.
+      if (!restoring) {
+        result.notice += passFinishedNote(await finishPlanPass({ ...context, vibe64User: input.vibe64User || null }, archivedPlan));
+      }
       if (restoring) {
         result.notice = "The archived plan is now current and active. Ask in chat to continue its work.";
         // A plan becoming current marks where its changes start, unless a base is recorded.

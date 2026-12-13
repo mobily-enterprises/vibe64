@@ -277,7 +277,7 @@ function createTerminalActions({ terminals }) {
       input: workPlanArchiveInputValidator,
       extensions: {
         assistant: workPlanChangeTool(
-          "Archive the exact session's current plan when the person asks, as the plan viewer's Archive does. First read every page of the current plan and pass its revision and progressRevision as expectedRevision and expectedProgressRevision. This moves the exact Plan and Progress pair to History and leaves no current plan; it does not mark unfinished work completed and starts no AI work. It is refused while Main chat or its review is working, or when the plan changed since the read (read again). Anyone who can work in the session can archive, as in the viewer."
+          "Archive the exact session's current plan when the person asks, as the plan viewer's Archive does. First read every page of the current plan and pass its revision and progressRevision as expectedRevision and expectedProgressRevision. This moves the exact Plan and Progress pair to History and leaves no current plan; it does not mark unfinished work completed and starts no AI work. Archiving a completed plan finishes the pass it ran, if it ran one: Genesis records the pass in a commit of its own in the session, which Save keeps, with the pass's work, as a commit of its own; say so when you archive one. It is refused while Main chat or its review is working, or when the plan changed since the read (read again). Anyone who can work in the session can archive, as in the viewer."
         ),
         vibe64: PROJECT_OPERATION
       },

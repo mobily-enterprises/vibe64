@@ -56,6 +56,13 @@ runs after it: run passes from [Passes](passes.md) when you want them.
   completes it.
 - **Done**: the final check passed (or was off for this chat). Vibe64 archives the plan and saves the work
   when **Automatically save changes** is on; nothing asks you anything more.
+  A plan that was a pass's run finishes the pass as it is archived: Genesis
+  records the pass in a **Pass finished** commit of its own, and Save keeps
+  the pass's work, ending with that record, as a commit of its own on main.
+  Archiving a completed plan yourself (after its final check stopped, say)
+  finishes its pass the same way. Saving partway through a pass, while its
+  plan is still Building, Checking or Stopped, records nothing (see [When a
+  pass is finished](passes.md#when-a-pass-is-finished)).
   The plan's Review and Deslop never counts as Genesis's **Review** or
   **Deslop** pass: their marks in Passes move only when you run those passes
   (see [A plan's Review and Deslop is not a

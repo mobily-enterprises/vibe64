@@ -1,4 +1,5 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { REPOSITORY_UPDATE_CHECK_METADATA } from "@local/vibe64-core/shared";
@@ -8,6 +9,8 @@ import {
   sessionRepositoryDestination
 } from "@local/vibe64-core/server/projectRepository";
 import { requireCompletedConversationRewind } from "./assistantChangeover.js";
+import { readPlanFinish, recordPlanFinish } from "./assistantWorkPlan.js";
+import { repositoryContext, runSessionWorkOperation } from "./sessionWorkGit.js";
 import { createSessionConnectedRelease } from "./sessionConnectedRelease.js";
 import {
   connectedCopyWork,
@@ -175,6 +178,48 @@ async function recordSaveMessageWithTrees({ codexGitCommand, env, project, sessi
     projectRecord: await project.readCurrentProject(),
     vibe64User: input.vibe64User || null
   }));
+}
+
+/**
+ * A completed plan Vibe64 archived, after its final check or as the person closed it, is finished: Genesis declares
+ * finished the pass or passes its request ran, if it ran any, and commits that record alone in the session's source
+ * ("Pass finished: ..."), which Save then keeps as the end of a commit of its own on the saved branch. Vibe64 never
+ * decides which pass a plan ran: Genesis reads that from the plan's own request (its `Deep run:` line), and a plan
+ * with none ran no pass. Nothing happens for a plan archived before it completed, or one already handled; what Genesis
+ * did, or why it could not, is kept beside the archived plan (recordPlanFinish), so no later archive asks again. The
+ * caller holds the session's write lock, as its archive does; the record's commit takes the project's source lock,
+ * as Save's Git work does.
+ * @param {{ project: ProjectService, sessionWorkExecution: Function }} dependencies the session work's own
+ * @param {{ runtime: object, session: object, vibe64User?: object | null }} context the archive's context
+ * @param {{ id: string, completed: boolean, request: string } | undefined} archivedPlan manageWorkPlan's archive
+ * @returns {Promise<{ recorded: string[], commit: string | null, error?: string } | null>}
+ */
+async function finishPlanPass({ project, sessionWorkExecution }, context, archivedPlan) {
+  if (!archivedPlan?.completed || await readPlanFinish(context, archivedPlan.id)) return null;
+  let finish = { recorded: [], commit: null };
+  if (archivedPlan.request) {
+    try {
+      finish = await project.runProjectSourceExclusive(async () => {
+        const { execution, session } = await sessionWorkExecution(context.session.sessionId, context, "pass-finished", {
+          createsCommits: true
+        });
+        const projectRecord = await project.readCurrentProject();
+        return runSessionWorkOperation({
+          commandOptions: execution.commandOptions,
+          context: repositoryContext(session, projectRecord),
+          input: { request: archivedPlan.request },
+          label: "Recording the finished pass",
+          operation: "pass-finished",
+          project: projectRecord,
+          runCommand: execution.runCommand
+        });
+      }, { operation: "pass-finished" });
+    } catch (error) {
+      finish = { recorded: [], commit: null, error: normalizeText(error?.message) || "Genesis could not record the finished pass." };
+    }
+  }
+  await recordPlanFinish(context, archivedPlan.id, finish);
+  return finish;
 }
 
 /**
@@ -535,6 +580,7 @@ function createServiceSessionWork({
     });
   }
 
+  const finishArchivedPlan = (context, plan) => finishPlanPass({ project, sessionWorkExecution }, context, plan);
   async function saveSessionWork(sessionId, input = {}) {
     const admission = { operation: "save-session-work", whileAssistantWorks: true };
     const save = (context) => saveSessionWorkInsideWrite(sessionId, input, context);
@@ -794,6 +840,7 @@ function createServiceSessionWork({
   return Object.freeze({
     createSessionPullRequest,
     createSessionSource,
+    finishArchivedPlan,
     recordSessionGitCommandActor,
     recordSessionSaveMessage,
     recoverSessionWorkSave,

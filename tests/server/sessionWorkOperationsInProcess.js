@@ -14,12 +14,15 @@ function isSessionWorkOperation(request) {
 /**
  * @param {(request: object) => Promise<object>} runner the test's runner, which starts every other command
  * @param {Record<string, string>} childEnv what that runner adds to this process's environment for a child
+ * @param {{ recordPassFinished?: Function }} [genesis] a stand-in for Genesis's pass-finished record, which the
+ *   operations otherwise run as Genesis's own
  */
-function withSessionWorkOperationsInProcess(runner, childEnv = {}) {
+function withSessionWorkOperationsInProcess(runner, childEnv = {}, genesis = {}) {
   return async (request = {}) => {
     if (!isSessionWorkOperation(request)) return runner(request);
     const env = { ...process.env, ...childEnv, ...(request.env || {}) };
     const response = await performSessionWorkOperation(JSON.parse(String(request.input || "{}")), {
+      ...genesis,
       runCommand: (command = {}) => runCaptureCommand(command.command, command.args, {
         cwd: command.cwd || request.cwd,
         env: { ...env, ...(command.env || {}) },

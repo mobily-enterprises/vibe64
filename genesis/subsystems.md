@@ -855,7 +855,12 @@ final check and, through the host check policy's `recordWholeRun` in `hostChecks
 Verification entry on one tree). Owns the chat's Passes list (`projectPasses.js`:
 Genesis's passes and runs, each run an ordinary request, and the "Full test suite is due" reminder beside them; the
 suggestion's Later and Dismiss in the project's `settings/pass-suggestions.json`). It never writes Genesis's
-own pass record, which Genesis owns: a plan's Review and Deslop never count as a pass.
+own pass record, which Genesis owns: a plan's Review and Deslop never count as a pass. It owns the moment a pass is
+finished: a completed plan that Vibe64 archives, after its final check or as the person closes it, has Genesis record
+the pass its request ran, in a commit of its own in the session's source (`finishArchivedPlan` in
+`serviceSessionWork.js`, the session work child's `pass-finished` operation; the archived plan's `<id>.finish.json`
+keeps what Genesis did, so no plan is asked twice), and Save ends a commit of its own on the saved branch at each such
+record (`saveSegments` in `sessionWorkSave.js`).
 
 ### Source
 - Directory `packages/vibe64-terminals`
@@ -1146,8 +1151,11 @@ Genesis owns the portable explanation grammar, explicit directory ownership, Pro
 Its agent specs (`./server/agentSpecs`) print each section's grammar from the
 parsers' own entry tables for `vibe64 spec`.
 It is Vibe64's one reader of Genesis's passes and their committed record of runs
-(`listGenesisPasses`); it never writes that record, which a pass's own last step
-writes with Genesis's `passes done`.
+(`listGenesisPasses`), and its one way to have that record written
+(`recordGenesisPassFinished`, Genesis's `passes done --request <request>
+--commit`): when Vibe64 archives a completed plan, Genesis decides from the
+plan's own request which pass it ran, if any, records it and commits that
+record alone.
 The boundary validates Connected development declarations with the existing
 Workspace setup command grammar. It returns an exact recipe identity; it does
 not allocate source, run treatment commands or certify source consumption.

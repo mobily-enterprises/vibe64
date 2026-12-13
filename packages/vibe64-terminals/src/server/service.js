@@ -426,6 +426,8 @@ function createService({
      */
     // readable-check: allow optional-call - cycle: vibe64.sessions requires vibe64.terminals
     onPlanCompleted: (sessionId, input) => state.slots.planCompleted?.(sessionId, input) || "",
+    // Main chat's completed plan, once archived, has the pass it ran declared finished (sessionWork is made below).
+    finishPlanPass: (context, archivedPlan) => sessionWork.finishArchivedPlan(context, archivedPlan),
     // The sessions owner chooses the AI of a session that has none, at its first message, as it does a new session's.
     // readable-check: allow optional-call - cycle: vibe64.sessions requires vibe64.terminals
     resolveSessionStart: async (input, options) => await state.slots.sessionStart?.(input, options) || null,
@@ -550,7 +552,8 @@ function createService({
     sessionAgent,
     sessionAttachments,
     workspaceSetup,
-    planEnded: assistantRouting.planEnded
+    planEnded: assistantRouting.planEnded,
+    finishPlanPass: (context, archivedPlan) => sessionWork.finishArchivedPlan(context, archivedPlan)
   });
   const sessionWork = createServiceSessionWork({
     state,

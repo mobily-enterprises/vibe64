@@ -30,6 +30,14 @@ function followNoCompletedPlan() {
 }
 
 /**
+ * A sibling chat's routing declares no pass finished when it archives its completed plan: passes run in Main chat,
+ * whose routing does (finishPlanPass).
+ */
+async function finishNoPlanPass() {
+  return null;
+}
+
+/**
  * A sibling chat's routing chooses no AI for its session: only Main chat's first message does (resolveSessionStart).
  */
 async function chooseNoSessionStart() {
@@ -58,6 +66,8 @@ async function chooseNoSessionStart() {
  *   Updates holding the agent-write lock while the AI works, which Stop and steers never wait for.
  * @param {(timing: object) => void} [dependencies.onTiming]
  * @param {(sessionId: string, details: object) => unknown} [dependencies.onPlanCompleted]
+ * @param {(context: object, archivedPlan: object) => Promise<object | null>} [dependencies.finishPlanPass] Declares
+ *   finished the pass a completed plan ran, once Vibe64 archives it (serviceSessionWork.js's finishArchivedPlan).
  * @param {(input: object, options: { session: object, vibe64User: object | null }) => Promise<{ assistantSelection: object } | null>} [dependencies.resolveSessionStart]
  *   The sessions owner's choice of a new session's AI, which the first message of a session with none records.
  * @param {typeof listGenesisPasses} [dependencies.listPasses] The passes Genesis offers for a
@@ -84,6 +94,7 @@ function createAssistantRouting({
   writesWhileAssistantWorks = NO_WRITES_WHILE_ASSISTANT_WORKS,
   onTiming = doNothing,
   onPlanCompleted = followNoCompletedPlan,
+  finishPlanPass = finishNoPlanPass,
   resolveSessionStart = chooseNoSessionStart,
   listPasses = listGenesisPasses,
   serverRun = NO_SERVER_RUN,
@@ -151,7 +162,7 @@ function createAssistantRouting({
     logger
   });
   // How a plan finishes, one owner for a turn's end and the person's Continue alike.
-  const planFinish = createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted });
+  const planFinish = createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, finishPlanPass });
   const admission = createAssistantRoutingAdmission({
     routingState,
     records,

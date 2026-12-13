@@ -22,11 +22,15 @@ import { assertLocalAuthority } from "./sessionWorkAuthority.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
+/**
+ * One commit Save makes on the saved branch: `mergedTree` on `parentCommit` (the saved version, or the commit before
+ * it in the same Save), named `message`.
+ */
 async function createSaveCommit(runCommand, context, {
-  canonicalCommit,
   commandOptions,
   mergedTree,
   message,
+  parentCommit,
   project
 }) {
   const subject = normalizeText(message);
@@ -42,7 +46,7 @@ async function createSaveCommit(runCommand, context, {
     "commit-tree",
     mergedTree,
     "-p",
-    canonicalCommit
+    parentCommit
   ], {
     commandOptions,
     input: `${subject}\n`,

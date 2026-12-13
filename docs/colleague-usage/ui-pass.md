@@ -32,8 +32,9 @@ chat and starts nothing.
 In the chat's **Passes** list, select **UI pass** and **Run**: **Since it last
 ran** sends Genesis's request for the changes since the UI pass last
 completed, judged against the whole app, and **The full codebase** its
-whole-app request; only those runs are recorded as the UI pass completing. See
-[Run a pass on your app](passes.md).
+whole-app request; only those runs finish the UI pass, once their plan is
+archived completed. See [Run a pass on your app](passes.md) and [When a pass is
+finished](passes.md#when-a-pass-is-finished).
 
 The UI pass runs in its own turn on your **Senior** model, whatever the chat
 mode, the way “Deslop” does; in **Custom** it uses the Custom model. It ends

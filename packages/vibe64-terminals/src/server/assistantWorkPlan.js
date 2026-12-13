@@ -547,8 +547,8 @@ async function publishPair(context, text, progressText) {
   const progressRevision = progressText === null ? null : await saveDocument(context, "progress", progressText);
   await writePlan(pairPath(context), JSON.stringify({ schemaVersion: 1, planRevision, progressRevision }) + "\n");
 }
+/** Archives the current plan's pair, once for its content; returns its archive identity. */
 async function archiveCurrent(context, current) {
-  if (!current) return;
   const record = pairRecord(current, current.progressRevision);
   const id = pairIdentity(record);
   const previous = await readPair(context, id);
@@ -556,6 +556,35 @@ async function archiveCurrent(context, current) {
     throw planError("The archived pair conflicts with the current documents.", "vibe64_work_plan_archive_conflict");
   }
   if (!previous) await writePlan(pairPath(context, id), JSON.stringify({ ...record, archivedAt: new Date().toISOString() }) + "\n");
+  return id;
+}
+
+// What became of an archived completed plan's pass (serviceSessionWork.js's finishArchivedPlan), kept beside the
+// archived plan: the passes Genesis recorded as finished from its request (none for a plan that ran no pass), the
+// record's commit, or why Genesis could not record it. A plan archived with it is never asked about again.
+function planFinishPath(context, id) {
+  if (!/^[a-f0-9]{64}$/u.test(id)) throw planError("Invalid archived plan identity.", "vibe64_work_plan_archive_id_invalid");
+  return path.join(planDirectory(context), "archive", id + ".finish.json");
+}
+/**
+ * An archived plan's finish (planFinishPath), or null before Vibe64 handled it.
+ * @returns {Promise<{ at: string, recorded: string[], commit: string | null, error?: string } | null>}
+ */
+function readPlanFinish(context, id) {
+  return withWorkPlan(context, async () => {
+    const record = await readPlanRecord(planFinishPath(context, id));
+    if (record?.schemaVersion !== 1) return null;
+    const { schemaVersion: _version, ...finish } = record;
+    return finish;
+  });
+}
+/**
+ * Keeps what became of an archived completed plan's pass, which marks the plan handled.
+ * @param {{ recorded: string[], commit: string | null, error?: string }} finish
+ */
+function recordPlanFinish(context, id, finish) {
+  const text = JSON.stringify({ schemaVersion: 1, at: new Date().toISOString(), ...finish }) + "\n";
+  return withWorkPlan(context, () => writePlan(planFinishPath(context, id), text));
 }
 
 /**
@@ -808,7 +837,7 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
       );
     }
     // Save the exact record before replacement. Content identity makes retry safe.
-    if (current && ending) await archiveCurrent(context, current);
+    const archivedId = current && ending ? await archiveCurrent(context, current) : "";
     // The mark and the plan's state belong to the plan they were made for. Its callers publish the state's change.
     if (ending) {
       await rm(markPath(context), { force: true });
@@ -830,6 +859,12 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
     if (["write", "progress-write"].includes(operation)) result.readThrough = readThroughOf(result);
     if (current && ending) {
       result.notice = "Archived “" + current.title + "”. It remains available in Plan history.";
+    }
+    // An archived plan's own request, as its `Deep run:` line gives it, for its caller to have the pass it ran, if any,
+    // declared finished: only a completed plan's (serviceSessionWork.js's finishArchivedPlan).
+    if (operation === "archive" && current) {
+      const completed = current.status === "completed";
+      result.archivedPlan = { id: archivedId, completed, request: completed ? parseDeepRunPlan(current.text).request || "" : "" };
     }
     return result;
   });
@@ -962,6 +997,8 @@ function carryWorkPlanMark(context, found, source, carried) {
 
 export {
   acceptDeepRunPartAsIs,
+  readPlanFinish,
+  recordPlanFinish,
   currentItemChecks,
   readItemChecks,
   readPlanState,

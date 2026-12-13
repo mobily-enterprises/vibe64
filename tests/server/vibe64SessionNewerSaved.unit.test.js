@@ -60,7 +60,7 @@ async function world(t, { checkResult = {} } = {}) {
       async saveSessionWork(_sessionId, input) {
         await input.onRepositoryWriteAcquired();
         if (control.saveError) throw control.saveError({ committedAt });
-        return { changedPaths: ["src/list.js", "tests/inbox.test.js"], reconciled: true, saveCommit: SAVED, status: "saved" };
+        return { changedPaths: ["src/list.js", "tests/inbox.test.js"], reconciled: true, saveCommit: SAVED, savedCommits: [SAVED], status: "saved" };
       },
       async checkSessionUpdates() {
         return {

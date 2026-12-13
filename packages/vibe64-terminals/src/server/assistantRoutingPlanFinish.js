@@ -9,18 +9,33 @@ import { endWithPlan, noticeKey, read, savesAutomatically, wasPlanStep } from ".
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
 
 /**
- * How a plan finishes, decided in one place: its Review and Deslop completes it, and Vibe64 archives it, moves the
- * next plan's base to the session's HEAD and saves the work when Automatically save changes is on. The plan's Review
- * and Deslop never count as Genesis's Review or Deslop pass: nothing records either, and their marks move only when the
- * passes themselves run. Nothing asks the person anything. A request whose step belongs to the plan ends with it,
- * however the plan ends: finished here, ended by its own turn (endedWithPlan), or archived by the person (planEnded).
+ * What an archived plan's notice adds about the pass it ran: that Genesis recorded it finished, in a commit of its own
+ * that Save keeps, or why it could not; nothing for a plan that ran no pass.
+ * @param {{ recorded: string[], commit: string | null, error?: string } | null} finish
+ */
+function passFinishedNote(finish) {
+  if (finish?.error) return ` Genesis could not record the pass it ran as finished: ${finish.error}`;
+  if (!finish?.commit) return "";
+  return " Pass finished: Genesis recorded it in a commit of its own, and Save keeps the pass's work, ending with that " +
+    "record, as a commit of its own on main.";
+}
+
+/**
+ * How a plan finishes, decided in one place: its Review and Deslop completes it, and Vibe64 archives it, declares
+ * finished the pass it ran when it ran one (Genesis records it in a commit of its own), moves the next plan's base to
+ * the session's HEAD and saves the work when Automatically save changes is on. The plan's Review and Deslop never count
+ * as Genesis's Review or Deslop pass: nothing records either, and their marks move only when the passes themselves run.
+ * Nothing asks the person anything. A request whose step belongs to the plan ends with it, however the plan ends:
+ * finished here, ended by its own turn (endedWithPlan), or archived by the person (planEnded).
  * @param {object} dependencies
  * @param {AssistantRoutingRecords} dependencies.records
  * @param {PublishSessionChanged} dependencies.publish
  * @param {(sessionId: string, details: object) => unknown} dependencies.onPlanCompleted Automatically save changes'
  *   save of the finished work, answering with its chat note.
+ * @param {(context: object, archivedPlan: object) => Promise<{ recorded: string[], commit: string | null,
+ *   error?: string } | null>} dependencies.finishPlanPass declares finished the pass the archived plan ran, if any
  */
-function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted }) {
+function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, finishPlanPass }) {
   /**
    * Archives the completed plan once its work is finished, with a notice and a plan change; a plan
    * that cannot be archived leaves the request waiting with the reason.
@@ -42,9 +57,11 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted })
       await publish(context.session.sessionId, { reason: "work-plan-changed" });
       return false;
     }
+    // The record commit names the person whose request the plan was, as their Save's commits do.
+    const finish = await finishPlanPass({ ...context, vibe64User: state.submittedBy || null }, archived.archivedPlan);
     await records.writeNotice(context, state, {
       messageId: `assistant-plan-archived:${noticeKey(state)}`,
-      text: `Completed plan archived: ${workPlanTitleInText(plan.title)}.\n\n[View plan history](#vibe64-plan-history)`
+      text: `Completed plan archived: ${workPlanTitleInText(plan.title)}.${passFinishedNote(finish)}\n\n[View plan history](#vibe64-plan-history)`
     });
     await publish(context.session.sessionId, {
       reason: "work-plan-changed",
@@ -127,4 +144,4 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted })
   });
 }
 
-export { createAssistantRoutingPlanFinish };
+export { createAssistantRoutingPlanFinish, passFinishedNote };

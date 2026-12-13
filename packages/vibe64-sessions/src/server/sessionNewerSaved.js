@@ -11,12 +11,13 @@ import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 const SESSION_LABEL_METADATA = "label";
 
 /**
- * Records the versions a finished Save made, its own and each connected copy's, as `session`'s. Never fails: the
- * Save already happened, and a version without a record only names nobody.
+ * Records the versions a finished Save made, its own (each commit, when it kept a pass's work as a commit of its own)
+ * and each connected copy's, as `session`'s. Never fails: the Save already happened, and a version without a record
+ * only names nobody.
  * @param {{ runProjectSourceExclusive: Function }} project
  * @param {{ stateRoot?: string }} runtime
  * @param {{ sessionId: string, metadata?: Record<string, string> }} session
- * @param {{ saveCommit?: string, connected?: Array<{ name: string, saveCommit?: string }> }} result
+ * @param {{ saveCommit?: string, savedCommits?: string[], connected?: Array<{ name: string, saveCommit?: string }> }} result
  */
 function recordSessionSave(project, runtime, session, result) {
   const savedAt = new Date().toISOString();
@@ -29,7 +30,7 @@ function recordSessionSave(project, runtime, session, result) {
     projectRuntimeRoot: runtime?.stateRoot,
     runExclusive: operation => project.runProjectSourceExclusive(operation, { operation: `record-saved-versions:${saver.sessionId}` }),
     saves: [
-      ...(result.saveCommit ? [{ ...saver, commit: result.saveCommit, repository: "" }] : []),
+      ...(result.savedCommits || []).map(commit => ({ ...saver, commit, repository: "" })),
       ...(result.connected || []).filter(copy => copy.saveCommit)
         .map(copy => ({ ...saver, commit: copy.saveCommit, repository: copy.name }))
     ]

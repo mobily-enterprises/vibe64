@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { PROJECT_REPOSITORY_MODE_GITHUB } from "@local/vibe64-core/server/projectRepository";
 import { runVibe64Command } from "./managedCommandRunner.js";
 import {
+  commitIsAncestor,
   commitTree,
   optionalGitOutput,
   preparedSaveRef,
@@ -100,7 +101,10 @@ async function recoverSessionWorkSave({
       );
     }
     const authorityCommit = canonical.commit;
-    if (authorityCommit === expectedCanonicalCommit) {
+    // A Save that kept a pass's work as a commit of its own pushes its commits together, the proposed one last: saved
+    // history still below that commit never received them.
+    if (authorityCommit === expectedCanonicalCommit || (authorityCommit !== proposedCommit &&
+        await commitIsAncestor(runCommand, context, authorityCommit, proposedCommit, { commandOptions, project }))) {
       throw saveError(
         "The interrupted Save did not push your changes. Retry Save when ready.",
         "vibe64_session_save_interrupted_retryable",

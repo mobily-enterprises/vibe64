@@ -38,15 +38,16 @@ Master pass order: **Review**, **Test pass**, **Security pass**, **Data pass**,
 project, date and time in your own clock, with the number of files changed
 since then (**Last: Dec 12, 10:55 AM · 1,897 files changed since**), or
 **Never completed**, then its info button. The count is of files, not commits:
-every Save folds a session's work into one commit, so one Save can change
-thousands of files. It counts the files that differ between the commit the
-pass's last completed run started from and the app as it is now. A pass whose
+a Save folds a session's work into as few commits as it can, so one Save can
+change thousands of files. It counts the files that differ between the saved
+commit that carries the pass's last record (see [When a pass is
+finished](#when-a-pass-is-finished)) and the app as it is now. A pass whose
 record has no such commit (one completed with an older Genesis, whose record
 keeps only the time, or one whose commit has left the app's history) shows only
 **Last:** and its date and time, with no count. The info button (**About
 Deslop**, say) opens the pass's description, and why it can't run when it
-can't. Genesis keeps the date: it records it when the pass completes, in the
-project's own files, so it travels with the project and counts passes completed
+can't. Genesis keeps the date: it records it when the pass is finished, in the
+project's own files, so it travels with the project and counts passes finished
 in any session. After them, under **One-off passes**,
 come the passes Genesis runs only when you name them, **Visual identity** and
 the **UI masterclass pass**: each line has its own **Run** instead of a tick.
@@ -69,7 +70,7 @@ any selected it clears the selection.
 Select **Run**. A small dialog asks what the run covers:
 
 - **Since it last ran**, chosen already: each pass covers the changes since
-  the commit its last completed run in this project started from, judged
+  the saved commit that carries its last record in this project, judged
   against the whole app. A pass that has
   never completed here covers the full codebase, and the dialog says so: **It
   has never run here, so this covers the full codebase.** for one pass, or names
@@ -114,9 +115,10 @@ into a running turn is a steer, never a pass.
 In a lesson or **Fix it with AI**, typing **Deslop** or **UI pass** works on
 your own changes for the current task, in its own turn.
 
-Genesis records a pass as completed only after a run of it over the full
-codebase or since its last run finishes; a pass over a section of the app is
-not recorded as the pass.
+Only a run of a pass over the full codebase or since its last run counts as
+the pass, once its plan is finished (see [When a pass is
+finished](#when-a-pass-is-finished)); a pass over a section of the app is not
+recorded as the pass.
 
 **Run** is unavailable while:
 
@@ -174,6 +176,53 @@ it stays on the plan in History. The AI can't accept a part, and neither can
 Colleague. If the part's files change (the AI splits it, say), the new part is
 judged again.
 
+## When a pass is finished
+
+A pass run works through its scope as a plan (see [A deep run reads every file
+in full](#a-deep-run-reads-every-file-in-full)), and the pass is finished when
+that plan is archived completed: Vibe64 archives it once its final check
+passes (or as soon as its Review and Deslop completes it, with **Run full test
+suite after plan** off), or you archive it yourself once it is completed, for
+example after its final check stopped and you decide the work is done
+(Colleague can do that archive for you, at your word). The AI in the chat never finishes
+a pass: no step of a pass asks it to record one, and its own archive of a plan
+records nothing.
+
+In the same step that archives the plan, Vibe64 hands the plan's own request
+(its `Deep run:` line) to Genesis, which decides whether it ran a pass, and
+which. If it did, Genesis records the pass in the project's own files and
+commits that change alone, in the session, as a commit named **Pass finished:
+Security pass at 1a2b3c4** (the pass, and the commit it was finished at). The
+chat's **Completed plan archived** note, or the notice of your own archive,
+adds **Pass finished: Genesis recorded it in a commit of its own, and Save
+keeps the pass's work, ending with that record, as a commit of its own on
+main.** If Genesis can't record it, the note says why instead. A plan that is
+not a pass run makes no commit, and no plan is ever recorded twice.
+
+A plan that ends before it completes (you archive it while it is being built,
+or stopped there) records nothing, and saving partway through a pass records
+nothing either: a Save while the pass's plan is still being built, checking or
+stopped saves the work so far, as any Save does, and the pass stays unfinished.
+
+### Save keeps the pass's work as a commit of its own
+
+Save folds the session's work into one commit on main, unless the session holds
+a **Pass finished** commit. Then Save splits there: everything up to and
+including the record becomes one commit on main, named as the record is
+(**Pass finished: …**), and the work after it becomes the next commit, named as
+Save names any commit. Each further record splits again. Genesis marks the pass
+at the commit on main that carries its record, so the pass's work, and only it,
+comes before the mark, whenever you save; **Last:** and the files changed since,
+in this list, count from that commit. A session saving to a pull request's
+branch gets the same commits there.
+
+Work the pass left uncommitted when its plan was archived comes after the
+record, so the pass's next run since its last one reads it again. **Update
+this session** before that Save brings main's newer work in and keeps all of
+yours, but as changes, not as the session's own commits: the record is no
+longer a commit of its own, Save then makes one commit with the record in it,
+and the pass is marked there, after any work you did since it finished.
+
 ## A plan's Review and Deslop is not a pass
 
 A finished plan's **Review and Deslop** is a light review and deslop of the
@@ -185,8 +234,9 @@ Progress, and its reply says the plan had no starting commit. It never counts as
 **Review** or **Deslop** pass, whatever it covered and whether or not the plan's
 final check passed: Vibe64 records neither in Genesis, the chat says nothing
 about recording them, and nothing in Passes marks a pass done. A pass's mark
-(**Last:** on its line, and the files changed since) moves only when the pass itself
-runs: from this list, from a suggestion, or when you ask for it in the chat.
+(**Last:** on its line, and the files changed since) moves only when a run of the
+pass itself is finished (see [When a pass is finished](#when-a-pass-is-finished)):
+run from this list, from a suggestion, or when you ask for it in the chat.
 To have Review or Deslop count after a plan, run that pass.
 
 ## Which Genesis runs the passes
@@ -224,8 +274,8 @@ Each pass has an interval, from Genesis's advice on when to run it:
 | every few weeks of active work | Quality pass, Data pass, Security pass, User experience pass, Speed pass, Test pass | 21 days and 30 files changed |
 
 A pass is suggested once both parts of its interval have passed since it
-last completed: the days, and that many files changed since the commit its last
-completed run started from. A pass that was never completed is suggested once
+last completed: the days, and that many files changed since the saved commit
+that carries its last record. A pass that was never completed is suggested once
 the app has that many files in all, and comes first; otherwise the one most
 overdue for its interval is suggested. A pass whose line shows no count (see
 [Open the Passes list](#open-the-passes-list)) is not suggested until it
@@ -281,7 +331,8 @@ any other message.
 
 Colleague can explain the passes, selecting and running them, a
 plan's steps and its Review and Deslop (which never counts as a pass), how a
-deep run's parts are counted and how suggestions work, the Full test suite reminder included. Accepting a part as it is stays yours. It
+deep run's parts are counted and how suggestions work, the Full test suite reminder included. Accepting a part as it is stays yours. At your word it can archive a completed plan, as the plan viewer's
+**Archive** does, which finishes the pass that plan ran. It
 can start passes for you by sending them to main chat, one or several with a
 run, each as a request of its own, and it can press a stopped plan's **Retry**
 at your word.

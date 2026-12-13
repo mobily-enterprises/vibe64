@@ -3332,11 +3332,11 @@ message's last paragraphs (`planReviewRequests` in `planPasses.js`: each pass's
 `sinceBase` request from the after-plan base, which Genesis never records), so
 Genesis recognises each run; a pass Genesis can't run here is named and the turn
 does that part itself. It never sends a pass's own `whole` run, which reads every
-file and records the pass: when the session's history names no base, it sends no
+file and is a pass run: when the session's history names no base, it sends no
 Genesis request, and its `[Vibe64: …]` note (`NO_PLAN_BASE`) tells the turn to run
 neither pass over the whole app and to say in its reply that the plan had no
-starting commit. The turn never takes
-either pass's `PASS RECORD` step, and nothing records them: a plan's Review and
+starting commit. Nothing records
+either pass for it: a plan's Review and
 Deslop never count as those passes (below). Its plan role is
 `review` (`assistantPlanRole`). Its complete is refused unless the plan is
 completed (`vibe64_assistant_workflow_plan_incomplete`) and its scope is the one
@@ -7004,8 +7004,8 @@ The session's `passes` read adds each pass's `filesSince` (`countChangedFiles` i
 for a pass that never completed, and null for one with a `lastRun` but no
 `since-last` run (a record with only a time, or a commit no longer in HEAD's
 history), never a count guessed from its time; passes that count from the same
-commit share one Git call. Every Save folds a session's work into one commit, so
-commits said nothing of how much changed. The list shows `Last: <date and time> ·
+commit share one Git call. A Save folds a session's work into one commit (or one
+more for each pass's record it holds), so commits said nothing of how much changed. The list shows `Last: <date and time> ·
 <n> files changed since` (`lastRunLabel`; `runTime` and `counted` in
 `useVibe64Passes.js`: the person's own clock and number format), `Last: <date and
 time>` with no count, or `Never completed`. A run's button sends that run's
