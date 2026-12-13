@@ -39,6 +39,7 @@ import {
 } from "./sessionWorkAuthority.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
+import { passRecordCommits } from "./sessionPassRecords.js";
 import {
   sessionWorktreeTree,
   switchSessionWorktree,
@@ -335,6 +336,7 @@ async function applySessionUpdate(runCommand, context, {
   checkpointCommit,
   checkpointTree,
   commandOptions,
+  headCommit,
   mergedCommit,
   mergedTree,
   oldHead,
@@ -347,8 +349,9 @@ async function applySessionUpdate(runCommand, context, {
   try {
     await switchSessionWorktree(runCommand, context, checkpointCommit, mergedCommit, options);
     switched = true;
-    await git(runCommand, context, ["update-ref", "HEAD", canonicalCommit, oldHead], options);
-    await git(runCommand, context, ["read-tree", canonicalCommit], options);
+    // HEAD moves to the saved version, or to the last of the session's pass records rebuilt on it (keptPassRecords).
+    await git(runCommand, context, ["update-ref", "HEAD", headCommit, oldHead], options);
+    await git(runCommand, context, ["read-tree", headCommit], options);
     const updatedTree = await sessionWorktreeTree(runCommand, context, project);
     const written = (await changedPathsBetween(runCommand, context, mergedTree, updatedTree, options))
       .filter((entry) => updatedPathStatuses.has(entry));
@@ -367,6 +370,7 @@ async function applySessionUpdate(runCommand, context, {
       canonicalCommit,
       checkpointCommit,
       checkpointTree,
+      headCommit,
       mergedTree,
       oldHead,
       oldIndexTree,
@@ -406,6 +410,46 @@ async function captureSessionWorkUpdateCheckpointDirect({
     gitOutput(runCommand, context, ["write-tree"], { commandOptions, project })
   ]);
   return { checkpointCommit: checkpoint.commit, checkpointTree: checkpoint.tree, oldHead, oldIndexTree };
+}
+
+/**
+ * Update keeps each pass record's boundary (sessionPassRecords.js): the session's own records since its saved version,
+ * oldest first, each rebuilt on the newer saved version as a commit of its own, merged as Update merges the session's
+ * work and under the record's own message, so the later Save keeps each pass's work as a commit of its own. The first
+ * record whose merge conflicts ends them: it, and the work after it, stay the session's uncommitted work, as Update
+ * leaves all of it otherwise. Returns the commit the session's HEAD moves to: the last record's, or the saved version.
+ */
+async function keptPassRecords(runCommand, context, {
+  canonicalCommit,
+  changeBaseCommit,
+  commandOptions,
+  derivedArtifactPaths,
+  oldHead,
+  project
+}) {
+  const options = { commandOptions, project };
+  let headCommit = canonicalCommit;
+  for (const record of await passRecordCommits(runCommand, context, `${canonicalCommit}..${oldHead}`, options)) {
+    const merged = await mergeTrees(runCommand, context, {
+      baseCommit: changeBaseCommit,
+      canonicalCommit,
+      checkpointTree: await treeWithDerivedArtifactsFromCommit(runCommand, context, {
+        ...options,
+        derivedArtifactPaths,
+        sourceCommit: canonicalCommit,
+        tree: record.tree
+      }),
+      ...options
+    });
+    if (merged.conflictPaths.length) break;
+    headCommit = await createVirtualCommit(runCommand, context, {
+      ...options,
+      baseCommit: headCommit,
+      message: record.message,
+      tree: merged.mergedTree
+    });
+  }
+  return headCommit;
 }
 
 async function prepareSessionWorkUpdateDirect({
@@ -520,12 +564,21 @@ async function prepareSessionWorkUpdateDirect({
       })
       : mergeResult.mergedTree;
   }
+  const headCommit = authoredChangedPaths.length && !historyRewritten ? await keptPassRecords(runCommand, context, {
+    canonicalCommit,
+    changeBaseCommit: comparison.changeBaseCommit,
+    commandOptions,
+    derivedArtifactPaths,
+    oldHead,
+    project
+  }) : canonicalCommit;
   return {
     ...checkpoint,
     baseCommit: context.baseCommit,
     canonicalCommit,
     canonicalTree: comparison.canonicalTree,
     changeBaseCommit: comparison.changeBaseCommit,
+    headCommit,
     mergedSourceTree,
     mode: context.mode,
     operationId,

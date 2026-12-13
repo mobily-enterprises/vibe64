@@ -177,6 +177,7 @@ async function undoSessionUpdate(runCommand, context, {
   canonicalCommit,
   checkpointCommit,
   checkpointTree,
+  headCommit,
   mergedTree,
   oldHead,
   oldIndexTree,
@@ -191,7 +192,7 @@ async function undoSessionUpdate(runCommand, context, {
     return { headMoved: true, undone: false, written: [] };
   };
   const head = await readHead();
-  if (head !== oldHead && head !== canonicalCommit) return headMoved();
+  if (head !== oldHead && head !== headCommit) return headMoved();
   let written;
   if (switched) {
     const back = await switchSessionKeepingWrites(runCommand, context, project, {
@@ -206,16 +207,17 @@ async function undoSessionUpdate(runCommand, context, {
     written = [...(await changedPathStatusesBetween(runCommand, context, checkpointTree, currentTree, options)).keys()]
       .filter((entry) => updatedPathStatuses.has(entry));
   }
-  // HEAD follows the files: the version they are back on, or the saved version they still show.
-  const [wanted, other] = switched ? [canonicalCommit, oldHead] : [oldHead, canonicalCommit];
+  // HEAD follows the files: the version they are back on, or the one Update moved it to (the saved version, or the last
+  // pass record rebuilt on it), whose files they still show.
+  const [wanted, other] = switched ? [headCommit, oldHead] : [oldHead, headCommit];
   if (head === other) {
     await git(runCommand, context, ["update-ref", "HEAD", wanted, other], { ...options, required: false });
   }
   if (await readHead() !== wanted) return headMoved();
   if (switched) await rememberCanonicalCommit(runCommand, context, canonicalCommit, options).catch(doNothing);
   // The session's index follows HEAD: Update set it to the saved version only once HEAD had moved there.
-  if (switched || head === canonicalCommit) {
-    await git(runCommand, context, ["read-tree", switched ? canonicalCommit : oldIndexTree], { ...options, required: false });
+  if (switched || head === headCommit) {
+    await git(runCommand, context, ["read-tree", switched ? headCommit : oldIndexTree], { ...options, required: false });
   }
   return { undone: !switched, written };
 }

@@ -27,6 +27,7 @@ import { createServiceSessionWorkInspection } from "../../packages/vibe64-termin
 import { createServiceState } from "../../packages/vibe64-terminals/src/server/serviceState.js";
 import { createSessionSource } from "../../packages/vibe64-terminals/src/server/sessionSource.js";
 import { sessionHelper } from "./agentSessionUpdateTestHelpers.js";
+import { createSessionsService } from "./vibe64SessionsTestHelpers.js";
 import { commandRunner, git } from "./connectedCopiesTestHelpers.js";
 import { fixture as routingFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { startPlan } from "../fixtures/assistantPlanFlow.js";
@@ -229,14 +230,17 @@ async function twoSessions(t, { first = "alpha", sessionAgent = {} } = {}) {
   }
   return {
     canonical: ref => git(root, ["--git-dir", canonicalRepositoryPath, "rev-parse", ref]),
+    canonicalGit: args => git(root, ["--git-dir", canonicalRepositoryPath, ...args]),
     canonicalFile: file => git(root, ["--git-dir", canonicalRepositoryPath, "show", `main:${file}`]),
     canonicalMessage: ref => git(root, ["--git-dir", canonicalRepositoryPath, "log", "-1", "--format=%B", ref]),
     helpers,
+    project,
     repositoryUpdates,
     runtime,
     sessions,
     state,
     steers,
+    terminals,
     work
   };
 }
@@ -493,4 +497,43 @@ test("a person's Save while the session's turn runs, through the real Save, is n
   const { state, stopped } = await readPlanState(f.context);
   assert.deepEqual([state, stopped.reason, stopped.stoppedIn, stopped.message], ["stopped", "question", "building",
     "The AI needs your answer: reply in chat, then press Retry to carry the plan on. Which store should the threads use?"]);
+});
+
+// The owner, 13 Dec 2026: a pass is finished when its completed plan is archived, and its work stays a commit of its own
+// on main whenever the person saves. Automatic save runs the ordinary Update first when main has newer saved work, and
+// Update keeps the pass's record a commit of its own, so the Save after it still splits there.
+test("automatic save behind main updates, then saves a finished pass's work as a commit of its own and the later work as the next", async (t) => {
+  const p = await twoSessions(t);
+  const { alpha, beta } = p.sessions;
+  const commit = async (source, file, text, message) => {
+    await mkdir(path.dirname(path.join(source, file)), { recursive: true });
+    await writeFile(path.join(source, file), text);
+    await git(source, ["add", file]);
+    await git(source, ["commit", "-m", message]);
+  };
+  // Alpha's pass: its work, the record Genesis committed when its plan was archived, then work after it.
+  await commit(alpha.sourcePath, "guard.txt", "guarded\n", "Guard the app");
+  await commit(alpha.sourcePath, "genesis/passes.json", "{\"security-pass\":{}}\n", "Guard the app\n\nPass finished: Security pass at 1a2b3c4");
+  await writeFile(path.join(alpha.sourcePath, "later.txt"), "after the pass\n");
+  // Beta saved meanwhile, so alpha is behind main.
+  await writeFile(path.join(beta.sourcePath, "beta-notes.txt"), "beta's own work\n");
+  assert.equal((await bounded(p.work.saveToCurrentDestination("beta", { vibe64User: PERSON }), "beta's Save")).ok, true);
+  const betaCommit = await p.canonical("main");
+
+  let saveAfterPlan;
+  createSessionsService({
+    project: { ...p.project, createRuntime: p.project.createRuntimeWithoutSource },
+    terminals: { ...p.terminals, setPlanCompleted(handler) { saveAfterPlan = handler; } }
+  });
+  const note = await bounded(saveAfterPlan("alpha", { submittedBy: PERSON }), "alpha's automatic save");
+
+  assert.equal(note, "Updated this session onto the newer saved work, then saved automatically.");
+  const commits = (await p.canonicalGit(["rev-list", "--reverse", `${betaCommit}..main`])).split("\n");
+  const saved = await Promise.all(commits.map(async (id) => ({
+    message: await p.canonicalGit(["log", "-1", "--format=%B", id]),
+    files: (await p.canonicalGit(["diff-tree", "--no-commit-id", "--name-only", "-r", id])).split("\n").sort()
+  })));
+  assert.deepEqual(saved.map(({ files }) => files), [["genesis/passes.json", "guard.txt"], ["later.txt"]]);
+  assert.equal(saved[0].message, "Guard the app\n\nPass finished: Security pass at 1a2b3c4");
+  assert.equal(await p.canonicalFile("beta-notes.txt"), "beta's own work");
 });

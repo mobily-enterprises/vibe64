@@ -43,6 +43,7 @@ import {
   OWN_REPOSITORY_TREE,
   nameSessionSave,
   recordSessionSaveMessage as recordSaveMessage,
+  recordedPassSaveMessage,
   sessionSaveMessage
 } from "./sessionSaveCommitMessage.js";
 import { recordSessionGitCommandActor as writeSessionGitCommandActor } from "./sessionGitCommandActor.js";
@@ -183,7 +184,9 @@ async function recordSaveMessageWithTrees({ codexGitCommand, env, project, sessi
 /**
  * A completed plan Vibe64 archived, after its final check or as the person closed it, is finished: Genesis declares
  * finished the pass or passes its request ran, if it ran any, and commits that record alone in the session's source
- * ("Pass finished: ..."), which Save then keeps as the end of a commit of its own on the saved branch. Vibe64 never
+ * ("Pass finished: ..."), which Save and Update then keep as the end of a commit of its own. The commit message the
+ * session's AI recorded for the work, while it still describes the work, becomes the record commit's message, with
+ * Genesis's line as its last paragraph, and is spent. Vibe64 never
  * decides which pass a plan ran: Genesis reads that from the plan's own request (its `Deep run:` line), and a plan
  * with none ran no pass. Nothing happens for a plan archived before it completed, or one already handled; what Genesis
  * did, or why it could not, is kept beside the archived plan (recordPlanFinish), so no later archive asks again. The
@@ -200,19 +203,23 @@ async function finishPlanPass({ project, sessionWorkExecution }, context, archiv
   if (archivedPlan.request) {
     try {
       finish = await project.runProjectSourceExclusive(async () => {
-        const { execution, session } = await sessionWorkExecution(context.session.sessionId, context, "pass-finished", {
+        const { execution, runtime, session } = await sessionWorkExecution(context.session.sessionId, context, "pass-finished", {
           createsCommits: true
         });
         const projectRecord = await project.readCurrentProject();
-        return runSessionWorkOperation({
+        // The message the session's AI recorded for the work, while it describes it, says what the pass's commit holds.
+        const story = await recordedPassSaveMessage(runtime.store, session.sessionId, () => ownSaveTree(execution, projectRecord, session));
+        const recorded = await runSessionWorkOperation({
           commandOptions: execution.commandOptions,
           context: repositoryContext(session, projectRecord),
-          input: { request: archivedPlan.request },
+          input: { message: story?.message || "", request: archivedPlan.request },
           label: "Recording the finished pass",
           operation: "pass-finished",
           project: projectRecord,
           runCommand: execution.runCommand
         });
+        if (recorded.commit) await story?.spend();
+        return recorded;
       }, { operation: "pass-finished" });
     } catch (error) {
       finish = { recorded: [], commit: null, error: normalizeText(error?.message) || "Genesis could not record the finished pass." };

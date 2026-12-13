@@ -58,6 +58,7 @@ async function recoverSessionWorkUpdate({
     "canonicalCommit",
     "checkpointCommit",
     "checkpointTree",
+    "headCommit",
     "mergedCommit",
     "mergedTree",
     "oldHead",
@@ -82,7 +83,8 @@ async function recoverSessionWorkUpdate({
       worktreePath: context.worktreePath
     });
     const headIsOld = head === recovery.oldHead;
-    const headIsCanonical = head === recovery.canonicalCommit;
+    // Update moves HEAD to the saved version, or to the last of the session's pass records rebuilt on it.
+    const headIsCanonical = head === recovery.headCommit;
     const treeIsCheckpoint = tree === recovery.checkpointTree;
     const treeIsMerged = tree === recovery.mergedTree;
     if ((!headIsOld && !headIsCanonical) || (!treeIsCheckpoint && !treeIsMerged)) {
@@ -102,14 +104,14 @@ async function recoverSessionWorkUpdate({
       await git(runCommand, context, [
         "update-ref",
         "HEAD",
-        recovery.canonicalCommit,
+        recovery.headCommit,
         recovery.oldHead
       ], {
         commandOptions,
         project
       });
     }
-    await git(runCommand, context, ["read-tree", recovery.canonicalCommit], {
+    await git(runCommand, context, ["read-tree", recovery.headCommit], {
       commandOptions,
       project
     });

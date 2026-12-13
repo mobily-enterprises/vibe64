@@ -253,6 +253,30 @@ async function sessionSaveMessage(store, sessionId, callerMessage, repositories)
   };
 }
 
+/**
+ * The commit message the session's AI recorded, for a pass's record commit when Vibe64 archives the pass's completed
+ * plan: used only while it describes the work as it is now in the session's own repository (`ownTree`, read only when
+ * a message is recorded), and `spend` deletes it once used, unless the AI recorded a newer one meanwhile, so the next
+ * Save names the work after it afresh. Null when none is recorded or it describes other work.
+ * @param {{ readMetadataValue: Function, deleteMetadataValue: Function }} store the session's store
+ * @param {string} sessionId
+ * @param {() => Promise<string>} ownTree the tree Save would commit now in the session's own repository
+ * @returns {Promise<{ message: string, spend: () => Promise<void> } | null>}
+ */
+async function recordedPassSaveMessage(store, sessionId, ownTree) {
+  const stored = await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA);
+  const record = stored ? savedRecord(stored) : null;
+  if (!record || record.trees[OWN_REPOSITORY_TREE] !== await ownTree()) return null;
+  return {
+    message: record.message,
+    async spend() {
+      if (await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA) === stored) {
+        await store.deleteMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA);
+      }
+    }
+  };
+}
+
 function cleanupSessionSaveCommitMessage({ agent, agentContext = {} } = {}) {
   return cleanupBackgroundTaskHelper({ agent, agentContext, taskId: SESSION_SAVE_TASK_ID, fail: commitMessageError, prefix: "naming" });
 }
@@ -323,6 +347,7 @@ export {
   generateSessionSaveCommitMessage,
   nameSessionSave,
   recordSessionSaveMessage,
+  recordedPassSaveMessage,
   recordedSessionSaveMessage,
   sessionSaveMessage,
   sessionSaveStory,

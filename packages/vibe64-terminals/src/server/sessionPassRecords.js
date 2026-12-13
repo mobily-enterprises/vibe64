@@ -1,0 +1,55 @@
+// A finished pass's record in a session's history: the commit Genesis makes when Vibe64 archives the pass's completed
+// plan (`passes done --request <request> --commit`), whose message ends with Genesis's "Pass finished: …" line. Genesis
+// marks the pass at the saved commit that carries its record, so Save and Update keep each record's boundary: the
+// pass's work, and only it, comes before the record.
+import { createVirtualCommit, gitOutput, repositoryContext } from "./sessionWorkGit.js";
+
+// The line Genesis's record commit names the pass with: "Pass finished: <titles> at <commit>".
+const PASS_FINISHED_LINE = "Pass finished: ";
+
+/** Whether a commit message is a pass record's: its last paragraph is Genesis's "Pass finished: …" line. */
+function passRecordMessage(message) {
+  return String(message || "").trim().split(/\n[ \t]*\n/u).at(-1).trim().startsWith(PASS_FINISHED_LINE);
+}
+
+/**
+ * The pass records among the session's own commits in `range` (Git's `<from>..<to>`), oldest first along the first
+ * parents, each with its tree and whole message, read in one Git call.
+ * @returns {Promise<{ commit: string, tree: string, message: string }[]>}
+ */
+async function passRecordCommits(runCommand, context, range, options) {
+  const listed = await gitOutput(runCommand, context, ["log", "--first-parent", "--reverse", "-z", "--format=%H%n%T%n%B", range], options);
+  return listed.split("\0").filter(Boolean).map((entry) => {
+    const [commit, tree, ...message] = entry.split("\n");
+    return { commit: commit.trim(), tree, message: message.join("\n").trim() };
+  }).filter((record) => passRecordMessage(record.message));
+}
+
+/**
+ * The session work child's `pass-finished` operation: Genesis records the pass a completed plan's request ran, if it
+ * ran one, in a commit of its own in the session's source, as the session's own Git identity. With `message`, the
+ * commit message the session's AI recorded for that work, the record commit then says what the work was: that message,
+ * with Genesis's "Pass finished: …" line as its last paragraph (only the message changes, through HEAD's own ref).
+ * @param {{ commandOptions?: object, message?: string, project: object, request: string, runCommand: Function,
+ *   session: object }} input
+ * @param {(options: { projectRoot: string, request: string }) => Promise<{ recorded: string[], commit: string | null }>}
+ *   recordPassFinished Genesis's own
+ */
+async function recordSessionPassFinishedDirect({ commandOptions = {}, message = "", project, request, runCommand, session }, recordPassFinished) {
+  const context = repositoryContext(session, project);
+  const finished = await recordPassFinished({ projectRoot: context.worktreePath, request });
+  if (!finished.commit || !message) return finished;
+  const options = { commandOptions, project };
+  const [tree, parent, record] = await Promise.all([
+    gitOutput(runCommand, context, ["rev-parse", "--verify", `${finished.commit}^{tree}`], options),
+    gitOutput(runCommand, context, ["rev-parse", "--verify", `${finished.commit}^`], options),
+    gitOutput(runCommand, context, ["log", "-1", "--format=%B", finished.commit], options)
+  ]);
+  const described = await createVirtualCommit(runCommand, context, {
+    baseCommit: parent, commandOptions, message: `${message}\n\n${record}`, project, tree
+  });
+  await gitOutput(runCommand, context, ["update-ref", "HEAD", described, finished.commit], options);
+  return { ...finished, commit: described };
+}
+
+export { passRecordCommits, recordSessionPassFinishedDirect };

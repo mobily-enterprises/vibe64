@@ -44,6 +44,7 @@ import {
   retryableMirrorMaintenance
 } from "./sessionWorkPublication.js";
 import { recoverSessionWorkSave } from "./sessionWorkSaveRecovery.js";
+import { passRecordCommits } from "./sessionPassRecords.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
@@ -207,17 +208,14 @@ async function assertSessionWorkSaveCheckpoint(runCommand, context, checkpoint, 
   return checkpoint;
 }
 
-// The subject Genesis gives the commit that records a pass finished (its `passes done --commit`), which Vibe64 asks
-// for when it archives the pass's completed plan (serviceSessionWork.js's finishArchivedPlan).
-const PASS_FINISHED_SUBJECT = "Pass finished: ";
-
 /**
  * The commits Save makes on the saved branch, oldest first, each a tree and its message. Save folds the session's work
- * into one commit, unless the session's own commits since the saved version include pass records (Genesis's "Pass
- * finished: …" commits): then each record ends a commit of its own, its tree with the saved version's derived
- * artifacts, under the record's own message, so the pass's work, and only it, comes before the saved commit that
- * carries its record, where Genesis marks the pass. The work after the last record is the last commit, with this
- * Save's message; a record with no work after it takes the regenerated tree itself.
+ * into one commit, unless the session's own commits since the saved version include pass records (sessionPassRecords.js):
+ * then each record ends a commit of its own, its tree with the saved version's derived artifacts, under the record's
+ * own message, so the pass's work, and only it, comes before the saved commit that carries its record, where Genesis
+ * marks the pass. The work after the last record is the last commit, with this Save's message; a record with no work
+ * after it takes the regenerated tree itself. A record that does not descend from the saved version (one a merge
+ * brought in) ends nothing: its tree would undo the saved version's work.
  */
 async function saveSegments(runCommand, context, {
   canonicalCommit,
@@ -230,24 +228,19 @@ async function saveSegments(runCommand, context, {
   sessionHead
 }) {
   const options = { commandOptions, project };
-  const listed = await gitOutput(runCommand, context, [
-    "log", "--first-parent", "--reverse", "--format=%H %T %s", `${canonicalCommit}..${sessionHead}`
-  ], options);
   const segments = [];
   let recordTree = "";
-  for (const line of listed.split("\n")) {
-    const [commit, tree, ...subject] = line.split(" ");
-    if (!subject.join(" ").startsWith(PASS_FINISHED_SUBJECT) ||
-        !await commitIsAncestor(runCommand, context, canonicalCommit, commit, options)) continue;
-    recordTree = tree;
+  for (const record of await passRecordCommits(runCommand, context, `${canonicalCommit}..${sessionHead}`, options)) {
+    if (!await commitIsAncestor(runCommand, context, canonicalCommit, record.commit, options)) continue;
+    recordTree = record.tree;
     segments.push({
-      message: await gitOutput(runCommand, context, ["log", "-1", "--format=%B", commit], options),
+      message: record.message,
       tree: await treeWithDerivedArtifactsFromCommit(runCommand, context, {
         commandOptions,
         derivedArtifactPaths,
         project,
         sourceCommit: canonicalCommit,
-        tree
+        tree: record.tree
       })
     });
   }

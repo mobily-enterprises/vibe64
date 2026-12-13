@@ -20,6 +20,13 @@ import { commandRunner, git } from "./connectedCopiesTestHelpers.js";
 import { withSessionWorkOperationsInProcess } from "./sessionWorkOperationsInProcess.js";
 
 const SECURITY_REQUEST = "Security pass the whole app deeply.";
+// The Git identity the session work child's commands commit with, as the session's commands carry the person's.
+const IDENTITY = {
+  GIT_AUTHOR_EMAIL: "vibe64@example.test",
+  GIT_AUTHOR_NAME: "Vibe64 Test",
+  GIT_COMMITTER_EMAIL: "vibe64@example.test",
+  GIT_COMMITTER_NAME: "Vibe64 Test"
+};
 const PERSON = { id: "person-1", username: "person" };
 
 /**
@@ -70,8 +77,14 @@ async function sessionWithPlans(t) {
     sourcePath: source
   };
   const stateRoot = path.join(root, "state");
+  const metadata = new Map();
   const runtime = {
-    store: { paths: () => ({ conversationsRoot: path.join(stateRoot, "conversations"), sessionRoot: stateRoot }) }
+    store: {
+      deleteMetadataValue: async (_sessionId, name) => { metadata.delete(name); },
+      paths: () => ({ conversationsRoot: path.join(stateRoot, "conversations"), sessionRoot: stateRoot }),
+      readMetadataValue: async (_sessionId, name) => metadata.get(name) || "",
+      writeMetadataValue: async (_sessionId, name, value) => { metadata.set(name, value); }
+    }
   };
   const context = { runtime, session };
   const project = {
@@ -84,14 +97,14 @@ async function sessionWithPlans(t) {
     runProjectSourceExclusive: (operation) => operation()
   };
   const asked = [];
-  const runCommand = withSessionWorkOperationsInProcess(commandRunner, {}, { recordPassFinished: genesisPassesDone(asked) });
+  const runCommand = withSessionWorkOperationsInProcess(commandRunner, IDENTITY, { recordPassFinished: genesisPassesDone(asked) });
   const work = createServiceSessionWork({
     agentConversations: {},
     codexGitCommand: { sessionWorkSaveContext: async () => ({ commandOptions: {}, runCommand }) },
     env: {},
     logger: silentLogger,
     project,
-    sessionAccess: { sessionContext: async (_sessionId, input) => ({ runtime: input.runtime, session: input.session }) },
+    sessionAccess: { sessionContext: async (_sessionId, input) => ({ runtime: input.runtime || runtime, session: input.session || session }) },
     sessionAgent: {},
     state: {},
     workspacePreparation: {},
@@ -124,6 +137,7 @@ async function sessionWithPlans(t) {
     asked,
     base,
     context,
+    metadata,
     notices,
     plan,
     source,
@@ -214,4 +228,19 @@ test("a stopped pass plan the person closes before it completes asks Genesis not
   assert.deepEqual(f.asked, []);
   assert.equal(await f.head(), head);
   assert.doesNotMatch(closed.notice, /Pass finished/u);
+});
+
+test("the record commit says what the pass's work was: the commit message the session's AI recorded for it, Genesis's line last", async (t) => {
+  const f = await sessionWithPlans(t);
+  const guarded = await git(f.source, ["rev-parse", "HEAD"]);
+  const story = "Guard the app\n\nEvery page checks the person's role before it answers.";
+  await f.work.recordSessionSaveMessage("session-1", { message: story, vibe64User: PERSON });
+  assert.ok(f.metadata.get("session_save_message"), "the AI's message is recorded for the work as it is");
+
+  await f.archiveCompleted(await f.plan(PASS_PLAN));
+
+  assert.equal(await git(f.source, ["log", "-1", "--format=%B"]), `${story}\n\nPass finished: Security pass at ${guarded.slice(0, 7)}`);
+  assert.equal(await git(f.source, ["rev-parse", "HEAD^"]), guarded);
+  assert.equal(await f.headFiles(), "genesis/passes.json");
+  assert.equal(f.metadata.has("session_save_message"), false, "the message is spent: the next Save names the work after it");
 });

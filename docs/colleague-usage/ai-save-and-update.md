@@ -39,7 +39,11 @@ check those files before saving. When Update would replace a
 local file Git ignores in this session, it stops before changing anything and
 names that file: move or rename it, then try Update again. When a Git commit is
 made in the session while Update runs, Update stops, leaves every file as it is
-and says so; try Update again.
+and says so; try Update again. Update leaves the session's work as unsaved
+changes on the newer saved version, except a finished pass's **Pass finished**
+commit, which it keeps as a commit of its own, with that pass's work, so Save
+keeps the pass's work as its own commit on main (see [When a pass is
+finished](passes.md#when-a-pass-is-finished)).
 
 Afterwards Vibe64 tells the main chat's AI what happened: after Update, which
 files changed, so it re-reads them before editing and re-runs checks that touch

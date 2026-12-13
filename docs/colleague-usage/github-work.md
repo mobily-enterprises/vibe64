@@ -137,9 +137,13 @@ treating the naming notice as a failed push.
 
 A session that holds a pass's **Pass finished** commit (Genesis made it when
 the pass's completed plan was archived) saves the pass's work, up to and
-including that record, as a commit of its own on main, named as the record is,
-before the commit for the rest of the work, named as above. See
-[When a pass is finished](passes.md#when-a-pass-is-finished).
+including that record, as a commit of its own on main, before the commit for
+the rest of the work, named as above. The pass's commit takes the record's
+message: the message the AI recorded for that work when the plan was archived,
+if it recorded one (which that commit then uses up), with Genesis's **Pass
+finished: …** line as its last paragraph, or that line alone. **Update this
+session (rebase)** keeps each such commit too. See [When a pass is
+finished](passes.md#when-a-pass-is-finished).
 
 A Save that the server itself starts, rather than a person or the coding agent,
 can carry the version name it was given; no assistant writes one then, and the

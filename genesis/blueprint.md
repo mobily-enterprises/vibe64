@@ -574,8 +574,8 @@ Genesis's Review or Deslop pass: when the plan finishes, whatever its final chec
 found, Vibe64 records neither, and a pass's record moves only when a run of the pass
 itself is finished: Vibe64 archives that run's completed plan, after its final check
 or as the person closes it, and Genesis, given the plan's own request, records the
-pass in a commit of its own, which Save keeps, with the pass's work, as a commit of
-its own on main. Saving partway through a pass records nothing. An item that
+pass in a commit of its own, which Save and Update keep, with the pass's work, as a
+commit of its own. Saving partway through a pass records nothing. An item that
 names the whole run, in a plan made before this rule, is never ticked on focused
 tests: the plan's Review and Deslop rewrites it into what the review proves and
 records in Progress that the plan's final check runs the whole suite after it. Chat links to that session's plan

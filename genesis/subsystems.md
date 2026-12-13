@@ -859,8 +859,10 @@ own pass record, which Genesis owns: a plan's Review and Deslop never count as a
 finished: a completed plan that Vibe64 archives, after its final check or as the person closes it, has Genesis record
 the pass its request ran, in a commit of its own in the session's source (`finishArchivedPlan` in
 `serviceSessionWork.js`, the session work child's `pass-finished` operation; the archived plan's `<id>.finish.json`
-keeps what Genesis did, so no plan is asked twice), and Save ends a commit of its own on the saved branch at each such
-record (`saveSegments` in `sessionWorkSave.js`).
+keeps what Genesis did, so no plan is asked twice; the message the session's AI recorded for the work, while it
+describes it, becomes the record commit's message with Genesis's line last), and Save ends a commit of its own on the
+saved branch at each such record (`saveSegments` in `sessionWorkSave.js`), as Update keeps each one a commit of its own
+on the newer saved version (`keptPassRecords` in `sessionWorkUpdate.js`; both read them with `sessionPassRecords.js`).
 
 ### Source
 - Directory `packages/vibe64-terminals`

@@ -9,6 +9,7 @@ import {
   regenerateSessionWorkUpdateDirect
 } from "./sessionWorkUpdate.js";
 import { inspectSessionUpdateFailureDirect } from "./sessionWorkUpdateRecovery.js";
+import { recordSessionPassFinishedDirect } from "./sessionPassRecords.js";
 import {
   captureSessionWorkSaveCheckpointDirect,
   inspectSessionChangeDiffDirect,
@@ -32,8 +33,7 @@ const OPERATION_IMPLEMENTATIONS = {
   "check-updates": checkSessionUpdatesDirect,
   // A completed plan Vibe64 archived: Genesis records the pass its request ran, if it ran one, and commits that record
   // in the session's source, as the session's own Git identity (serviceSessionWork.js's finishArchivedPlan).
-  "pass-finished": ({ request, session }, { recordPassFinished }) =>
-    recordPassFinished({ projectRoot: session.sourcePath, request }),
+  "pass-finished": (input, { recordPassFinished }) => recordSessionPassFinishedDirect(input, recordPassFinished),
   "save": async (input) => {
     const { refreshGenesisCities } = await import("@local/vibe64-genesis/server");
     return saveSessionWorkDirect({

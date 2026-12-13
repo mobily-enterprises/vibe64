@@ -191,8 +191,12 @@ records nothing.
 In the same step that archives the plan, Vibe64 hands the plan's own request
 (its `Deep run:` line) to Genesis, which decides whether it ran a pass, and
 which. If it did, Genesis records the pass in the project's own files and
-commits that change alone, in the session, as a commit named **Pass finished:
-Security pass at 1a2b3c4** (the pass, and the commit it was finished at). The
+commits that change alone, in the session, with the line **Pass finished:
+Security pass at 1a2b3c4** (the pass, and the commit it was finished at). When
+the AI recorded a commit message for the work as it stands (see [The commit
+message](github-work.md#the-commit-message)), that message becomes the record
+commit's message, with Genesis's line as its last paragraph, and is used up;
+otherwise the line alone is the message. The
 chat's **Completed plan archived** note, or the notice of your own archive,
 adds **Pass finished: Genesis recorded it in a commit of its own, and Save
 keeps the pass's work, ending with that record, as a commit of its own on
@@ -208,20 +212,28 @@ stopped saves the work so far, as any Save does, and the pass stays unfinished.
 
 Save folds the session's work into one commit on main, unless the session holds
 a **Pass finished** commit. Then Save splits there: everything up to and
-including the record becomes one commit on main, named as the record is
-(**Pass finished: …**), and the work after it becomes the next commit, named as
-Save names any commit. Each further record splits again. Genesis marks the pass
+including the record becomes one commit on main, with the record's message
+(what the work was, then **Pass finished: …**), and the work after it becomes
+the next commit, named as Save names any commit. Each further record splits again. Genesis marks the pass
 at the commit on main that carries its record, so the pass's work, and only it,
 comes before the mark, whenever you save; **Last:** and the files changed since,
 in this list, count from that commit. A session saving to a pull request's
 branch gets the same commits there.
 
 Work the pass left uncommitted when its plan was archived comes after the
-record, so the pass's next run since its last one reads it again. **Update
-this session** before that Save brings main's newer work in and keeps all of
-yours, but as changes, not as the session's own commits: the record is no
-longer a commit of its own, Save then makes one commit with the record in it,
-and the pass is marked there, after any work you did since it finished.
+record, so the pass's next run since its last one reads it again.
+
+**Update this session** keeps the boundary too, so automatic save, which runs
+Update first when main has newer saved work, keeps it as well. Update brings
+main's newer work in and rebuilds each **Pass finished** commit on it as a
+commit of its own, with its message, holding that pass's work and its record;
+the work after the last record stays as your uncommitted changes, as Update
+leaves all your work otherwise. The Save after it splits at each record as
+above. When a pass's work conflicts with main's newer work, the passes before
+it keep their commits, and that pass's record, with everything after it, joins
+your uncommitted changes, so the next Save makes it part of one commit with the
+work after it. Update still stops for the conflict review as usual whenever
+your work as a whole conflicts with main's.
 
 ## A plan's Review and Deslop is not a pass
 
