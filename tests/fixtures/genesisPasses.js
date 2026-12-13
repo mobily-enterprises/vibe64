@@ -14,8 +14,9 @@ const sinceBase = (title) => Object.freeze({
 });
 /**
  * A pass's runs as Genesis lists them from 1.10.50 (passRuns in its src/index/prompt.js), every run reading every file:
- * the whole app deeply, sized, and, given `since`, the changes since the commit the pass's last completed run started
- * from, deeply, carrying that commit (Genesis offers it only while the commit is in HEAD's history). Vibe64 counts the
+ * the whole app deeply, sized, and, given `since`, the changes since the commit that marks the pass's last record (from
+ * 1.10.51 the commit carrying it, or the one its --at repair names), deeply, carrying that commit (Genesis offers it only
+ * while the commit is in HEAD's history). Vibe64 counts the
  * files changed since `commit`. genesisPasses.integration.test.js checks both against the installed Genesis.
  * @param {{ title: string, request: string }} pass
  * @param {{ commit: string, commitsSince: number } | null} [since]

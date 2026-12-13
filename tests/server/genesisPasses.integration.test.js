@@ -90,24 +90,25 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   assert.deepEqual(fresh.passes.map(({ lastRun }) => lastRun), LISTED.map(() => null), "the list shows Never completed for each");
   assert.equal(fresh.recommendation, "", "an app with one commit is too new for any suggestion");
 
-  // A pass's own last step records its run in the project with the commit it started from; the list shows when, and
-  // offers its since-last run from that commit while it is in HEAD's history.
-  const startCommit = (await git(["rev-parse", "HEAD"])).stdout.trim();
+  // Archiving a pass's plan records it from the plan's request (passes done --request --commit), which commits the
+  // record alone; that commit marks the record, so the list shows when and offers its since-last run from it.
   const before = Math.floor(Date.now() / 1000) * 1000;
-  await run(path.join(genesisPackageBinDirectory(), "genesis"), ["passes", "done", "quality-pass", "--from", startCommit], { cwd: source });
+  const genesisCli = path.join(genesisPackageBinDirectory(), "genesis");
+  await run(genesisCli, ["passes", "done", "--request", "Quality pass the whole app deeply.", "--commit"], { cwd: source });
+  // A request that is not a pass's records nothing, and says so with exit 3.
+  await assert.rejects(run(genesisCli, ["passes", "done", "--request", "Tidy the README.", "--commit"], { cwd: source }), { code: 3 });
+  const recordCommit = (await git(["rev-parse", "HEAD"])).stdout.trim();
+  assert.match((await git(["log", "-1", "--format=%s"])).stdout, /^Pass finished: Quality pass at [0-9a-f]+\n$/u);
+  assert.equal((await git(["status", "--porcelain"])).stdout, "", "the record is committed on its own");
   const recorded = await read();
   const { lastRun } = recorded.byId["quality-pass"];
   assert.match(lastRun, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u);
   assert.ok(Date.parse(lastRun) >= before);
   assert.ok(recorded.passes.every(({ id, lastRun: other }) => id === "quality-pass" || other === null));
-  assert.deepEqual(recorded.byId["quality-pass"].runs.map(({ id }) => id), ["whole", "since-last"], "its start commit is in HEAD's history");
+  assert.deepEqual(recorded.byId["quality-pass"].runs.map(({ id }) => id), ["whole", "since-last"], "its record's commit is in HEAD's history");
   assert.equal(recorded.byId["quality-pass"].filesSince, 0, "and nothing has changed since it");
-  await git(["add", "genesis"]);
-  await git(["commit", "-q", "-m", "Quality pass"]);
-  const recordCommit = (await git(["rev-parse", "HEAD"])).stdout.trim();
 
-  // Thirty commits a day after that run, each adding a file, and three weeks on: every pass is due. Since its start
-  // commit, the record's own commit and those thirty have changed 31 files.
+  // Thirty commits a day after that run, each adding a file, and three weeks on: every pass is due.
   const changed = new Date(Date.parse(lastRun) + DAY).toISOString();
   await mkdir(path.join(source, "src"), { recursive: true });
   for (let index = 0; index < 30; index += 1) {
@@ -117,18 +118,18 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   }
   clock.now = Date.parse(lastRun) + 22 * DAY;
   const due = await read();
-  assert.equal(due.byId["quality-pass"].filesSince, 31, "the files changed since the commit its since-last run names");
+  assert.equal(due.byId["quality-pass"].filesSince, 30, "the files changed since the commit its since-last run names");
   const headFiles = (await git(["ls-tree", "-r", "--name-only", "HEAD"])).stdout.trim().split("\n").length;
   assert.equal(due.byId.deslop.filesSince, headFiles, "a pass never completed counts every file in HEAD");
   const [whole, since] = due.byId["quality-pass"].runs;
   assert.deepEqual({ id: whole.id, request: whole.request }, { id: "whole", request: "Quality pass the whole app deeply." });
-  assert.ok(startCommit.startsWith(since.commit), `${since.commit} is the commit the run started from`);
+  assert.ok(recordCommit.startsWith(since.commit), `${since.commit} is the commit that carries the record`);
   assert.deepEqual(since, {
     id: "since-last",
-    label: `Since last completed (${since.commit}, 31 commits)`,
+    label: `Since last completed (${since.commit}, 30 commits)`,
     request: `Quality pass deeply: the changes since commit ${since.commit}, judged against the whole app.`,
     commit: since.commit,
-    commitsSince: 31
+    commitsSince: 30
   });
   assert.ok(due.passes.filter(({ id }) => id !== "quality-pass").every(({ runs }) => runs.map(({ id }) => id).join() === "whole"),
     "a pass never completed has only its whole-app run");
@@ -159,6 +160,16 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
     assert.match(rendered.prompt, new RegExp(`run over the changes since commit ${recordCommit}, the base its request names`, "u"), `${id} ${deep}`);
     assert.doesNotMatch(rendered.prompt, /PASS RECORD|passes done/u, `${id} ${deep}: never recorded as the pass's own run`);
   }
+  // From Genesis 1.10.51 a pass's own whole-app run has no record step either: archiving its plan records it.
+  const wholeRun = await renderGenesisPrompt({
+    environment: process.env,
+    action: { genesisTask: "quality-pass" },
+    input: { request: assistantModePrompt("senior", "Quality pass the whole app deeply.", { intent: "pass" }), automaticGenesisTask: true },
+    onGenesisUnavailable: (error) => { throw error; },
+    projectRoot: source
+  });
+  assert.equal(wholeRun.context.task, "quality-pass");
+  assert.doesNotMatch(wholeRun.prompt, /PASS RECORD|passes done/u, "the pass's prompt asks the AI to record nothing");
   const after = await read();
   assert.deepEqual(await ledgerFiles(), ledger, "the pass record is unchanged");
   for (const { id } of listed.passes) {
