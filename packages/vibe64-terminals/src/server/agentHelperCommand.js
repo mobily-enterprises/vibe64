@@ -8,8 +8,9 @@ import { writeExecutableFileIfChanged } from "./writeExecutableFileIfChanged.js"
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
 // vibe64-helper's own groups, as its help lists them. A host's groups (helperCommandGroups.js) follow them there and
-// never take one of these names. Most run their own command beside vibe64-helper (vibe64-<group>); services runs, as
-// a host's groups do, through the session command's group route.
+// never take one of these names. Most run their own command beside vibe64-helper (vibe64-<group>); services, and
+// browser when the package that runs it registers it (registerBuiltInHelperCommandGroup), run, as a host's groups do,
+// through the session command's group route. One with neither says it is unavailable in the session.
 const VIBE64_HELPER_GROUPS = Object.freeze([
   ["preview", "Preview lifecycle, opening a page in the Preview pane, browser inspection, screenshots and logs"],
   ["playwright", "Managed project browser test suites"],
@@ -20,6 +21,7 @@ const VIBE64_HELPER_GROUPS = Object.freeze([
   ["pages", "Publish, update and list pages everyone on the project can open"],
   ["session", "Session status, Update, Save, setup retry, rename, and listing and messaging project sessions"],
   ["reply", "Answer a message the person sent while you worked; the chat shows it as your reply"],
+  ["browser", "Use the browser the person lent to this session (only while it is lent)"],
   [SERVICES_GROUP_NAME, SERVICES_GROUP_SUMMARY],
   ["plan", "Read and maintain the current plan and archived plans"],
   ["coverage", "Which files this session's agents read in full, partly or not at all, at a commit or in the working tree"],
@@ -49,8 +51,9 @@ function helperUsage(hostGroups) {
  * Writes a session's vibe64 and vibe64-helper commands into its wrapper directory.
  * @param {{ wrapperHostDir?: string, env: RuntimeEnv, sessionGroups?: { name: string, summary: string }[] }} options
  *   env locates the Studio app the commands run; sessionGroups are the groups the session command serves
- *   (vibe64-helper's services and a host's own), which run through its caller (HELPER_GROUP_CLIENT_NAME, written with
- *   the session command). Without the session command services is unavailable.
+ *   (vibe64-helper's services, its own groups other packages registered, and a host's own), which run through its
+ *   caller (HELPER_GROUP_CLIENT_NAME, written with the session command). Without the session command they are
+ *   unavailable.
  */
 async function prepareAgentHelperCommand({ wrapperHostDir = "", env, sessionGroups = [] }) {
   const directory = String(wrapperHostDir || "").trim();

@@ -80,6 +80,7 @@ that turn without dropping either half. No saved history is rewritten.
 - `packages/vibe64-terminals/src/server/agentCommandDatabaseServers.js`
 - `tests/server/agentCommandDatabaseServers.unit.test.js`
 - `packages/vibe64-terminals/src/server/helperCommandGroups.js`
+- `packages/vibe64-terminals/src/server/serviceHostSlots.js`
 - `packages/vibe64-terminals/src/server/sessionCommandRuns.js`
 - `tests/server/helperCommandGroups.unit.test.js`
 - `tests/server/hostExtensionExports.unit.test.js`
@@ -891,6 +892,15 @@ from 0 to 255, which the caller exits with; any other answer fails the call.
 The caller never starts a process of its own, so a group starts no process
 outside managed execution: a host whose work needs one runs it through its own
 managed execution.
+
+Another public package can add one of `vibe64-helper`'s own groups, of the
+same shape, with the terminals service's `registerBuiltInHelperCommandGroup`
+(`serviceHostSlots.js`) at its setup; `vibe64-helper browser`, the browser
+loan's, is one. Such a group's name must be in `VIBE64_HELPER_GROUPS`
+(`agentHelperCommand.js`) and not `services`, which Terminals runs itself; it
+needs its help and `run`, and is refused when registered twice. Built-in
+groups run beside `services` before the host's, the runner reading them at
+each request, and a host group reusing a built-in name is refused.
 
 `vibe64-helper services` is one of `vibe64-helper`'s own groups that this same
 listener serves (`agentServicesCommand.js`, which `serviceCommandServices.js`

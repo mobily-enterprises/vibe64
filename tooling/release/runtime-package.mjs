@@ -47,6 +47,10 @@ const RUNTIME_ENTRIES = [
   "node_modules/@local/vibe64-usage-recording/runtime/node/preload.mjs",
   "node_modules/@local/vibe64-usage-recording/runtime/php/build.mjs"
 ];
+// Folders a package ships verbatim, scripts and pages included, by package name: packages/vibe64-browser-loan/extension/
+// is the browser extension, browser code that the editor zips from its folder beside the module for its download
+// (browserExtensionZip.js), so it ships as files and is never bundled.
+const VERBATIM_FOLDERS = Object.freeze({ "@local/vibe64-browser-loan": "extension" });
 const builtins = new Set(builtinModules.flatMap(name => [name, `node:${name}`]));
 const json = async filename => JSON.parse(await readFile(filename, "utf8"));
 const writeJson = (filename, value) => writeFile(filename, `${JSON.stringify(value, null, 2)}\n`);
@@ -218,6 +222,7 @@ async function createRuntimePackage({ appRoot, releaseAppRoot, extraEntries = []
       filter(filename) {
         if (compiledEntries.has(path.relative(appRoot, filename).split(path.sep).join("/"))) return false;
         const relative = path.relative(source, filename);
+        if (Object.hasOwn(VERBATIM_FOLDERS, name) && relative.split(path.sep)[0] === VERBATIM_FOLDERS[name]) return true;
         if (relative.split(path.sep).some(part => ["node_modules", "test", "tests", "__tests__", "docs", "examples", "client"].includes(part))) return false;
         return !/\.(?:[cm]?js|[cm]?ts|map|vue|jsx|tsx)$/u.test(filename) && path.basename(filename) !== "package.json";
       }

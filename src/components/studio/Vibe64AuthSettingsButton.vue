@@ -190,6 +190,7 @@
             ready-label="Connection ready"
             :show-continue="false"
           />
+          <BrowserExtensionSettings v-if="selectedProviderId === 'browser'" />
         </v-card-text>
       </v-card>
     </v-dialog>
@@ -214,6 +215,7 @@ import {
   requestVibe64AiOnboarding,
   useVibe64Accounts
 } from "@local/vibe64-accounts/client";
+import { BrowserExtensionSettings } from "@local/vibe64-browser-loan/client";
 import {
   onVibe64AccountConnectionsDialogRequested
 } from "@/lib/vibe64AccountConnectionsDialog.js";
@@ -236,6 +238,12 @@ const accountProviderOptions = Object.freeze([
     icon: "$github",
     id: "github",
     label: "GitHub"
+  },
+  // Lending this browser to a session's AI: the extension, the sites it may use and where it is lent.
+  {
+    icon: "$webAsset",
+    id: "browser",
+    label: "Your browser"
   }
 ]);
 const providerOptions = computed(() => [
@@ -253,7 +261,7 @@ const learning = useVibe64Learning();
 const problemReport = useProblemReport();
 const theme = useTheme();
 // Phones get the full screen, like the app's other dialogs, and equal tabs
-// with the icon above the label, so all three fit without scrolling.
+// with the icon above the label, so all four fit without scrolling.
 const { smAndDown, xs } = useDisplay();
 const appearance = ref(readAppearance());
 const appearanceChoices = Object.freeze([

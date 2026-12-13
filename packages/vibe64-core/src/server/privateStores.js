@@ -50,6 +50,9 @@
 // The trusted records (trustedSessionRecords.js): 20261203-trusted-records takes in every one an earlier release left
 // below the state root, as it is, by rename (moveTrustedRecords).
 //
+// The browser loan's site lists (vibe64-browser-loan's browserSiteLists.js): browser-loan/site-lists.json, the lender's
+// allow and block lists, written there from the start, so no upgrade moves them.
+//
 // No value is ever reported, only paths.
 
 import { constants as fsConstants } from "node:fs";

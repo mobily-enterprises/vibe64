@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Vibe64 browser settings</title>
+    <style>
+      body { font: 14px/1.4 system-ui, sans-serif; margin: 0 auto; max-width: 560px; padding: 16px; }
+      h1 { font-size: 18px; margin: 0 0 8px; }
+      h2 { font-size: 15px; margin: 20px 0 0; word-break: break-all; }
+      ul { list-style: none; margin: 12px 0; padding: 0; }
+      li { align-items: center; border-bottom: 1px solid #ddd; display: flex; gap: 12px; justify-content: space-between; padding: 8px 0; }
+      li span { word-break: break-all; }
+      button { padding: 4px 12px; }
+      .muted { color: #555; }
+    </style>
+  </head>
+  <body>
+    <h1>Always-allowed sites</h1>
+    <p class="muted">The AI of each workspace acts on its sites without asking; another workspace still asks. They stay in this browser profile and are never sent anywhere.</p>
+    <div id="workspaces"></div>
+    <p id="empty" class="muted" hidden>No site is always allowed. The AI asks before its first action on each site.</p>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

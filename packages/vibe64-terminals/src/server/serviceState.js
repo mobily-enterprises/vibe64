@@ -63,6 +63,8 @@ function createServiceState({ readClaudeAccountStatus }) {
     }),
     shutdownSignal,
     slots: Object.seal({
+      // vibe64-helper's own groups that other packages run (registerBuiltInHelperCommandGroup), such as browser.
+      builtInHelperCommandGroups: /** @type {readonly import("./types.js").HelperCommandGroup[]} */ (Object.freeze([])),
       databaseToolsProvider: null,
       problemReports: null,
       secretQuestions: null,

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Vibe64 browser: allow this site?</title>
+    <style>
+      body { font: 14px/1.4 system-ui, sans-serif; margin: 0; padding: 16px; }
+      h1 { font-size: 16px; margin: 0 0 8px; }
+      p { margin: 6px 0; }
+      .site { font-weight: 600; word-break: break-all; }
+      .muted { color: #555; }
+      .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+      button { padding: 6px 14px; }
+    </style>
+  </head>
+  <body>
+    <h1 id="question" aria-live="polite">Let the AI act on this site?</h1>
+    <p class="site" id="site"></p>
+    <p id="action"></p>
+    <p class="muted" id="project" hidden></p>
+    <div class="actions">
+      <button id="allow" type="button" hidden disabled>Allow</button>
+      <button id="once" type="button" disabled>Allow this action</button>
+      <button id="always" type="button" disabled>Always allow this site</button>
+      <button id="decline" type="button" disabled>Decline</button>
+    </div>
+    <script type="module" src="prompt.js"></script>
+  </body>
+</html>

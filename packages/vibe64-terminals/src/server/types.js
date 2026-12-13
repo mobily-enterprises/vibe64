@@ -133,10 +133,12 @@
  *   which Vibe64 reads what failed (testFileFailures.js)
  */
 /**
- * A composed host's own vibe64-helper group (vibe64.terminals.helper-command-groups, helperCommandGroups.js), run as
+ * A composed host's own vibe64-helper group (vibe64.terminals.helper-command-groups, helperCommandGroups.js), or one of
+ * vibe64-helper's own groups another package runs (registerBuiltInHelperCommandGroup), run as
  * `vibe64-helper <name> [arguments]` after the session control's identity, the session's binding and refuseUnreadFields.
  * @typedef {object} HelperCommandGroup
- * @property {string} name a-z, 0-9 and -, starting with a letter, at most 24 characters; never one of vibe64-helper's own
+ * @property {string} name a-z, 0-9 and -, starting with a letter, at most 24 characters; a host's is never one of
+ *   vibe64-helper's own, a registered built-in group's always is
  * @property {string} summary one line of at most 100 characters, which vibe64-helper --help lists after its own groups
  * @property {string} help what `vibe64-helper <name> --help` (or -h) prints, without reaching the host; at most 16 KiB
  * @property {(request: HelperCommandRequest, output: HelperCommandOutput) => Promise<HelperCommandAnswer>} run

@@ -945,6 +945,34 @@ and expandable long messages. Requested answers are sent back to the originating
 project rather than only reported to the person. Agents coordinate within existing authorization
 and bring new permission decisions to the person without circular requests.
 
+Besides its managed browser, a session's AI can borrow the person's own Chrome,
+signed in as them, while they watch. From the session's top bar the person
+lends it to that one session for 15, 30 or 60 minutes or until they stop it,
+through the Vibe64 browser extension: from the Chrome Web Store once it is listed
+there, or downloaded from **Your browser** in their account settings and loaded
+by hand. The editor's own page hands the loan to the extension, which first asks
+whether to lend this browser to that editor; when it does not answer, the person
+pastes the editor's address and a one-time code into the extension instead. The
+AI works only in a coloured "Vibe64" tab group: dragging a tab in shares it, and
+dragging it out takes it back. Before the AI's first action on each new site the
+browser asks the person to allow it once, always allow that site, or decline,
+unless they switched off **Ask me before the AI opens a new site**. Whatever
+that switch says, a fresh question still comes before a download from the group,
+typing into a password, one-time code or payment field, or acting on a page that
+grants another application access to an account, and an unanswered question
+declines itself. In **Your browser** the person also keeps a list of the only
+sites the AI may use and a list it never may, which always apply. The AI cannot
+read the browser's cookie store, other sites' stored data, the clipboard or the
+browser's other tabs, though on a page it was allowed it sees what that page
+itself can see. A banner in the session says whose browser it is and until when,
+with Stop, and the AI may use the browser only while the session's latest
+request came from the person who lent it. The loan ends at its time, at Stop
+(closing the tab group is a Stop), when the browser disconnects, when the
+session is archived or when the editor restarts. Colleague cannot lend or stop
+it. A host that runs the editor for several people may decide who may lend and
+for which lengths, and adds its own editor addresses to the ones the extension
+pairs with.
+
 Preview visibly identifies a declared test-data target and managed browser-test
 handover. It shows restoration in progress and retains a red recovery notice
 after failed cleanup or restoration, instead of presenting test data as normal.

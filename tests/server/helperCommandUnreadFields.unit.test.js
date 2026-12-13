@@ -116,7 +116,7 @@ async function fixture(t) {
   previewStartedBefore: () => false,
   readProblemReports: () => ({ raise: called("problemRaise") }),
   readSecretQuestions: () => ({ ask: called("secretAsk"), forget: called("secretForget"), list: called("secretList") }),
-  helperCommandGroups: [{ name: "inventory", summary: "Count the stock", help: "Usage: vibe64-helper inventory count", run: called("inventory", { exit: 0 }) }] });
+  readHelperCommandGroups: () => [{ name: "inventory", summary: "Count the stock", help: "Usage: vibe64-helper inventory count", run: called("inventory", { exit: 0 }) }] });
   t.after(() => service.closeAllForSession(sessionId));
   await service.bindSession(sessionId, { wrapperHostDir: path.join(root, "commands") });
   await manageWorkPlan(context, { operation: "new", text: PLAN }, "senior");

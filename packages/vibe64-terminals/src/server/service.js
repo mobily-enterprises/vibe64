@@ -150,7 +150,9 @@ function hostSlotSurface(hostSlots) {
     // readable-check: allow setter-seam - cycle: vibe64.secret-questions requires vibe64.terminals
     setSecretQuestions: hostSlots.setSecretQuestions,
     // readable-check: allow setter-seam - cycle: vibe64.pages requires vibe64.terminals
-    setPagesProvider: hostSlots.setPagesProvider
+    setPagesProvider: hostSlots.setPagesProvider,
+    // readable-check: allow setter-seam - cycle: vibe64.browser-loan requires vibe64.terminals
+    registerBuiltInHelperCommandGroup: hostSlots.registerBuiltInHelperCommandGroup
   };
 }
 

@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { BROWSER_LOAN_SOCKET_PATH } from "@local/vibe64-browser-loan/shared";
 
 // A server on a TCP port is reachable by every process and Unix account on this
 // computer, so loopback alone does not show a request is the person's. Each
@@ -10,6 +11,10 @@ const LOCAL_ACCESS_QUERY_PARAMETER = "vibe64-access";
 const LOCAL_ACCESS_HEADER = "x-vibe64-local-access";
 const LOCAL_ACCESS_MIN_TOKEN_LENGTH = 32;
 const LOCAL_ACCESS_OPEN_PATHS = new Set(["/api/health"]);
+// The lent browser's socket, which the Vibe64 extension opens from its own origin, without the page's cookie: its
+// route admits only the extension's origin, and the relay only a loan waiting to pair, with that loan's one-time code
+// (packages/vibe64-browser-loan). Its path is compared as sent, so no other route's address can pass for it.
+const LOCAL_ACCESS_OPEN_UPGRADE_PATHS = new Set([BROWSER_LOAN_SOCKET_PATH]);
 const LOCAL_ACCESS_REFUSAL = Object.freeze({
   code: "vibe64_local_access_required",
   message: "Open Vibe64 from the address it printed when it started."
@@ -101,8 +106,9 @@ function refuseUpgrade(socket) {
 }
 
 /**
- * Lets through only requests and upgrades that carry this start's key, before
- * Fastify, its WebSocket routes or realtime see them. A GET bringing the key
+ * Lets through only requests and upgrades that carry this start's key (health
+ * and the lent browser's socket aside), before Fastify, its WebSocket routes or
+ * realtime see them. A GET bringing the key
  * in its address gets the cookie and goes to the same address without it.
  * @param {import("node:http").Server} server
  * @param {object} input
@@ -133,7 +139,8 @@ function requireLocalAccessToken(server, { token }) {
       refuseRequest(response);
       return true;
     }
-    if (event === "upgrade" && !hasLocalAccess(args[0], { cookieName: cookieName(), token })) {
+    if (event === "upgrade" && !LOCAL_ACCESS_OPEN_UPGRADE_PATHS.has(String(args[0].url || "").split("?")[0]) &&
+      !hasLocalAccess(args[0], { cookieName: cookieName(), token })) {
       refuseUpgrade(args[1]);
       return true;
     }

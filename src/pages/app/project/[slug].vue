@@ -11,8 +11,9 @@
 <script setup>
 import { computed, inject, provide } from "vue";
 import { useVibe64Accounts } from "@local/vibe64-accounts/client";
+import { BrowserLoanBanner, BrowserLoanSwitch, useBrowserLoan } from "@local/vibe64-browser-loan/client";
 import StudioAppShellLayout from "@/components/StudioAppShellLayout.vue";
-import { RouterView } from "vue-router";
+import { RouterView, useRoute } from "vue-router";
 import ShellPageTitle from "@jskit-ai/shell-web/client/components/ShellPageTitle";
 import { useShellPageTitle } from "@jskit-ai/shell-web/client/composables/useShellPageTitle";
 import ProjectSelectionGate from "@/components/studio/ProjectSelectionGate.vue";
@@ -24,6 +25,7 @@ import Vibe64NoProjectPane from "@/components/learning/Vibe64NoProjectPane.vue";
 import Vibe64LearningCoursesItem from "@/components/learning/Vibe64LearningCoursesItem.vue";
 import Vibe64ProjectPaneControls from "@/components/studio/Vibe64ProjectPaneControls.vue";
 import { useVibe64AppPage } from "@/composables/useVibe64AppPage.js";
+import { selectedSessionIdFromRoute } from "@/composables/useVibe64SessionSelection.js";
 import { projectDisplayName, projectSubtitle } from "@/lib/vibe64PracticeProjectName.js";
 import { VIBE64_WELCOME_NAME_KEY } from "@/lib/vibe64WelcomeName.js";
 
@@ -85,6 +87,10 @@ const welcomeName = inject(VIBE64_WELCOME_NAME_KEY,
   () => computed(() => accounts.status.value?.personalProfile?.preferredName), true);
 provide(VIBE64_WELCOME_NAME_KEY, welcomeName);
 
+// The browser lent to the session shown (the address's ?session=): its banner for everyone who opens it, and the
+// switch for the person the server lets lend.
+const route = useRoute();
+const browserLoan = useBrowserLoan({ projectSlug, sessionId: computed(() => selectedSessionIdFromRoute(route)) });
 </script>
 
 <template>
@@ -172,6 +178,7 @@ provide(VIBE64_WELCOME_NAME_KEY, welcomeName);
       </div>
     </template>
     <template #top-right>
+      <BrowserLoanSwitch :browser-loan="browserLoan" />
       <Vibe64AuthSettingsButton :accounts="accounts" />
     </template>
     <!-- A phone's recording indicator: a strip below the header, which keeps
@@ -182,6 +189,7 @@ provide(VIBE64_WELCOME_NAME_KEY, welcomeName);
       class="studio-home-shell-usage-recording-strip"
     />
     <section class="generated-ui-screen generated-ui-screen--studio studio-screen d-flex flex-column ga-3">
+      <BrowserLoanBanner :browser-loan="browserLoan" />
       <v-alert
         v-if="pageError"
         type="error"

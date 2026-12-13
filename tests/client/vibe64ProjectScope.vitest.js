@@ -294,6 +294,10 @@ describe("Vibe64 project client scope", () => {
     // A person's secure requests are theirs across projects: their page and Colleague's cards read them from any page.
     expect(scopedDevelopmentApiPathname("/api/vibe64/secure-requests", "alpha_1")).toBe("/api/vibe64/secure-requests");
     expect(scopedDevelopmentApiPathname("/api/vibe64/secure-requests/abc", "alpha_1")).toBe("/api/vibe64/secure-requests/abc");
+    // The lent browser is the person's, not a project's: Your browser reads and saves it from any page.
+    for (const path of ["/api/vibe64/browser-loan", "/api/vibe64/browser-loan/site-lists", "/api/vibe64/browser-extension.zip"]) {
+      expect(scopedDevelopmentApiPathname(path, "alpha_1"), path).toBe(path);
+    }
     for (const project of ["alpha_1", "other-project"]) {
       for (const suffix of ["?clientId=tab-1", "/messages", "/focus", "/navigation/ack", "/stop"]) {
         const url = `/api/vibe64/colleague${suffix}`;

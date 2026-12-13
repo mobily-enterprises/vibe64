@@ -1,9 +1,11 @@
+import { assertBuiltInHelperCommandGroup } from "./helperCommandGroups.js";
+
 /** @typedef {import("./types.js").ServiceState} ServiceState */
 
 /**
  * What other owners fill after construction: the source editor, plan
  * completion, session Save and Update, a session's AI chosen at its first message, database tools and Report a
- * problem providers, and the assistant runtime's functions.
+ * problem providers, vibe64-helper's own groups other packages run, and the assistant runtime's functions.
  * @param {object} dependencies
  * @param {ServiceState} dependencies.state
  */
@@ -159,12 +161,24 @@ function createServiceHostSlots({ state }) {
     state.slots.pagesProvider = provider;
   }
 
+  /**
+   * Adds one of vibe64-helper's own groups that another package runs (browser, by vibe64.browser-loan). It runs through
+   * the session control's group route, as services does, before a host's groups; a host group never takes its name.
+   * @param {import("./types.js").HelperCommandGroup} group
+   */
+  function registerBuiltInHelperCommandGroup(group) {
+    assertBuiltInHelperCommandGroup(group, state.slots.builtInHelperCommandGroups);
+    state.slots.builtInHelperCommandGroups = Object.freeze([...state.slots.builtInHelperCommandGroups, group]);
+  }
+
   return Object.freeze({
     // readable-check: allow setter-seam - cycle: vibe64.accounts requires vibe64.terminals, and a composing host's auth setup fills it too
     configureAssistantRuntime,
     personActionContext,
     resolvePerson,
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
+    // readable-check: allow setter-seam - cycle: vibe64.browser-loan requires vibe64.terminals
+    registerBuiltInHelperCommandGroup,
     // readable-check: allow setter-seam - cycle: vibe64.database-tools requires vibe64.terminals
     setDatabaseToolsProvider,
     // readable-check: allow setter-seam - cycle: vibe64.problem-reports requires vibe64.terminals

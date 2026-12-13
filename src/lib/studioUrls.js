@@ -82,7 +82,11 @@ function isGlobalApiPathname(pathname = "") {
     pathname === "/api/vibe64/github" ||
     pathname.startsWith("/api/vibe64/github/") ||
     pathname === "/api/vibe64/secure-requests" ||
-    pathname.startsWith("/api/vibe64/secure-requests/");
+    pathname.startsWith("/api/vibe64/secure-requests/") ||
+    // The lent browser is the person's, not a project's (packages/vibe64-browser-loan).
+    pathname === "/api/vibe64/browser-loan" ||
+    pathname.startsWith("/api/vibe64/browser-loan/") ||
+    pathname === "/api/vibe64/browser-extension.zip";
 }
 
 function isDevelopmentApiPathname(pathname = "") {

@@ -369,6 +369,11 @@ test("runtime release relocates, runs native and browser services, and packs wit
     const installed = path.join(root, "relocated");
     await rename(staged, installed);
     await verifyRuntime(installed);
+    // The browser extension ships as its files, scripts and pages included: the editor zips that folder for each download.
+    const extensionFolder = "node_modules/@local/vibe64-browser-loan/extension";
+    const extensionFiles = (await readdir(path.join(appRoot, extensionFolder), { recursive: true })).sort();
+    assert.ok(["manifest.json", "background.js", "popup.html"].every(file => extensionFiles.includes(file)), extensionFiles.join(", "));
+    assert.deepEqual((await readdir(path.join(installed, extensionFolder), { recursive: true })).sort(), extensionFiles);
     await assert.rejects(execute(process.execPath, [path.join(installed, "bin/run.js"), "training"]),
       error => error.code === 1 && /Usage: vibe64 training validate/u.test(error.stderr));
     assert.equal(await readFile(path.join(installed, "docs/training-content.md"), "utf8"),

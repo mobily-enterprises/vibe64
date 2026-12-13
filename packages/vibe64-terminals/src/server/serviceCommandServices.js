@@ -171,6 +171,13 @@ function createServiceCommandServices({
     }
   }
 
+  // vibe64-helper's services group, on the host's control of the servers it runs and Report a problem, through which a
+  // shared database server's restart or stop is raised as a problem.
+  const servicesGroup = createServicesCommandGroup({
+    serviceControl: serviceControl ?? NO_SERVICE_CONTROL,
+    readProblemReports: () => state.slots.problemReports,
+    logger
+  });
   const agentSessionCommand = createAgentSessionCommandService({
     deepRunHomes,
     retryWorkspaceSetup: sessionId => workspacePreparation.prepareWorkspaceSetup(sessionId, {
@@ -237,14 +244,11 @@ function createServiceCommandServices({
     handPlanToSenior: (sessionId, input, options) => routingHandoffs().handPlanToSenior(sessionId, input, options),
     handActionOn: (sessionId, input, options) => routingHandoffs().handActionOn(sessionId, input, options),
     startPlan: (sessionId, input, options) => routingHandoffs().startPlan(sessionId, input, options),
-    // vibe64-helper's services group, on the host's control of the servers it runs and Report a problem, through which a
-    // shared database server's restart or stop is raised as a problem; then the host's own groups.
-    helperCommandGroups: [
-      createServicesCommandGroup({
-        serviceControl: serviceControl ?? NO_SERVICE_CONTROL,
-        readProblemReports: () => state.slots.problemReports,
-        logger
-      }),
+    // vibe64-helper's services group; then its own groups other packages registered (registerBuiltInHelperCommandGroup),
+    // read at each call, since they register after the terminals service is made; then the host's own groups.
+    readHelperCommandGroups: () => [
+      servicesGroup,
+      ...state.slots.builtInHelperCommandGroups,
       ...(helperCommandGroups ?? NO_HELPER_COMMAND_GROUPS)
     ],
     checkRunner,

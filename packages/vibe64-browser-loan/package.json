@@ -1,0 +1,115 @@
+{
+  "name": "@local/vibe64-browser-loan",
+  "version": "0.1.0",
+  "description": "Lend your own browser to one session's AI: the loan and its lengths, the Vibe64 extension's socket and its site lists, with who may lend as a host's rule.",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./client": "./src/client/index.js",
+    "./server/actions": "./src/server/browserLoanActions.js",
+    "./server/command-group": "./src/server/browserCommandGroup.js",
+    "./server/extension-download": "./src/server/browserExtensionZip.js",
+    "./server/lender-policy": "./src/server/lenderPolicy.js",
+    "./server/loan": "./src/server/browserLoan.js",
+    "./server/relay": "./src/server/browserLoanRelay.js",
+    "./server/routes": "./src/server/browserLoanRoutes.js",
+    "./server/site-lists": "./src/server/browserSiteLists.js",
+    "./server/types": "./src/server/types.js",
+    "./shared": "./src/shared/index.js"
+  },
+  "jskit": {
+    "kind": "runtime",
+    "capabilities": {
+      "provides": [
+        "vibe64.browser-loan",
+        "vibe64.browser-loan.relay",
+        "vibe64.browser-loan.site-lists"
+      ],
+      "requires": [
+        "runtime.actions",
+        "runtime.env",
+        "runtime.events",
+        "runtime.fastify",
+        "runtime.http",
+        "runtime.logger",
+        "vibe64.terminals"
+      ]
+    },
+    "runtime": {
+      "server": {
+        "providers": [
+          {
+            "entrypoint": "src/server/Vibe64BrowserLoanFeature.js",
+            "export": "Vibe64BrowserLoanFeature"
+          }
+        ],
+        "capabilities": [
+          "vibe64.browser-loan",
+          "vibe64.browser-loan.relay",
+          "vibe64.browser-loan.site-lists"
+        ]
+      },
+      "client": {
+        "providers": []
+      }
+    },
+    "metadata": {
+      "apiSummary": {
+        "surfaces": [
+          {
+            "subpath": "./client",
+            "summary": "The Lend my browser switch and the session's banner, Your browser in the settings, their composables, and the clock time the banners show."
+          },
+          {
+            "subpath": "./server/actions",
+            "summary": "The loan's actions: its status, Lend with the socket address the extension pairs at, Stop, where the loan is, the site lists and the extension's download."
+          },
+          {
+            "subpath": "./server/extension-download",
+            "summary": "The Vibe64 extension zipped from this package's extension folder, with a host's own editor addresses, and the host hook that names them."
+          },
+          {
+            "subpath": "./server/lender-policy",
+            "summary": "Names the host-replaceable rule for who may lend their browser and for how long, and the local editor's default: the person at this computer."
+          },
+          {
+            "subpath": "./server/loan",
+            "summary": "The loan of a person's browser to one session: lend, stop, status, its end, and pairing with its one-time code."
+          },
+          {
+            "subpath": "./server/relay",
+            "summary": "The one socket between the lent browser's extension and the session's AI: pairing, commands with time limits, and the site lists."
+          },
+          {
+            "subpath": "./server/routes",
+            "summary": "The loan's HTTP routes and the extension's socket route."
+          },
+          {
+            "subpath": "./server/site-lists",
+            "summary": "The lender's allow and block lists of sites, kept in the editor's private state."
+          },
+          {
+            "subpath": "./shared",
+            "summary": "The extension's download path and store listing, the loan's socket path and its realtime event."
+          }
+        ],
+        "capabilities": [
+          "vibe64.browser-loan",
+          "vibe64.browser-loan.relay",
+          "vibe64.browser-loan.site-lists"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@jskit-ai/http-web": "0.2.112",
+    "@jskit-ai/kernel": "0.2.56",
+    "@jskit-ai/realtime": "0.2.104",
+    "@jskit-ai/shell-web": "0.2.92",
+    "@local/vibe64-core": "0.1.0",
+    "@local/vibe64-execution": "0.1.0",
+    "@local/vibe64-runtime": "0.1.0",
+    "@local/vibe64-terminals": "0.1.0",
+    "vue": "^3.5.13"
+  }
+}

@@ -200,7 +200,9 @@ function builtItems(plan) {
  * @param {typeof runVibe64Command} [dependencies.runCommand]
  * @param {typeof stopVibe64Execution} [dependencies.stopExecution]
  * @param {typeof stopVibe64OwnedExecutions} [dependencies.stopOwnedExecutions]
- * @param {import("./types.js").HelperCommandGroup[]} [dependencies.helperCommandGroups] a host's own vibe64-helper groups
+ * @param {() => readonly import("./types.js").HelperCommandGroup[]} [dependencies.readHelperCommandGroups] the
+ *   vibe64-helper groups the session command serves, as they are at each call: services, those other packages
+ *   registered, and a host's own
  * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] how the host runs checks, for plan check
  * @param {(sourceRoot: string) => Promise<object>} [dependencies.planCheckStack] the Stack's checks; tests give their own
  * @param {(signal: AbortSignal) => Promise<unknown>} [dependencies.planCheckAnswerBy] when plan check answers that its
@@ -232,7 +234,7 @@ function createAgentSessionCommandService({
   runCommand = runVibe64Command,
   stopExecution = stopVibe64Execution,
   stopOwnedExecutions = stopVibe64OwnedExecutions,
-  helperCommandGroups = NO_HELPER_COMMAND_GROUPS,
+  readHelperCommandGroups = () => NO_HELPER_COMMAND_GROUPS,
   checkRunner = NO_CHECK_RUNNER,
   planCheckStack,
   planCheckAnswerBy,
@@ -278,11 +280,7 @@ function createAgentSessionCommandService({
       projectContext: captureProjectRequestContext(),
       wrapperHostDir: path.resolve(normalizedWrapperHostDir)
     });
-    return {
-      ...binding,
-      ok: true,
-      sessionId: normalizedSessionId
-    };
+    return { ...binding, ok: true, sessionId: normalizedSessionId };
   }
 
   async function runInSessionProject(sessionId, operation) {
@@ -340,7 +338,7 @@ function createAgentSessionCommandService({
   }
   const requestActor = async (store, sessionId, binding) => (await requestTurn(store, sessionId, binding)).actor;
   const watchDatabaseServers = commandDatabaseServerWatch({ ...databaseServerScan, logger, noteAgent, requestTurn });
-  const helperGroups = createHelperGroupRunner({ groups: helperCommandGroups, runInSessionProject, requestTurn, sessionRuns });
+  const helperGroups = createHelperGroupRunner({ groups: readHelperCommandGroups, runInSessionProject, requestTurn, sessionRuns });
 
   async function listProject(sessionId, input) {
     return runSessionCommand(sessionId, "listProject", input, async ({ binding, store }) => {
@@ -807,7 +805,10 @@ function createAgentSessionCommandService({
     replyToSteer,
     run,
     summarizeTurnCommands: repeats.summarize,
-    helperGroups: helperGroups.listing,
+    // Read when a session's commands are written, so a group a package registered after this service was made is listed.
+    get helperGroups() {
+      return helperGroups.listing();
+    },
     runHelperGroup: helperGroups.run
   });
 }

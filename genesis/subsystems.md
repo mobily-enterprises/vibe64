@@ -701,6 +701,50 @@ AI tasks set because they already require pages.
 ### Data used
 - Nothing.
 
+## `packages-vibe64-browser-loan` Browser loan
+
+Owns lending a person's own browser to one session's AI. The person lends it
+for one of the offered lengths, or until they stop it where those include that;
+while the loan holds, the session's AI drives it with `vibe64-helper browser`,
+one of vibe64-helper's own groups, which this package registers with Terminals
+so the session is always the one the session control admitted and only the
+lender's own requests may use it. The Vibe64 browser extension, kept in this
+package's `extension/` folder, pairs once with the loan's one-time code over
+the editor's socket and keeps the AI to its own tab group, within the lender's
+allow and block lists of sites, asking before each new site unless the lender
+switched that off, and asking again before downloads, sensitive fields and
+authorization pages whatever the switch says. The loan lives in the editor's
+memory alone: it ends at its time, at Stop, when the browser disconnects, when
+its session is archived and when the editor restarts, and the session's viewers
+see it change live through the session's realtime room. The site lists and the
+asking switch are one file in the editor's private state, never in a table or a
+repository. The client part holds the Lend my browser switch and the session's
+banner, which the project page places in its top bar and above the session,
+and Your browser, a tab of the account settings. The extension's download is
+zipped from its folder at each request, and a packer makes the Chrome Web
+Store's zip; the release ships the folder as files, never bundled.
+Two things are the host's to say, through two optional capabilities a host
+composition provides, and nothing else is: who may lend, for how long, and what
+each operation asks of them (without one, the local editor's own rule: the
+person at this computer, from their own editor's page, never Colleague or an
+automation, for 15, 30 or 60 minutes or until they stop it), and which editor
+addresses the extension pairs with besides the local editor's (without one,
+only the editor on this computer). The local editor's access gate lets the
+socket's upgrade through to the extension's origin check and the relay's
+one-time code.
+
+### Source
+- Directory `packages/vibe64-browser-loan`
+
+### Program
+- `genesis/program/browser-loan/browser-loan.md`
+
+### Data owned
+- Nothing.
+
+### Data used
+- Nothing.
+
 ## `packages-vibe64-ai-tasks` AI tasks
 
 Holds every specific job given to an agent as one AI task: the problem, the

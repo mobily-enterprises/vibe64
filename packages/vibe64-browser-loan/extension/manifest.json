@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Vibe64 browser",
+  "version": "0.1.0",
+  "minimum_chrome_version": "116",
+  "description": "Lends the tabs of one Vibe64 tab group to your Vibe64 workspace's AI, until you stop it.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvWsPhGRwKr1fc+vwQGiDGl7A+BUh82OlBj6Ewa0p5Ie4bH1V+Y/Nsxuumz0fbhYGaGP+SByGsQfJTmDB2B7UISM8SGz5rR7UhK/b8M4wQAUEVi1DgCOFMOL7guf7Xyvo9ZEJrGKeLkzx84fLmV7cC9NEhQiT4KMOQSJ5u4H0PME6SUH22ugoi6t86vKWmFRHaAQm/QbnRb19+xJDpyJYlgZgljnPHCHJ8eqQhb61YiSdPNFKaQjlFh9Ft99Lf/qylUaphmMw7+VuPqTTWrP4fpgM/anTWsLYntkp4P09sdhpm//dAdpZnqAQV+YY9t0zltSEjfDUQ9jkZKpGM0qesQIDAQAB",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "debugger",
+    "tabs",
+    "tabGroups",
+    "storage",
+    "downloads",
+    "alarms"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Vibe64 browser",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_page": "options.html",
+  "externally_connectable": {
+    "matches": [
+      "http://localhost/*",
+      "http://127.0.0.1/*"
+    ]
+  }
+}

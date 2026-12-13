@@ -1,7 +1,7 @@
-// A composed host's own vibe64-helper command groups. Each takes the path vibe64-helper's own session commands take:
-// the session control's token, generation and binding, then refuseUnreadFields, before the host's run is called, and
-// its answer streams back to the caller, who exits with the host's exit status. Without a host the slot is empty and
-// vibe64-helper is exactly its own groups.
+// A composed host's own vibe64-helper command groups, and those of vibe64-helper's own groups another package runs
+// (browser). Each takes the path vibe64-helper's own session commands take: the session control's token, generation
+// and binding, then refuseUnreadFields, before the group's run is called, and its answer streams back to the caller,
+// who exits with the group's exit status. Without a host the slot is empty and vibe64-helper is exactly its own groups.
 
 import path from "node:path";
 
@@ -11,6 +11,7 @@ import { vibe64Error } from "@local/vibe64-core/server/core";
 import { vibe64ErrorResponse } from "@local/vibe64-core/server/serverResponses";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { HELPER_GROUP_CLIENT_NAME, VIBE64_HELPER_GROUP_NAMES } from "./agentHelperCommand.js";
+import { SERVICES_GROUP_NAME } from "./agentServicesCommand.js";
 import { SESSION_RENAME_CONTROL_ENV, sessionCommandCwd } from "./agentSessionCommandRun.js";
 import { writeExecutableFileIfChanged } from "./writeExecutableFileIfChanged.js";
 
@@ -62,6 +63,25 @@ function assertHelperCommandGroups(groups) {
 }
 
 /**
+ * Checks one of vibe64-helper's own groups another package registers (registerBuiltInHelperCommandGroup): its name is
+ * one vibe64-helper lists, no other package runs it (Terminals runs services), and it has its help and run.
+ * @param {unknown} group
+ * @param {readonly HelperCommandGroup[]} registered the groups registered before it
+ */
+function assertBuiltInHelperCommandGroup(group, registered) {
+  const name = group?.name;
+  if (!VIBE64_HELPER_GROUP_NAMES.includes(name)) {
+    throw new TypeError(`A built-in helper command group takes one of vibe64-helper's own names: ${JSON.stringify(name)} is not one.`);
+  }
+  if (name === SERVICES_GROUP_NAME || registered.some((other) => other.name === name)) {
+    throw new TypeError(`vibe64-helper's own ${name} group is registered already.`);
+  }
+  if (typeof group.help !== "string" || !group.help.trim()) throw new TypeError(`vibe64-helper's own ${name} group needs its help.`);
+  // readable-check: allow method-probe - input validation: a package's helper command group is checked when it is registered
+  if (typeof group.run !== "function") throw new TypeError(`vibe64-helper's own ${name} group needs run().`);
+}
+
+/**
  * The host's answer as the caller's last frame: its exit status, the only answer a group gives. The caller never runs a
  * command of its own; a host whose work needs a process runs it through its own managed execution.
  * @param {string} name @param {unknown} answer
@@ -101,18 +121,17 @@ function untilCancelled(start, signal) {
 }
 
 /**
- * Runs a host's groups for the session commands: `run` checks the session's binding, refuses what a group's request
+ * Runs the groups the session command serves: `run` checks the session's binding, refuses what a group's request
  * does not read, then calls the group's run with the request and the caller's output, and answers with the last frame.
  * @param {object} dependencies
- * @param {HelperCommandGroup[]} dependencies.groups
+ * @param {() => readonly HelperCommandGroup[]} dependencies.groups the groups as they are now: a package registers
+ *   its own after the session command is made
  * @param {Function} dependencies.runInSessionProject the session command's own binding check and source
  * @param {Function} dependencies.requestTurn who the session's current request acts for, and its turn
  * @param {ReturnType<typeof import("./sessionCommandRuns.js").createSessionCommandRuns>} dependencies.sessionRuns the
  *   session's command runs, which its close cancels
  */
 function createHelperGroupRunner({ groups, runInSessionProject, requestTurn, sessionRuns }) {
-  const byName = new Map(groups.map((group) => [group.name, group]));
-
   /**
    * @param {string} sessionId
    * @param {unknown} fields the caller's fields, without the identity that admitted them
@@ -122,7 +141,7 @@ function createHelperGroupRunner({ groups, runInSessionProject, requestTurn, ses
     const tracked = sessionRuns.track(sessionId, signal);
     try {
       return await runInSessionProject(sessionId, async ({ binding, store, sourceRoot }) => {
-        const group = byName.get(typeof fields?.group === "string" ? fields.group : "");
+        const group = groups().find(({ name }) => name === fields?.group);
         refuseUnreadFields(fields, { operation: group?.name || "helper group", fields: HELPER_GROUP_FIELDS, required: ["args", "cwd", "group"] });
         if (!group) throw vibe64Error("vibe64-helper has no such group: nothing ran. Use vibe64-helper --help.", "vibe64_helper_group_unknown");
         if (!Array.isArray(fields.args) || fields.args.some((arg) => typeof arg !== "string")) {
@@ -149,8 +168,16 @@ function createHelperGroupRunner({ groups, runInSessionProject, requestTurn, ses
     }
   }
 
+  /**
+   * The groups' names, summaries and help, which a session's commands are written with: read then, so a group a
+   * package registered after the session command was made is listed.
+   */
+  function listing() {
+    return Object.freeze(groups().map(({ name, summary, help }) => Object.freeze({ name, summary, help })));
+  }
+
   return Object.freeze({
-    listing: Object.freeze(groups.map(({ name, summary, help }) => Object.freeze({ name, summary, help }))),
+    listing,
     run
   });
 }
@@ -293,6 +320,7 @@ export {
   HELPER_GROUP_ROUTE,
   NO_HELPER_COMMAND_GROUPS,
   TERMINALS_HELPER_COMMAND_GROUPS_TOKEN,
+  assertBuiltInHelperCommandGroup,
   assertHelperCommandGroups,
   createHelperGroupRunner,
   streamHelperGroup,

@@ -7,6 +7,7 @@ import { registerRoutes as registerStudioHealthRoutes } from "../../packages/stu
 import { registerRoutes as registerCurrentAppRoutes } from "../../packages/current-app/src/server/registerRoutes.js";
 import { registerRoutes as registerAccountRoutes } from "../../packages/vibe64-accounts/src/server/registerRoutes.js";
 import { registerRoutes as registerAiTaskRoutes } from "../../packages/vibe64-ai-tasks/src/server/registerRoutes.js";
+import { registerBrowserLoanRoutes } from "../../packages/vibe64-browser-loan/src/server/browserLoanRoutes.js";
 import { registerRoutes as registerColleagueRoutes } from "../../packages/vibe64-colleague/src/server/registerRoutes.js";
 import { registerRoutes as registerDatabaseRoutes } from "../../packages/vibe64-database-tools/src/server/registerRoutes.js";
 import { registerRoutes as registerPagesRoutes } from "../../packages/vibe64-pages/src/server/registerRoutes.js";
@@ -157,6 +158,9 @@ GET /api/vibe64/accounts public app - vibe64.accounts.read
 GET /api/vibe64/accounts/auth/:sessionId public app - vibe64.accounts.auth-session.read
 GET /api/vibe64/accounts/codex-providers public app - vibe64.accounts.codex-providers.read
 GET /api/vibe64/accounts/model-routing public app - vibe64.accounts.model-routing.read
+GET /api/vibe64/browser-extension.zip public app - vibe64.browser-loan.extension-download
+GET /api/vibe64/browser-loan public app - vibe64.browser-loan.current
+GET /api/vibe64/browser-loan/site-lists public app - vibe64.browser-loan.site-lists
 GET /api/vibe64/colleague public app - vibe64.colleague.state.read
 GET /api/vibe64/colleague/conversations/history public app - vibe64.colleague.conversation.history.read
 GET /api/vibe64/colleague/conversations/history/page public app - vibe64.colleague.conversation.history-page.read
@@ -165,6 +169,7 @@ GET /api/vibe64/colleague/usage/guide public app - vibe64.colleague.usage.guide.
 GET /api/vibe64/colleague/usage/topics public app - vibe64.colleague.usage.topics.read
 GET /api/vibe64/pages/files/:token/* public app - -
 GET /api/vibe64/pages/view/:token public app - -
+GET /api/vibe64/projects/:slug/browser-loan public app - vibe64.browser-loan.status
 GET /api/vibe64/secure-requests public app - vibe64.secure-requests.pending.list
 GET /api/vibe64/secure-requests/:requestId public app - vibe64.secure-requests.read
 GET /api/vibe64/training/attempts/:attemptId/lesson public app - vibe64.training.lesson.read
@@ -352,6 +357,8 @@ POST /api/vibe64/colleague/stop public app - vibe64.colleague.turn.stop
 POST /api/vibe64/colleague/watches/cancel public app - vibe64.colleague.watch.cancel
 POST /api/vibe64/colleague/watches/pause public app - vibe64.colleague.watch.pause
 POST /api/vibe64/colleague/watches/resume public app - vibe64.colleague.watch.resume
+POST /api/vibe64/projects/:slug/browser-loan public app - vibe64.browser-loan.lend
+POST /api/vibe64/projects/:slug/browser-loan/stop public app - vibe64.browser-loan.stop
 POST /api/vibe64/training/archives/:attemptId/delete public app 8192 vibe64.training.practice.archived.delete
 POST /api/vibe64/training/attempts/:attemptId/delete public app 8192 vibe64.training.lesson.delete
 POST /api/vibe64/training/attempts/:attemptId/finish public app 8192 vibe64.training.lesson.finish
@@ -387,6 +394,7 @@ PUT /api/app/:slug/vibe64/settings/connections public app - vibe64.project.conne
 PUT /api/app/:slug/vibe64/settings/development-database public app - vibe64.project.development-database.scope.save
 PUT /api/app/:slug/vibe64/settings/engineering public app - vibe64.project.engineering.profile.save
 PUT /api/app/:slug/vibe64/settings/prompt-hints public app - vibe64.project.prompt-hints.save
+PUT /api/vibe64/browser-loan/site-lists public app - vibe64.browser-loan.site-lists.write
 `.trim().split("\n");
 
 function routeTable(projectContext) {
@@ -396,6 +404,7 @@ function routeTable(projectContext) {
   registerStudioHealthRoutes(http, { localhostCheckBypassed });
   registerCurrentAppRoutes(http, { localhostCheckBypassed, projectContext });
   registerAccountRoutes(http, { localhostCheckBypassed, projectContext });
+  registerBrowserLoanRoutes(http, { localhostCheckBypassed });
   registerColleagueRoutes(http, { localhostCheckBypassed });
   registerDatabaseRoutes(http, { localhostCheckBypassed, projectContext });
   registerPagesRoutes(http, { localhostCheckBypassed, projectContext, pages: {} });
