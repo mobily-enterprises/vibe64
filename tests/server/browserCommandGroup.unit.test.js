@@ -319,7 +319,10 @@ test("a request from another project with the same session id never reaches the 
 
 test("--file outside the session's folders, or missing, gets one sentence, and nothing outside is opened", async () => {
   const { run, sent } = await harness();
-  for (const file of ["/etc/shadow", "/nope", "/nope/deeper.js", "missing.js", path.join(tempFolder, "missing.js")]) {
+  // A file outside that the editor may not read: refused for where it is, never with the error opening it would meet.
+  const unreadable = path.join(elsewhere, "unreadable.js");
+  await writeFile(unreadable, "secret", { mode: 0o000 });
+  for (const file of [unreadable, "/nope", "/nope/deeper.js", "missing.js", path.join(tempFolder, "missing.js")]) {
     const answer = await run(["eval", "5", "--file", file]);
     assert.equal(answer.exit, USAGE_EXIT, file);
     assert.ok(answer.stderr.startsWith(`${file} is not in this session's source or its TMPDIR: name a file there.\n`), answer.stderr);

@@ -10,6 +10,7 @@ import {
 import {
   mockProjectGateReady
 } from "./setup-mocks";
+import { BROWSER_LOAN_READ } from "../shell-reads";
 
 async function mockDirectChatSession(page) {
   await mockProjectGateReady(page);
@@ -48,6 +49,12 @@ async function mockDirectChatSession(page) {
       },
       sessionId: directChatSessionId
     });
+  });
+  // The session page's browser loan: none lent (shell-reads.ts). The test server serves another project, so it would
+  // refuse the read.
+  await routeApiEndpoint(page, BROWSER_LOAN_READ[0], async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await fulfillJson(route, BROWSER_LOAN_READ[1]);
   });
 }
 
