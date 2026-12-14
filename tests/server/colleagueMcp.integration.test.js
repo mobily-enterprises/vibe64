@@ -775,6 +775,38 @@ test("a session whose plan is Stopped is waiting for the person, with why it sto
   assert.match(description, /waitsFor/u);
 });
 
+// 14 Dec 2026: a session whose plan's AI waited on another session's commit was listed waiting-for-person, needsUser, with
+// "the AI needs your answer", and no question pending. A plan waiting for something outside the chat says what, in the
+// AI's words, and doesn't need the person: the session is idle until the next message it receives carries the plan on.
+test("a session whose plan waits for something outside the chat is idle, with what it waits for, and doesn't need the person", { timeout: 30000 }, async t => {
+  projectAccess.waits = new Set(["ada"]);
+  const committed = chat("waits-commit", "waits");
+  committed.route = { schemaVersion: 8, status: "complete", delivery: "accepted", stage: "implementation" };
+  committed.planStopped = { reason: "wait", summary: "the shop session to commit its recordings",
+    message: "Nothing is needed from the person: items 6 and 12 wait on the shop session." };
+  const deployed = chat("waits-deploy", "waits");
+  deployed.planStopped = { reason: "wait", summary: "the staging deploy to finish", message: "Item 2 is checked once it is deployed." };
+  const asked = chat("waits-question", "waits");
+  asked.planStopped = { reason: "question", summary: "the AI needs your answer: reply, then press Retry",
+    message: "The AI needs your answer: reply in chat, then press Retry to carry the plan on." };
+  t.after(() => {
+    delete projectAccess.waits;
+    for (const [sessionId, value] of chats) if (value.projectSlug === "waits") chats.delete(sessionId);
+  });
+  const { client } = await signIn("Wait watcher", "ada");
+  t.after(() => client.close());
+  const listed = (await call(client, "list_sessions", { projectSlug: "waits" })).value.sessions;
+  assert.deepEqual(listed.map(item => [item.sessionId, item.state, item.needsUser, item.waitsFor]), [
+    ["waits-commit", "idle", undefined, "Waiting for: the shop session to commit its recordings"],
+    ["waits-deploy", "idle", undefined, "Waiting for: the staging deploy to finish"],
+    ["waits-question", "waiting-for-person", true, "Plan stopped: the AI needs your answer: reply, then press Retry"]
+  ]);
+  const read = (await call(client, "read_chat", { projectSlug: "waits", sessionId: "waits-commit" })).value;
+  assert.deepEqual([read.working, read.needsUser, read.waitsFor], [false, undefined, listed[0].waitsFor]);
+  const description = (await client.listTools()).tools.find(tool => tool.name === "list_sessions").description;
+  assert.match(description, /idle \(its plan waits for something outside the chat, which waitsFor names/u);
+});
+
 test("a stopped plan's Retry and Fix it are pressed as their buttons press them, and the router's refusal says why", { timeout: 30000 }, async t => {
   projectAccess.retries = new Set(["ada"]);
   const failed = chat("retries-failed", "retries");

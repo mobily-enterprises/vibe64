@@ -167,8 +167,9 @@ const usesWorkPlan = state => state.planInvolved === true;
  * request's fields (11 Dec 2026: Stop left a plan the AI had started Building with nothing running, the request's fields
  * saying it wasn't the plan's). Building, the chat's one request is the plan's, however the plan started: the person's
  * message joins it, Stop stops it, and a turn that ends unfinished, asks or waits stops it, which only Retry or Fix it
- * carries on. Checking, the request that runs the check is (an AI turn's, or the one the host's check started under);
- * a message beside the host's check is a request of its own, and Stop stops the check (records.checkRunning).
+ * carries on, or, after a wait, the next message the session receives (shared/planState.js, planWaitStop). Checking,
+ * the request that runs the check is (an AI turn's, or the one the host's check started under); a message beside the
+ * host's check is a request of its own, and Stop stops the check (records.checkRunning).
  * @param {object} context the chat's context: its plan is the chat's
  * @param {object | null} request the saved routing request
  */

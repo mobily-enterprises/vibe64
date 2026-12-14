@@ -11,6 +11,7 @@ import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistan
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { end, finish, fixedOnce, implement, implementAndReview, noticeTexts, planWith, startPlan, tickItems, completePlan, writePlan } from "../fixtures/assistantPlanFlow.js";
 import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
+import { sessionWaitsForPerson } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { agentMessageActionInputValidator, agentMessageInputValidator } from "../../packages/vibe64-sessions/src/server/inputSchemas.js";
 
 // The simple plan machine (owner, 7 Dec 2026: "A failure in the tests should stop things, with the correct message,
@@ -832,17 +833,21 @@ test("the person's Stop stops the plan; the AI asking something, or two turns wi
 // Where the AI needs the person, the plan stops, and their reply, then Retry, carries it on (the owner, 11 Dec 2026: "if
 // keeping the structure simple means answering and then clicking a button, be it. But it should say 'retry'"). This
 // retires item 33 (8 Dec 2026), where the answer carried the plan on by itself: a stopped plan has one way on. The AI's
-// question and its "wait" report stop it alike, however the AI worded what it needs (sas geoff, 11 Dec 2026: a "wait" for
-// the person's OK stopped the plan as "ended", and the reply to it neither went on nor said to press Retry).
+// question stops it needing the person's answer; its "wait" report stops it too, waiting for what the report names in
+// the AI's own words (sas geoff, 11 Dec 2026: a "wait" for the person's OK stopped the plan as "ended", and the reply to
+// it neither went on nor said to press Retry).
 const ASKED = "[1] Should a blank surname be refused too?\nPossible answers:\n- Yes\n- No";
 const NEEDS_ANSWER = { reason: "question", summary: "the AI needs your answer: reply, then press Retry" };
 async function askAtTurnEnd(f) {
   f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: f.state().followup?.messageId || f.state().messageId,
     text: "Execute the plan" }, messages: [{ role: "assistant", text: ASKED }] }];
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.deepEqual(fields((await readPlanState(f.context)).stopped, ["reason", "summary"]), NEEDS_ANSWER);
+  const stopped = (await readPlanState(f.context)).stopped;
+  assert.deepEqual(fields(stopped, ["reason", "summary"]), NEEDS_ANSWER);
+  assert.deepEqual(sessionWaitsForPerson({ status: "active", planStopped: stopped }),
+    { needsPerson: true, waitsFor: `Plan stopped: ${NEEDS_ANSWER.summary}` }, "a question needs the person");
 }
-test("the AI that needs the person stops the plan, asked or reported wait: the reply is told to say Retry, and Retry goes on", async (t) => {
+test("the AI's question stops the plan needing the person's answer, its wait report waiting for what it names, and Retry goes on", async (t) => {
   // Asked in Junior's implementation.
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
@@ -863,16 +868,91 @@ test("the AI that needs the person stops the plan, asked or reported wait: the r
   assert.equal((await readPlanState(f.context)).state, "building");
   assert.match(f.sends.at(-1).input.message, /The person resumed the plan where it stopped; nothing failed\. Continue implementing the plan/u);
 
-  // A "wait" report from Senior's direct chat, with no question Vibe64 could read: the same stop (sas geoff).
+  // A "wait" report from Senior's direct chat, with no question Vibe64 could read, stops it too (sas geoff), saying what it
+  // waits for in the AI's own words; the next message carries it on, with no Retry.
   const g = await fixture(t, { mode: "senior" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await publishPlanFixture(g.context, planWith().replace("- [x] Required", "- [ ] Required"));
   await g.service.send("session-1", message("request-2", "Build the plan."), g.context);
   await startPlan(g);
-  await reportOutcome(g, "wait", { involved: true, explanation: "Items 5 and 7 wait for your OK on the AWS changes." });
+  await reportOutcome(g, "wait", { involved: true, explanation: "Items 5 and 7 wait for your OK on the AWS changes.",
+    waitsFor: "your OK on the AWS changes" });
   await g.service.afterTurn("session-1", end(g.state()), g.context);
   const stopped = (await readPlanState(g.context)).stopped;
-  assert.deepEqual(fields(stopped, ["reason", "summary"]), NEEDS_ANSWER);
-  assert.match(stopped.message, /reply in chat, then press Retry.*Items 5 and 7 wait for your OK/su, "the AI's words kept for the record");
+  assert.deepEqual(fields(stopped, ["reason", "summary"]), { reason: "wait", summary: "your OK on the AWS changes" });
+  assert.match(stopped.message, /Items 5 and 7 wait for your OK/u, "the AI's words kept for the record");
+  const waiting = assistantNextStep({ step: (await readWorkPlanPage(g.context, { summary: true })).current.step, planContinues: true });
+  assert.deepEqual([waiting.headline, waiting.primary], ["Waiting for: your OK on the AWS changes", null]);
+  g.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await g.service.send("session-1", message("ok-1", "OK, go ahead with the AWS changes."), g.context);
+  assert.equal((await readPlanState(g.context)).state, "building", "the person's message carried the plan on");
+  assert.match(g.sends.at(-1).input.message, /OK, go ahead with the AWS changes\.[\s\S]*Continue implementing the plan/u);
+});
+
+// A plan whose AI waits for something outside the chat (another session's commit, a deploy, a test machine, a release,
+// a person outside the chat) says what, in the AI's own words from its wait report, never "the AI needs your answer"
+// when nothing was asked (14 Dec 2026: "nobody is asking questions?"), and needs nothing of the person: the next message
+// the session receives, another session's or the person's, carries it on as its next turn, as Retry would (the owner:
+// "It's insane that it asks me to retry"). A wait report that doesn't say what it waits for is refused.
+const PLAN_WAIT_GOES_ON = "The next message carries the plan on, yours or another session's.";
+test("a plan whose AI waits for something outside the chat says what, in the AI's words, and the next message carries it on", async (t) => {
+  const explanation = "Nothing is needed from the person: item 1 waits for it.";
+  for (const [index, waitsFor] of ["the shop session to commit its recordings and message back", "the staging deploy to finish"].entries()) {
+    const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+    await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
+    const { revision } = await readWorkPlan(f.context);
+    await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
+    if (index === 0) {
+      // A wait that names nothing, or more than one line, is refused, saying what a wait gives; only a wait takes waitsFor.
+      for (const unnamed of [undefined, " ", "the shop session\nand the deploy"]) {
+        await assert.rejects(reportOutcome(f, "wait", { involved: true, explanation, waitsFor: unnamed }),
+          { code: "vibe64_assistant_workflow_wait_unnamed", message: /waitsFor/u }, JSON.stringify(unnamed));
+      }
+      await assert.rejects(reportOutcome(f, "continue", { involved: true, waitsFor }), { code: "vibe64_assistant_workflow_wait_unnamed" });
+    }
+    await finish(f, "wait", { explanation, waitsFor });
+    const stopped = (await readPlanState(f.context)).stopped;
+    assert.deepEqual(fields(stopped, ["reason", "summary", "message"]), { reason: "wait", summary: waitsFor, message: explanation });
+    const line = `Waiting for: ${waitsFor}`;
+    const card = assistantNextStep({ step: (await readWorkPlanPage(f.context, { summary: true })).current.step, planContinues: true });
+    assert.deepEqual([card.headline, card.supporting, card.primary, card.secondary], [line, PLAN_WAIT_GOES_ON, null, null]);
+    assert.deepEqual(sessionWaitsForPerson({ status: "active", planStopped: stopped }), { needsPerson: false, waitsFor: line });
+    // The next message carries it on as its next turn: another session's after its commit, the person's after the deploy.
+    f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+    const next = index === 0 ? projectMessage("pm-1", "Recordings committed at abc123.") : message("deployed-1", "The staging deploy finished.");
+    await f.service.send("session-1", next, f.context);
+    assert.equal((await readPlanState(f.context)).state, "building", "the plan builds again");
+    assert.deepEqual(fields(f.state(), ["messageId", "stage", "planInvolved"]), { messageId: next.messageId, stage: "implementation", planInvolved: true });
+    const sent = f.sends.at(-1).input;
+    assert.match(sent.message, new RegExp(`this chat's plan was waiting for ${literal(waitsFor)}; the message below carries it on` +
+      `[\\s\\S]*${literal(next.displayMessage || next.message)}[\\s\\S]*Continue implementing the plan`, "u"));
+    assert.doesNotMatch(sent.message, new RegExp(literal(PROJECT_MESSAGE_NOTE), "u"), "it is the plan's turn, not a request of its own");
+    assert.equal(sent.displayMessage, next.displayMessage || next.message, "the chat shows the message as sent");
+  }
+});
+
+// Every other stop keeps its one way on: a message at a plan stopped on the AI's question or a failed final check, the
+// person's or another session's, is a request of its own, and only Retry or Fix it carries the plan on.
+test("a message at a plan stopped on a question or a failed check is a request of its own: only Retry or Fix it carries the plan on", async (t) => {
+  const asked = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await publishPlanFixture(asked.context, planWith().replace("- [x] Required", "- [ ] Required"));
+  const { revision } = await readWorkPlan(asked.context);
+  await asked.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), asked.context);
+  await askAtTurnEnd(asked);
+  const failed = await checked(t, hostRunner(FAILED));
+  await fixedOnce(failed);
+  // Its report turn, which explains the failure, ends.
+  await failed.service.afterTurn("session-1", end(failed.state()), failed.context);
+  for (const f of [asked, failed]) {
+    const stopped = await readPlanState(f.context);
+    assert.equal(sessionWaitsForPerson({ status: "active", planStopped: stopped.stopped }).needsPerson, true, stopped.stopped.reason);
+    f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+    for (const next of [projectMessage("pm-1", "Recordings committed at abc123."), message("person-1", "Anything new?")]) {
+      await f.service.send("session-1", next, f.context);
+      assert.deepEqual(await readPlanState(f.context), stopped, `${stopped.stopped.reason}: the plan stays as it stopped`);
+      assert.equal(f.state().planInvolved, false, `${stopped.stopped.reason}: a request of its own`);
+      await f.service.afterTurn("session-1", end(f.state()), f.context);
+    }
+  }
 });
 
 test("where the AI that needs the person had completed the plan, the reply is its own request and Retry runs the final check", async (t) => {

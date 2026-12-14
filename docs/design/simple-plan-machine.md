@@ -48,11 +48,17 @@ progress); Retry for every reason.
   accepted steering (where the plan waits for Continue, it is that Continue);
   one no turn received is answered as the person's own request ("Answer my
   message above.") once the plan ends, stops or starts its host check. Where
-  the AI needs the person (its question, or its `wait` report) the plan stops
+  the AI needs the person (its question) the plan stops
   (`question`: "Plan stopped: the AI needs your answer: reply, then press
   Retry", with Retry); the reply is a request of its own, told to say Retry,
   and Retry carries the plan on (11 Dec 2026, retiring item 33's answer that
-  carried it on by itself: one way on for every stop). To
+  carried it on by itself: one way on for every stop). Where its `wait` report
+  names something outside the chat (its required `waitsFor`, one line in the
+  AI's words), the plan stops as `wait` ("Waiting for: <waitsFor>", no button,
+  not needing the person), and the next message the session receives, the
+  person's, Colleague's or another session's, carries it on as Retry would,
+  with that message's words (14 Dec 2026, the owner: "It's insane that it asks
+  me to retry"). To
   change the plan mid-build, the running turn runs `vibe64-helper plan
   handoff`, Senior changes the plan and implementation resumes by itself.
   Between turns, a message with attachments or a named pass is refused unsent.

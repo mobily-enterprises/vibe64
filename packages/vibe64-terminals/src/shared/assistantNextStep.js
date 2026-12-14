@@ -26,6 +26,8 @@ const PROGRESS = Object.freeze({
 const STOP = Object.freeze({ kind: "stop", label: "Stop" });
 // The one line of a plan a message paused.
 const MESSAGE_PAUSE = "Plan is paused. A message was received. Press 'Resume'.";
+// Under a plan's wait for something outside the chat ("Waiting for: <what>", planWaitStop): how it goes on.
+const PLAN_WAIT_GOES_ON = "The next message carries the plan on, yours or another session's.";
 // The goal statuses that wait for Continue, which resumes them (the server's RESUMABLE_GOAL_STATUSES).
 const GOAL_WAITS = Object.freeze(["paused", "blocked", "usageLimited"]);
 
@@ -204,6 +206,11 @@ function assistantNextStep({
         primary: planContinues ? { ...planAction("retry", "Resume"), waits: "" } : null,
         stopped: { part: "" }
       };
+    }
+    // The AI waits for something outside the chat: what, in its words, and no button (the owner, 14 Dec 2026: "It's
+    // insane that it asks me to retry"): the next message the session receives carries the plan on.
+    if (reason === "wait") {
+      return { ...facts("stopped", "$pending", planStopLine(planNow.stopped), PLAN_WAIT_GOES_ON, behindLine(freshness)), stopped: { part } };
     }
     // Where something failed for the AI to fix (planStopFailed): Fix it first, with Retry beside it, and the stop circle;
     // for every other reason (the person's Stop, a turn that ended or was interrupted) Retry alone, and the clock: it

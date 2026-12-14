@@ -1,4 +1,5 @@
 import { PLAN_PROOF_HOW, workPlanItemList, workPlanItemsKey, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { planWaitStop } from "../shared/planState.js";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { turnChangedFiles } from "./planSourceChanges.js";
 import {
@@ -32,6 +33,11 @@ import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinis
 const TURN_END_RETRY_MS = 250;
 // What a plan's stop records where its AI needs the person: their reply, then Retry, carries it on.
 const NEEDS_ANSWER = "The AI needs your answer: reply in chat, then press Retry to carry the plan on.";
+// A wait names what it waits for, in the AI's own words: the person reads "Waiting for: <waitsFor>".
+const WAITS_FOR_MAX = 300;
+const WAIT_UNNAMED = "A wait names what it waits for: give waitsFor, one line of at most 300 characters in your own words (another " +
+  "session's commit, a deploy finishing, a test machine, a release, a person outside this chat), which the person reads as " +
+  "\"Waiting for: <waitsFor>\". Ask the person a decision as numbered questions in your final reply. Only a wait takes waitsFor.";
 
 /**
  * Whether a request's turn may report the plan finished, which the server refuses while an item is open: an
@@ -309,6 +315,10 @@ function createAssistantRoutingOutcomes({
           typeof input.explanation !== "string" || !input.explanation.trim() || input.explanation.length > 2000 || typeof input.progress !== "boolean") {
         throw failure("Report continue, handoff, wait or complete with a concrete explanation and progress boolean.", "vibe64_assistant_workflow_outcome_invalid");
       }
+      const waitsFor = typeof input.waitsFor === "string" ? input.waitsFor.trim().replace(/\.+$/u, "") : "";
+      if (input.decision === "wait" ? !waitsFor || waitsFor.length > WAITS_FOR_MAX || /[\r\n]/u.test(waitsFor) : input.waitsFor !== undefined) {
+        throw failure(WAIT_UNNAMED, "vibe64_assistant_workflow_wait_unnamed");
+      }
       // A plan change made while the plan is being implemented hands the implementation back once it is saved.
       const resumes = state.stage === "planning" && state.resumeImplementation === true && input.decision === "handoff";
       if (!resumes) refusePlanningOutcome(state, input);
@@ -382,6 +392,7 @@ function createAssistantRoutingOutcomes({
       state.outcome = {
         decision,
         explanation: input.explanation.trim(),
+        ...(decision === "wait" ? { waitsFor } : {}),
         progress: input.progress,
         turnId: state.turnId,
         stage: state.stage,
@@ -513,7 +524,7 @@ function createAssistantRoutingOutcomes({
       // A turn that ends asking the person something ends its request, whatever outcome was reported, also when the AI
       // added a short message after its questions: their reply is the next request. The tail holds every message since
       // the person's latest one, as far as the lookback can read. A plan this turn worked stops: the AI needs the
-      // person's answer, then their Retry (as after a "wait" report, below).
+      // person's answer, then their Retry.
       if (!state.stopped && run.state === "completed" && assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(
         await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 })
       ))) {
@@ -595,11 +606,11 @@ function createAssistantRoutingOutcomes({
         if (state.stage === "review") completed = await saveAfter(context, state);
         return;
       }
-      // The AI reported it waits for the person: the plan stops as at a question, however the AI worded what it needs
-      // (11 Dec 2026, sas geoff: a "wait" for the person's OK on AWS changes stopped the plan as "ended", and the reply to
-      // it neither went on nor said to press Retry).
+      // The AI reported it waits, asking nothing (a question stopped the plan above): the plan stops waiting for what the
+      // report names, in the AI's words, and the next message the session receives carries it on (shared/planState.js,
+      // planWaitStop; 11 Dec 2026, sas geoff: a "wait" stopped the plan as "ended", and nothing said how it went on).
       if (outcome.decision === "wait" && works) {
-        await planChecks.stopWithRequest(context, state, { reason: "question", message: `${NEEDS_ANSWER} ${outcome.explanation}` });
+        await planChecks.stopWithRequest(context, state, planWaitStop(outcome));
         return;
       }
       // The AI's "wait" ends its request: its reply says what it needs, and the person's next message goes on. Nothing

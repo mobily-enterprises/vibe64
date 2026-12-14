@@ -14,11 +14,12 @@ const CHECKING = "Automatic save waits: the plan's final check is running. Its w
 const UNCHECKED = "Automatic save waits: the plan's final check hasn't passed.";
 
 /**
- * What carries Main chat's stopped plan on, as its card offers it (shared/assistantNextStep.js): Resume after a message
- * paused it, Retry otherwise.
- * @param {{ reason?: string } | undefined} stopped the plan's Stopped record
+ * What carries Main chat's stopped plan on, as its card says (shared/assistantNextStep.js): the next message where its
+ * AI waits for something outside the chat (planWaitStop), Resume after a message paused it, Retry otherwise.
+ * @param {{ reason?: string, summary?: string } | undefined} stopped the plan's Stopped record
  */
 function stoppedNotice(stopped) {
+  if (stopped?.reason === "wait") return `${UNCHECKED} The plan is waiting for ${stopped.summary}: the next message carries it on.`;
   return `${UNCHECKED} ${stopped?.reason === "message" ? "Resume" : "Retry"} the plan to check and save its work.`;
 }
 

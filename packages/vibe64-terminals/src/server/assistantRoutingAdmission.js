@@ -226,14 +226,17 @@ function requestInput(input) {
  * @param {string} mode the chat's mode
  * @param {{ revision: string }} plan the current plan
  */
-function implementationContinued(step, mode, plan) {
+function implementationContinued(step, mode, plan, carried = null) {
   // Retry reaches building only after a stop that is no failure (a message, Stop, an ended turn, the AI's question): a
-  // failed check reruns on Retry and Fix it says what failed. The AI read a resume as a failure's fix (E75).
+  // failed check reruns on Retry and Fix it says what failed. The AI read a resume as a failure's fix (E75). A message
+  // that carries on a plan that waited (planWaitStop) leads with its own words, as the chat shows it.
+  const resumed = carried ? `[Vibe64: this chat's plan was waiting for ${carried.waited.summary}; the message below carries it ` +
+    `on, as its next turn.]\n\n${carried.input.message}\n\n` : "The person resumed the plan where it stopped; nothing failed. ";
   return {
-    message: "The person resumed the plan where it stopped; nothing failed. " +
+    message: resumed +
       `Continue implementing the plan${step?.step === "implementation" ? ` (${workPlanWork(step)})` : ""}: read Plan and ` +
       `Progress again and work its remaining items. ${PLAN_ITEMS_TOGETHER} Preserve completed work and do not reduce scope.`,
-    displayMessage: "Continue implementing the plan.",
+    displayMessage: carried ? carried.input.displayMessage || carried.input.message : "Continue implementing the plan.",
     ...(mode === "auto" ? { planRevision: plan.revision } : {})
   };
 }
@@ -789,17 +792,25 @@ function createAssistantRoutingAdmission({
         // Main chat's own requests may report their plan finished, which starts its Review and Deslop; an explicit
         // task, generated work, a goal, temporary chats and lessons never do. Deslop must never rewrite a learner's
         // code, and a lesson teaches Save.
-        // Another session's message is a request of its own: it never reports a plan finished.
-        const finishes = routingState.allowAuto && !context.runtime?.learningScope && mode !== "fix" && !explicitTask &&
-          !passesRun && !suiteRun && !options.purpose && !assistantGoalIsActive(goal) && !fromAnotherSession(input);
+        const ownFinishes = routingState.allowAuto && !context.runtime?.learningScope && mode !== "fix" && !explicitTask &&
+          !passesRun && !suiteRun && !options.purpose && !assistantGoalIsActive(goal);
         // The person's Retry or Fix it: the plan's step it starts (planActionStep), by one rule in every Main chat request,
         // a lesson's and Fix it with AI's too, whose stopped plan had no other way on (7 Dec 2026). Where a request can't
         // work a plan (a goal, a task, generated work) the words go as an ordinary message. Every other message while the
         // plan is stopped, an answer to the AI's question too, is a request of its own: Retry carries the plan on (the
-        // owner, 11 Dec 2026, retiring item 33's answer that carried it on by itself).
-        const action = input.passAction || "";
+        // owner, 11 Dec 2026, retiring item 33's answer that carried it on by itself). But a plan whose AI waits for
+        // something outside the chat (planWaitStop) goes on with the next message the session receives, the person's,
+        // Colleague's or another session's, as Retry does, with that message's words (the owner, 14 Dec 2026: "It's insane
+        // that it asks me to retry"); one that can't carry it (a Custom chat's) is a request of its own.
+        const planNow = input.passAction ? null : await readPlanState(context).catch(() => null);
+        const waited = planNow?.state === "stopped" && planNow.stopped?.reason === "wait" ? planNow.stopped : null;
+        const action = input.passAction || (waited ? "continue" : "");
         const planStep = routingState.allowAuto && action && !explicitTask && !passesRun && !suiteRun && !options.purpose &&
-          !assistantGoalIsActive(goal) ? await planActionStep(context, action, mode, state, finishes) : null;
+          !assistantGoalIsActive(goal) ? await planActionStep(context, action, mode, state, ownFinishes)
+            .catch((error) => waited ? null : Promise.reject(error)) : null;
+        // Another session's message is a request of its own, which never reports a plan finished, unless it carries on
+        // the plan that waited.
+        const finishes = ownFinishes && (!fromAnotherSession(input) || Boolean(planStep));
         // The plan as this request found it. Auto works from its plan; a direct
         // chat only notes it, and an unreadable one is none there.
         const plan = mode === "auto" ? await readWorkPlan(context)
@@ -857,9 +868,11 @@ function createAssistantRoutingAdmission({
         };
         if (implementing) {
           const words = planStep.fix ? fixRequest(planStep.fix, mode, plan, runsFullTestSuite(context.session.metadata))
-            : implementationContinued(planStep.step, mode, plan);
+            : implementationContinued(planStep.step, mode, plan, waited ? { waited, input } : null);
           Object.assign(state.input, words);
         }
+        // The message that carries on a plan waiting in its Review and Deslop joins that request, whose turn leads with it.
+        if (waited && reviewing) state.steering.push({ messageId: input.messageId, text: input.displayMessage || input.message });
         // Ticked passes run as Genesis's requests for each, while the chat shows the person's own words.
         if (passesRun) Object.assign(state.input, { message: passesRun, displayMessage: input.displayMessage || input.message });
         // Run the full test suite asks its own words, and the request keeps what it is.
@@ -959,7 +972,7 @@ function createAssistantRoutingAdmission({
         state.reason = decision.reason;
         // Another session's message is answered as a request of its own whatever Router reads in it: never a stage of
         // the plan (8 Dec 2026: routed as implementation, it started a plan the owner had not approved).
-        const ownRequest = decision.reason === "conversation" || fromAnotherSession(state.input);
+        const ownRequest = decision.reason === "conversation" || fromAnotherSession(state.input) && !state.planInvolved;
         state.stage = ownRequest ? null : decision.reason;
         state.workflow = !ownRequest && ["implementation", "review"].includes(decision.reason);
         state.review = state.workflow;

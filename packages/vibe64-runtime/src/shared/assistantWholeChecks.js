@@ -68,7 +68,7 @@ const ASSISTANT_WHOLE_CHECKS_INSTRUCTION = [
 function assistantWholeChecksInstructions() {
   return [
     "Use vibe64-helper plan read to obtain workflow.messageId, workflow.turnId, workflow.stage and the plan's revisions, then report one outcome before your final response through vibe64-helper plan outcome with JSON on stdin: {messageId, turnId, stage, decision, explanation, progress, expectedRevision, expectedProgressRevision}.",
-    "complete: every entry passed. wait: an entry failed or couldn't run; the explanation names it, its command and its first error lines. Any other report counts as a failure.",
+    "complete: every entry passed. wait: an entry failed or couldn't run; the explanation names it, its command and its first error lines, and waitsFor, one line, what the plan now waits for (a fix of that entry, say). Any other report counts as a failure.",
     "Your final reply records the result: each entry you ran, with its command, whether it passed and its counts, and for the one that failed its first error lines.",
     "It also explains, for each that failed or couldn't run, in plain words, what failed (the entry and the test files it named), why you think so, what was tried, and what the person should do if the plan stops."
   ].join(" ");

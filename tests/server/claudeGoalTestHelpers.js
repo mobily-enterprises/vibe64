@@ -195,7 +195,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
       try {
         const read = await plan({ operation: 'read' });
         const reported = await plan({ operation: 'outcome', ...read.workflow, ...(continued
-          ? { decision: 'wait', explanation: 'Waiting for the person to check the report', progress: false }
+          ? { decision: 'wait', explanation: 'Waiting for the person to check the report', waitsFor: 'the person to check the report', progress: false }
           : { decision: 'continue', explanation: 'More work remains', progress: true }) });
         if (reported.ok !== true) reply = 'The outcome was refused: ' + JSON.stringify(reported);
       } catch (error) { reply = 'The outcome failed: ' + error.message; }

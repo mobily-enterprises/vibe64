@@ -145,17 +145,19 @@ for (const stage of ["implementation", "review"]) test(`continue retains ${stage
   assert.equal(f.state().status, "working"); assert.equal(f.helperCalls(), 1);
 });
 
-// The simple plan machine (7 Dec 2026): a plan step that waits stops the plan; only the person's Retry goes on. It stops
-// as the AI's question does, needing the person's answer (11 Dec 2026, sas geoff: it stopped as "ended").
-for (const stage of ["implementation", "review"]) test(`wait at ${stage} stops the plan, and only Retry goes on`, async t => {
+// The simple plan machine (7 Dec 2026): a plan step that waits stops the plan (11 Dec 2026, sas geoff: it stopped as
+// "ended"), waiting for what it names; nothing goes on by itself, and the next message the session receives carries it on,
+// as Retry would (14 Dec 2026, the owner: "It's insane that it asks me to retry").
+for (const stage of ["implementation", "review"]) test(`wait at ${stage} stops the plan, and the next message carries it on`, async t => {
   const f = await fixture(t); if (stage === "review") await review(f); else await execute(f);
   const count = f.sends.length;
-  await finish(f, "wait", { explanation: "A required resource is unavailable." });
-  assert.equal(f.state().status, "complete"); assert.equal(await stopReason(f), "question"); assert.equal(f.sends.length, count);
+  await finish(f, "wait", { explanation: "A required resource is unavailable.", waitsFor: "the resource to be available" });
+  assert.equal(f.state().status, "complete"); assert.equal(await stopReason(f), "wait"); assert.equal(f.sends.length, count);
   await f.restart().reconcile("session-1", f.context); assert.equal(f.sends.length, count);
-  await f.service.send("session-1", retry(), f.context);
-  // Every item is proven: Retry goes on with its Review and Deslop.
+  await f.service.send("session-1", { messageId: "available-1", message: "The resource is available now.", submissionKind: "send" }, f.context);
+  // Every item is proven: the message goes on with its Review and Deslop, which reads it first.
   assert.equal(f.sends.length, count + 1); assert.equal(f.state().stage, "review");
+  assert.match(f.sends.at(-1).input.message, /The resource is available now\./u);
 });
 
 for (const state of ["completed", "failed", "interrupted"]) test(`native ${state} without an outcome cannot complete or advance review: the plan stops`, async t => {

@@ -1,6 +1,6 @@
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
-import { planStopFailed, planStopLine, planStopWhy, workPlanState } from "./planState.js";
+import { planStopFailed, planStopLine, planStopNeedsPerson, planStopWhy, workPlanState } from "./planState.js";
 
 /**
  * Keep checklist recognition identical in stored progress and the plan viewer.
@@ -461,7 +461,9 @@ function workPlanStopped(step) {
  * Retry, Fix it, Resume or answer carries on (shared/planState.js; 9 Dec 2026: a plan stopped at its final check read
  * as finished, its request ended). `waitsFor` is the stopped plan's line and why ("Plan stopped: 2 turns without
  * progress. Two turns reported no progress: …"; a final check's stop is its line alone, "Plan stopped: the final check
- * couldn't run", planStopWhy), "" for a request, whose question the chat shows. An archived session waits for no one.
+ * couldn't run", planStopWhy), "" for a request, whose question the chat shows. A plan whose AI waits for something
+ * outside the chat ("Waiting for: <what>", planWaitStop) doesn't need the person: its line alone, and needsPerson only
+ * where its request does. An archived session waits for no one.
  * @param {{ status?: string, metadata?: object, planStopped?: { reason: string, summary?: string, message?: string } }
  *   | null} session a session as the session list and sessions.inspect give it: its metadata and, while its plan is
  *   Stopped, its Stopped record (`planStopped`)
@@ -474,7 +476,7 @@ function sessionWaitsForPerson(session) {
   // A request never waits (10 Dec 2026): it needs the person only where its AI asked them something, or its next step's
   // delivery waits for Check delivery.
   const request = assistantRoutingRequestForDisplay(session.metadata);
-  return { needsPerson: Boolean(stopped) || request?.awaitingAnswer === true || request?.delivery === "uncertain", waitsFor };
+  return { needsPerson: planStopNeedsPerson(stopped) || request?.awaitingAnswer === true || request?.delivery === "uncertain", waitsFor };
 }
 
 function workPlanStepLine(step, request, running = false) {

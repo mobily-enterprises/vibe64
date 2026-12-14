@@ -256,7 +256,7 @@ function createAssistantRoutingDelivery({
     // name, as Run in Passes sends Genesis's own request, goes verbatim.
     let request = state.task === "ui-pass" && !state.input.genesisTask ? uiPassRequest(input.message) : input.message;
     // The plan's Review and Deslop that the person's Retry starts, which adds no words of its own: its request, with
-    // Genesis's requests last. One the person's answer carries on (item 33) leads with that answer.
+    // Genesis's requests last. One a message carries on, after the AI's wait (admission joins it), leads with that message.
     if (planReview && !followup) {
       request = [state.steering?.length ? input.message : "", await records.planReviewMessage(context)].filter(Boolean).join("\n\n");
     }

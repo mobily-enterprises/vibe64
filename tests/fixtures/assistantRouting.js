@@ -346,14 +346,17 @@ async function planCommands(f, { checkRunner, planCheckStack, planCheckAnswerBy,
 }
 export { planCommands };
 
-// Report through the production workflow owner as an active native agent would.
+// Report through the production workflow owner as an active native agent would. A wait names what it waits for: the
+// person's answer, unless the test gives its own waitsFor (or none, to see it refused).
 export async function reportOutcome(f, decision, { progress = true, involved = false, explanation = 'Recorded concrete work and checks.', ...extra } = {}) {
   const state = f.state();
   const plan = involved ? await readWorkPlan(f.context) : null;
   const readNative = f.agent.sessionState;
   f.agent.sessionState = async () => ({ turn: { active: true, id: state.turnId } });
+  const waits = decision === 'wait' && !Object.hasOwn(extra, 'waitsFor') ? { waitsFor: 'your answer' } : {};
   try {
     return await f.service.recordOutcome('session-1', { messageId: state.messageId, turnId: state.turnId, stage: state.stage,
-      decision, explanation, progress, ...(plan ? { expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || '' } : {}), ...extra }, f.context);
+      decision, explanation, progress, ...(plan ? { expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || '' } : {}),
+      ...waits, ...extra }, f.context);
   } finally { f.agent.sessionState = readNative; }
 }

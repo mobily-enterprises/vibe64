@@ -2652,11 +2652,15 @@ check ids and log command stay in the plan's record for the AI (`assistantNextSt
 action says why as its tooltip and accessible description, never as a line.
 A message that is only a stopped plan's button's words (Resume, Fix it, Retry,
 any case, quoted or with a full stop) presses that button instead of going to the AI
-(`typedNextStepAction`; E68, 8 Dec 2026). A plan stopped where the AI needs the person (reason `question`: its question, or its `wait` report, alike) shows "Plan
+(`typedNextStepAction`; E68, 8 Dec 2026). A plan stopped where the AI needs the person (reason `question`: its question) shows "Plan
 stopped: the AI needs your answer: reply, then press Retry" (`planStopLine`) with Retry, as every stop that only waits for
 the person: the reply is a request of its own (`PLAN_ANSWER_NOTE` tells its turn to say Retry), and Retry carries the plan
 on (the owner, 11 Dec 2026: "if keeping the structure simple means answering and then clicking a button, be it. But it
-should say 'retry'"; this retires item 33's answer that carried the plan on by itself, 8 Dec 2026). A plan a message paused (reason
+should say 'retry'"; this retires item 33's answer that carried the plan on by itself, 8 Dec 2026). A plan stopped by the AI's
+`wait` report (reason `wait`, `planWaitStop`) shows "Waiting for: <waitsFor>", the report's required one line in the AI's
+own words, with no button: the session doesn't need the person (`planStopNeedsPerson`), and the next message it receives,
+the person's, Colleague's or another session's, carries the plan on as Retry would, with that message's words (the owner,
+14 Dec 2026: "It's insane that it asks me to retry"). A plan a message paused (reason
 `message`: only a plan Checking in an AI check turn, between its turns; a building plan never stops for a message) shows one line instead, "Plan is paused. A
 message was received. Press 'Resume'.", with Resume alone (the `retry` kind, sent
 through `planRetry`), disabled while the answer runs with no line under it (the
@@ -3879,8 +3883,8 @@ explicitly completed through its existing lifecycle operation.
 
 After the exact native turn succeeds, continue retains role/stage; handoff moves
 a plan reported finished to its Review and Deslop, that review's saved substantial in-scope rework back to
-the implementation, and otherwise ends the work. Save is a separate choice. A wait ends the request ("Over to you."; a
-plan's stops, for Retry); accepted steering invalidates an older outcome and retains the running role; once the steered
+the implementation, and otherwise ends the work. Save is a separate choice. A wait ends the request ("Waiting for: <waitsFor>"; a
+plan's stops, for the next message); accepted steering invalidates an older outcome and retains the running role; once the steered
 turn reports again and succeeds, it advances, completes and saves as an unsteered turn would. Stop prevents late work.
 Failed/interrupted turns, missing outcomes, changed plans and missing final-explanation proof end the request with why
 (a plan's stop it, for Retry). Two no-progress turns or eight automatic steps end it the same way; a plan's Retry

@@ -1,7 +1,8 @@
 // A plan's state, kept simple (the owner's words, 7 Dec 2026: "We need to keep the state machine SIMPLE. Really, really
 // SIMPLE. A failure in the tests should stop things, with the correct message, and then the retry is up to the
 // user."). An approved plan is Building (its items, then its Review and Deslop), then Checking (the project's whole
-// Verification, once), then Done (archived); or Stopped, with one reason, until the person's Fix it or Retry. One
+// Verification, once), then Done (archived); or Stopped, with one reason, until the person's Fix it or Retry, or, for
+// the AI's wait for something outside the chat, the next message the session receives (planWaitStop). One
 // record beside the plan keeps it (the server's assistantWorkPlan.js, plans/state.json); no record is a plan not
 // running: Plan ready, or Done once it is archived. Nothing moves a Stopped plan on by itself but one thing: a failed
 // final check gets one automatic Fix it, sent as the person's own (the owner, 9 Dec 2026: "AI fixes it, re-checks once,
@@ -22,6 +23,25 @@ const PLAN_STOP_SUMMARIES = Object.freeze({
   stalled: "2 turns without progress",
   interrupted: "the AI's turn was interrupted"
 });
+
+/**
+ * The stop an AI's wait report makes: the plan waits for something outside the chat (another session's commit, a
+ * deploy, a test machine, a release, a person outside the chat), which the report names in the AI's own words
+ * (`waitsFor`), its line "Waiting for: <waitsFor>", never a question (14 Dec 2026: a plan waiting on another session's
+ * commit said "the AI needs your answer", and nothing was asked). Its explanation is the message the AI reads. The next
+ * message the session receives, the person's, Colleague's or another session's, carries it on as Retry would, with that
+ * message's words (the owner: "It's insane that it asks me to retry"; the server's assistantRoutingAdmission.js). Every
+ * other stop goes on only by the person's Retry or Fix it.
+ * @param {{ waitsFor: string, explanation: string }} outcome the turn's wait report
+ */
+const planWaitStop = ({ waitsFor, explanation }) => ({ reason: "wait", summary: waitsFor, message: explanation });
+
+/**
+ * Whether a stopped plan waits for the person: every stop does, its Retry or Fix it being theirs, but a wait for
+ * something outside the chat (planWaitStop), which a message carries on.
+ * @param {{ reason?: string } | null | undefined} stopped the plan's Stopped record
+ */
+const planStopNeedsPerson = (stopped) => Boolean(stopped) && stopped.reason !== "wait";
 
 // The stops where something failed for the AI to fix: Fix it is offered first, and the card and the plan view show an
 // error (Material 3 review, 9 Dec 2026). Every other stop only waits for the person (their Stop, a message, a question,
@@ -79,21 +99,23 @@ function workPlanState(step) {
 /**
  * A stopped plan's one line: "Plan stopped: <why>". Every stop goes on the same way, by the person's Retry (or Fix it):
  * where the AI needs their answer, they reply, then press Retry (the owner, 11 Dec 2026: "if keeping the structure simple
- * means answering and then clicking a button, be it. But it should say 'retry'").
+ * means answering and then clicking a button, be it. But it should say 'retry'"). A wait (planWaitStop) is "Waiting for:
+ * <what>", in the AI's words, and the next message carries it on.
  * @param {{ reason?: string, summary?: string } | null | undefined} stopped the plan's Stopped record
  */
-const planStopLine = (stopped) => `Plan stopped: ${stopped?.summary || PLAN_STOP_SUMMARIES.ended}`;
+const planStopLine = (stopped) => stopped?.reason === "wait" ? `Waiting for: ${stopped.summary}`
+  : `Plan stopped: ${stopped?.summary || PLAN_STOP_SUMMARIES.ended}`;
 
 // The stops whose message the person doesn't read under the plan's line: a final check's, failed or not run, is the
 // AI's to explain in its report turn's reply (the owner, 8 and 9 Dec 2026: "written in the ai message, not in a ...
 // banner"), its message being the AI's facts (commands, check ids, file lists, error lines); where the AI needs the
-// person, its reply in chat says what, and a message's card says what waits instead.
-const STOPS_WITHOUT_WHY = Object.freeze(["check-failed", "check-not-run", "question", "message"]);
+// person, its reply in chat says what, a wait's line says what it waits for, and a message's card says what waits instead.
+const STOPS_WITHOUT_WHY = Object.freeze(["check-failed", "check-not-run", "question", "wait", "message"]);
 
 /**
  * Why a plan stopped, as the person reads it under its line ("Plan stopped: <why>"): the stop's own message, which
- * says what stopped it and what Retry does, where no AI explains it. "" for a final check's stop, a question or a
- * message (STOPS_WITHOUT_WHY).
+ * says what stopped it and what Retry does, where no AI explains it. "" for a final check's stop, a question, a wait or
+ * a message (STOPS_WITHOUT_WHY).
  * @param {{ reason?: string, message?: string } | null | undefined} stopped the plan's Stopped record
  */
 function planStopWhy(stopped) {
@@ -121,6 +143,6 @@ function planActionJoinsTurn(request, step, action) {
 }
 
 export {
-  PLAN_STATES, PLAN_STOP_AFTER_FIX, PLAN_STOP_SUMMARIES, checkLog, planActionJoinsTurn, planStopFailed, planStopLine, planStopRecord,
-  planStopWhy, workPlanState
+  PLAN_STATES, PLAN_STOP_AFTER_FIX, PLAN_STOP_SUMMARIES, checkLog, planActionJoinsTurn, planStopFailed, planStopLine, planStopNeedsPerson,
+  planStopRecord, planStopWhy, planWaitStop, workPlanState
 };

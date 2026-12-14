@@ -54,7 +54,7 @@ test("Junior hands a plan change to Senior while implementing; once Senior saves
     await writePlan(f, (text) => text.replace("Store threads in Redis", "Store threads in the existing database"), "senior");
     await finish(f, ending, ending === "wait" ? { explanation: "1. Keep the old threads? Recommended: yes." } : {});
     if (ending === "wait") {
-      // Needs you pauses it: nothing starts until the person answers.
+      // A wait stops it: nothing starts until the next message carries it on.
       assert.equal(f.sends.length, 2);
       assert.deepEqual([f.state().status, f.state().stage], ["complete", "planning"]);
       continue;

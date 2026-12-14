@@ -88,8 +88,11 @@ outcomes:
   runs, and [Automatically save changes](chat-settings.md) saves it (see
   [Follow a plan's steps](plan-steps.md#a-plans-steps)).
 - **Wait** ends the request for a real blocker, your required decision or an
-  explicit pause: its reply says what it needs (**Over to you.**), and your next
-  message goes on; a plan's turn that waits stops the plan, for **Retry**. A
+  explicit pause, naming what it waits for in the AI's own words (**Waiting
+  for: …**), and your next message goes on. A plan's turn that waits stops the
+  plan, saying what it waits for, and the next message the session receives
+  (yours, Colleague's or another session's) carries the plan on; a question
+  stops it for **Retry**. A
   status question or clarification is incorporated into the ongoing work; it
   does not abandon review.
 - **Complete** is available only to Senior. The plan's Review and Deslop is

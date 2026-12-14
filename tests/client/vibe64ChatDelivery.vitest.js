@@ -132,11 +132,14 @@ it("shows restored review explanations as one system chat message without rewrit
 it("puts continuation and waiting explanations in chat, preserving the next step and original message", () => {
   for (const decision of ["continue", "wait"]) {
     const turns = chatTurnsWithRouting([], { ...request, status: "complete", delivery: "accepted", outcome: {
-      turnId: "implementation-1", decision, explanation: `A required check remains.${decision === "continue" ? "\n\nNext step: Run the focused check." : ""}`
+      turnId: "implementation-1", decision, explanation: `A required check remains.${decision === "continue" ? "\n\nNext step: Run the focused check." : ""}`,
+      ...(decision === "wait" ? { waitsFor: "the staging deploy to finish" } : {})
     } });
     expect(turns).toHaveLength(1);
     expect(turns[0].system.text).toContain("A required check remains.");
     expect(turns[0].system.text.includes("Next step: Run the focused check.")).toBe(decision === "continue");
+    // A wait says what it waits for, in the AI's own words.
+    expect(turns[0].system.text.startsWith("Waiting for: the staging deploy to finish\n\n")).toBe(decision === "wait");
   }
 });
 

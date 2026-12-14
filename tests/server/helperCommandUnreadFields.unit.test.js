@@ -52,7 +52,7 @@ const OPERATIONS = [
   { name: "plan archive", fields: PAIRED, send: plan("archive") },
   { name: "plan reopen", fields: [...PAIRED, "archiveId", "archiveCurrent"], send: plan("reopen") },
   // The workflow identity a read returns (messageId, turnId, stage and status) goes back under the same names.
-  { name: "plan outcome", fields: ["messageId", "turnId", "stage", "status", "decision", "explanation", "progress", ...PAIRED],
+  { name: "plan outcome", fields: ["messageId", "turnId", "stage", "status", "decision", "explanation", "progress", "waitsFor", ...PAIRED],
     required: ["messageId", "turnId", "stage", "decision", "explanation", "progress"], send: plan("outcome"),
     base: { messageId: "request-1", turnId: "turn-1", stage: "implementation", decision: "continue", explanation: "Saved.", progress: true } },
   { name: "plan handoff", fields: [], send: plan("handoff") },

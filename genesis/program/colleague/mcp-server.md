@@ -36,7 +36,8 @@ context resolves them again on every action), so each action checks exactly the 
 
 A session's state is the one Colleague's watches read (`chatState`), in one precedence: archived, then `working` (an AI
 turn runs), then `background` (no AI turn, but the session's plan is Checking: its full test suite runs, read from the
-inspection's `planChecking`), then the chat's own (waiting for the person, failed, finished, idle). `list_sessions`
+inspection's `planChecking`), then the chat's own (waiting for the person, failed, idle where its plan waits for
+something outside the chat, with `waitsFor` "Waiting for: <what>" and no `needsUser`, finished, idle). `list_sessions`
 gives each session that `state`, with `needsUser: true` when a question waits on the person whatever the state, and
 `read_chat` adds `background` beside `working`; the tools' descriptions say `background` means waiting on background
 commands, such as the plan's full test suite.

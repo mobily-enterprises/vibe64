@@ -146,6 +146,9 @@ function chatState(observation) {
   if (observation.working) return "working";
   if (observation.needsUser || questionsIn(observation.answer)) return "waiting-for-person";
   if (["failed", "interrupted", "cancelled", "uncertain"].includes(observation.status) || observation.error) return "failed";
+  // Its plan waits for something outside the chat (waitsFor, "Waiting for: <what>"), not for the person: not finished,
+  // and the next message carries it on.
+  if (observation.waitsFor) return "idle";
   return observation.settled ? "finished" : "idle";
 }
 
@@ -326,9 +329,10 @@ function createMcpTools({
       name: "list_sessions",
       title: "List sessions",
       description: "List a project's open sessions, each with its chat's state (working, background (waiting on background commands, such as the " +
-        "plan's full test suite), waiting-for-person with its question or its stopped plan, finished, failed; needsUser when the chat waits " +
-        "for the person: a question, or a plan stopped until their Retry or Fix it, whose waitsFor says why it stopped), whether its work " +
-        "is saved, and whether it is behind main.",
+        "plan's full test suite), waiting-for-person with its question or its stopped plan, finished, failed, idle (its plan waits for something " +
+        "outside the chat, which waitsFor names as \"Waiting for: <what>\"; the next message the session receives carries it on); needsUser " +
+        "when the chat waits for the person: a question, or a plan stopped until their Retry or Fix it, whose waitsFor says why it stopped), " +
+        "whether its work is saved, and whether it is behind main.",
       inputSchema: object({ projectSlug: PROJECT }, ["projectSlug"]),
       annotations: { readOnlyHint: true },
       async run(call, args) {
@@ -350,7 +354,8 @@ function createMcpTools({
       description: "Read a session's chat: its recent messages (after the `since` cursor when given), whether the AI is working, " +
         "whether the session is waiting on background commands, such as the plan's full test suite (background), " +
         "the questions it waits on the person for, with their options, and needsUser with waitsFor when its plan stopped until " +
-        "their Retry or Fix it. Pass the returned cursor as `since` next time.",
+        "their Retry or Fix it, or waitsFor alone when its plan waits for something outside the chat, which the next message carries " +
+        "on. Pass the returned cursor as `since` next time.",
       inputSchema: object({
         projectSlug: PROJECT,
         sessionId: SESSION,

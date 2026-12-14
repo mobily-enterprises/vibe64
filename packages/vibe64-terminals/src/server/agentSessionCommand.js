@@ -102,7 +102,7 @@ const AGENT_SESSION_COMMAND_REQUEST_MAX_BYTES = 4 * 1024 * 1024;
 // What plan outcome reads: the workflow identity a plan read returns, under the same names, and the outcome itself.
 const OUTCOME_FIELDS = Object.freeze({
   operation: "plan outcome",
-  fields: ["messageId", "turnId", "stage", "status", "decision", "explanation", "progress", "expectedRevision", "expectedProgressRevision"],
+  fields: ["messageId", "turnId", "stage", "status", "decision", "explanation", "progress", "waitsFor", "expectedRevision", "expectedProgressRevision"],
   required: ["messageId", "turnId", "stage", "decision", "explanation", "progress"]
 });
 

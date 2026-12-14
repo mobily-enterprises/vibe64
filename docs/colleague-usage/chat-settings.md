@@ -78,7 +78,8 @@ desktop and mobile.
   can't start then (a goal, a lesson), **Retry** above the message box starts
   it again. Your messages never stop a plan that is being built: they join the
   AI's turn, or the plan's next one; when the AI needs your answer, the plan
-  stops: reply, then press **Retry**; only **Stop** stops a plan (see [Talking to the
+  stops: reply, then press **Retry**; when it waits for something outside the
+  chat (**Waiting for: …**), the next message carries the plan on; only **Stop** stops a plan (see [Talking to the
   AI while a plan is built](plans.md#talking-to-the-ai-while-a-plan-is-built)). Junior and
   Custom never complete a plan themselves. Once the final check passes (with the full
   test suite off, the project's quick check instead, such as `jskit check`;
