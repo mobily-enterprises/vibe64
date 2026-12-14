@@ -12,6 +12,7 @@ import {
 import {
   NO_CHECK_RUNNER, assertCheckRunner, namedCheckRecord, playwrightTestDir, recordNamedCheck, wholeCheckRefusal
 } from "../../packages/vibe64-terminals/src/server/planItemChecks.js";
+import { rememberAfterPlanBase } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
 
 // An item is "Built, tests pass" only from a run Vibe64 recorded: `vibe64-helper plan check --item N` runs the test
 // files the item's Tests line names through the host's check runner, red on the commit before the plan's changes and
@@ -133,6 +134,69 @@ test("plan check runs the item's test files red on the commit before the plan's 
   assert.equal(page.current.step.tested, 1);
   assert.deepEqual(page.itemChecks.map((entry) => [entry.item, entry.passed]), [[1, true]]);
 });
+
+// Ticket #88, 14 Dec 2026: an item whose test and change both live in a connected repository passed before the change
+// too, since the run before the change used the connected copy as it is. It uses each copy as it was when the plan began:
+// the commit recorded with the plan's base, or, for a plan begun before copies were recorded, the connections lock's pin.
+async function connectedWorld(t, { recorded }) {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  const copy = path.join(path.dirname(f.source.source), "connected", "lib");
+  await mkdir(copy, { recursive: true });
+  const inCopy = async (...args) => (await promisify(execFile)("git", args, { cwd: copy })).stdout.trim();
+  await inCopy("init", "--quiet", "--initial-branch=main");
+  await inCopy("config", "user.name", "Vibe64 Test");
+  await inCopy("config", "user.email", "vibe64@example.test");
+  await writeFile(path.join(copy, "lib.js"), "export const lib = {};\n");
+  await inCopy("add", "-A");
+  await inCopy("commit", "--quiet", "-m", "Before the plan");
+  const start = await inCopy("rev-parse", "HEAD");
+  f.metadata.connected_copies = JSON.stringify({ lib: { repository: "acme/lib", branch: "main", path: copy, baseCommit: start, canonicalCommit: start } });
+  if (recorded) await rememberAfterPlanBase(f.context.runtime.store, { sessionId: "session-1", metadata: f.metadata });
+  else {
+    const inSource = async (...args) => (await promisify(execFile)("git", args, { cwd: f.source.source })).stdout.trim();
+    const pin = { name: "lib", repository: "acme/lib", commit: start, tree: await inCopy("rev-parse", "HEAD^{tree}") };
+    await writeFile(path.join(f.source.source, "vibe64.connections.lock.json"),
+      `${JSON.stringify({ schema: "vibe64.connections-lock.v1", repositories: [pin] })}\n`);
+    await inSource("add", "vibe64.connections.lock.json");
+    await inSource("commit", "--quiet", "-m", "Saved with lib");
+    f.metadata.after_plan_base = await inSource("rev-parse", "HEAD");
+  }
+  // The item's change, in the connected copy and saved there during the plan.
+  await writeFile(path.join(copy, "lib.js"), "export const lib = { name: 'required' };\n");
+  await inCopy("commit", "--quiet", "-am", "The change");
+  await publishPlanFixture(f.context, PLAN("`lib/tests/lib.test.js`"));
+  const saved = await readWorkPlan(f.context);
+  await f.service.send("session-1", { messageId: "implement-1", message: "Implement the plan.", submissionKind: "send", planRevision: saved.revision }, f.context);
+  // The host's runner: the test passes where the copy it runs with refuses a blank name.
+  const runs = [];
+  const runner = {
+    async runNamedFiles({ runArgv, red, connected }) {
+      const used = connected?.find((entry) => entry.name === "lib")?.path || copy;
+      const passes = (await readFile(path.join(used, "lib.js"), "utf8")).includes("required");
+      runs.push({ red, used });
+      return { command: runArgv.join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: `run-${runs.length}` };
+    },
+    async runWhole() {
+      return { command: "npm run verify", counts: { pass: 1, fail: 0 }, exit: 0, runId: "whole-1" };
+    }
+  };
+  const { plan } = await planCommands(f, { checkRunner: runner, planCheckStack: async () => NODE });
+  return { result: await plan({ operation: "check", item: 1 }), runs, copy, start, inCopy, f };
+}
+
+for (const recorded of [true, false]) {
+  test(`an item whose test and change are in a connected copy runs red on the copy as it was when the plan began (${recorded ? "recorded" : "its lock's pin"}), green as it is`, async (t) => {
+    const { result, runs, copy, start, inCopy, f } = await connectedWorld(t, { recorded });
+    assert.equal(result.check.passed, true, JSON.stringify(result.check));
+    assert.deepEqual([result.check.exit, result.check.red.exit], [0, 1]);
+    assert.deepEqual(result.check.red.connected, [{ name: "lib", commit: start }]);
+    assert.deepEqual(runs.map(({ red, used }) => [red, used === copy]), [[false, true], [true, false]], "green on the copy, red on its start");
+    const checkCopies = path.join(path.dirname(f.source.source), "check-copies");
+    assert.equal(path.relative(checkCopies, runs[1].used).startsWith(".."), false, `${runs[1].used} is beside the source`);
+    assert.deepEqual(await readdir(checkCopies), [], "its worktrees are gone");
+    assert.equal((await inCopy("worktree", "list")).split("\n").length, 1, "the copy keeps no worktree");
+  });
+}
 
 test("a test that passes before the change too proves nothing: the item stays Built and says so", async (t) => {
   const { f, check } = await world(t, "`tests/form.test.js`", { runner: fakeRunner({ always: true }), onBase: ["tests/form.test.js"] });

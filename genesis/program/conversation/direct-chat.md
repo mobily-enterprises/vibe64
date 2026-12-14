@@ -2986,7 +2986,12 @@ rebased past it) in the session's folder beside its source, `check-copies/<name>
 copy left in `.worktrees/`: E61, 8 Dec 2026), with the session's `genesis/stack.md` and `genesis/version` and the item's test files
 the source holds put there through Git's own objects, removed after, so both runs
 route by the session's Stack; the session's `node_modules` mirrored there as hard
-links, never changed, with `red.dependencies` saying when the base's lockfile differs), and records the run per item in the plan's
+links, never changed, with `red.dependencies` saying when the base's lockfile differs; each connected copy as it was when the
+plan began beside it, `check-copies/<name>-connected/<copy>`, a worktree of the copy's start commit (`planStartCopies`:
+the `after_plan_connected_bases` metadata `rememberAfterPlanBase` writes with the base, else the
+`vibe64.connections.lock.json` pin at the base; ticket #88, 14 Dec 2026: the red run used the copy with the change, so a
+connected repository's tests passed before the change too) with the copy's `node_modules` mirrored, given to the host's
+runner as `connected` and kept as `red.connected`), and records the run per item in the plan's
 `item-checks.json` with the tree's id (each checkout's content and installed
 dependencies: `treeIdentityOf` in `checkRecords.js`, the tree's part of a check's key). A named file the source holds and the base doesn't is new in the plan
 and counts as failing there without a run (`red.newOnBase`); so does a file whose Verification part (by label or

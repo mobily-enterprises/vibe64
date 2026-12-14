@@ -1,10 +1,14 @@
 // Where the next plan's changes start: one commit per session, which a plan's passes over "the
 // plan's changes" name in their requests so each judges only the changes since then. Its Git reads of
 // the session source are also the ones a plan's item checks make (planItemChecks.js).
+import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
+import { CONNECTIONS_LOCK_FILE } from "@local/vibe64-genesis/shared/connectedPackageTypes";
 import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
 
 const AFTER_PLAN_BASE_METADATA = "after_plan_base";
+// Each connected copy's HEAD as the plan's base was recorded, by the copy's name (JSON).
+const AFTER_PLAN_CONNECTED_METADATA = "after_plan_connected_bases";
 // A full SHA-1 or SHA-256 commit id.
 const COMMIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const GIT_TIMEOUT_MS = 15_000;
@@ -71,13 +75,69 @@ async function planStartCommit(session) {
 async function rememberAfterPlanBase(store, session, { onlyWhenUnset = false } = {}) {
   if (onlyWhenUnset && await store.readMetadataValue(session.sessionId, AFTER_PLAN_BASE_METADATA)) return;
   const head = await commitNamed(sessionSourcePath(session), "HEAD");
-  if (head) await store.writeMetadataValue(session.sessionId, AFTER_PLAN_BASE_METADATA, head);
+  if (!head) return;
+  await store.writeMetadataValue(session.sessionId, AFTER_PLAN_BASE_METADATA, head);
+  // Each connected copy's HEAD with it: where the plan's changes start there (planStartCopies).
+  const heads = {};
+  for (const copy of readCopies(await store.readMetadataValue(session.sessionId, "connected_copies"))) {
+    const commit = await commitNamed(copy.path, "HEAD");
+    if (commit) heads[copy.name] = commit;
+  }
+  await store.writeMetadataValue(session.sessionId, AFTER_PLAN_CONNECTED_METADATA, JSON.stringify(heads));
+}
+
+/** The session's connected copies from their record; none when it can't be read (Save and Update report that). */
+function readCopies(record) {
+  try {
+    return sessionConnectedCopies({ metadata: { connected_copies: record } });
+  } catch {
+    return [];
+  }
+}
+
+/** JSON text's value, or `fallback` when it isn't JSON. */
+function parsed(text, fallback) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Each connected copy as it was where the current plan's changes start, for running its items' tests there (ticket #88,
+ * 14 Dec 2026: the run before the change used the copy as it is, with the change, so its tests passed before the change
+ * too): the commit recorded with the plan's base while the copy holds it; otherwise the one the project's connections
+ * lock pinned at that base (a composition copy of a plan begun before copies were recorded). A copy with neither is left
+ * out, and its run uses the copy as it is.
+ * @param {{ sessionId: string, metadata?: Record<string, string> }} session
+ * @param {string} base the source's commit where the plan's changes start
+ * @returns {Promise<Array<{ name: string, path: string, commit: string }>>}
+ */
+async function planStartCopies(session, base) {
+  const copies = readCopies(session.metadata?.connected_copies);
+  if (!copies.length) return [];
+  const recorded = parsed(session.metadata?.[AFTER_PLAN_CONNECTED_METADATA] || "{}", {}) || {};
+  const lock = base ? await sourceGit(sessionSourcePath(session), ["show", `${base}:${CONNECTIONS_LOCK_FILE}`]) : null;
+  const pins = (lock?.ok && parsed(lock.stdout, null)?.repositories) || [];
+  const starts = [];
+  for (const copy of copies) {
+    const pinned = Array.isArray(pins) ? pins.find((pin) => String(pin?.repository || "").toLowerCase() === copy.repository) : null;
+    for (const commit of [recorded[copy.name], pinned?.commit]) {
+      if (COMMIT_ID.test(String(commit || "")) && await commitNamed(copy.path, commit) === commit) {
+        starts.push({ name: copy.name, path: copy.path, commit });
+        break;
+      }
+    }
+  }
+  return starts;
 }
 
 export {
   afterPlanBase,
   commitNamed,
   planStartCommit,
+  planStartCopies,
   rememberAfterPlanBase,
   sourceGit
 };

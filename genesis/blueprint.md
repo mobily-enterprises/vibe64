@@ -1847,7 +1847,9 @@ Verification command, or its `## Test files` entry, the runner listing them
 first), on the host's check runner. For an item that adds behaviour they run red
 first, on a worktree of the commit the plan's changes start from (in the
 session's folder beside its source, `check-copies/<name>`, never inside the
-project, and removed after), where they must
+project, and removed after), with each connected repository as it was when the
+plan began beside it, so tests that live in a connected repository prove their
+change too, where they must
 fail, then green on the session's tree; Vibe64 records the command, counts, exit
 status, run id and the tree, and only that record shows the item as Built, tests
 pass. A test that passes before the change proves nothing and the item says so;

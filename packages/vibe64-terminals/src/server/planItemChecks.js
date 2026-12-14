@@ -14,7 +14,7 @@
 // The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
 // supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
 // (wholeCheckRefusal), and a named-files check that already passed on the same tree (namedCheckRecord).
-import { link, lstat, mkdir, readFile, readdir, readlink, stat, symlink } from "node:fs/promises";
+import { link, lstat, mkdir, readFile, readdir, readlink, rm, stat, symlink } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import {
@@ -25,7 +25,7 @@ import { sessionConnectedCopies } from "@local/vibe64-core/server/projectReposit
 import { sessionCheckCopiesPath, sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { MANUAL_PROOF_FORM, workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { readItemChecks, readPlanState, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
-import { commitNamed, planStartCommit, sourceGit } from "./afterPlanBase.js";
+import { commitNamed, planStartCommit, planStartCopies, sourceGit } from "./afterPlanBase.js";
 import { createCheckRecords, treeIdentityOf } from "./checkRecords.js";
 
 /** @typedef {import("./types.js").CheckRunner} CheckRunner */
@@ -191,14 +191,14 @@ function countsOf(ran) {
  * for a reason of its own (it listed them and ran nothing, or never said which it lists), by that refusal. One check's answer is
  * as the host gave it; several are one: their commands, the first failing exit, their counts and their run ids.
  */
-async function runNamed(runner, session, runs, files, cwd, red) {
+async function runNamed(runner, session, runs, files, cwd, red, connected = []) {
   const ask = (run, named) => {
     const planned = run.plan(named);
     // Files the check's runner doesn't take are refused here, as a host's listing would, saying which it does take.
     if (planned.refusal) return { refusal: { ...planned.refusal, listed: named.filter((file) => !run.plan([file]).refusal) } };
-    return runner.runNamedFiles({
-      session, label: run.label, argv: run.argv, files: named, runArgv: planned.runArgv, listArgv: planned.listArgv, cwd, red
-    });
+    const { runArgv, listArgv } = planned;
+    const asked = { session, label: run.label, argv: run.argv, files: named, runArgv, listArgv, cwd, red };
+    return runner.runNamedFiles(connected.length ? { ...asked, connected } : asked);
   };
   const ran = [];
   let left = [...files];
@@ -334,14 +334,17 @@ function newPartFiles(green, current, based) {
 /**
  * Runs `run` in a worktree of `base` beside the source (the session's check-copies/<name>) that holds the item's test files
  * and the Stack as the session has them now, and removes it after. The files reach it through Git's own objects, so it
- * holds exactly their content, made as every worktree file is.
+ * holds exactly their content, made as every worktree file is. Each connected copy in `starts` gets a worktree of its
+ * start commit beside it (<name>-connected/<copy>), with the copy's installed dependencies, which `run` gets as
+ * `connected` for the host to use in place of the copies.
  */
-async function withPreChangeWorktree(sourceRoot, base, files, run, readStack) {
+async function withPreChangeWorktree(sourceRoot, base, files, run, readStack, starts = []) {
   const copies = sessionCheckCopiesPath(sourceRoot);
   await mkdir(copies, { recursive: true });
   const folder = path.join(copies, `plan-check-${randomUUID().slice(0, 8)}`);
   const added = await sourceGit(sourceRoot, ["worktree", "add", "--detach", folder, base]);
   if (!added.ok) throw new Error(`Git could not make a worktree of ${base}: ${added.stdout}`.trim());
+  const connected = [];
   // Only what the source holds: a runner's name for another checkout's file is that runner's to find.
   const held = [];
   for (const file of [...CURRENT_STACK, ...files]) if (await isSourceFile(sourceRoot, file)) held.push(file);
@@ -356,9 +359,22 @@ async function withPreChangeWorktree(sourceRoot, base, files, run, readStack) {
       if (!written?.ok) throw new Error(`Git could not put ${file} in the worktree.`);
     }
     const dependencies = await reuseDependencies(sourceRoot, folder, base);
-    const answer = await run(folder, based);
+    for (const start of starts) {
+      const there = path.join(`${folder}-connected`, start.name);
+      await mkdir(path.dirname(there), { recursive: true });
+      const made = await sourceGit(start.path, ["worktree", "add", "--detach", there, start.commit]);
+      if (!made.ok) throw new Error(`Git could not make a worktree of ${start.name} at ${start.commit}: ${made.stdout}`.trim());
+      connected.push({ ...start, there });
+      await reuseDependencies(start.path, there, start.commit);
+    }
+    const answer = await run(folder, based, connected.map(({ name, there }) => ({ name, path: there })));
     return dependencies && answer ? { ...answer, dependencies } : answer;
   } finally {
+    for (const start of connected) {
+      await sourceGit(start.path, ["worktree", "remove", "--force", start.there]);
+      await sourceGit(start.path, ["worktree", "prune"]);
+    }
+    await rm(`${folder}-connected`, { recursive: true, force: true });
     await sourceGit(sourceRoot, ["worktree", "remove", "--force", folder]);
     await sourceGit(sourceRoot, ["worktree", "prune"]);
   }
@@ -448,12 +464,14 @@ async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, s
     const existing = files.filter((file) => !absent.includes(file));
     // A file whose part the base doesn't declare fails there without a run, as a new one does.
     let newPart = [];
-    const runRed = async (folder, based) => {
+    const runRed = async (folder, based, connected) => {
       newPart = newPartFiles(green, declared.verification || [], based).filter((file) => existing.includes(file));
       const left = existing.filter((file) => !newPart.includes(file));
-      return left.length ? runNamed(runner, session, runs, left, folder, true) : null;
+      return left.length ? runNamed(runner, session, runs, left, folder, true, connected) : null;
     };
-    const red = existing.length === 0 ? null : await withPreChangeWorktree(sourceRoot, base, existing, runRed, stack);
+    // Each connected repository as it was where the plan began, as the source is (ticket #88, 14 Dec 2026).
+    const starts = existing.length === 0 ? [] : await planStartCopies(session, base);
+    const red = existing.length === 0 ? null : await withPreChangeWorktree(sourceRoot, base, existing, runRed, stack, starts);
     const differ = red?.dependencies ? { dependencies: red.dependencies } : {};
     if (red?.refusal) {
       const { reason, fix } = red.refusal;
@@ -461,7 +479,9 @@ async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, s
       return save({ passed: false, ...ran, red: { refusal: red.refusal, ...differ }, reason: `Its run before the change (on ${short}) ran nothing: ${reason}${also}`, fix });
     }
     const ranRed = red ? { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId, ...differ } : {};
-    before = { ...ranRed, ...(absent.length ? { newOnBase: absent } : {}), ...(newPart.length ? { newPartOnBase: newPart } : {}), base };
+    const onStart = starts.length ? { connected: starts.map(({ name, commit }) => ({ name, commit })) } : {};
+    const unrun = { ...(absent.length ? { newOnBase: absent } : {}), ...(newPart.length ? { newPartOnBase: newPart } : {}) };
+    before = { ...ranRed, ...unrun, base, ...onStart };
   } catch (error) {
     const reason = `Its run before the change (on ${short}) could not be made: ${error?.message || error}`;
     return save({ passed: false, ...ran, reason, fix: "run the item's check again" });

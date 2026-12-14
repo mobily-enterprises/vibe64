@@ -121,7 +121,11 @@ Vibe64 to check it (`vibe64-helper plan check --item N`). Vibe64 runs exactly
 those files with the project's own test runner (in a project of several test
 parts, each file with the part whose runner lists it, each part once), first
 on the session's code, where they must pass, then on the code as it was
-before the plan's changes, where they must fail. Only that run shows the item
+before the plan's changes, where they must fail. That code includes each
+connected repository as it was when the plan began, the commit Vibe64 noted
+for it then (for a plan begun before it noted them, the commit the project's
+`vibe64.connections.lock.json` pinned then), so tests that live in a connected
+repository prove their change too. Only that run shows the item
 as **Built, tests pass**, with the command that ran (and, when the run before
 the change used the session's installed dependencies though the base's
 lockfile differs, a note saying so). When it can't prove the

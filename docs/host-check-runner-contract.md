@@ -52,8 +52,9 @@ Its `request` holds:
 | `files` | string[] | The test files, relative to the session source's root, sorted as the item names them. A name the session's source doesn't hold may still be a file of the check: a runner's own name for a file of another checkout (a connected repository's tests, say). A check whose runner lists its files decides by its listing; one whose runner takes its operands as they are refuses it as missing. |
 | `runArgv` | string[] | The command that runs exactly those files (`namedFilesPlan` in `@local/vibe64-genesis/server`): `argv` with the files after it (after `--` for an npm script). |
 | `listArgv` | string[] \| null | The runner's own listing, which runs no test: run it first, and run `runArgv` only when it lists exactly `files`. Null: the runner takes exactly the operands it is given (`node --test`), so they are its listing. |
-| `cwd` | string | The absolute folder to run in: the session source's root, or the before-change worktree inside it (below). |
+| `cwd` | string | The absolute folder to run in: the session source's root, or the before-change worktree beside it, in the session's `check-copies` (below). |
 | `red` | boolean | True for the before-change run: Vibe64 expects it to fail. |
+| `connected` | `{ name, path }[]`, optional | Red runs only: the session's connected copies as they were when the plan began, each a worktree Vibe64 made beside the source (below). Run with each `path` in place of the session's copy of that `name` (`connected/<name>` beside the source), as that copy would be sent and laid out; a copy it doesn't name is used as it is. |
 | `itemCheck` | boolean, optional | True for a run of an item's own check, sent only to a runner that has `endPlanCheck` (below). |
 | `onStarted` | function, optional | Call it with the run's id (the `runId` it will answer) as soon as the host has made the run, before it waits or runs: a plan check that answers before its runs end names the checks it is still running. A host that never calls it still works; the answer then names no check. |
 
@@ -212,8 +213,8 @@ that check and gives its result, never starting a second one beside it.
 
 The host runs each request where its `check` would run that check: on a test
 machine that serves the session, or where the session is. `cwd` is the session
-source's root, or a worktree inside it, so a host that sends checks to another
-machine sends that tree, as `vibe64-helper spec checks` describes ("A helper's
+source's root, or the before-change worktree beside it (with its `connected`
+worktrees), so a host that sends checks to another machine sends that tree, as `vibe64-helper spec checks` describes ("A helper's
 worktree"). The check gets what `vibe64-helper spec checks` lists under "What a
 check gets": the tree as it is, the Workspace setup's Prepare steps, the test
 budget (`V64_TEST_CONCURRENCY`, `PLAYWRIGHT_WORKERS`), a whole run's failure
@@ -234,12 +235,20 @@ one check, which the session's check terminal shows.
 For an item that adds behaviour, Vibe64 prepares the red run's worktree itself,
 before calling `runNamedFiles` with `red: true`:
 
-- It is at `<source>/.worktrees/plan-check-<8 hex digits>`, a detached Git
-  worktree of the commit the plan began at, recorded when it became current,
-  even once a Save or Update rebased the session's work past it (else where
-  the session's work leaves its canonical history, or HEAD).
-- `/.worktrees/` is in the source's `.git/info/exclude`, so Save never records
-  it.
+- It is at `check-copies/plan-check-<8 hex digits>` in the session's folder,
+  beside the source and never inside it, a detached Git worktree of the
+  commit the plan began at, recorded when it became current, even once a Save
+  or Update rebased the session's work past it (else where the session's work
+  leaves its canonical history, or HEAD).
+- Each connected copy gets one too, at
+  `check-copies/plan-check-<8 hex digits>-connected/<name>`: a detached
+  worktree of the copy's commit when the plan began, which Vibe64 records with
+  the plan's base (for a plan begun before it did, the commit the project's
+  `vibe64.connections.lock.json` pinned at that base; a copy with neither is
+  not given, and its run uses the copy as it is). It reuses the copy's
+  installed dependencies as the source's worktree does. They reach the runner
+  as `connected`; the runner uses each in place of that copy, so a test that
+  lives in a connected repository runs on it as it was before the change.
 - It holds that commit's files plus, as the session has them now, its Stack
   (`genesis/stack.md` and `genesis/version`) and the item's named test files
   the session's source holds, written through Git's own objects
@@ -272,9 +281,9 @@ before calling `runNamedFiles` with `red: true`:
 
 The host runs its Workspace setup's Prepare steps there, as for any worktree
 or test machine (installing dependencies, say), then the listing and the run.
-It removes nothing Vibe64 owns: Vibe64 removes the worktree
-(`git worktree remove --force`, then `git worktree prune`) once
-`runNamedFiles` answers.
+It removes nothing Vibe64 owns: Vibe64 removes the worktrees
+(`git worktree remove --force`, then `git worktree prune`, in the source and
+each copy) once `runNamedFiles` answers.
 
 ### How results map to items
 
