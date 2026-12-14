@@ -5,6 +5,7 @@ import { useVibe64OutputLaunch } from "@/composables/useVibe64OutputLaunch.js";
 import { useVibe64OutputPreview } from "@/composables/useVibe64OutputPreview.js";
 import { useVibe64OutputStatus } from "@/composables/useVibe64OutputStatus.js";
 import { useVibe64OutputTerminal } from "@/composables/useVibe64OutputTerminal.js";
+import { launchPreviewFromStatus } from "@/lib/vibe64LaunchPreview.js";
 import { terminalSessionMissingError } from "@/lib/vibe64TerminalErrors.js";
 
 /**
@@ -133,6 +134,8 @@ function useVibe64OutputControls({
     previewHref: outputs.previewHref,
     previewIdentity: preview.previewIdentity,
     previewMessage: outputs.previewMessage,
+    // Why the Preview is what it is, as the server says: a closed project's close reason, such as an idle close.
+    previewReason: computed(() => launchPreviewFromStatus(outputs.status.value).reason),
     previewState: outputs.previewState,
     previewStoppedIntent: outputs.previewStoppedIntent,
     previewTargetDisabledReason: preview.previewTargetDisabledReason,

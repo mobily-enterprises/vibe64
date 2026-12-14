@@ -1,10 +1,13 @@
 <script setup>
 // A project's pages, Current and Archived: open one beside the chat, star it
 // (your starred pages come first), see and steer its refreshes, archive or
-// restore it, and delete it once archived.
+// restore it, and delete it once archived. It reads the list again when the
+// project announces a page change and when the live connection comes back.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import { useRealtimeEvent } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { pageAppPath } from "../shared/pageLinks.js";
+import { VIBE64_PAGES_CHANGED_EVENT, pagesChangedPayloadMatches } from "../shared/pagesChanged.js";
 import { usePageStars } from "./pageStars.js";
 import { archivePage, changeRefresh, deletePage, listPages, pageTime, refreshState, restorePage } from "./pagesRequests.js";
 import Vibe64PageRefreshLog from "./Vibe64PageRefreshLog.vue";
@@ -28,6 +31,8 @@ const deleting = ref(null);
 const logPage = ref(null);
 const stars = usePageStars(() => props.projectSlug);
 let reloadTimer = null;
+// Only the latest read shows its answer: an older one that arrives later is dropped.
+let reading = 0;
 
 const current = computed(() => {
   const pagesNow = pages.value.filter((page) => !page.archived);
@@ -38,18 +43,24 @@ const shown = computed(() => tab.value === "archived" ? archived.value : current
 
 async function refresh() {
   if (!props.projectSlug) return;
+  const asked = ++reading;
   loading.value = true;
   void stars.refresh();
   try {
-    pages.value = (await listPages(props.projectSlug)).pages || [];
+    const answer = await listPages(props.projectSlug);
+    if (asked !== reading) return;
+    pages.value = answer.pages || [];
     error.value = "";
     loaded.value = true;
   } catch (cause) {
+    if (asked !== reading) return;
     error.value = cause?.message || "The pages could not load.";
   } finally {
-    loading.value = false;
-    clearTimeout(reloadTimer);
-    if (pages.value.some((page) => page.refresh?.running)) reloadTimer = setTimeout(refresh, RUNNING_RELOAD_MS);
+    if (asked === reading) {
+      loading.value = false;
+      clearTimeout(reloadTimer);
+      if (pages.value.some((page) => page.refresh?.running)) reloadTimer = setTimeout(refresh, RUNNING_RELOAD_MS);
+    }
   }
 }
 
@@ -73,8 +84,18 @@ async function confirmDelete() {
 }
 
 onMounted(refresh);
-onBeforeUnmount(() => clearTimeout(reloadTimer));
+// A read still on its way when the list closes is dropped, so it schedules no more.
+onBeforeUnmount(() => {
+  reading += 1;
+  clearTimeout(reloadTimer);
+});
 watch(() => props.projectSlug, refresh);
+useRealtimeEvent({
+  event: VIBE64_PAGES_CHANGED_EVENT,
+  matches: ({ payload }) => pagesChangedPayloadMatches(payload, props.projectSlug),
+  onEvent: refresh
+});
+useRealtimeEvent({ event: "connect", onEvent: refresh });
 </script>
 
 <template>

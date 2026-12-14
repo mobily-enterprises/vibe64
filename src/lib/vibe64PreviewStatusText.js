@@ -1,5 +1,28 @@
 // What the Preview says while it has no page to show: its status, the work in
 // flight, and the issue or notice that stopped it.
+import {
+  PROJECT_RUNTIME_DORMANT_CLOSE_AFTER_MS,
+  PROJECT_RUNTIME_IDLE_TIMEOUT_REASON
+} from "@local/vibe64-terminals/shared/projectRuntimeDormancy";
+
+const PROJECT_RUNTIME_IDLE_MINUTES = Math.round(PROJECT_RUNTIME_DORMANT_CLOSE_AFTER_MS / 60000);
+
+/**
+ * The notice of a closed project: an idle close says so and that reopening restarts it; any other close, or one
+ * whose reason is unknown, says only that the project is closed.
+ */
+function projectClosedNotice({ message = "", reason = "" } = {}) {
+  if (reason === PROJECT_RUNTIME_IDLE_TIMEOUT_REASON) {
+    return {
+      message: `Vibe64 closes a project after ${PROJECT_RUNTIME_IDLE_MINUTES} minutes without activity. Reopen restarts it.`,
+      title: `Closed after ${PROJECT_RUNTIME_IDLE_MINUTES} minutes idle`
+    };
+  }
+  return {
+    message: String(message || "Project is closed.").trim(),
+    title: "Project is closed"
+  };
+}
 
 function launchPreviewEmptyText({
   launchStatusText = "",
@@ -11,6 +34,7 @@ function launchPreviewEmptyText({
   previewInFlightText = "",
   previewManualStartAvailable = false,
   previewMessage = "",
+  previewReason = "",
   previewStartUnavailableReason = "",
   previewState = "idle",
   terminalIsRunning = false
@@ -18,6 +42,10 @@ function launchPreviewEmptyText({
   const message = String(previewMessage || "").trim();
   const inFlightText = String(previewInFlightText || "").trim();
   const startUnavailableReason = String(previewStartUnavailableReason || "").trim();
+  if (previewState === "project_closed" && previewReason === PROJECT_RUNTIME_IDLE_TIMEOUT_REASON) {
+    const notice = projectClosedNotice({ reason: previewReason });
+    return `${notice.title}. ${notice.message}`;
+  }
   if (["failed", "project_closed", "stopped"].includes(previewState)) {
     return message || "Preview could not be opened.";
   }
@@ -173,6 +201,7 @@ function launchPreviewIssue({
 function launchPreviewNotice({
   launchError = "",
   message = "",
+  reason = "",
   state = "idle"
 } = {}) {
   const issue = launchPreviewIssue({
@@ -187,10 +216,7 @@ function launchPreviewNotice({
     return issue;
   }
   if (state === "project_closed") {
-    return {
-      message: String(message || "Project is closed.").trim(),
-      title: "Project is closed"
-    };
+    return projectClosedNotice({ message, reason });
   }
   return null;
 }

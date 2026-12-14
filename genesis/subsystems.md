@@ -66,7 +66,11 @@ Declares application bindings and configuration.
 
 ## `packages-main` Composition
 
-Connects the application to its framework.
+Connects the application to its framework. Its client provider attaches, for
+the app's realtime connection, the reconnect recovery that reads every Vibe64
+query on screen again (Editor support's live query predicate) and the liveness
+check that cycles a connection which still says connected but has not heard the
+server past its ping limit, while the tab is visible.
 
 ### Source
 - Directory `packages/main`
@@ -684,6 +688,10 @@ timer waits for the next refresh due; a command refresh runs its script in a
 throwaway checkout through the execution gateway, and a prompt refresh is an AI
 task that AI tasks run in the session it was set from, through a scheduler seam
 AI tasks set because they already require pages.
+Each page change (publish, update, data refresh, version restore, archive,
+restore, delete) is announced on Pages' own changed event with the page's
+id, version and action, never its contents; the open Pages list and viewer
+follow it, and read again when the live connection comes back.
 
 ### Source
 - Directory `packages/vibe64-pages`
@@ -837,7 +845,11 @@ Owns shared or session-scoped warm supporting services through the existing mana
 execution owner, including exact-session and project cleanup. Also owns running
 project applications, their preview identities and declared
 project services shared across sessions. Project Close drains those services
-through the existing execution owner after stopping individual outputs.
+through the existing execution owner after stopping individual outputs, and
+records why the project closed (idle cleanup's `idle-timeout`, a person's close)
+in Core's project runtime state; a closed project's output status carries that
+reason, so Preview names an idle close. The idle-close delay and reason are
+shared with the browser (`@local/vibe64-terminals/shared/projectRuntimeDormancy`).
 Output lifecycle, status, logs and result access share canonical terminal
 actions with current actor/project authority and existing service admission.
 Colleague uses bounded output status and terminal lifecycle presentations of
@@ -1147,6 +1159,8 @@ Owns the project's saved versions record (`savedVersions.js`, `@local/vibe64-cor
 Owns the session timeline (`sessionTimeline.js`) and its reader, `vibe64 timeline` (`sessionTimelineCli.js`): one bounded, private JSON-lines file per session under `<projectRuntimeRoot>/timeline/`, holding event metadata only; it makes only that folder, never a removed project's runtime folder. Each package records its own events through it (Sessions the browser connections, Terminals the turns, conversations, engine processes and server stop, AI tasks their windows, and the route wrapper here the failed session requests); none reads it back.
 
 Owns where the stores that may hold secrets live (`privateStores.js`, `@local/vibe64-core/server/privateStores`, with what an entry below the state root is in `privateStoreEntries.js`): AI connection keys, Development Env values, Colleague's transcripts, archived Learn transcripts, the state upgrades' backups, finished project archives and the person's publishing store are in the editor's private state (`<systemRoot>/editor-private`), each store a folder of its own holding the paths it had below the state root, through `privateStatePath` and `privateProjectRoot`; it moves what earlier editors kept below the state root by rename on the same filesystem, never a copy (`moveFormerStores`: the backups' folder and each finished bundle whole, the other stores' files gathered once into a fixed-name folder renamed into place whole, a link, a special file, a second name or another filesystem refused by name), run by `20261201-private-secret-stores` and the editor's start; and deletes, unread, the old copies release 20's copy recorded, gathering by rename what its archiver left part way (`removeFormerCopies`), run by `20261202-former-secret-stores-removed`; and moves each archived Learn transcript Training kept in its practice archive bundle below the state root to the same path in the private state, by rename, refusing as the stores' move does (`moveArchivedLearnTranscripts`), run by `20261203-archived-learn-transcripts`; and moves the person's publishing store Publishing kept below the state root (`publishing/`) whole into the private state by one rename, every path in it checked first and refused as the stores' move refuses, each folder 0700 and file 0600 (`movePublishingStore`), run by `20261203-publishing-private-store`; and moves each open or closing session's trusted records (`trustedSessionRecords.js`, `@local/vibe64-core/server/trustedSessionRecords`: the metadata values and conversation records the editor trusts to pick a person, a credential or a permission, which it keeps at `editor-private/projects/<key>/sessions/<id>/`) from the session's own folder there, file by file by rename, a link or a second name left unread and another filesystem or a taken place refused (`moveTrustedRecords`), with each project's publishing records (`publishing/`, whole), each page's refresh record and script, and `ai-connections/routing.json`, run by `20261203-trusted-records`, before which the upgrade command runs earlier upgrades with the records in their former place (`inTrustedRecordsFormerPlace`). Each store's owner reads and writes only there; engine homes and runtime folders stay where the engines run.
+
+Owns the project runtime's open state (`projectRuntimeOpenState.js`): `runtime/open.json` under a project's runtime root while it is open, and `runtime/closed.json` with the reason and time of its last close, kept until it opens again. A missing or unreadable close record reads as no reason (`closeReason: ""`) and never blocks an open; Terminals decides when to open and close.
 
 Owns the planned restart reader (`plannedRestart.js`, `plannedRestartNotice.js`): the host's notice file and its validity rules, the one list of crucial operations and their refusal, and each notice's durable record under `<systemRoot>/planned-restarts/`. Each owner refuses its own crucial operation through it; Terminals steers the running AI turns and resumes them, Studio Health serves the banner's status, and a host gates its own operations through the `vibe64.planned-restart` token.
 

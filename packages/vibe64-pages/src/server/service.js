@@ -3,6 +3,7 @@
 // command. Every operation runs inside the project request context that the
 // project access check (or the agent command's project binding) set up.
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 
 import { pageAppPath } from "../shared/pageLinks.js";
 import { checkedTitle, decodedPageFiles, htmlTitle } from "./pageFiles.js";
@@ -102,16 +103,36 @@ function checkedScript(script) {
  * @param {() => number} dependencies.clock the milliseconds viewing links expire by and refreshes fall due
  * @param {ProjectService} dependencies.project reads the saved project and enters each project for its refreshes
  * @param {RuntimeLogger} dependencies.logger
+ * @param {(change: { projectSlug: string, pages: { pageId: string, version: number, action: string } }) => Promise<unknown>} dependencies.publishPagesChanged tells the project's open pages that a page changed
  * @param {Function} [dependencies.runCommand] runs a command refresh's script
  * @param {number} [dependencies.refreshTaskPollMs] how often a running prompt refresh's task is read
  */
-function createPagesService({ now, clock, project, logger, runCommand, refreshTaskPollMs }) {
+function createPagesService({ now, clock, project, logger, publishPagesChanged, runCommand, refreshTaskPollMs }) {
   const store = createPageStore({ now });
   const viewLinks = createPageViewLinks({ clock });
   const font = createPageFont();
   const designGuide = createPageDesignGuide();
   const refreshRecords = createPageRefreshRecords();
-  const writeData = (pagesRoot, pageId, data, by, sessionId) => store.addDataVersion(pagesRoot, pageId, { data, by, sessionId });
+
+  /**
+   * Tells the project's open pages that this page changed: its id, version and what happened,
+   * never its contents. The change is kept whether or not the announcement goes out.
+   * @param {string} slug
+   * @param {PageRecord} record
+   * @param {string} action
+   */
+  async function announce(slug, record, action) {
+    await publishPagesChanged({ projectSlug: slug, pages: { pageId: record.id, version: record.version, action } }).catch((error) => logOperationalEvent(logger, "warn", {
+      component: "vibe64.pages", event: "vibe64.pages.announce_failed", code: error?.code, error: error?.message, pageId: record.id
+    }, "A page change was not announced."));
+  }
+
+  // A refresh's new data.json, written inside the refreshed project's context.
+  async function writeData(pagesRoot, pageId, data, by, sessionId) {
+    const record = await store.addDataVersion(pagesRoot, pageId, { data, by, sessionId });
+    await announce(currentProjectPages().slug, record, "refreshed");
+    return record;
+  }
   const refreshes = createPageRefreshes({
     project,
     store,
@@ -180,7 +201,9 @@ function createPagesService({ now, clock, project, logger, runCommand, refreshTa
    */
   async function restorePageVersion({ pageId, version, by, sessionId = "" }) {
     const { pagesRoot, slug } = currentProjectPages();
-    return { ok: true, page: await summarise(pagesRoot, slug, await store.restoreVersion(pagesRoot, pageId, version, { by, sessionId })) };
+    const record = await store.restoreVersion(pagesRoot, pageId, version, { by, sessionId });
+    await announce(slug, record, "reverted");
+    return { ok: true, page: await summarise(pagesRoot, slug, record) };
   }
 
   /**
@@ -201,6 +224,7 @@ function createPagesService({ now, clock, project, logger, runCommand, refreshTa
     await refreshes.cancel(slug, record.id);
     const refresh = await refreshRecords.read(pageFolder(pagesRoot, record.id));
     refreshes.track(slug, record.id, refresh, record);
+    await announce(slug, record, "archived");
     return { ok: true, page: pageSummary(record, slug, refresh) };
   }
 
@@ -213,6 +237,7 @@ function createPagesService({ now, clock, project, logger, runCommand, refreshTa
       nextAt: new Date(nextRefreshAt(current.schedule, { after: clock(), anchor: Date.parse(current.scheduledAt) })).toISOString()
     });
     refreshes.track(slug, record.id, refresh, record);
+    await announce(slug, record, "restored");
     return { ok: true, page: pageSummary(record, slug, refresh) };
   }
 
@@ -223,6 +248,7 @@ function createPagesService({ now, clock, project, logger, runCommand, refreshTa
     viewLinks.revokePage(pagesRoot, removed.id);
     await forgetPageStars(pagesRoot, removed.id);
     refreshes.track(slug, removed.id, null, null);
+    await announce(slug, removed, "deleted");
     return { ok: true, pageId: removed.id };
   }
 
@@ -289,6 +315,7 @@ function createPagesService({ now, clock, project, logger, runCommand, refreshTa
       throw refreshRefusal(`That file is not valid JSON: ${error.message}`);
     }
     const record = await store.addDataVersion(pagesRoot, pageId, { data: content, by, sessionId });
+    await announce(slug, record, "refreshed");
     return { ok: true, page: await summarise(pagesRoot, slug, record) };
   }
 
@@ -360,6 +387,7 @@ function createPagesService({ now, clock, project, logger, runCommand, refreshTa
     const index = pageFiles.find((file) => file.path === "index.html");
     const pageTitle = checkedTitle(title || htmlTitle(index.content) || fallbackTitle || "Untitled page");
     const record = await store.create(pagesRoot, { title: pageTitle, files: pageFiles, by, sessionId });
+    await announce(slug, record, "published");
     return { ok: true, page: pageSummary(record, slug) };
   }
 
@@ -376,6 +404,7 @@ function createPagesService({ now, clock, project, logger, runCommand, refreshTa
       by,
       sessionId
     });
+    await announce(slug, record, "updated");
     return { ok: true, page: await summarise(pagesRoot, slug, record) };
   }
 

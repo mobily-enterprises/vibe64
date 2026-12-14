@@ -1,20 +1,24 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import Fastify from "fastify";
 import { createInstalledRuntime } from "@jskit-ai/kernel/server/platform";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { createServiceToolCatalog } from "@jskit-ai/assistant-core/server";
 import { createVibe64ActionPolicy, registerVibe64ActionContext } from "@local/vibe64-core/server/actionContext";
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
+import { createPagesChangedPublisher } from "../../packages/vibe64-pages/src/server/pagesChangedPublisher.js";
 import { createPagesActions } from "../../packages/vibe64-pages/src/server/pagesActions.js";
 import { registerRoutes } from "../../packages/vibe64-pages/src/server/registerRoutes.js";
 import { createPagesService } from "../../packages/vibe64-pages/src/server/service.js";
 import { pageContentSecurityPolicy, requestOrigin } from "../../packages/vibe64-pages/src/server/pageSandbox.js";
 import { pageAppPath, pageFromAppPath, pageLinksInText } from "../../packages/vibe64-pages/src/shared/pageLinks.js";
+import { pagesChangedPayloadMatches } from "../../packages/vibe64-pages/src/shared/index.js";
 import { isPageFilesRequest, PAGE_FILES_ROUTE_PATH } from "@local/vibe64-pages/server/link-authority";
 import { findRegisteredRoute, testRouteApp } from "./vibe64RouteTestHelpers.js";
 
@@ -26,7 +30,7 @@ const files = (html, extra = {}) => [
   ...Object.entries(extra).map(([filePath, content]) => ({ path: filePath, base64: Buffer.from(content).toString("base64") }))
 ];
 
-async function withPages(operation, { clock } = {}) {
+async function withPages(operation, { clock, savedProject = {}, ...dependencies } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-pages-"));
   const projectRuntimeRoot = path.join(root, "state", "projects", SLUG);
   await mkdir(projectRuntimeRoot, { recursive: true });
@@ -36,13 +40,15 @@ async function withPages(operation, { clock } = {}) {
   const project = {
     runInProjectContext: (_slug, run) => inProject(run),
     listProjects: async () => ({ projects: [{ slug: SLUG }] }),
-    readCurrentProject: async () => ({ slug: SLUG })
+    readCurrentProject: async () => ({ slug: SLUG, ...savedProject })
   };
   const pages = createPagesService({
     now: () => new Date(Date.UTC(2026, 10, 6, 9, 0, tick++)).toISOString(),
     clock: clock || Date.now,
     project,
-    logger: quietLogger
+    logger: quietLogger,
+    publishPagesChanged: async () => null,
+    ...dependencies
   });
   try {
     await operation({ pages, inProject, projectRuntimeRoot, root });
@@ -437,4 +443,108 @@ test("a host's sign-in lets through a viewing link's files alone, which the page
       await app.close();
     }
   });
+});
+
+// The changed events Pages publishes, through its own publisher.
+function recordedAnnouncements() {
+  const published = [];
+  const publishPagesChanged = createPagesChangedPublisher({
+    events: {
+      async publish(event) {
+        published.push(event);
+        return event;
+      }
+    }
+  });
+  const pageChanges = () => published.map((event) => event.realtime.payload.pages);
+  return { published, publishPagesChanged, pageChanges };
+}
+
+test("each change to a page is announced once to its project, with the page and its new version, never its contents", async () => {
+  const { published, publishPagesChanged, pageChanges } = recordedAnnouncements();
+  await withPages(async ({ pages, inProject }) => {
+    const { page } = await inProject(() => pages.publishPage({ title: "Board", files: files("<p>Secret board</p>"), by: alice, sessionId: "s" }));
+    await inProject(() => pages.updatePage({ pageId: page.id, files: files("<p>Board 2</p>", { "data.json": "{}" }), by: alice, sessionId: "s" }));
+    const data = Buffer.from(JSON.stringify({ total: 7 })).toString("base64");
+    await inProject(() => pages.updatePageData({ pageId: page.id, data, by: alice, sessionId: "s" }));
+    await inProject(() => pages.restorePageVersion({ pageId: page.id, version: 1, by: alice }));
+    await inProject(() => pages.archivePage({ pageId: page.id }));
+    await inProject(() => pages.restorePage({ pageId: page.id }));
+    await inProject(() => pages.listPages());
+    await inProject(() => pages.readPage({ pageId: page.id }));
+
+    assert.deepEqual(pageChanges(), [
+      { pageId: page.id, version: 1, action: "published" },
+      { pageId: page.id, version: 2, action: "updated" },
+      { pageId: page.id, version: 3, action: "refreshed" },
+      { pageId: page.id, version: 4, action: "reverted" },
+      { pageId: page.id, version: 4, action: "archived" },
+      { pageId: page.id, version: 4, action: "restored" }
+    ], "one announcement per change, and none for a read");
+    for (const event of published) {
+      // Pages' own event, so the project's other screens do not read again for a page.
+      assert.equal(event.realtime.event, "vibe64.pages.changed");
+      assert.equal(event.realtime.payload.projectSlug, SLUG);
+      assert.equal(pagesChangedPayloadMatches(event.realtime.payload, SLUG, page.id), true);
+      assert.doesNotMatch(JSON.stringify(event), /Secret board|total/u, "never the page's contents");
+    }
+    const payload = published[0].realtime.payload;
+    assert.equal(pagesChangedPayloadMatches(payload, SLUG), true, "a change to any of the project's pages");
+    assert.equal(pagesChangedPayloadMatches(payload, SLUG, "other-page-000000"), false, "not another page");
+    assert.equal(pagesChangedPayloadMatches(payload, "other_project"), false, "not another project");
+    assert.equal(pagesChangedPayloadMatches({ projectSlug: SLUG }, SLUG), false, "not an event without pages");
+
+    await inProject(() => pages.archivePage({ pageId: page.id }));
+    const before = published.length;
+    await assert.rejects(inProject(() => pages.updatePage({ pageId: page.id, files: files("<p>x</p>"), by: alice, sessionId: "s" })), { code: "vibe64_pages_archived" });
+    await assert.rejects(inProject(() => pages.updatePageData({ pageId: page.id, data: Buffer.from("not json").toString("base64"), by: alice, sessionId: "s" })),
+      { code: "vibe64_pages_refresh_invalid" });
+    assert.equal(published.length, before, "a failed update announces nothing");
+
+    // Deleting the archived page tells the other Pages lists and an open viewer that it is gone.
+    await inProject(() => pages.deletePage({ pageId: page.id }));
+    assert.deepEqual(pageChanges().slice(before), [{ pageId: page.id, version: 4, action: "deleted" }]);
+    assert.equal(pagesChangedPayloadMatches(published.at(-1).realtime.payload, SLUG, page.id), true);
+    const { page: current } = await inProject(() => pages.publishPage({ title: "Current", files: files("<p>Now</p>"), by: alice, sessionId: "s" }));
+    const beforeRefusal = published.length;
+    await assert.rejects(inProject(() => pages.deletePage({ pageId: current.id })), { code: "vibe64_pages_delete_requires_archive" });
+    assert.equal(published.length, beforeRefusal, "a refused delete announces nothing");
+  }, { publishPagesChanged });
+});
+
+test("a command refresh's new data.json is announced with the page's new version", async () => {
+  const { publishPagesChanged, pageChanges } = recordedAnnouncements();
+  const source = await mkdtemp(path.join(tmpdir(), "vibe64-pages-saved-"));
+  try {
+    const git = (...args) => promisify(execFile)("git", ["-C", source, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args]);
+    await git("init", "--quiet", "--initial-branch=main");
+    await git("commit", "--quiet", "--allow-empty", "-m", "Saved");
+    // The refresh's script, played by the command runner: it writes the page's new data where it is told to.
+    const runCommand = async (request) => {
+      await writeFile(request.env.VIBE64_PAGE_DATA, JSON.stringify({ total: 9 }));
+      return { ok: true, exitCode: 0, stdout: "", stderr: "" };
+    };
+    await withPages(async ({ pages, inProject }) => {
+      const { page } = await inProject(() => pages.publishPage({ title: "Totals", files: files("<p>Totals</p>", { "data.json": "{}" }), by: alice, sessionId: "s" }));
+      await inProject(() => pages.setPageRefresh({
+        pageId: page.id, kind: "command", every: "30m", script: { name: "refresh.mjs", base64: Buffer.from("// played").toString("base64") }, by: alice, sessionId: "s"
+      }));
+      await inProject(() => pages.runRefreshNow({ pageId: page.id }));
+      // The run ends by recording itself, after its new version is written and announced.
+      let runs = [];
+      while (!runs.length) runs = (await inProject(() => pages.refreshRuns({ pageId: page.id }))).runs;
+      assert.equal(runs[0].outcome, "refreshed", runs[0].message);
+      assert.deepEqual(pageChanges(), [
+        { pageId: page.id, version: 1, action: "published" },
+        { pageId: page.id, version: 2, action: "refreshed" }
+      ]);
+      await pages.closeRefreshes();
+    }, {
+      publishPagesChanged,
+      runCommand,
+      savedProject: { repositoryMode: "local_source", sourceRoot: source, repository: { defaultBranch: "main" } }
+    });
+  } finally {
+    await rm(source, { force: true, recursive: true });
+  }
 });

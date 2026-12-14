@@ -7,8 +7,9 @@ import Vibe64ActiveSessionNavItem from "/src/components/studio/Vibe64ActiveSessi
 import {
   attachVibe64RealtimeQueryRecovery
 } from "../vibe64RealtimeQueries.js";
+import { attachVibe64RealtimeLiveness } from "../vibe64RealtimeLiveness.js";
 
-const detachQueryRecoveryByRealtime = new WeakMap();
+const detachRealtimeByRealtime = new WeakMap();
 
 const MainClientProvider = defineProvider({
   id: "local.main.client",
@@ -23,15 +24,17 @@ const MainClientProvider = defineProvider({
     components.register("local.main.ui.tab-link-item", TabLinkItem);
     components.register("local.main.ui.top-action-link-item", TopActionLinkItem);
     components.register("local.main.vibe64.active-session-nav-item", Vibe64ActiveSessionNavItem);
-    detachQueryRecoveryByRealtime.set(
-      realtime,
-      attachVibe64RealtimeQueryRecovery({ queryClient, realtime })
-    );
+    const detachQueryRecovery = attachVibe64RealtimeQueryRecovery({ queryClient, realtime });
+    const detachLiveness = attachVibe64RealtimeLiveness({ realtime });
+    detachRealtimeByRealtime.set(realtime, () => {
+      detachQueryRecovery();
+      detachLiveness();
+    });
   },
-  // Setup always attaches the query recovery, so shutdown always detaches it.
+  // Setup always attaches the query recovery and the liveness check, so shutdown always detaches them.
   shutdown({ realtime }) {
-    detachQueryRecoveryByRealtime.get(realtime)();
-    detachQueryRecoveryByRealtime.delete(realtime);
+    detachRealtimeByRealtime.get(realtime)();
+    detachRealtimeByRealtime.delete(realtime);
   }
 });
 

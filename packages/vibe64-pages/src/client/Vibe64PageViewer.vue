@@ -4,8 +4,14 @@
 // how its refresh stands (a failed one keeps the version shown, with its log),
 // and archive or restore. A page opened from the Starred menu shows at once:
 // its title from the starred list and the viewing link the menu asked for.
+// It opens the page again when the project announces a change to it and when
+// the live connection comes back, since it may have missed one meanwhile; the
+// frame loads again only for a new version, so what the person typed into the
+// page survives a reconnect.
 import { computed, ref, watch } from "vue";
+import { useRealtimeEvent } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { pageAppPath } from "../shared/pageLinks.js";
+import { VIBE64_PAGES_CHANGED_EVENT, pagesChangedPayloadMatches } from "../shared/pagesChanged.js";
 import { pageLinkAnswers } from "./pageLinkAnswers.js";
 import { starredPageSummary, takePreparedPageView, usePageViewTheme } from "./pageStars.js";
 import { archivePage, openPageView, pageTime, refreshState, restorePage, restorePageVersion } from "./pagesRequests.js";
@@ -28,6 +34,10 @@ const error = ref("");
 const busy = ref(false);
 const frameKey = ref(0);
 const logOpen = ref(false);
+// Only the latest opening shows its answer: an older one that arrives later is dropped.
+let opening = 0;
+// The page (project, id and theme) and version the frame shows.
+let framed = { view: "", version: 0 };
 
 const versions = computed(() => [...(page.value?.versions || [])].reverse());
 const refresh = computed(() => page.value?.archived ? null : page.value?.refresh || null);
@@ -39,29 +49,39 @@ function knownPage() {
     || null;
 }
 
-function show(answer) {
+// The frame loads again only for another page, version or theme, or when the
+// person asks; otherwise it keeps its link, which serves the current version.
+function show(answer, view, reload) {
   page.value = answer.page;
+  error.value = "";
+  if (viewPath.value && framed.view === view && framed.version === answer.page.version && !reload) return;
+  framed = { view, version: answer.page.version };
   viewPath.value = answer.viewPath;
   frameKey.value += 1;
-  error.value = "";
 }
 
-async function open() {
+async function open({ reload = false } = {}) {
   if (!props.projectSlug || !props.pageId) return;
-  const prepared = takePreparedPageView(props.projectSlug, props.pageId, themeName.value);
+  const asked = ++opening;
+  const theme = themeName.value;
+  const view = `${props.projectSlug}/${props.pageId}/${theme}`;
+  const prepared = takePreparedPageView(props.projectSlug, props.pageId, theme);
   if (prepared?.answer) {
-    show(prepared.answer);
+    show(prepared.answer, view, reload);
     return;
   }
   if (page.value?.id !== props.pageId) {
     page.value = knownPage();
     viewPath.value = "";
   }
-  const fresh = () => openPageView(props.projectSlug, props.pageId, themeName.value);
+  const fresh = () => openPageView(props.projectSlug, props.pageId, theme);
   try {
-    show(await (prepared ? prepared.promise.catch(fresh) : fresh()));
+    const answer = await (prepared ? prepared.promise.catch(fresh) : fresh());
+    if (asked === opening) show(answer, view, reload);
   } catch (cause) {
-    viewPath.value = "";
+    if (asked !== opening) return;
+    // A frame already showing this page stays, with the error above it.
+    if (framed.view !== view) viewPath.value = "";
     error.value = cause?.message || "The page could not open.";
   }
 }
@@ -99,7 +119,13 @@ async function change(operation) {
 
 // Opening starts in setup, so a link asked for ahead is in the first render.
 void open();
-watch(() => [props.projectSlug, props.pageId, themeName.value], open);
+watch(() => [props.projectSlug, props.pageId, themeName.value], () => open());
+useRealtimeEvent({
+  event: VIBE64_PAGES_CHANGED_EVENT,
+  matches: ({ payload }) => pagesChangedPayloadMatches(payload, props.projectSlug, props.pageId),
+  onEvent: () => open()
+});
+useRealtimeEvent({ event: "connect", onEvent: () => open() });
 </script>
 
 <template>
@@ -124,7 +150,7 @@ watch(() => [props.projectSlug, props.pageId, themeName.value], open);
       <Vibe64PageStarButton v-if="page && !page.archived" :page="page" :project-slug="projectSlug" />
       <v-chip v-if="page?.archived" size="small" variant="tonal" data-test="page-viewer-archived">Archived</v-chip>
       <div class="vibe64-page-viewer__actions">
-        <v-btn icon="$refresh" aria-label="Reload page" title="Reload" variant="text" @click="open" />
+        <v-btn icon="$refresh" aria-label="Reload page" title="Reload" variant="text" @click="open({ reload: true })" />
         <v-menu v-if="versions.length > 1" location="bottom end">
           <template #activator="{ props: menuProps }">
             <v-btn v-bind="menuProps" :disabled="busy" prepend-icon="$history" variant="text" data-test="page-versions">Versions</v-btn>

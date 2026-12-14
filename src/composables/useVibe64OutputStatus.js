@@ -13,6 +13,7 @@ import {
   vibe64OutputsQueryKey,
   vibe64SessionPath
 } from "@/lib/vibe64SessionRequestConfig.js";
+import { VIBE64_PROJECT_CHANGED_EVENT } from "@/lib/studioGateApi.js";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { vibe64SessionRevision } from "@/lib/vibe64SessionViewModel.js";
 import { vibe64RealtimeOriginPayload } from "@/lib/vibe64BrowserTabOrigin.js";
@@ -30,10 +31,13 @@ import {
 } from "@/lib/vibe64LaunchStatus.js";
 import { launchPreviewFromStatus } from "@/lib/vibe64LaunchPreview.js";
 
+const PROJECT_RUNTIME_ACTIONS = Object.freeze(["runtime-opened", "runtime-closed"]);
+
 /**
  * The selected session's outputs status: whether it can be loaded, the loaded
  * targets, runs, results and Preview, and its refreshes. It refetches when the
- * session changes elsewhere (a burst of changes at most twice, cancelling no read) or its source operations resume.
+ * session changes elsewhere (a burst of changes at most twice, cancelling no read), its project opens or closes, or its
+ * source operations resume.
  * `localLaunchStarting()` says whether this tab is starting an output itself,
  * so the tab's own start notice does not refetch.
  * @param {{
@@ -104,12 +108,18 @@ function useVibe64OutputStatus({
     requestRecovery: false,
     // A change that names the outputs reads them through JSKIT's realtime invalidation, which never cancels a read in
     // flight: a change during a read is read once after it, so a burst of changes costs at most two reads.
+    // Opening or closing the project, from any tab, the Reopen action or a return to the page, changes its Preview.
     realtime: {
-      event: VIBE64_SESSION_CHANGED_EVENT,
-      matches: (context) => outputTargetsRealtimeShouldRefresh({
-        localLaunchStarting: localLaunchStarting(),
-        payload: context?.payload || {}
-      }, sessionId.value)
+      events: [VIBE64_SESSION_CHANGED_EVENT, VIBE64_PROJECT_CHANGED_EVENT],
+      matches: (context) => {
+        const payload = context?.payload || {};
+        return context?.event === VIBE64_PROJECT_CHANGED_EVENT
+          ? payload.projectSlug === projectSlug.value && PROJECT_RUNTIME_ACTIONS.includes(payload.action)
+          : outputTargetsRealtimeShouldRefresh({
+              localLaunchStarting: localLaunchStarting(),
+              payload
+            }, sessionId.value);
+      }
     }
   });
 

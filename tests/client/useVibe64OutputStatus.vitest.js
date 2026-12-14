@@ -14,6 +14,7 @@ const { QueryClient, VueQueryPlugin } = await import("@tanstack/vue-query");
 const { configureHttpWebClient } = await import("@jskit-ai/http-web/client/lib/httpClient");
 const { createRenderer, ref } = await import("vue");
 const { VIBE64_SESSION_CHANGED_EVENT } = await import("@/lib/vibe64SessionRequestConfig.js");
+const { VIBE64_PROJECT_CHANGED_EVENT } = await import("@/lib/studioGateApi.js");
 const { useVibe64OutputStatus } = await import("../../src/composables/useVibe64OutputStatus.js");
 
 let unmount = () => {};
@@ -99,6 +100,30 @@ it("a burst of output changes costs at most the read in flight and one after it,
 
   // A change for another session reads nothing.
   view.emit(VIBE64_SESSION_CHANGED_EVENT, { sessionId: "two", projectSlug: "alpha", reason: "output-target-ready" });
+  await settle();
+  expect(view.reads).toHaveLength(3);
+});
+
+it("the project opening or closing re-reads its Preview once, and another project's reads nothing", async () => {
+  const view = mountOutputStatus();
+  await settle();
+  view.reads[0].answer();
+  await settle();
+
+  // Another tab, the Reopen action or a return to the page opened the project; later it closed.
+  for (const action of ["runtime-opened", "runtime-closed"]) {
+    const before = view.reads.length;
+    view.emit(VIBE64_PROJECT_CHANGED_EVENT, { projectSlug: "alpha", action });
+    await settle();
+    expect(view.reads).toHaveLength(before + 1);
+    view.reads.at(-1).answer();
+    await settle();
+    expect(view.reads).toHaveLength(before + 1);
+  }
+
+  // Another project opening, or this project's change that neither opens nor closes it, reads nothing.
+  view.emit(VIBE64_PROJECT_CHANGED_EVENT, { projectSlug: "beta", action: "runtime-opened" });
+  view.emit(VIBE64_PROJECT_CHANGED_EVENT, { projectSlug: "alpha", githubRefresh: true });
   await settle();
   expect(view.reads).toHaveLength(3);
 });

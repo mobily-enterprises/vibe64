@@ -11,6 +11,8 @@ project can open, outside the repository.
 - `packages/vibe64-pages/src/server/pageFiles.js`
 - `packages/vibe64-pages/src/shared/pageLinks.js`
 - `packages/vibe64-pages/src/shared/pageLimits.js`
+- `packages/vibe64-pages/src/shared/pagesChanged.js`
+- `packages/vibe64-pages/src/server/pagesChangedPublisher.js`
 - `packages/vibe64-pages/src/server/Vibe64PagesFeature.js`
 - `packages/vibe64-terminals/src/server/agentPagesCommand.js`
 - `packages/vibe64-terminals/src/server/agentHelperCommand.js`
@@ -65,3 +67,12 @@ project can open, outside the repository.
   page instead of making another, not to offer pages for quick answers, code
   changes or repository documents, to offer once per topic, and never to put
   secrets in a page. Guidance registered before pages existed stays valid.
+- Each successful publish, update, data refresh (a scheduled command's included),
+  version restore, archive, restore and delete publishes Pages' own changed event
+  (`vibe64.pages.changed`, `pagesChangedPublisher.js`; the project's other screens do not
+  listen to it) with
+  `pages: { pageId, version, action }` and never the page's contents; a failed
+  change publishes nothing, and an announcement that fails is logged
+  (`vibe64.pages.announce_failed`) without failing the change.
+  `pagesChangedPayloadMatches` (shared) tells an open
+  viewer or list whether the change is theirs.

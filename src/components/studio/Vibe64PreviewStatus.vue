@@ -51,6 +51,19 @@
       >
         {{ previewRecoveryLabel }}
       </v-btn>
+      <!-- Reopen, pressed, says Reopening… and keeps its focus (v-pending) until the reopen settles. -->
+      <v-btn
+        v-if="projectReopenVisible"
+        v-pending="projectReopening"
+        color="primary"
+        data-vibe64-preview-reopen
+        prepend-icon="$playCircle"
+        size="small"
+        variant="flat"
+        @click="projectReopen.reopen()"
+      >
+        {{ projectReopening ? "Reopening…" : "Reopen" }}
+      </v-btn>
       <v-btn
         v-if="previewCanShowLog"
         prepend-icon="$terminal"
@@ -120,7 +133,9 @@
 <script setup>
 // What the Preview shows instead of, or over, its page: opening, suspended,
 // a diagnostic with its recovery, or why there is no page yet.
-import { inject, ref } from "vue";
+import { computed, inject, ref, unref } from "vue";
+import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
+import { NO_PROJECT_REOPEN, VIBE64_PROJECT_REOPEN_KEY } from "@/lib/vibe64ProjectReopen.js";
 import { NO_RESOURCE_RECOVERY_CONTROL, VIBE64_RESOURCE_RECOVERY_KEY } from "@/lib/vibe64ResourceRecovery.js";
 
 const props = defineProps({
@@ -155,6 +170,7 @@ const {
   previewRecoveryLabel,
   previewRecoveryVisible,
   previewSetupRetryVisible,
+  previewState,
   previewSuspended,
   previewUrl,
   recheckResourceAdmission,
@@ -169,6 +185,14 @@ const {
 /** @type {import("vue").Component} */
 const providedRecoveryControl = inject(VIBE64_RESOURCE_RECOVERY_KEY, NO_RESOURCE_RECOVERY_CONTROL);
 const resourceRecoveryControl = providedRecoveryControl === NO_RESOURCE_RECOVERY_CONTROL ? null : providedRecoveryControl;
+/**
+ * A closed project's Preview offers the project page's Reopen, whatever closed it: reopening from its own page is the
+ * person's request.
+ * @type {import("@/lib/vibe64ProjectReopen.js").Vibe64ProjectReopen}
+ */
+const projectReopen = inject(VIBE64_PROJECT_REOPEN_KEY, NO_PROJECT_REOPEN);
+const projectReopenVisible = computed(() => projectReopen !== NO_PROJECT_REOPEN && previewState.value === "project_closed");
+const projectReopening = computed(() => Boolean(unref(projectReopen.reopening)));
 const resourceRetryBusy = ref(false);
 function setResourceRetryBusy(value) {
   if (!value && !resourceRetryBusy.value) return;

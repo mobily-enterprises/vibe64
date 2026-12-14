@@ -319,3 +319,33 @@ test("reading a closed project with nothing running announces no Close, however 
   for (let read = 0; read < 3; read += 1) await outputs.terminals.outputTargetStatus(session.sessionId);
   assert.deepEqual(published.map((event) => event.realtime?.payload?.action).filter(Boolean), []);
 });
+
+// Preview's status for a closed project said "project-runtime-marker-missing" whatever closed it, so the page could not
+// tell an idle-closed project, which it reopens on return, from one its owner closed.
+test("Preview's status for a closed project names why it closed", async (t) => {
+  const { outputs, session } = await startDormancyFixture(t);
+  const closedReasons = async () => {
+    const status = await outputs.terminals.outputTargetStatus(session.sessionId);
+    return [status.preview.state, status.preview.message, status.preview.reason, status.reason];
+  };
+  await outputs.terminals.openProjectRuntime();
+  await outputs.terminals.closeDormantProjectRuntimes({ nowMs: Date.now() + 31 * 60 * 1000 });
+  assert.deepEqual(await closedReasons(), ["project_closed", "Project is closed.", "idle-timeout", "idle-timeout"]);
+  assert.deepEqual(await closedReasons(), ["project_closed", "Project is closed.", "idle-timeout", "idle-timeout"],
+    "a later read keeps the recorded reason");
+  await outputs.terminals.openProjectRuntime();
+  await outputs.terminals.closeProjectRuntime({ reason: "user-close-project" });
+  assert.deepEqual(await closedReasons(),
+    ["project_closed", "Project is closed.", "user-close-project", "user-close-project"]);
+});
+
+// The page reopens a project closed for being idle by itself, so only idle cleanup may record that reason: a Close
+// someone asks for (Project actions, the AI's close action) names its own reason, which could be "idle-timeout".
+test("a Close someone asks for never records the idle reason, whatever reason it names", async (t) => {
+  const { outputs, session } = await startDormancyFixture(t);
+  await outputs.terminals.openProjectRuntime();
+  const closed = await outputs.terminals.closeProjectRuntime({ reason: "idle-timeout" });
+  assert.equal(closed.runtime.closeReason, "project-close");
+  const status = await outputs.terminals.outputTargetStatus(session.sessionId);
+  assert.deepEqual([status.preview.reason, status.reason], ["project-close", "project-close"]);
+});

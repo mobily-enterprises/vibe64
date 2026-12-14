@@ -83,3 +83,12 @@ always runs sandboxed: page content is untrusted.
   a chat card) with its title at once, and takes the viewing link the chat's
   Starred menu asked for ahead (`stars.md`) instead of asking again, so the
   panel and its frame appear in the first render.
+- An open viewer opens its page again when Pages' changed event
+  announces a change to that page (`pagesChangedPayloadMatches` in
+  `packages/vibe64-pages/src/shared/pagesChanged.js`) and whenever the live connection comes back,
+  so it shows the newest version after a change it missed; only the latest
+  opening shows its answer, so an older one arriving later never replaces it.
+  Its frame loads again only for another page, version or theme, or on
+  Reload: an opening that finds the version shown (a reconnect, an archive or
+  restore) keeps the frame and what the person typed into it, and a failed
+  opening keeps the frame with its error.

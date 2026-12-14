@@ -34,7 +34,7 @@ async function commandFixture(t) {
       ]
     })
   };
-  const pages = createPagesService({ now: () => new Date().toISOString(), clock: Date.now, project, logger: quietLogger });
+  const pages = createPagesService({ now: () => new Date().toISOString(), clock: Date.now, project, logger: quietLogger, publishPagesChanged: async () => null });
   let provider = pages;
   const commandService = createAgentPagesCommandService({ logger: quietLogger, project, readPages: () => provider });
   const prepared = await prepareAgentPagesCommand({ commandService, sessionId: "session-1", wrapperHostDir });

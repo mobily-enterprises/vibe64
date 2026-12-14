@@ -72,6 +72,7 @@ workspace.
 - `packages/vibe64-terminals/src/server/serviceProjectRuntime.js`
 - `packages/vibe64-terminals/src/server/projectRuntimeDormancy.js`
 - `packages/vibe64-core/src/server/projectRuntimeOpenState.js`
+- `packages/vibe64-terminals/src/shared/projectRuntimeDormancy.js`
 
 ## Public contract
 
@@ -531,6 +532,27 @@ request), keeps the gate and chat mounted, and ignores further `runtime-closed`
 events (the page's own reads of the closed project) until the notice clears: on
 a successful Reopen, on that project's `runtime-opened` event (a sent message
 reopens it on the server), or on a project change.
+A close records why in `runtime/closed.json` (`{ reason, closedAt }`, written by
+`clearProjectRuntimeOpenState` before it removes the open marker, so no read sees the project closed without
+its reason; removed when the project opens again), so the
+projects read reports `runtime: { open: false, closeReason }` (`""` when nothing
+readable was recorded) and Preview's closed status names it. A read that finds the
+open marker missing (Preview's output status) keeps a reason already recorded and
+otherwise records `project-runtime-marker-missing`, so a project closed before
+reasons were kept reads `""` only until that read. The page itself catches up
+when the person comes back, because a close that happened while its connection was
+down never reached it: a realtime `connect` after a `disconnect` while the tab is
+visible, or the tab shown again after such a reconnect came while it was hidden,
+reads the projects once (joining the reconnect recovery's read); showing a tab
+whose connection never dropped reads nothing. An idle close that arrives live while the tab is hidden keeps the
+page and owes that return, so the project reopens when the tab is shown. Only idle cleanup's own close can
+record `idle-timeout`: any other close naming it records `project-close`. A project closed for `idle-timeout`
+(`PROJECT_RUNTIME_IDLE_TIMEOUT_REASON`) reopens through `reopenProject`, and a
+failed reopen leaves `projectClosedNotice` with its Reopen. Any other reason, or
+none, goes the ordinary closed path above and never reopens; a hidden tab waits
+until it is shown.
+Evidence: `tests/server/projectRuntimeOpenState.unit.test.js`,
+`tests/server/projectRuntimeDormancySweep.unit.test.js`.
 Evidence: `tests/server/studioProjectContext.unit.test.js`,
 `tests/server/vibe64FeatureRoutes.unit.test.js`,
 `tests/client/vibe64PracticeProjectDeleted.vitest.js`,

@@ -111,7 +111,7 @@ async function refreshWorld(t) {
     readCurrentProject: async () => ({ slug: SLUG, repositoryMode: "local_source", sourceRoot: source, repository: { defaultBranch: "main" } })
   };
   world.startPages = () => {
-    const pages = createPagesService({ now: () => iso(clock()), clock, project, logger: quietLogger, refreshTaskPollMs: 20 });
+    const pages = createPagesService({ now: () => iso(clock()), clock, project, logger: quietLogger, publishPagesChanged: async () => null, refreshTaskPollMs: 20 });
     world.services.push(pages);
     world.pages = pages;
     return pages;
@@ -437,7 +437,7 @@ test("stopping the scheduler waits for a start's pickup still under way, which p
       await held.promise;
     }
   };
-  const pages = createPagesService({ now: () => iso(Date.now()), clock: Date.now, project, logger: quietLogger });
+  const pages = createPagesService({ now: () => iso(Date.now()), clock: Date.now, project, logger: quietLogger, publishPagesChanged: async () => null });
   const resuming = pages.resumeRefreshes();
   await until(() => entered.length === 1, "the pickup reaching its first project");
   let closed = false;

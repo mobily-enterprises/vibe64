@@ -218,6 +218,21 @@ visited session sends 5 requests on a reconnect (the banners, the list, the
 session's detail and its assistant check), and with three 7, where it sent 9
 and 13, a third of them cancelled after the editor had started answering
 (`tests/client/vibe64ReconnectReads.vitest.js`).
+The recovery takes every query whose key is `vibe64` or starts `vibe64.` or `vibe64-`
+(`isVibe64LiveQuery` in `src/lib/vibe64LiveQueryRecovery.js`; the plan line, passes, GitHub and integrations reads included; plan allowance is left to its own once-a-minute poll, since its read may start a one-shot Claude); the
+command resources sharing the prefix are disabled queries, which a refetch never
+sends. A guard fails naming any such key the predicate leaves out
+(`tests/client/vibe64LiveQueryRecovery.vitest.js`). A connection can also die
+without the browser saying so (a frozen tab, a laptop that slept): the main client
+provider attaches `packages/main/src/client/vibe64RealtimeLiveness.js`, which
+records each server ping and, when the tab is shown, focused, back online or its
+15 s tick runs while visible, cycles a socket that still says connected but has not
+heard the server for 50 s (engine.io's 25 s ping interval and 20 s timeout, plus
+slack), so every connect handler reads again; a socket that is already
+disconnected it leaves to Socket.IO's and JSKIT's own recovery
+(`tests/client/vibe64RealtimeLiveness.vitest.js`). A connection dropped mid-turn
+while the server moved on catches up the chat, the session and the plan line on
+its return (`tests/client/vibe64ReconnectCatchUp.vitest.js`).
 `tests/client/editorReconnect.vitest.js` drives a 5 s and a 30 s gap.
 
 Task-oriented Colleague usage guides under `docs/colleague-usage/` ship with the

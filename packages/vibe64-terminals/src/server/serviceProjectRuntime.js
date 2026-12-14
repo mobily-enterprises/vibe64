@@ -41,11 +41,13 @@ function projectClosingRefusal() {
   );
 }
 
+// Preview's status names why the project closed (idle-timeout, user-close-project), as its close recorded; only a
+// close with no recorded reason reads as the marker missing.
 function closedProjectOutputTargetStatus({
   closeResult = null,
-  reason = PROJECT_RUNTIME_MARKER_MISSING_REASON,
   runtime = null
 } = {}) {
+  const reason = String(runtime?.closeReason || "").trim() || PROJECT_RUNTIME_MARKER_MISSING_REASON;
   return {
     activeTerminal: null,
     closeResult,
@@ -65,7 +67,7 @@ function closedProjectOutputTargetStatus({
       canStart: false,
       href: "",
       message: "Project is closed.",
-      reason: reason || PROJECT_RUNTIME_MARKER_MISSING_REASON,
+      reason,
       recovery: null,
       state: "project_closed",
       targetHref: "",
@@ -158,7 +160,7 @@ function createServiceProjectRuntime({
     });
     const closeResult = await closeProjectRuntime({
       reason
-    }, { announceOnlyWhatStopped: true });
+    }, { announceOnlyWhatStopped: true, keepRecordedReason: true });
     return {
       closeResult,
       context,
@@ -444,18 +446,23 @@ function createServiceProjectRuntime({
 
   /**
    * @param {{ reason?: string }} [input]
-   * @param {{ dormant?: boolean, announceOnlyWhatStopped?: boolean }} [options] `announceOnlyWhatStopped`: a read that
-   *   found the project closed announces runtime-closed only when its Close stopped something or failed; each
-   *   announcement sends every tab on the project to the project list (7 Dec 2026: a tab kept bouncing there, since
-   *   every read of a project idle cleanup had closed announced it again).
+   * @param {{ dormant?: boolean, announceOnlyWhatStopped?: boolean, keepRecordedReason?: boolean }} [options]
+   *   `announceOnlyWhatStopped`: a read that found the project closed announces runtime-closed only when its Close
+   *   stopped something or failed; each announcement sends every tab on the project to the project list (7 Dec 2026:
+   *   a tab kept bouncing there, since every read of a project idle cleanup had closed announced it again).
+   *   `keepRecordedReason`: that read also keeps the reason the project was closed for (idle-timeout, say) rather than
+   *   recording its own.
    */
   async function closeProjectRuntime(input, options = {}) {
-    const { dormant = false, announceOnlyWhatStopped = false } = options;
+    const { dormant = false, announceOnlyWhatStopped = false, keepRecordedReason = false } = options;
     const startedAtMs = Date.now();
     const context = sessionAccess.projectRuntimeContext();
     const projectScope = currentProjectScopeKey();
     const projectContextRoot = context.projectContextRoot;
     const reason = String(input?.reason || "project-close").trim() || "project-close";
+    // Only idle cleanup records a close for being idle: the page reopens such a project by itself, so a Close someone
+    // asks for never records that reason, whatever its input names.
+    const recordedReason = !dormant && reason === PROJECT_RUNTIME_IDLE_TIMEOUT_REASON ? "project-close" : reason;
     const pinRuntime = await project.createRuntimeWithoutSource();
     return pinRuntime.store.withUnpinnedProject(async () => {
       projectServices.beginClose(context);
@@ -583,7 +590,9 @@ function createServiceProjectRuntime({
         };
         if (result.ok === true) {
           const runtime = await clearProjectRuntimeOpenState({
-            projectRuntimeRoot: context.projectRuntimeRoot
+            keepRecordedReason,
+            projectRuntimeRoot: context.projectRuntimeRoot,
+            reason: recordedReason
           });
           result.runtime = runtime;
         }

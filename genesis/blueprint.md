@@ -329,7 +329,16 @@ workspace control; actual setup or startup failures retain error diagnostics.
 Main chat, temporary chats and AI tasks restore uploaded files visibly alongside saved drafts.
 New uploads keep existing files, and removing one updates its numbered references.
 Long drafts scroll inside the input; repair details start collapsed, and a shared
-connection notice replaces repeated reconnection warnings. Failed automatic repair
+connection notice replaces repeated reconnection warnings. An open page notices a live
+connection that died without the browser saying so (sleep, a frozen tab, a network
+change) and reconnects once it is visible again, and every reconnect re-reads what
+the page shows: the chat, the session, the plan line, GitHub and integration panels,
+the Pages list and a page open beside the chat; the Pages list and an open page also
+follow page changes live. Coming
+back to a visible project that idle cleanup closed meanwhile reopens it; a project
+closed on purpose stays closed, a hidden tab reopens nothing, and a failed reopen
+keeps a visible Reopen. Preview names an idle close ("Closed after 30 minutes
+idle") and offers Reopen for any closed project. Failed automatic repair
 requests show a short description instead of internal agent instructions.
 Generated repair instructions stay with the request, separate from the editable
 draft. Recovery snapshot warnings explain that working files remain and chat can

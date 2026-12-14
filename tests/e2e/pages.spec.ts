@@ -93,7 +93,7 @@ async function pagesWorld(frontend: string) {
       readConversationTail: async () => [{ user: { text: "Make me a page" }, metadata: { actorId: "mallory", actorDisplayName: "Mallory" } }]
     })
   };
-  const pages = createPagesService({ now: () => new Date().toISOString(), clock: Date.now, project, logger: quietLogger });
+  const pages = createPagesService({ now: () => new Date().toISOString(), clock: Date.now, project, logger: quietLogger, publishPagesChanged: async () => null });
   const inProject = <T>(operation: () => Promise<T>) => runWithProjectRequestContext({ projectRuntimeRoot, slug: WORKSPACE_SLUG }, operation);
   const member = { username: "alice", displayName: "Alice Example", role: "owner" };
   const projectContext = {

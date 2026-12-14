@@ -7,7 +7,9 @@ import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configureHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 
-const mocks = vi.hoisted(() => ({ command: null, requests: [], realtime: [], selectionReload: vi.fn(), listPath: "", send: null }));
+const mocks = vi.hoisted(() => ({
+  command: null, requests: [], realtime: [], selectionReload: vi.fn(), listPath: "", send: null, projectsRead: null
+}));
 vi.mock("@/lib/vibe64ProjectScope.js", async (importOriginal) => ({
   ...await importOriginal(), projectListPath: () => mocks.listPath
 }));
@@ -15,7 +17,8 @@ vi.mock("@jskit-ai/realtime/client/composables/useRealtimeEvent", () => ({ useRe
 vi.mock("@/composables/useVibe64ProjectsResource.js", () => ({
   useVibe64ProjectsResource: () => ({
     loadError: Vue.ref(""), projects: Vue.ref([]), isLoading: Vue.ref(false),
-    targetRoot: Vue.ref("/projects/dogandgroom")
+    targetRoot: Vue.ref("/projects/dogandgroom"),
+    resource: { query: { refetch: (options) => mocks.projectsRead(options) } }
   })
 }));
 vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
@@ -68,6 +71,7 @@ import ProjectSelectionGate from "../../src/components/studio/ProjectSelectionGa
 import { idleLearning } from "./helpers/learningHostParts.js";
 import { provideShellContext } from "./helpers/shellContext.js";
 import { VIBE64_UNSENT_CHATS_KEY } from "../../src/lib/vibe64AssistantHost.js";
+import { NO_PROJECT_REOPEN, VIBE64_PROJECT_REOPEN_KEY } from "../../src/lib/vibe64ProjectReopen.js";
 
 const filename = new URL("../../src/components/studio/ProjectSelectionGate.vue", import.meta.url).pathname;
 const { descriptor } = parse(fs.readFileSync(filename, "utf8"), { filename });
@@ -90,6 +94,7 @@ async function flush() { for (let i = 0; i < 8; i += 1) await Vue.nextTick(); }
 async function mountPage(path = "/app/project/dogandgroom", { unsent = Vue.ref(false) } = {}) {
   mocks.requests = [];
   mocks.realtime = [];
+  mocks.projectsRead = vi.fn(async () => ({ data: projectsAnswer({ open: true }) }));
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: "/app/project/:slug", component: { render: () => null } },
     { path: "/app/project/:slug/dashboard/files", component: { render: () => null } },
@@ -123,9 +128,12 @@ async function mountPage(path = "/app/project/dogandgroom", { unsent = Vue.ref(f
   let page;
   let issues;
   const sessionMounted = vi.fn();
+  // The Reopen the page supplies to what it shows (a closed project's Preview).
+  const supplied = { reopen: NO_PROJECT_REOPEN };
   const Session = Vue.defineComponent({ setup() {
     sessionMounted();
     Vue.inject(VIBE64_UNSENT_CHATS_KEY, null)?.add(() => unsent.value);
+    supplied.reopen = Vue.inject(VIBE64_PROJECT_REOPEN_KEY, NO_PROJECT_REOPEN);
     return () => Vue.h("article", "Assistant ready");
   } });
   const app = renderer.createApp({ setup() {
@@ -150,8 +158,46 @@ async function mountPage(path = "/app/project/dogandgroom", { unsent = Vue.ref(f
   app.mount(root);
   dispose.push(() => app.unmount());
   await flush();
-  return { page, issues, queryClient, root, router, sessionMounted };
+  return { page, issues, queryClient, root, router, sessionMounted, supplied };
 }
+// A projects read naming the routed project with this runtime state.
+function projectsAnswer(runtime) {
+  const project = { slug: "dogandgroom", runtime };
+  return { ok: true, currentProject: project, projects: [project] };
+}
+// A browser document whose visibility the test changes; `show(false)` hides the tab, `show(true)` shows it again.
+function fakeDocument({ hidden = false } = {}) {
+  const listeners = new Map();
+  const doc = {
+    hidden,
+    get visibilityState() { return doc.hidden ? "hidden" : "visible"; },
+    body: { classList: { toggle() {} } },
+    addEventListener(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+    },
+    removeEventListener(type, listener) { listeners.get(type)?.delete(listener); },
+    show(visible) {
+      doc.hidden = !visible;
+      for (const listener of [...(listeners.get("visibilitychange") || [])]) listener();
+    }
+  };
+  vi.stubGlobal("document", doc);
+  return doc;
+}
+// The realtime socket's own connection events, as the page listens for them.
+function connection(name) {
+  return mocks.realtime.find((entry) => entry.event === name).onEvent({ event: name, payload: undefined });
+}
+// Mounts the routed project with its open answered, so the page is ready.
+async function mountOpenedPage(options) {
+  const view = await mountPage(undefined, options);
+  mocks.requests[0].resolve(success);
+  await flush();
+  return view;
+}
+async function settle() { await flush(); await flush(); }
+
 function find(node, type) {
   if (node.type === type) return node;
   for (const child of node.children || []) { const found = find(child, type); if (found) return found; }
@@ -444,5 +490,212 @@ describe("opening a routed project", () => {
     mocks.requests[1].resolve(success);
     await flush();
     expect(view.page.projectRuntimeReady.value).toBe(true);
+  });
+});
+
+// Item 9: coming back to a project re-reads it, and reopens it only when it was closed for being idle.
+describe("coming back to a routed project", () => {
+  it("reopens a project idle cleanup closed when the connection returns while the tab is visible", async () => {
+    fakeDocument();
+    const view = await mountOpenedPage({ unsent: Vue.ref(true) });
+    const idle = { payload: { projectSlug: "dogandgroom", action: "runtime-closed", runtime: { open: false }, runtimeDormantClose: true } };
+    mocks.realtime.find((entry) => entry.matches(idle)).onEvent(idle);
+    expect(view.page.projectClosedNotice.value).not.toBe("");
+    connection("disconnect");
+    mocks.projectsRead.mockResolvedValue({ data: projectsAnswer({ open: false, closeReason: "idle-timeout", closedAt: "2026-12-14T08:00:00.000Z" }) });
+    connection("connect");
+    await settle();
+    // One read, joining the one reconnect recovery already started.
+    expect(mocks.projectsRead).toHaveBeenCalledTimes(1);
+    expect(mocks.projectsRead).toHaveBeenCalledWith({ cancelRefetch: false });
+    expect(mocks.requests).toHaveLength(2);
+    expect(mocks.requests[1].options.path).toBe("/api/app/dogandgroom/vibe64/project-runtime/open");
+    mocks.requests[1].resolve(success);
+    await settle();
+    expect(view.page.projectClosedNotice.value).toBe("");
+    expect(view.page.projectRuntimeReady.value).toBe(true);
+    expect(mocks.requests).toHaveLength(2);
+  });
+
+  it("waits while the tab is hidden, and reopens the idle-closed project once the tab is shown", async () => {
+    const doc = fakeDocument();
+    await mountOpenedPage();
+    doc.show(false);
+    connection("disconnect");
+    mocks.projectsRead.mockResolvedValue({ data: projectsAnswer({ open: false, closeReason: "idle-timeout" }) });
+    connection("connect");
+    await settle();
+    expect(mocks.projectsRead).not.toHaveBeenCalled();
+    expect(mocks.requests).toHaveLength(1);
+    doc.show(true);
+    await settle();
+    expect(mocks.projectsRead).toHaveBeenCalledTimes(1);
+    expect(mocks.requests).toHaveLength(2);
+    expect(mocks.requests[1].options.path).toBe("/api/app/dogandgroom/vibe64/project-runtime/open");
+    mocks.requests[1].resolve(success);
+    await settle();
+  });
+
+  it("joins a return already under way instead of reading again", async () => {
+    const doc = fakeDocument();
+    await mountOpenedPage();
+    const read = Promise.withResolvers();
+    mocks.projectsRead.mockReturnValue(read.promise);
+    connection("disconnect");
+    connection("connect");
+    doc.show(true);
+    await settle();
+    expect(mocks.projectsRead).toHaveBeenCalledTimes(1);
+    read.resolve({ data: projectsAnswer({ open: false, closeReason: "idle-timeout" }) });
+    await settle();
+    expect(mocks.requests).toHaveLength(2);
+    mocks.requests[1].resolve(success);
+    await settle();
+  });
+
+  it("never reopens a project closed on purpose, and goes the closed path", async () => {
+    fakeDocument();
+    const view = await mountOpenedPage();
+    const push = vi.spyOn(view.router, "push");
+    connection("disconnect");
+    mocks.projectsRead.mockResolvedValue({ data: projectsAnswer({ open: false, closeReason: "user-close-project" }) });
+    connection("connect");
+    await settle();
+    expect(mocks.projectsRead).toHaveBeenCalledTimes(1);
+    expect(mocks.requests).toHaveLength(1);
+    await push.mock.results[0].value;
+    expect(view.router.currentRoute.value.fullPath).toBe("/app");
+    expect(view.page.pageError.value).toBe("Project is closed.");
+  });
+
+  it("does nothing more when the project is still open", async () => {
+    const doc = fakeDocument();
+    const view = await mountOpenedPage();
+    const push = vi.spyOn(view.router, "push");
+    connection("disconnect");
+    connection("connect");
+    await settle();
+    doc.show(false);
+    doc.show(true);
+    await settle();
+    // The return was caught up already: showing the tab again owes nothing.
+    expect(mocks.projectsRead).toHaveBeenCalledTimes(1);
+    expect(mocks.requests).toHaveLength(1);
+    expect(push).not.toHaveBeenCalled();
+    expect(view.page.projectClosedNotice.value).toBe("");
+  });
+
+  // Review 2026-12-14: every tab shown read the whole project catalogue again. While the connection stays up the
+  // page hears a close as it happens, and one that died while hidden is reconnected when shown, which catches up.
+  // The connection stayed up while the tab was hidden, so idle cleanup's close arrived live: the hidden tab keeps the
+  // project and reopens it only when the person comes back to it, never while nobody looks.
+  it("keeps a hidden tab on a project idle cleanup closed while it was hidden, and reopens it once shown", async () => {
+    const doc = fakeDocument();
+    const view = await mountOpenedPage();
+    doc.show(false);
+    const idle = { payload: { projectSlug: "dogandgroom", action: "runtime-closed", runtime: { open: false }, runtimeDormantClose: true } };
+    const push = vi.spyOn(view.router, "push");
+    mocks.realtime.find((entry) => entry.matches(idle)).onEvent(idle);
+    await settle();
+    expect(push).not.toHaveBeenCalled();
+    expect(mocks.projectsRead).not.toHaveBeenCalled();
+    expect(mocks.requests).toHaveLength(1);
+    mocks.projectsRead.mockResolvedValue({ data: projectsAnswer({ open: false, closeReason: "idle-timeout" }) });
+    doc.show(true);
+    await settle();
+    expect(mocks.requests).toHaveLength(2);
+    expect(mocks.requests[1].options.path).toBe("/api/app/dogandgroom/vibe64/project-runtime/open");
+    mocks.requests[1].resolve(success);
+    await settle();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("reads nothing when the tab is shown and its connection never dropped", async () => {
+    const doc = fakeDocument();
+    await mountOpenedPage();
+    for (let shown = 0; shown < 3; shown += 1) {
+      doc.show(false);
+      doc.show(true);
+    }
+    await settle();
+    expect(mocks.projectsRead).not.toHaveBeenCalled();
+    expect(mocks.requests).toHaveLength(1);
+  });
+
+  // Review 2026-12-14: the person moved to another project while the return's reopen was under way.
+  it("leaves another project the person moved to without the idle notice when the return's reopen fails", async () => {
+    fakeDocument();
+    const view = await mountOpenedPage();
+    connection("disconnect");
+    mocks.projectsRead.mockResolvedValue({ data: projectsAnswer({ open: false, closeReason: "idle-timeout" }) });
+    connection("connect");
+    await settle();
+    expect(mocks.requests).toHaveLength(2);
+    await view.router.push("/app/project/other");
+    await settle();
+    mocks.requests[1].reject(Object.assign(new Error("Close another project to open this one."), { status: 409 }));
+    await settle();
+    expect(view.page.projectSlug.value).toBe("other");
+    expect(view.page.projectClosedNotice.value).toBe("");
+    mocks.requests.at(-1).resolve(success);
+    await settle();
+  });
+
+  it("reads nothing on the first connect at load", async () => {
+    fakeDocument();
+    await mountOpenedPage();
+    connection("connect");
+    await settle();
+    expect(mocks.projectsRead).not.toHaveBeenCalled();
+    expect(mocks.requests).toHaveLength(1);
+  });
+});
+
+// Review 2026-12-14: Online's project page is its own (OnlineProjectShell), which never supplied the Reopen, so its
+// closed Preview offered none. The page's composable supplies it, so every host that uses it does.
+describe("the Reopen the page supplies", () => {
+  it("reaches what the page shows, reopens the project and says while it is reopening", async () => {
+    fakeDocument();
+    const view = await mountOpenedPage();
+    const { reopen, reopening } = view.supplied.reopen;
+    expect(view.supplied.reopen).not.toBe(NO_PROJECT_REOPEN);
+    expect(Vue.unref(reopening)).toBe(false);
+    const reopened = reopen();
+    await settle();
+    expect(mocks.requests).toHaveLength(2);
+    expect(mocks.requests[1].options.path).toBe("/api/app/dogandgroom/vibe64/project-runtime/open");
+    expect(Vue.unref(reopening)).toBe(true);
+    mocks.requests[1].resolve(success);
+    expect(await reopened).toBe(true);
+    expect(Vue.unref(reopening)).toBe(false);
+  });
+});
+
+// Item 10: a failed automatic reopen leaves the visible notice and its Reopen.
+describe("an automatic reopen that fails", () => {
+  it("keeps the idle notice and the refusal's words, and reopens only from Reopen", async () => {
+    fakeDocument();
+    const view = await mountOpenedPage();
+    const push = vi.spyOn(view.router, "push");
+    connection("disconnect");
+    mocks.projectsRead.mockResolvedValue({ data: projectsAnswer({ open: false, closeReason: "idle-timeout" }) });
+    connection("connect");
+    await settle();
+    expect(mocks.requests).toHaveLength(2);
+    mocks.requests[1].reject(Object.assign(new Error("Close another project to open this one."), { status: 409 }));
+    await settle();
+    expect(view.page.projectClosedNotice.value).toMatch(/^Idle cleanup closed this project\. Your chat is kept/u);
+    expect(view.page.projectRuntimeError.value).toBe("Close another project to open this one.");
+    expect(push).not.toHaveBeenCalled();
+    // Nothing reopens by itself.
+    await settle();
+    expect(mocks.requests).toHaveLength(2);
+    const reopening = view.page.reopenProject();
+    await settle();
+    expect(mocks.requests).toHaveLength(3);
+    expect(mocks.requests[2].options.path).toBe("/api/app/dogandgroom/vibe64/project-runtime/open");
+    mocks.requests[2].resolve(success);
+    expect(await reopening).toBe(true);
+    expect(view.page.projectClosedNotice.value).toBe("");
   });
 });

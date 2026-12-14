@@ -1,6 +1,16 @@
+// Plan allowance reads itself once a minute while shown, and a server read may start a one-shot Claude
+// (Vibe64AgentPlanUsage.vue), so a reconnect leaves it to that poll and to Vue Query's reconnect, which honour its age.
+const OWN_POLL_READS = new Set(["vibe64-agent-plan-usage"]);
+
+/**
+ * A Vibe64 read: its key starts with "vibe64", "vibe64." (the GitHub and integration panels') or "vibe64-" (the plan
+ * line's and passes'); `vibe64LiveQueryRecovery.vitest.js` fails on a Vibe64 key this leaves out. The command
+ * resources' keys ("vibe64.sessions.create", "vibe64.issueEditor"…) match too: they are disabled queries, which a
+ * refetch never sends.
+ */
 function isVibe64LiveQuery(query = {}) {
-  const queryKey = Array.isArray(query.queryKey) ? query.queryKey : [];
-  return queryKey[0] === "vibe64";
+  const resource = Array.isArray(query.queryKey) ? query.queryKey[0] : "";
+  return typeof resource === "string" && /^vibe64(?:$|[.-])/u.test(resource) && !OWN_POLL_READS.has(resource);
 }
 
 /**

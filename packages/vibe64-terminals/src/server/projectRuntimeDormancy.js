@@ -1,11 +1,10 @@
 import { timestampMs } from "@local/vibe64-execution/server";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
+import { PROJECT_RUNTIME_DORMANT_CLOSE_AFTER_MS, PROJECT_RUNTIME_IDLE_TIMEOUT_REASON } from "../shared/projectRuntimeDormancy.js";
 import { sessionHasActiveAgentRun, sessionRecordId } from "./serviceSessionRecords.js";
 
-const PROJECT_RUNTIME_DORMANT_CLOSE_AFTER_MS = 30 * 60 * 1000;
 const PROJECT_RUNTIME_DORMANCY_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
-const PROJECT_RUNTIME_IDLE_TIMEOUT_REASON = "idle-timeout";
 
 function normalizePositiveDurationMs(value, fallback) {
   const normalized = Number.parseInt(String(value ?? "").trim(), 10);

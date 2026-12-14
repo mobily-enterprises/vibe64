@@ -15,6 +15,9 @@ import { ROUTE_VISIBILITY_PUBLIC } from "@jskit-ai/kernel/shared/support/visibil
 import { useCommand } from "@jskit-ai/http-web/client/composables/useCommand";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { followHeldRequest } from "@/lib/vibe64HeldRequest.js";
+import { refetchEndpointResource } from "@/lib/vibe64EndpointResourceRefetch.js";
+import { PROJECT_RUNTIME_IDLE_TIMEOUT_REASON } from "@local/vibe64-terminals/shared/projectRuntimeDormancy";
+import { VIBE64_PROJECT_REOPEN_KEY } from "@/lib/vibe64ProjectReopen.js";
 import {
   useVibe64ProjectsResource
 } from "@/composables/useVibe64ProjectsResource.js";
@@ -52,6 +55,7 @@ const USAGE_RECORDING_STRIP_HOST_ID = "studio-home-shell-usage-recording-strip";
 const PHONE_BAR_MEDIA_QUERY = "(max-width: 600px)";
 const PROJECT_RUNTIME_OPEN_API_PATH = "/api/vibe64/project-runtime/open";
 const PROJECT_OPEN_NOT_WORDED = "The project could not be opened. Try again.";
+const PROJECT_IDLE_CLOSED_NOTICE = "Idle cleanup closed this project. Your chat is kept: sending your message, or Reopen, opens the project again.";
 const PROJECT_OPEN_LOST_CONTACT = "Vibe64 could not be reached to open this project. Check your connection and try again.";
 // An open that arrives while idle cleanup closes the project waits for that Close, which can outlast the hosted
 // edge's minute: the server answers opening while it waits, and the same open is repeated until its outcome, after an
@@ -120,6 +124,12 @@ function useVibe64AppPage() {
   const projectRuntimeError = computed(() => projectOpenFailure.value?.key === projectOpenKey.value
     ? projectOpenFailure.value.message : "");
   let attemptedProjectOpenKey = "";
+  // Coming back to the project (see catchUpProjectRuntime): the connection dropped since the last connect, a return
+  // that came while the tab was hidden and is caught up when it is shown, and the catch-up under way, which a second
+  // return joins.
+  let realtimeDisconnected = false;
+  let projectReturnOwed = false;
+  let projectRuntimeCatchUp = null;
   const projectSelection = useVibe64ProjectsResource({
     // No project open (a lesson without a practice project): nothing to read.
     enabled: computed(() => Boolean(projectSlug.value)),
@@ -149,6 +159,10 @@ function useVibe64AppPage() {
     surfaceId: VIBE64_SURFACE_ID,
     writeMethod: "POST"
   });
+  const projectReopening = computed(() => openProjectRuntimeCommand.isRunning);
+  // Whatever the page shows (a closed project's Preview) reopens the project as the page's closed notice does, on
+  // every host whose project page uses this composable.
+  provide(VIBE64_PROJECT_REOPEN_KEY, { reopen: reopenProject, reopening: projectReopening });
   const projectLoadError = projectSelection.loadError;
   const projects = projectSelection.projects;
   const learning = useVibe64Learning();
@@ -278,6 +292,22 @@ function useVibe64AppPage() {
     }
   });
 
+  // The first connect, at load, is not a return: the page's own open covers it.
+  useRealtimeEvent({
+    event: "disconnect",
+    onEvent: () => { realtimeDisconnected = true; }
+  });
+
+  useRealtimeEvent({
+    event: "connect",
+    onEvent: () => {
+      if (!realtimeDisconnected) return;
+      realtimeDisconnected = false;
+      projectReturnOwed = true;
+      return catchUpProjectRuntime();
+    }
+  });
+
   watch(projectSlug, () => {
     projectClosedNotice.value = "";
     retryProjectRuntime();
@@ -319,11 +349,13 @@ function useVibe64AppPage() {
       setChatCollapsed(true);
     }
     colleagueLayout.value = layoutOwner;
+    globalThis.document?.addEventListener("visibilitychange", catchUpProjectRuntimeWhenShown);
   });
 
   onBeforeUnmount(() => {
     if (colleagueLayout.value === layoutOwner) colleagueLayout.value = null;
     removeProjectNavigation();
+    globalThis.document?.removeEventListener("visibilitychange", catchUpProjectRuntimeWhenShown);
     setHomeShellActive(false);
     for (const stop of stopMediaQueries.splice(0)) stop();
   });
@@ -356,7 +388,7 @@ function useVibe64AppPage() {
     openProject,
     pageError,
     projectClosedNotice,
-    projectReopening: computed(() => openProjectRuntimeCommand.isRunning),
+    projectReopening,
     reopenProject,
     previewToolbarHostId: PREVIEW_TOOLBAR_HOST_ID,
     previewToolbarHostVisible,
@@ -468,7 +500,44 @@ function useVibe64AppPage() {
   }
 
   async function reopenProject() {
-    if (await openProjectRuntimeForSlug(projectSlug.value)) projectClosedNotice.value = "";
+    const opened = Boolean(await openProjectRuntimeForSlug(projectSlug.value));
+    if (opened) projectClosedNotice.value = "";
+    return opened;
+  }
+
+  // Only a return still owed: while the connection stays up the page hears a close as it happens, and a connection
+  // that died while the tab was hidden reconnects when it is shown (vibe64RealtimeLiveness.js), which is a return.
+  // Showing the tab alone reads nothing.
+  function catchUpProjectRuntimeWhenShown() {
+    if (projectReturnOwed) void catchUpProjectRuntime();
+  }
+
+  // The person came back (a reconnect): the project may have closed meanwhile, its close event missed. One fresh read
+  // of the projects says: a project closed only for being idle reopens, one closed for any other reason (or none
+  // recorded) goes the closed path, never reopened. A hidden tab owes the return until it is shown.
+  function catchUpProjectRuntime() {
+    if (globalThis.document?.hidden) return null;
+    projectReturnOwed = false;
+    if (projectRuntimeCatchUp) return projectRuntimeCatchUp;
+    const slug = projectSlug.value;
+    // The page's own open, under way or failed with its Retry, covers the project.
+    if (!slug || !projectRuntimeReady.value || openProjectRuntimeCommand.isRunning) return null;
+    projectRuntimeCatchUp = (async () => {
+      // Joins the read reconnect recovery already started (vibe64LiveQueryRecovery.js).
+      const result = await refetchEndpointResource(projectSelection.resource);
+      if (result?.isError || slug !== projectSlug.value) return;
+      const runtime = projectRecord(result?.data, slug)?.runtime;
+      if (runtime?.open !== false) return;
+      const runtimeCloseReason = String(runtime.closeReason || "");
+      if (runtimeCloseReason !== PROJECT_RUNTIME_IDLE_TIMEOUT_REASON) {
+        handleProjectRuntimeClosed({ projectSlug: slug, runtimeCloseReason, message: "Project is closed." });
+        return;
+      }
+      // A failed reopen keeps its own message where the open reports it, and the notice's Reopen, unless the person
+      // moved to another project meanwhile.
+      if (!await reopenProject() && slug === projectSlug.value) projectClosedNotice.value = PROJECT_IDLE_CLOSED_NOTICE;
+    })().finally(() => { projectRuntimeCatchUp = null; });
+    return projectRuntimeCatchUp;
   }
 
   function handleProjectRuntimeClosed(payload = {}) {
@@ -477,7 +546,13 @@ function useVibe64AppPage() {
     // closed project close it again and keep the page too.
     if (projectClosedNotice.value ||
         (payload.runtimeDormantClose === true && [...unsentChats].some(unsent => unsent()))) {
-      projectClosedNotice.value = "Idle cleanup closed this project. Your chat is kept: sending your message, or Reopen, opens the project again.";
+      projectClosedNotice.value = PROJECT_IDLE_CLOSED_NOTICE;
+      return;
+    }
+    // Closed by idle cleanup while nobody looked at this tab: it keeps the project and owes the return, which
+    // reopens it when the person comes back to the tab.
+    if (payload.runtimeDormantClose === true && globalThis.document?.hidden) {
+      projectReturnOwed = true;
       return;
     }
     const closedSlug = String(payload.projectSlug || projectSlug.value || "").trim();
@@ -539,6 +614,13 @@ function projectRuntimeClosedPayloadMatches(payload, currentSlug = "", { practic
     return false;
   }
   return String(event.action || "").trim() === "runtime-closed" && event.runtime?.open === false;
+}
+
+// The project's record in a projects read: the selected project, or its entry in the list.
+function projectRecord(selection, slug) {
+  const current = normalizeObject(selection?.currentProject);
+  if (current.slug === slug) return current;
+  return (Array.isArray(selection?.projects) ? selection.projects : []).find(project => project?.slug === slug) || null;
 }
 
 function openProjectSwitcherProjects(projects = []) {

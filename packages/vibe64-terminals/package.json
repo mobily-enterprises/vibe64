@@ -28,6 +28,7 @@
     "./server/savedEnvValueLinks": "./src/server/savedEnvValueLinks.js",
     "./server/nativeConversationBindings": "./src/server/nativeConversationRetirement.js",
     "./shared/launchPreviewProtocol": "./src/shared/launchPreviewProtocol.js",
+    "./shared/projectRuntimeDormancy": "./src/shared/projectRuntimeDormancy.js",
     "./shared/assistantWorkPlan": "./src/shared/assistantWorkPlan.js",
     "./shared/assistantNextStep": "./src/shared/assistantNextStep.js",
     "./shared/sessionWorkProblem": "./src/shared/sessionWorkProblem.js",

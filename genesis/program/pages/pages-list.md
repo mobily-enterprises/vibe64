@@ -30,6 +30,9 @@ Project members find, keep and tidy a project's pages in one Dashboard list.
   the page and every kept version for everyone. The member's starred pages
   come first under Current, each row starting with its star (see
   `stars.md`).
+- The list reads itself again when Pages' changed event (`vibe64.pages.changed`) announces a
+  change to one of the project's pages, and whenever the live connection comes
+  back; only the latest read shows its answer, and none after the list closes.
 - Actions, each a project operation behind the project access check and never an
   AI tool: `vibe64.pages.list` (`GET /api/app/:slug/vibe64/pages`),
   `vibe64.pages.read` (`GET …/pages/:pageId`), `vibe64.pages.archive` and

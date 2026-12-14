@@ -270,6 +270,7 @@ test targets. External URLs do not acquire this managed Preview transaction.
 - `src/lib/vibe64PreviewIdentity.js`
 - `src/lib/vibe64PreviewPick.js`
 - `src/lib/vibe64PreviewStatusText.js`
+- `src/lib/vibe64ProjectReopen.js`
 - `src/composables/useVibe64LearningOrientation.js`
 
 ## Public contract
@@ -1051,6 +1052,16 @@ someone asks for opens a closed project first (`openProjectRuntimeForStart`,
 closed one.
 Dormant close and project deletion use that same owner. Managed exact-owner stop
 can clean a predecessor server’s service without its original source directory.
+A closed project's output status (`state: "project_closed"`) carries the reason
+recorded at the close, `project-runtime-marker-missing` only when none was. Preview
+names an idle close **Closed after 30 minutes idle** (from the shared
+`PROJECT_RUNTIME_DORMANT_CLOSE_AFTER_MS`) and any other **Project is closed**, and
+offers **Reopen** whenever the project page provides its reopen
+(`VIBE64_PROJECT_REOPEN_KEY`, provided by `useVibe64AppPage`, so public's and
+Online's project pages both have it). The output status reads again when its project's
+`runtime-opened` or `runtime-closed` event arrives.
+Evidence: `tests/client/vibe64OutputControls.vitest.js`,
+`tests/client/useVibe64OutputStatus.vitest.js`.
 A `per session` declaration uses the same service owner and serialized launch path,
 with session identity in its execution selector and map key. It launches from that
 session's source using the session environment, reuses its live handle across

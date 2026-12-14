@@ -39,6 +39,7 @@ function useVibe64PreviewPresentation({ address, frame, identity, outputs, props
     previewCanRestart,
     previewCanStart,
     previewMessage,
+    previewReason,
     previewState,
     terminalCanRestart,
     terminalCanRetry,
@@ -155,6 +156,7 @@ function useVibe64PreviewPresentation({ address, frame, identity, outputs, props
   const previewNotice = computed(() => launchPreviewNotice({
     launchError: launchError.value,
     message: previewMessage.value,
+    reason: previewReason?.value || "",
     state: previewState.value
   }));
   const embeddedTerminalFrameVisible = computed(() => Boolean(
@@ -230,6 +232,7 @@ function useVibe64PreviewPresentation({ address, frame, identity, outputs, props
     previewInFlightText: previewInFlightText.value,
     previewManualStartAvailable: embeddedManualStartButtonVisible.value,
     previewMessage: previewMessage.value,
+    previewReason: previewReason?.value || "",
     previewState: previewState.value,
     previewStartUnavailableReason: outputSetupUnavailableReason.value,
     launchStarting: launchStarting.value,

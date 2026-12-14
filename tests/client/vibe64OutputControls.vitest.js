@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
+// JSKIT's v-pending, recording its state on its button.
+vi.mock("@jskit-ai/shell-web/client/directives/vPending", () => {
+  const record = (element, binding) => { element.pending = Boolean(binding.value); };
+  return { vPending: { mounted: record, updated: record } };
+});
+
 import {
   AUTO_START_ATTEMPT_COOLDOWN_MS,
   AUTO_START_STABILITY_DELAY_MS,
@@ -53,6 +59,93 @@ import {
   managedPreviewTarget,
   preferredPreviewTarget
 } from "@local/studio-terminal-core/shared";
+import { readFileSync } from "node:fs";
+import { compile } from "@vue/compiler-dom";
+import { compileScript, parse } from "@vue/compiler-sfc";
+import * as VueRuntime from "vue";
+import { createRenderer, createSSRApp, h, nextTick, ref, ssrContextKey } from "vue";
+import { renderToString } from "@vue/server-renderer";
+import { createVuetify } from "vuetify";
+import Vibe64PreviewStatus from "../../src/components/studio/Vibe64PreviewStatus.vue";
+import { useVibe64PreviewPresentation } from "../../src/composables/useVibe64PreviewPresentation.js";
+import { NO_PROJECT_REOPEN, VIBE64_PROJECT_REOPEN_KEY } from "../../src/lib/vibe64ProjectReopen.js";
+import { launchPreviewEmptyText, launchPreviewNotice } from "../../src/lib/vibe64PreviewStatusText.js";
+
+// A closed project's Preview surface: the presentation's own notice over refs that are false until set.
+function closedPreviewSurface(reason) {
+  const parts = {};
+  const refs = (values = {}) => new Proxy({}, {
+    get(target, name) {
+      if (!(name in target)) target[name] = ref(name in values ? values[name] : name === "outputTargets" ? [] : false);
+      return target[name];
+    }
+  });
+  for (const name of ["address", "frame", "identity", "recovery", "targets"]) parts[name] = refs();
+  parts.outputs = refs({ previewMessage: "Project is closed.", previewReason: reason, previewState: "project_closed" });
+  parts.props = { embeddedPreview: true, session: null };
+  const presentation = useVibe64PreviewPresentation(parts);
+  const surface = { ...presentation };
+  for (const name of ["acceptResourceRetry", "embeddedManualStartButtonDisabled", "embeddedManualStartButtonVisible",
+    "forceStartEmbeddedPreview", "loading", "operationBusy", "previewCanShowLog", "previewState", "previewSuspended",
+    "previewUrl", "recheckResourceAdmission", "recoverEmbeddedPreview", "resourceAdmissionId", "resumePreview",
+    "retryLaunchStatus", "retryPreviewWorkspaceSetup", "showLaunchLog"]) {
+    if (!(name in surface)) surface[name] = parts.outputs[name];
+  }
+  return surface;
+}
+
+function renderClosedPreview(reason, projectReopen) {
+  const view = createSSRApp({ render: () => h(Vibe64PreviewStatus, { surface: closedPreviewSurface(reason) }) });
+  view.use(createVuetify({ ssr: true }));
+  view.provide(VIBE64_PROJECT_REOPEN_KEY, projectReopen);
+  return renderToString(view);
+}
+
+// The Preview's template compiled for the browser (the test runner compiles the component for the server only).
+const previewStatusFile = new URL("../../src/components/studio/Vibe64PreviewStatus.vue", import.meta.url).pathname;
+const { descriptor: previewStatusSfc } = parse(readFileSync(previewStatusFile, "utf8"), { filename: previewStatusFile });
+const previewStatusRender = new Function("Vue", compile(previewStatusSfc.template.content, {
+  bindingMetadata: compileScript(previewStatusSfc, { id: "preview-status" }).bindings,
+  mode: "function",
+  prefixIdentifiers: true
+}).code)(VueRuntime);
+
+// A closed project's Preview, mounted: its Reopen button, whose click and pending state the test drives.
+function mountClosedPreview(reason, projectReopen) {
+  const renderer = createRenderer({
+    createElement: (type) => ({ type, children: [], props: {} }),
+    createText: (text) => ({ type: "text", text, children: [] }),
+    createComment: (text) => ({ type: "comment", text, children: [] }),
+    insert(node, parent, anchor) {
+      node.parent = parent;
+      const index = anchor ? parent.children.indexOf(anchor) : -1;
+      if (index < 0) parent.children.push(node); else parent.children.splice(index, 0, node);
+    },
+    remove(node) {
+      const index = node.parent?.children.indexOf(node) ?? -1;
+      if (index >= 0) node.parent.children.splice(index, 1);
+    },
+    parentNode: (node) => node.parent,
+    nextSibling: (node) => node.parent?.children[node.parent.children.indexOf(node) + 1] || null,
+    patchProp: (node, key, _old, value) => { node.props[key] = value; },
+    setElementText: (node, text) => { node.children = [{ type: "text", text, children: [] }]; },
+    setText: (node, text) => { node.text = text; }
+  });
+  const PreviewStatus = { ...Vibe64PreviewStatus, render: previewStatusRender };
+  const app = renderer.createApp({ render: () => h(PreviewStatus, { surface: closedPreviewSurface(reason) }) });
+  const element = (tag) => ({ setup: (_props, { attrs, slots }) => () => h(tag, attrs, slots.default?.()) });
+  app.component("VBtn", element("button"));
+  app.component("VIcon", element("i"));
+  // The server-compiled component registers its styles with the SSR context as it sets up.
+  app.provide(ssrContextKey, { modules: new Set() });
+  app.provide(VIBE64_PROJECT_REOPEN_KEY, projectReopen);
+  const root = { children: [], props: {} };
+  app.mount(root);
+  const find = (node) => Object.hasOwn(node.props || {}, "data-vibe64-preview-reopen") ? node
+    : node.children.map(find).find(Boolean) || null;
+  const text = (node) => node.type === "text" ? node.text : node.children.map(text).join("");
+  return { app, reopenButton: () => find(root), text };
+}
 
 describe("Vibe64 launch controls", () => {
   it("names each app identity Preview skips, with its reason, and a file it can't read", () => {
@@ -417,6 +510,57 @@ describe("Vibe64 launch controls", () => {
     expect(normalizeLaunchPreview({
       state: "project_closed"
     }).message).toBe("Project is closed.");
+  });
+
+  it("names an idle close in Preview, and offers the page's Reopen for any close", async () => {
+    expect(normalizeLaunchPreview({ reason: "idle-timeout", state: "project_closed" }).reason).toBe("idle-timeout");
+    expect(launchPreviewNotice({ message: "Project is closed.", reason: "idle-timeout", state: "project_closed" })).toEqual({
+      message: "Vibe64 closes a project after 30 minutes without activity. Reopen restarts it.",
+      title: "Closed after 30 minutes idle"
+    });
+    expect(launchPreviewEmptyText({ previewMessage: "Project is closed.", previewReason: "idle-timeout", previewState: "project_closed" }))
+      .toBe("Closed after 30 minutes idle. Vibe64 closes a project after 30 minutes without activity. Reopen restarts it.");
+    for (const reason of ["user-close-project", "project-runtime-marker-missing", ""]) {
+      expect(launchPreviewNotice({ message: "Project is closed.", reason, state: "project_closed" })).toEqual({
+        message: "Project is closed.",
+        title: "Project is closed"
+      });
+    }
+
+    const reopen = vi.fn();
+    const idleHtml = await renderClosedPreview("idle-timeout", { reopen, reopening: ref(false) });
+    expect(idleHtml).toContain("Closed after 30 minutes idle");
+    expect(idleHtml).toContain("data-vibe64-preview-reopen");
+    expect(idleHtml).toMatch(/data-vibe64-preview-reopen[\s\S]*?>\s*Reopen\s*</u);
+    const deliberateHtml = await renderClosedPreview("user-close-project", { reopen, reopening: ref(false) });
+    expect(deliberateHtml).toContain("Project is closed.");
+    expect(deliberateHtml).not.toContain("minutes idle");
+    expect(deliberateHtml).toContain("data-vibe64-preview-reopen");
+    expect(await renderClosedPreview("idle-timeout", { reopen, reopening: ref(true) }))
+      .toMatch(/data-vibe64-preview-reopen[\s\S]*?>\s*Reopening…\s*</u);
+    // Without a project page to reopen it, the Preview offers no Reopen.
+    expect(await renderClosedPreview("idle-timeout", NO_PROJECT_REOPEN)).not.toContain("data-vibe64-preview-reopen");
+
+    // Pressed, Reopen runs the page's reopen, then says Reopening… and stays pending (JSKIT's v-pending, which ignores
+    // a second press) until the reopen settles.
+    const reopening = ref(false);
+    const pageReopen = vi.fn(() => { reopening.value = true; });
+    const view = mountClosedPreview("idle-timeout", { reopen: pageReopen, reopening });
+    try {
+      const button = view.reopenButton();
+      expect(view.text(button).trim()).toBe("Reopen");
+      expect(button.pending).toBe(false);
+      button.props.onClick();
+      expect(pageReopen).toHaveBeenCalledTimes(1);
+      await nextTick();
+      expect(view.text(view.reopenButton()).trim()).toBe("Reopening…");
+      expect(view.reopenButton().pending).toBe(true);
+      reopening.value = false;
+      await nextTick();
+      expect(view.reopenButton().pending).toBe(false);
+    } finally {
+      view.app.unmount();
+    }
   });
 
   it("normalizes legacy launch preview targets into preview status", () => {

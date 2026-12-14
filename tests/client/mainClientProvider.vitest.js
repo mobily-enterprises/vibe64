@@ -23,20 +23,30 @@ import {
 
 function createRealtimeDouble() {
   const listeners = new Map();
+  const listenersOf = (event) => listeners.get(event) || listeners.set(event, new Set()).get(event);
+  const pings = new Set();
 
   return {
+    pingListeners: () => pings.size,
     socket: {
+      // Socket.IO's manager, which emits the server's pings.
+      io: {
+        on(event, listener) {
+          if (event === "ping") pings.add(listener);
+        },
+        off(event, listener) {
+          if (event === "ping") pings.delete(listener);
+        }
+      },
       on(event, listener) {
-        listeners.set(event, listener);
+        listenersOf(event).add(listener);
       },
       off(event, listener) {
-        if (listeners.get(event) === listener) {
-          listeners.delete(event);
-        }
+        listenersOf(event).delete(listener);
       }
     },
     emit(event) {
-      return listeners.get(event)?.();
+      return Promise.all([...listenersOf(event)].map((listener) => listener()));
     }
   };
 }
@@ -81,6 +91,23 @@ describe("MainClientProvider realtime integration", () => {
     await realtime.emit("connect");
     expect(invalidateQueries).toHaveBeenCalledTimes(1);
     expect(refetchQueries).toHaveBeenCalledTimes(1);
+  });
+
+  it("watches the connection's liveness from start to shutdown", async () => {
+    const realtime = createRealtimeDouble();
+    const runtime = createCapabilityRuntime({
+      providers: [MainClientProvider],
+      inputs: {
+        "client.components": { register() {} },
+        "client.query": { invalidateQueries: vi.fn(), refetchQueries: vi.fn() },
+        "client.realtime": realtime
+      }
+    });
+
+    await runtime.start();
+    expect(realtime.pingListeners()).toBe(1);
+    await runtime.shutdown();
+    expect(realtime.pingListeners()).toBe(0);
   });
 
   it("recognises Vibe64 live queries by their key", () => {
