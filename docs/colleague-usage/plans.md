@@ -276,17 +276,19 @@ time:
   final check before a turn
   received your message, the AI answers it as a request of your own (the chat
   shows **Answer my message above.**).
-- When the AI asks you something, the plan stops
-  (**Plan stopped: the AI needs your answer: reply, then press Retry**): reply
-  in chat, then press **Retry**. Your reply alone doesn't carry the plan on.
-- When the AI says it waits for something outside the chat (another session's
-  commit, a deploy finishing, a test machine, a release, a person outside the
-  chat, your go-ahead), the plan waits, saying what for in the AI's own words
-  (**Waiting for: the shop session to commit its recordings**), with no button.
-  The next message the session receives carries the plan on as its next turn:
-  yours, Colleague's or another session's (that session telling it the commit
-  is in, say). The session doesn't show **Needs you** meanwhile. Every other
-  stop goes on only with **Retry** (or **Fix it**).
+- Anything the AI needs from you (an answer, an OK, a choice) must be a
+  numbered question, and it stops the plan
+  (**Plan stopped: the AI needs your answer: reply, then press Retry**), with
+  **Needs you** on the session: reply in chat, then press **Retry**. Your reply
+  alone doesn't carry the plan on.
+- A wait is only for something outside you: another session's commit, a
+  deploy finishing, a test machine, a release, or a pause you asked for. The
+  plan waits, saying what for in the AI's own words (**Waiting for: the shop
+  session to commit its recordings**), with no button. The next message the
+  session receives carries the plan on as its next turn: yours, Colleague's or
+  another session's (that session telling it the commit is in, say). The
+  session doesn't show **Needs you** meanwhile. Every other stop goes on only
+  with **Retry** (or **Fix it**).
 - To change the plan mid-build, just ask (**also add X**): the running turn hands
   over to Senior, Senior changes the plan, and the build carries on by itself.
 

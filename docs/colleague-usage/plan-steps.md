@@ -70,17 +70,19 @@ runs after it: run passes from [Passes](passes.md) when you want them.
 - **Stopped**: a part of the final check failed again after its one automatic
   fix, the check couldn't run, you
   pressed **Stop**, the AI asked you something, the AI said it waits for
-  something outside the chat, the AI ended its turn without
+  something outside you, the AI ended its turn without
   finishing, two turns made no progress, or the AI's turn was interrupted (a
   lost connection, a usage limit, a sign-in, the editor stopping unexpectedly).
   Your messages never stop a plan that is being built; only **Stop** does (see
   [Talking to the AI while a plan is built](plans.md#talking-to-the-ai-while-a-plan-is-built)).
   While the plan is Checking or Stopped, nothing saves its work by itself (see
   [What the chat shows](chat-settings.md#what-the-chat-shows)).
-  When the AI needs your answer, reply in chat, then press **Retry**. When it
-  waits for something outside the chat (**Waiting for: …**), the next message
-  the session receives carries the plan on: yours, Colleague's or another
-  session's.
+  Anything the AI needs from you (an answer, an OK, a choice) must be a
+  numbered question: reply in chat, then press **Retry**. A wait is only for
+  something outside you (another session's commit, a deploy finishing, a test
+  machine, a release, or a pause you asked for): it shows **Waiting for: …**,
+  and the next message the session receives carries the plan on, yours,
+  Colleague's or another session's.
   **Retry** goes back to where it stopped: the final check runs
   again, or Building's next turn. Where something failed, **Fix it** goes back
   to Building with the AI told what failed. The first failure of a final check
@@ -120,8 +122,8 @@ one line, and **More** shows the whole of it.
 | **Plan: building · Review and Deslop** | **Stop**, while the AI's turn runs | Every item is proven: the plan's Review and Deslop runs |
 | **Plan: waiting on background commands · the full test suite, part 2 of 4 (unit tests)** (or **Plan: waiting on background commands · the full test suite**, when the host doesn't say which part runs) ▶ and **Stop**, with or without an AI turn | Vibe64 runs the project's whole Verification, one part after another, every part, and reports every part that fails; **Stop** stops it and reports no failure. See [The plan's final check](full-test-suite.md) |
 | **Plan stopped: tests still failing after one fix** (or **Plan stopped: the final check couldn't run**), the AI's explanation in the chat | **Fix it**, **Retry** | Something stopped the plan; see [When the plan stops](#when-the-plan-stops) |
-| **Plan stopped: the AI needs your answer: reply, then press Retry** | **Retry** | The AI asked you something: reply in chat, then press **Retry**; your reply alone doesn't carry the plan on |
-| **Waiting for: the shop session to commit its recordings** (the AI's own words) and **The next message carries the plan on, yours or another session's.** | none | The AI said its plan waits for something outside the chat: another session's commit, a deploy finishing, a test machine, a release, a person outside the chat, your go-ahead. The next message the session receives, yours, Colleague's or another session's, carries the plan on as its next turn. The session doesn't show **Needs you** |
+| **Plan stopped: the AI needs your answer: reply, then press Retry** | **Retry** | The AI asked you a numbered question, as it must for anything it needs from you (an answer, an OK, a choice): reply in chat, then press **Retry**; your reply alone doesn't carry the plan on. The session shows **Needs you** |
+| **Waiting for: the shop session to commit its recordings** (the AI's own words) and **The next message carries the plan on, yours or another session's.** | none | The AI said its plan waits for something outside you: another session's commit, a deploy finishing, a test machine, a release, or a pause you asked for. The next message the session receives, yours, Colleague's or another session's, carries the plan on as its next turn. The session doesn't show **Needs you** |
 | **Plan is paused. A message was received. Press 'Resume'.** | **Resume** | Your message arrived while the final check ran in an AI turn rather than on the host's check runner, between that check's turns: it went to the AI at once, and the plan paused. **Resume** carries the plan on from where it paused, as **Retry** does for other stops; while the AI's answer runs it is greyed out, with no line under it, since the final check it runs again never runs beside an answer. A plan being built never pauses for a message |
 | **Needs you: 1 of 6 built, 0 tested · Replies join their thread** and **It asked 2 questions. Answer below; your reply goes back to it.** | **Stop**, while the work waits for your reply | The AI asked you something; your reply goes back to it |
 | **Did the AI get …?** | **Check delivery** | Vibe64 couldn't confirm the AI got the step; **Check delivery** asks again without sending it twice |
@@ -162,13 +164,14 @@ What stops a plan, each with its own words after **Plan stopped:**: the final
 check failed again after its one automatic fix; the check couldn't run; you
 pressed **Stop**; the AI ended its turn without
 finishing; 2 turns went by without progress; or the AI's turn was interrupted
-(a lost connection, a usage limit, a sign-out). When the AI needs your answer
-(it asked you something), the card is **Plan
-stopped: the AI needs your answer: reply, then press Retry**: reply in chat,
-then press **Retry**. When the AI says it waits for something outside the chat,
-the card says what, in the AI's words (**Waiting for: …**), with no button and
-the clock: the next message the session receives carries the plan on, and
-nothing else is needed from you. A message of yours never
+(a lost connection, a usage limit, a sign-out). Anything the AI needs from
+you (an answer, an OK, a choice) must be a numbered question; then the card is
+**Plan stopped: the AI needs your answer: reply, then press Retry**: reply in
+chat, then press **Retry**. A wait is only for something outside you (another
+session's commit, a deploy finishing, a test machine, a release, or a pause you
+asked for): the card says what, in the AI's words (**Waiting for: …**), with no
+button and the clock; the next message the session receives carries the plan
+on, and nothing else is needed from you. A message of yours never
 stops or pauses a plan that is being built. Only while the final check runs in
 an AI turn (not on the host's check runner) does a message sent between that
 check's turns pause it, and its card is the one line **Plan is paused. A

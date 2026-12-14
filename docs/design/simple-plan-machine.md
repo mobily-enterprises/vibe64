@@ -52,9 +52,10 @@ progress); Retry for every reason.
   (`question`: "Plan stopped: the AI needs your answer: reply, then press
   Retry", with Retry); the reply is a request of its own, told to say Retry,
   and Retry carries the plan on (11 Dec 2026, retiring item 33's answer that
-  carried it on by itself: one way on for every stop). Where its `wait` report
-  names something outside the chat (its required `waitsFor`, one line in the
-  AI's words), the plan stops as `wait` ("Waiting for: <waitsFor>", no button,
+  carried it on by itself: one way on for every stop); anything the AI needs
+  from the person (an answer, an OK, a choice) must be such a numbered question.
+  A `wait` is only for something outside the person: where its report names it
+  (its required `waitsFor`, one line in the AI's words), the plan stops as `wait` ("Waiting for: <waitsFor>", no button,
   not needing the person), and the next message the session receives, the
   person's, Colleague's or another session's, carries it on as Retry would,
   with that message's words (14 Dec 2026, the owner: "It's insane that it asks

@@ -485,18 +485,20 @@ test("a person's Save while the session's turn runs, through the real Save, is n
   const saved = await bounded(p.work.saveToCurrentDestination("session-1", { vibe64User: PERSON }), "the person's Save");
   assert.equal(saved.ok, true, saved.error);
   assert.equal(await p.canonicalFile("feature.txt"), "an earlier turn's work");
-  // The turn changes nothing itself, reports its outcome on the plan and ends.
-  await reportOutcome(f, "wait", { involved: true, explanation: "Which store should the threads use?", waitsFor: "the person's choice of store" });
+  // The turn changes nothing itself, asks the person a numbered question, reports its outcome on the plan and ends.
+  await reportOutcome(f, "wait", { involved: true, explanation: "Which store should the threads use?", waitsFor: "your answer to question 1" });
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: f.state().messageId, text: "Build the contact threads" },
+    messages: [{ role: "assistant", text: "[1] Which store should the threads use?\nPossible answers:\n- Redis\n- PostgreSQL" }] }];
   session.agentRuns = [];
   await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: f.state().turnId } } },
     f.context);
-  // The simple plan machine (7 Dec 2026): the turn that waited stops the plan in Building, waiting for what it names
-  // (14 Dec 2026), with its words, and its request ends; nothing else runs, so the Save's commit started no plan check
-  // and no Senior's review.
+  // The simple plan machine (7 Dec 2026): the turn that asked stops the plan in Building, needing the person's answer
+  // (11 Dec 2026), and its request ends; nothing else runs, so the Save's commit started no plan check and no Senior's
+  // review.
   assert.equal(f.sends.length, 1, "the Save's commit is not the turn's change");
   const { state, stopped } = await readPlanState(f.context);
-  assert.deepEqual([state, stopped.reason, stopped.stoppedIn, stopped.summary, stopped.message], ["stopped", "wait", "building",
-    "the person's choice of store", "Which store should the threads use?"]);
+  assert.deepEqual([state, stopped.reason, stopped.stoppedIn, stopped.message], ["stopped", "question", "building",
+    "The AI needs your answer: reply in chat, then press Retry to carry the plan on."]);
 });
 
 // The owner, 13 Dec 2026: a pass is finished when its completed plan is archived, and its work stays a commit of its own

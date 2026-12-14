@@ -170,7 +170,8 @@ function finalCheckRules({ reason, part }) {
     "failing test files changed, it reruns only what failed, and every other part keeps its pass; any other change (the " +
     "app's code, a shared test helper, configuration, dependencies) reruns every part. " : "";
   return `\n\n${rerun}A failure the machine caused (load, a time limit, a broken download, a part cut off) gets no change ` +
-    "to the code: change nothing, report wait, and explain it in your reply, so the person presses Retry. Never change how " +
+    "to the code: change nothing, report wait with waitsFor naming what it waits for (the test machine, say), and explain it in " +
+    "your reply: the next message carries the plan on. Never change how " +
     "the Stack's Verification is split into parts, or what a part runs, to make the check pass: that is the person's decision.";
 }
 
@@ -192,8 +193,9 @@ function fixRequest(stopped, mode, plan, fullTestSuite) {
     message: `The plan stopped: ${stopped.message}${lines}${log}\n\n${CHECK_ENVIRONMENT_FIRST}${finalCheckRules(stopped)}\n\n` +
       "Fix what failed, keep the plan's marks as they are, then report the plan " +
       `finished: its Review and Deslop${fullTestSuite ? ", then its final check, run" : " runs"} again. Preserve completed work and do not reduce scope. ` +
-      "If you can't fix it, report wait, your reply telling the person in plain words what failed (the part and the test files it " +
-      "named), why you think so, what you tried, and what they should do: Retry, a decision only they can make, or a fix outside the code.",
+      "If you can't fix it, your reply tells the person in plain words what failed (the part and the test files it named), why " +
+      "you think so and what you tried. Anything you need from the person (an answer, an OK, a choice, a fix outside the code) " +
+      "must be a numbered question in your reply; report wait only for something outside the person, with waitsFor.",
     displayMessage: "Fix what stopped the plan.",
     ...(mode === "auto" ? { planRevision: plan.revision } : {})
   };

@@ -2656,7 +2656,9 @@ any case, quoted or with a full stop) presses that button instead of going to th
 stopped: the AI needs your answer: reply, then press Retry" (`planStopLine`) with Retry, as every stop that only waits for
 the person: the reply is a request of its own (`PLAN_ANSWER_NOTE` tells its turn to say Retry), and Retry carries the plan
 on (the owner, 11 Dec 2026: "if keeping the structure simple means answering and then clicking a button, be it. But it
-should say 'retry'"; this retires item 33's answer that carried the plan on by itself, 8 Dec 2026). A plan stopped by the AI's
+should say 'retry'"; this retires item 33's answer that carried the plan on by itself, 8 Dec 2026). Anything the AI needs from the person (an answer, an OK, a choice) must be a
+numbered question; a `wait` is only for something outside the person (another session's commit, a deploy finishing, a
+test machine, a release, or a pause the person asked for). A plan stopped by the AI's
 `wait` report (reason `wait`, `planWaitStop`) shows "Waiting for: <waitsFor>", the report's required one line in the AI's
 own words, with no button: the session doesn't need the person (`planStopNeedsPerson`), and the next message it receives,
 the person's, Colleague's or another session's, carries the plan on as Retry would, with that message's words (the owner,

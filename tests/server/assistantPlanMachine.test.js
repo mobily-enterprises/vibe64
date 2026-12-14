@@ -287,12 +287,13 @@ test("a failed final check gets one automatic Fix it, sent as the person's own, 
     assert.match(fix.input.message, fact);
   }
   // A fix that can't fix it says why in its own reply.
-  assert.match(fix.input.message, /If you can't fix it, report wait, your reply telling the person in plain words what failed/u);
+  assert.match(fix.input.message, /If you can't fix it, your reply tells the person in plain words what failed/u);
+  assert.match(fix.input.message, /Anything you need from the person \(an answer, an OK, a choice, a fix outside the code\) must be a numbered question in your reply; report wait only for something outside the person, with waitsFor\./u);
   // 10 Dec 2026 (an AI "fixed" a machine's overload by undoing a seven-part split): how the check runs again, plainly.
   for (const rule of [
     /The final check's parts that failed: unit tests\./u,
     /Run again with nothing changed, or with only the failing test files changed, it reruns only what failed, and every other part keeps its pass; any other change \(the app's code, a shared test helper, configuration, dependencies\) reruns every part\./u,
-    /A failure the machine caused \(load, a time limit, a broken download, a part cut off\) gets no change to the code: change nothing, report wait, and explain it in your reply, so the person presses Retry\./u,
+    /A failure the machine caused \(load, a time limit, a broken download, a part cut off\) gets no change to the code: change nothing, report wait with waitsFor naming what it waits for \(the test machine, say\), and explain it in your reply: the next message carries the plan on\./u,
     /Never change how the Stack's Verification is split into parts, or what a part runs, to make the check pass: that is the person's decision\./u
   ]) assert.match(fix.input.message, rule);
   assert.equal(f.state().automaticFix, true, "the request the automatic fix started says so");
@@ -832,10 +833,8 @@ test("the person's Stop stops the plan; the AI asking something, or two turns wi
 
 // Where the AI needs the person, the plan stops, and their reply, then Retry, carries it on (the owner, 11 Dec 2026: "if
 // keeping the structure simple means answering and then clicking a button, be it. But it should say 'retry'"). This
-// retires item 33 (8 Dec 2026), where the answer carried the plan on by itself: a stopped plan has one way on. The AI's
-// question stops it needing the person's answer; its "wait" report stops it too, waiting for what the report names in
-// the AI's own words (sas geoff, 11 Dec 2026: a "wait" for the person's OK stopped the plan as "ended", and the reply to
-// it neither went on nor said to press Retry).
+// retires item 33 (8 Dec 2026), where the answer carried the plan on by itself: a stopped plan has one way on. Anything
+// the AI needs from the person (an answer, an OK, a choice) is a numbered question, which stops it needing their answer.
 const ASKED = "[1] Should a blank surname be refused too?\nPossible answers:\n- Yes\n- No";
 const NEEDS_ANSWER = { reason: "question", summary: "the AI needs your answer: reply, then press Retry" };
 async function askAtTurnEnd(f) {
@@ -847,7 +846,7 @@ async function askAtTurnEnd(f) {
   assert.deepEqual(sessionWaitsForPerson({ status: "active", planStopped: stopped }),
     { needsPerson: true, waitsFor: `Plan stopped: ${NEEDS_ANSWER.summary}` }, "a question needs the person");
 }
-test("the AI's question stops the plan needing the person's answer, its wait report waiting for what it names, and Retry goes on", async (t) => {
+test("the AI's question stops the plan needing the person's answer, asked in Auto or with a wait report in Senior's chat, and Retry goes on", async (t) => {
   // Asked in Junior's implementation.
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
@@ -868,24 +867,21 @@ test("the AI's question stops the plan needing the person's answer, its wait rep
   assert.equal((await readPlanState(f.context)).state, "building");
   assert.match(f.sends.at(-1).input.message, /The person resumed the plan where it stopped; nothing failed\. Continue implementing the plan/u);
 
-  // A "wait" report from Senior's direct chat, with no question Vibe64 could read, stops it too (sas geoff), saying what it
-  // waits for in the AI's own words; the next message carries it on, with no Retry.
+  // The person's OK in Senior's direct chat (sas geoff, 11 Dec 2026: a "wait" for the person's OK on AWS changes stopped the
+  // plan as "ended"): anything the AI needs from the person is a numbered question, whatever outcome it reports, so the
+  // plan stops needing their answer, and the session shows it needs them.
   const g = await fixture(t, { mode: "senior" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await publishPlanFixture(g.context, planWith().replace("- [x] Required", "- [ ] Required"));
   await g.service.send("session-1", message("request-2", "Build the plan."), g.context);
   await startPlan(g);
   await reportOutcome(g, "wait", { involved: true, explanation: "Items 5 and 7 wait for your OK on the AWS changes.",
     waitsFor: "your OK on the AWS changes" });
+  g.context.runtime.store.readConversationTail = async () => [{ user: { messageId: g.state().messageId, text: "Build the plan." },
+    messages: [{ role: "assistant", text: "[1] May I apply the AWS changes for items 5 and 7?\nPossible answers:\n- Yes\n- No" }] }];
   await g.service.afterTurn("session-1", end(g.state()), g.context);
   const stopped = (await readPlanState(g.context)).stopped;
-  assert.deepEqual(fields(stopped, ["reason", "summary"]), { reason: "wait", summary: "your OK on the AWS changes" });
-  assert.match(stopped.message, /Items 5 and 7 wait for your OK/u, "the AI's words kept for the record");
-  const waiting = assistantNextStep({ step: (await readWorkPlanPage(g.context, { summary: true })).current.step, planContinues: true });
-  assert.deepEqual([waiting.headline, waiting.primary], ["Waiting for: your OK on the AWS changes", null]);
-  g.context.runtime.store.readConversationTail = ROUTER_TAIL;
-  await g.service.send("session-1", message("ok-1", "OK, go ahead with the AWS changes."), g.context);
-  assert.equal((await readPlanState(g.context)).state, "building", "the person's message carried the plan on");
-  assert.match(g.sends.at(-1).input.message, /OK, go ahead with the AWS changes\.[\s\S]*Continue implementing the plan/u);
+  assert.deepEqual(fields(stopped, ["reason", "summary"]), NEEDS_ANSWER);
+  assert.equal(sessionWaitsForPerson({ status: "active", planStopped: stopped }).needsPerson, true);
 });
 
 // A plan whose AI waits for something outside the chat (another session's commit, a deploy, a test machine, a release,
