@@ -194,7 +194,10 @@ No item is the full test suite: Vibe64 runs it once, as the plan's final check,
 after the plan's Review and Deslop (see [The plan's final check](full-test-suite.md)).
 It runs every part, even after one fails, until 20 tests have failed. A failure
 gets one fix by itself: Vibe64 sends **Fix it** for you, and the Review and
-Deslop and the final check run again. If the check fails again, or couldn't
+Deslop and the final check run again. That fix never waits: when the failure
+wasn't the change's (the test machine's load, a flaky test), the AI changes
+nothing, says why in the chat, and the check still runs again by itself. If
+the check fails again, or couldn't
 run, the plan stops: the card reads **Plan stopped: tests still failing after
 one fix** (or **the final check couldn't run**), and the AI explains in the
 chat what failed, why, what was tried and what to do; the plan keeps the first
@@ -287,8 +290,9 @@ time:
   session to commit its recordings**), with no button. The next message the
   session receives carries the plan on as its next turn: yours, Colleague's or
   another session's (that session telling it the commit is in, say). The
-  session doesn't show **Needs you** meanwhile. Every other stop goes on only
-  with **Retry** (or **Fix it**).
+  session doesn't show **Needs you** meanwhile. A failed final check's
+  automatic fix never waits: its check runs again by itself. Every other stop
+  goes on only with **Retry** (or **Fix it**).
 - To change the plan mid-build, just ask (**also add X**): the running turn hands
   over to Senior, Senior changes the plan, and the build carries on by itself.
 

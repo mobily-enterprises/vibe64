@@ -59,7 +59,9 @@ progress); Retry for every reason.
   not needing the person), and the next message the session receives, the
   person's, Colleague's or another session's, carries it on as Retry would,
   with that message's words (14 Dec 2026, the owner: "It's insane that it asks
-  me to retry"). To
+  me to retry"). A failed check's automatic fix never waits (refused): with
+  nothing to change it says why and reports the plan finished, so its check
+  runs again. To
   change the plan mid-build, the running turn runs `vibe64-helper plan
   handoff`, Senior changes the plan and implementation resumes by itself.
   Between turns, a message with attachments or a named pass is refused unsent.

@@ -38,6 +38,19 @@ const WAITS_FOR_MAX = 300;
 const WAIT_UNNAMED = "A wait names what it waits for: give waitsFor, one line of at most 300 characters in your own words (another " +
   "session's commit, a deploy finishing, a test machine, a release, a person outside this chat), which the person reads as " +
   "\"Waiting for: <waitsFor>\". Ask the person a decision as numbered questions in your final reply. Only a wait takes waitsFor.";
+// A failed final check's one automatic fix never waits: the check runs again once it is through, and a second failure stops
+// the plan with Retry (the owner, 9 Dec 2026). 14 Dec 2026: a fix turn that found nothing to change waited for "the final
+// check to run again on the test machine", which only Retry runs, and the plan sat waiting.
+const FIX_RECHECKS = "This request is the plan's one automatic fix after its final check failed, and the check runs again once " +
+  "it is through: a wait would stop it there. If you changed nothing because the failure wasn't the change's (load, a time " +
+  "limit, a flaky test), say why in your reply and report the plan finished (handoff with its revisions): its Review and " +
+  "Deslop and the final check then run again, and a second failure stops the plan with Retry. Anything you need from the " +
+  "person is a numbered question in your reply, which stops the plan for their answer whatever you report.";
+/**
+ * The automatic fix's own turn, which never waits (FIX_RECHECKS): not its Review and Deslop, which waits with its Needs you
+ * questions, nor its AI-run check turn (`checks`), whose every outcome but complete is the check's failure.
+ */
+const fixTurn = (state, checks) => state.automaticFix === true && state.stage === "implementation" && !checks;
 
 /**
  * Whether a request's turn may report the plan finished, which the server refuses while an item is open: an
@@ -337,6 +350,7 @@ function createAssistantRoutingOutcomes({
       const involvesPlan = planState?.state !== "stopped" && (resumes || input.expectedRevision !== undefined || state.planInvolved);
       // The AI's turn that runs the plan's final check, without a host runner: complete is its pass, any other its failure.
       const checks = assistantRunsWholeChecks(state);
+      if (input.decision === "wait" && fixTurn(state, checks)) throw failure(FIX_RECHECKS, "vibe64_assistant_workflow_fix_rechecks");
       // The plan's Review and Deslop: the one turn that completes a plan.
       const planReview = assistantRunsPlanReview(state);
       const plan = await readWorkPlan(context);

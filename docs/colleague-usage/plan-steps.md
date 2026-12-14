@@ -86,7 +86,10 @@ runs after it: run passes from [Passes](passes.md) when you want them.
   **Retry** goes back to where it stopped: the final check runs
   again, or Building's next turn. Where something failed, **Fix it** goes back
   to Building with the AI told what failed. The first failure of a final check
-  gets that **Fix it** by itself, once; when the check fails again or couldn't
+  gets that **Fix it** by itself, once, and the check then runs again by
+  itself: that fix never waits. When the failure wasn't the change's (the test
+  machine's load, a flaky test), the AI changes nothing and says why in the
+  chat. When the check fails again or couldn't
   run on the host, the AI explains it in a turn of its own (**What failed in
   the final check?** or **Why couldn't the final check run?**), described in
   [The plan's final check](full-test-suite.md#when-it-fails).
@@ -180,7 +183,9 @@ message was received. Press 'Resume'.** with **Resume** alone.
 - **Fix it** sends the plan back to building, and the AI is told what stopped
   it: the message, the first error lines and where the full log is, and to look
   at the environment the checks ran in before the code, so failures the
-  machine caused don't send it chasing bugs in the app. The chat shows **Fix
+  machine caused don't send it chasing bugs in the app. With nothing to change,
+  it says why and reports the plan finished, so the Review and Deslop and the
+  final check run again. The chat shows **Fix
   what stopped the plan.** as your message.
 - **Retry** (and **Resume**, after a message) continues the step the plan
   was in: a stopped final check, or a plan its Review and Deslop already

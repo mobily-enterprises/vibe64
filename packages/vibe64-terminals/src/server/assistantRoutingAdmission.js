@@ -158,10 +158,10 @@ async function planActionStep(context, action, mode, request, reviewsPlan) {
  * What a fix of a failed final check must know of how the check runs again (the owner, 10 Dec 2026: "The sharding only
  * makes sense if then only the failing tests are fixed"): the parts that failed; that, with nothing changed or only the
  * failing test files, only what failed reruns, and any other change reruns every part (checkRecords.js consultWhole);
- * that a failure the machine caused gets no change; and that the Verification's split into parts is the person's (10 Dec
- * 2026: an AI "fixed" a test machine's overload by undoing a project's seven-part split, and the check ran the whole
- * suite as one part). The rerun rule only for a host's run of named parts, whose records Vibe64 keeps. "" for any other
- * stop.
+ * that a failure the machine caused gets no change, and the check runs again (a wait would leave it to Retry); and that
+ * the Verification's split into parts is the person's (10 Dec 2026: an AI "fixed" a test machine's overload by undoing a
+ * project's seven-part split, and the check ran the whole suite as one part). The rerun rule only for a host's run of
+ * named parts, whose records Vibe64 keeps. "" for any other stop.
  * @param {{ reason: string, part?: string }} stopped the plan's Stopped record
  */
 function finalCheckRules({ reason, part }) {
@@ -170,8 +170,7 @@ function finalCheckRules({ reason, part }) {
     "failing test files changed, it reruns only what failed, and every other part keeps its pass; any other change (the " +
     "app's code, a shared test helper, configuration, dependencies) reruns every part. " : "";
   return `\n\n${rerun}A failure the machine caused (load, a time limit, a broken download, a part cut off) gets no change ` +
-    "to the code: change nothing, report wait with waitsFor naming what it waits for (the test machine, say), and explain it in " +
-    "your reply: the next message carries the plan on. Never change how " +
+    "to the code: change nothing, say why in your reply and report the plan finished: the check runs again. Never change how " +
     "the Stack's Verification is split into parts, or what a part runs, to make the check pass: that is the person's decision.";
 }
 
@@ -180,13 +179,15 @@ function finalCheckRules({ reason, part }) {
  * the environment first (CHECK_ENVIRONMENT_FIRST) and, after a failed final check, how it runs again (finalCheckRules),
  * fix it and report the plan finished, at its revision in Auto as
  * Implement plan sends it; or, where it can't, to say why in its reply. Its final check runs again only while the chat's
- * "Run full test suite after plan" is on. The person's Fix it and a failed check's automatic one ask the same.
+ * "Run full test suite after plan" is on. The person's Fix it and a failed check's automatic one ask the same, except
+ * that the automatic one never waits (its check runs again once it is through; assistantRoutingOutcomes.js FIX_RECHECKS).
  * @param {{ message: string, firstLines?: string[], log?: string }} stopped the plan's Stopped record
  * @param {string} mode the chat's mode
  * @param {{ revision: string }} plan the current plan
  * @param {boolean} fullTestSuite the chat's "Run full test suite after plan" switch
+ * @param {boolean} [automatic] a failed final check's automatic fix
  */
-function fixRequest(stopped, mode, plan, fullTestSuite) {
+function fixRequest(stopped, mode, plan, fullTestSuite, automatic = false) {
   const lines = stopped.firstLines?.length ? `\n\nIts first error lines:\n${stopped.firstLines.join("\n")}` : "";
   const log = stopped.log ? `\n\nThe full log: ${stopped.log}` : "";
   return {
@@ -195,7 +196,9 @@ function fixRequest(stopped, mode, plan, fullTestSuite) {
       `finished: its Review and Deslop${fullTestSuite ? ", then its final check, run" : " runs"} again. Preserve completed work and do not reduce scope. ` +
       "If you can't fix it, your reply tells the person in plain words what failed (the part and the test files it named), why " +
       "you think so and what you tried. Anything you need from the person (an answer, an OK, a choice, a fix outside the code) " +
-      "must be a numbered question in your reply; report wait only for something outside the person, with waitsFor.",
+      (automatic ? "must be a numbered question in your reply. This is the plan's one automatic fix: never report wait; the " +
+        "check runs again once you report the plan finished."
+        : "must be a numbered question in your reply; report wait only for something outside the person, with waitsFor."),
     displayMessage: "Fix what stopped the plan.",
     ...(mode === "auto" ? { planRevision: plan.revision } : {})
   };
@@ -869,7 +872,7 @@ function createAssistantRoutingAdmission({
             .map((name) => [name, context.vibe64User[name]])) : null
         };
         if (implementing) {
-          const words = planStep.fix ? fixRequest(planStep.fix, mode, plan, runsFullTestSuite(context.session.metadata))
+          const words = planStep.fix ? fixRequest(planStep.fix, mode, plan, runsFullTestSuite(context.session.metadata), state.automaticFix)
             : implementationContinued(planStep.step, mode, plan, waited ? { waited, input } : null);
           Object.assign(state.input, words);
         }

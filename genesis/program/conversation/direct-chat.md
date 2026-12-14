@@ -2662,7 +2662,13 @@ test machine, a release, or a pause the person asked for). A plan stopped by the
 `wait` report (reason `wait`, `planWaitStop`) shows "Waiting for: <waitsFor>", the report's required one line in the AI's
 own words, with no button: the session doesn't need the person (`planStopNeedsPerson`), and the next message it receives,
 the person's, Colleague's or another session's, carries the plan on as Retry would, with that message's words (the owner,
-14 Dec 2026: "It's insane that it asks me to retry"). A plan a message paused (reason
+14 Dec 2026: "It's insane that it asks me to retry"). A failed final check's automatic fix never waits: `recordOutcome`
+refuses a `wait` from the fix's own turn (`fixTurn`: its request's `automaticFix`, in Implementation, not its AI-run check
+turn; `FIX_RECHECKS`, `vibe64_assistant_workflow_fix_rechecks`), and its words (`fixRequest`'s `automatic`) say never to
+wait and that a failure the machine caused gets no change, why in the reply and the plan reported finished, so its check
+always runs again (14 Dec 2026: a fix waited for "the final check to run again on the test machine", which only Retry
+runs). Its Review and Deslop still reports wait with its Needs you questions, and the person's own Fix it may wait for
+something outside them. A plan a message paused (reason
 `message`: only a plan Checking in an AI check turn, between its turns; a building plan never stops for a message) shows one line instead, "Plan is paused. A
 message was received. Press 'Resume'.", with Resume alone (the `retry` kind, sent
 through `planRetry`), disabled while the answer runs with no line under it (the

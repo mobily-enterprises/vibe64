@@ -288,12 +288,13 @@ test("a failed final check gets one automatic Fix it, sent as the person's own, 
   }
   // A fix that can't fix it says why in its own reply.
   assert.match(fix.input.message, /If you can't fix it, your reply tells the person in plain words what failed/u);
-  assert.match(fix.input.message, /Anything you need from the person \(an answer, an OK, a choice, a fix outside the code\) must be a numbered question in your reply; report wait only for something outside the person, with waitsFor\./u);
+  assert.match(fix.input.message, /Anything you need from the person \(an answer, an OK, a choice, a fix outside the code\) must be a numbered question in your reply\. This is the plan's one automatic fix: never report wait; the check runs again once you report the plan finished\./u);
+  assert.doesNotMatch(fix.input.message, /report wait only for something outside the person/u, "the automatic fix is never told it may wait");
   // 10 Dec 2026 (an AI "fixed" a machine's overload by undoing a seven-part split): how the check runs again, plainly.
   for (const rule of [
     /The final check's parts that failed: unit tests\./u,
     /Run again with nothing changed, or with only the failing test files changed, it reruns only what failed, and every other part keeps its pass; any other change \(the app's code, a shared test helper, configuration, dependencies\) reruns every part\./u,
-    /A failure the machine caused \(load, a time limit, a broken download, a part cut off\) gets no change to the code: change nothing, report wait with waitsFor naming what it waits for \(the test machine, say\), and explain it in your reply: the next message carries the plan on\./u,
+    /A failure the machine caused \(load, a time limit, a broken download, a part cut off\) gets no change to the code: change nothing, say why in your reply and report the plan finished: the check runs again\./u,
     /Never change how the Stack's Verification is split into parts, or what a part runs, to make the check pass: that is the person's decision\./u
   ]) assert.match(fix.input.message, rule);
   assert.equal(f.state().automaticFix, true, "the request the automatic fix started says so");
@@ -301,6 +302,36 @@ test("a failed final check gets one automatic Fix it, sent as the person's own, 
   await fixedOnce(f);
   assert.equal(runner.calls.whole, 2, "the check ran again, once");
   assert.equal(await readWorkPlan(f.context), null, "its pass made the plan Done");
+});
+
+// 14 Dec 2026, vibe64-control: the automatic fix found nothing to change and reported wait for "the final check to run again
+// on the test machine", which only Retry runs, so the plan sat waiting. Its wait is refused; reported finished, the check
+// runs again, and a second failure stops the plan with Retry.
+test("a failed check's automatic fix can't wait: refused, it reports the plan finished, the check runs again, and a second failure stops with Retry", async (t) => {
+  const runner = hostRunner(FAILED);
+  const f = await checked(t, runner);
+  assert.equal(f.sends.at(-1).input.displayMessage, FIX_IT);
+  await assert.rejects(reportOutcome(f, "wait", { involved: true, waitsFor: "the final check to run again on the test machine" }),
+    (error) => error.code === "vibe64_assistant_workflow_fix_rechecks" &&
+      /If you changed nothing because the failure wasn't the change's \(load, a time limit, a flaky test\), say why in your reply and report the plan finished/u.test(error.message));
+  assert.equal((await readPlanState(f.context)).state, "building", "the wait stopped nothing");
+  assert.notEqual(f.state().outcome?.decision, "wait", "and recorded nothing");
+  await fixedOnce(f);
+  assert.equal(runner.calls.whole, 2, "the check ran again by itself");
+  const record = await readPlanState(f.context);
+  assert.deepEqual(fields(record.stopped, ["reason", "summary"]), { reason: "check-failed", summary: AFTER_ONE_FIX });
+  const { current } = await readWorkPlanPage(f.context, { summary: true });
+  const card = assistantNextStep({ step: current.step, planContinues: true });
+  assert.deepEqual([card.primary?.label, card.secondary?.label], ["Fix it", "Retry"]);
+});
+
+// Its Review and Deslop is told "Needs you: numbered questions ...; report wait": the fix's own turn alone can't wait.
+test("a failed check's automatic fix's Review and Deslop may still report wait with its Needs you questions", async (t) => {
+  const f = await checked(t, hostRunner(FAILED));
+  await finish(f, "handoff");
+  assert.deepEqual([f.state().automaticFix, f.state().stage], [true, "review"]);
+  const reported = await reportOutcome(f, "wait", { involved: true, waitsFor: "your answer to the review's question" });
+  assert.equal(reported.outcome.decision, "wait");
 });
 
 const REPORTS = "The plan's final check failed again after one automatic fix, so the plan has stopped. This turn only explains: " +
@@ -398,6 +429,8 @@ test("the person's own Retry or Fix it gives the next failure its one automatic 
   await g.service.afterTurn("session-1", end(g.state()), g.context);
   await g.service.send("session-1", message("fix-1", FIX_IT, { passAction: "fix" }), g.context);
   assert.equal(g.state().automaticFix, undefined, "the person's own Fix it");
+  assert.match(g.sends.at(-1).input.message, /must be a numbered question in your reply; report wait only for something outside the person, with waitsFor\./u,
+    "the person's own Fix it may wait for something outside them");
   const personal = g.sends.length;
   await fixedOnce(g);
   assert.equal(g.sends.length, personal + 2, "its Review and Deslop, then the automatic fix");
