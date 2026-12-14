@@ -136,7 +136,10 @@ function createAssistantRoutingDelivery({
     // A follow-up Vibe64 sends by itself is Vibe64's message in the chat, never the person's (11 Dec 2026: the owner saw
     // "Why couldn't the final check run?" in their own bubble and asked who wrote it); the person's Continue is theirs.
     const automatic = followup && context.continuedByPerson !== true;
-    const vibe64Sends = automatic ? { actorId: "app", actorDisplayName: "Vibe64" } : {};
+    // So is a failed final check's automatic fix from its first turn, a request of its own (`automaticFix`; 14 Dec 2026:
+    // the owner saw "Fix what stopped the plan." in their own bubble and asked who sent it).
+    const vibe64Sent = (followup || state.automaticFix === true) && context.continuedByPerson !== true;
+    const vibe64Sends = vibe64Sent ? { actorId: "app", actorDisplayName: "Vibe64" } : {};
     const selection = state.assignments[modelRole];
     const input = activeMessage(state);
     const messageId = input.messageId || state.messageId;

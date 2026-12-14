@@ -197,7 +197,8 @@ that does has its report refused, naming the command.
 No item is the full test suite: Vibe64 runs it once, as the plan's final check,
 after the plan's Review and Deslop (see [The plan's final check](full-test-suite.md)).
 It runs every part, even after one fails, until 20 tests have failed. A failure
-gets one fix by itself: Vibe64 sends **Fix it** for you, and the Review and
+gets one fix by itself: Vibe64 sends **Fix it** for you (the chat shows it as
+Vibe64's, not yours), and the Review and
 Deslop and the final check run again. That fix never waits: when the failure
 wasn't the change's (the test machine's load, a flaky test), the AI changes
 nothing, says why in the chat, and the check still runs again by itself. If

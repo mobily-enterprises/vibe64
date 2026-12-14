@@ -550,7 +550,7 @@ in: Checking, or a plan its Review and Deslop completed, runs the whole check
 again; never reopening a completed plan). Nothing reruns a part (the owner, 7 Dec
 2026: "A failure in the tests should stop things, with the correct message, and
 then the retry is up to the user"; docs/design/simple-plan-machine.md), but a
-failed final check gets one automatic Fix it, sent as the person's own, then the
+failed final check gets one automatic Fix it, sent as the person's own Fix it is but shown as Vibe64's, then the
 check again (the owner, 9 Dec 2026: "AI fixes it, re-checks once, AND if it STILL
 fails, Stop, but always explained clearly why something isn't quite right and
 what the user should do -- written in the ai message, not in a ... banner"). When

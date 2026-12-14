@@ -12,7 +12,7 @@ starts it before its first piece of work), a plan is
 **Building**, then **Checking**, then **Done**; or **Stopped**, with one reason,
 until you choose **Fix it** or **Retry**. Nothing else moves it, and nothing
 moves a stopped plan on by itself; only a failed final check gets one fix by
-itself (Vibe64 sends **Fix it** for you) before it stops. A plan has no list of passes, and no pass
+itself (Vibe64 sends **Fix it** for you, shown in the chat as Vibe64's) before it stops. A plan has no list of passes, and no pass
 runs after it: run passes from [Passes](passes.md) when you want them.
 
 - **Building**: the plan's items, then its Review and Deslop.

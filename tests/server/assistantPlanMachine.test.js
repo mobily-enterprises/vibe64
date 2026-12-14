@@ -298,6 +298,8 @@ test("a failed final check gets one automatic Fix it, sent as the person's own, 
     /Never change how the Stack's Verification is split into parts, or what a part runs, to make the check pass: that is the person's decision\./u
   ]) assert.match(fix.input.message, rule);
   assert.equal(f.state().automaticFix, true, "the request the automatic fix started says so");
+  // 14 Dec 2026: the chat showed it in the person's bubble. Nobody typed it: it is Vibe64's.
+  assert.deepEqual([fix.input.turnMetadata?.actorId, fix.input.turnMetadata?.actorDisplayName], ["app", "Vibe64"]);
   assert.ok(noticeTexts(f).includes(AUTOMATIC_FIX), noticeTexts(f).join("\n"));
   await fixedOnce(f);
   assert.equal(runner.calls.whole, 2, "the check ran again, once");
@@ -431,6 +433,7 @@ test("the person's own Retry or Fix it gives the next failure its one automatic 
   assert.equal(g.state().automaticFix, undefined, "the person's own Fix it");
   assert.match(g.sends.at(-1).input.message, /must be a numbered question in your reply; report wait only for something outside the person, with waitsFor\./u,
     "the person's own Fix it may wait for something outside them");
+  assert.notEqual(g.sends.at(-1).input.turnMetadata?.actorId, "app", "the person's own Fix it shows as theirs");
   const personal = g.sends.length;
   await fixedOnce(g);
   assert.equal(g.sends.length, personal + 2, "its Review and Deslop, then the automatic fix");

@@ -133,8 +133,9 @@ describes it; standalone Vibe64 shows no row.
 
 The first failure doesn't stop the plan. The chat notes **The plan's final
 check failed: Vibe64 has the AI fix it once, as Fix it does, then runs the check
-again.**, and Vibe64 sends **Fix it** for you, exactly as your own press would:
-your chat shows **Fix what stopped the plan.**, the AI is told what failed (the
+again.**, and Vibe64 sends **Fix it** for you, exactly as your own press would,
+shown in the chat as Vibe64's (**Fix what stopped the plan.**, not in your own
+bubble, since you didn't send it): the AI is told what failed (the
 message, its first error lines and the log), checks the environment first, fixes
 what failed and reports the plan finished; its Review and Deslop and then the
 final check run again. If it passes, the plan is Done. If the AI can't fix it,

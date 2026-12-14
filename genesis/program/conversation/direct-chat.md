@@ -3554,7 +3554,9 @@ gets one Senior report turn (`reportFailure`) on the chat's request as it is (th
 check's own, or the answered message's that replaced it, E81), shown as "What
 failed in the final check?" or "Why couldn't the final check run?". Every message
 Vibe64 sends the AI by itself (`deliver`'s automatic follow-up: a plan's next
-step, its Review and Deslop, a report turn; not the person's Continue) is Vibe64's
+step, its Review and Deslop, a report turn; and a failed final check's automatic
+fix from its first turn, a request of its own marked `automaticFix`; not the
+person's Continue, Fix it or Retry) is Vibe64's
 in the chat: its turn carries `actorId` "app" (`conversationReviewActorMetadata`
 keeps it over the person who sent the request) and the chat shows it as Vibe64's
 row, never the person's bubble (`conversationTurnPresentation`; 11 Dec 2026, the
