@@ -79,13 +79,14 @@ test("Run is refused while an active plan is in Implementation, not yet started,
 test("Run is refused while the plan builds, with the plan's reason, and the plan goes on", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await implement(f);
-  assert.equal((await readPlanState(f.context))?.state, "building");
+  assert.equal((await readPlanState(f.context))?.phase, "building");
   const sends = f.sends.length;
   await assert.rejects(f.service.send("session-1", run(), f.context), {
     code: "vibe64_assistant_routing_full_test_suite_refused", delivery: "not-sent", message: WHOLE_RUN_REFUSED
   });
   assert.equal(f.sends.length, sends);
-  assert.equal((await readPlanState(f.context))?.state, "building", "the plan is not stopped");
+  const record = await readPlanState(f.context);
+  assert.deepEqual([record?.on, record?.phase, record?.waiting], [true, "building", undefined], "the plan goes on, waiting for nobody");
 });
 
 test("Run is refused while the plan's own full test suite runs, and that check runs on", async (t) => {
@@ -103,12 +104,13 @@ test("Run is refused while the plan's own full test suite runs, and that check r
     await f.service.close();
   });
   await runner.started;
-  assert.equal((await readPlanState(f.context))?.state, "checking");
+  assert.equal((await readPlanState(f.context))?.phase, "checking");
   const sends = f.sends.length;
   await assert.rejects(f.service.send("session-1", run(), f.context), {
     code: "vibe64_assistant_routing_plan_running", delivery: "not-sent",
     message: "The plan is waiting on background commands (its full test suite): run the full test suite once it stops."
   });
   assert.equal(f.sends.length, sends);
-  assert.equal((await readPlanState(f.context))?.state, "checking", "the check goes on");
+  const record = await readPlanState(f.context);
+  assert.deepEqual([record?.on, record?.phase, record?.waiting], [true, "checking", undefined], "the check goes on");
 });

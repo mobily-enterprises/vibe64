@@ -47,7 +47,7 @@ const renderer = createRenderer({ createElement: () => ({}), createText: () => (
 
 const turn = (turnId, role, text) => ({ turnId, [role]: { messageId: `m${turnId}`, role, text, status: "complete" } });
 const A = turn("1", "user", "Build the report");
-const B = turn("2", "user", "Retry");
+const B = turn("2", "user", "Carry on with the report");
 const C = turn("3", "assistant", "Final check: every requirement proven");
 const PLAN_TEXT = "Status: active\n# Reporting\n- [ ] Prove privacy\n";
 
@@ -58,13 +58,13 @@ function midTurnServer() {
     session: { revision: 3, agentSession: { turn: { active: true, id: "turn-1", state: "active" } } },
     summary: { available: true, status: "active", history: [], current: { status: "active", step: { step: "implementation",
       items: 1, built: 0, tested: 0, working: [], ready: [], blocked: [], waiting: [],
-      planState: { state: "building", at: "2026-12-07T09:12:03.000Z" } } } },
+      planState: { on: true, phase: "building", at: "2026-12-07T09:12:03.000Z" } } } },
     plan: { available: true, status: "active", current: { status: "active" }, history: [], built: 0, checked: 0, total: 1, text: PLAN_TEXT }
   };
 }
 
-// What the editor did while no realtime event reached the page: the chat's Retry B and final check C, the turn ended,
-// the plan's item ticked and the plan archived.
+// What the editor did while no realtime event reached the page: the person's message B that carried the plan on and the
+// final check C, the turn ended, the plan's item ticked and the plan archived.
 function moveOn(server) {
   const archived = { id: "a1", archivedAt: "2026-12-07T10:00:00.000Z", built: 1, checked: 1, total: 1 };
   server.conversation = { status: "ready", conversationLog: [A, B, C] };
@@ -214,7 +214,7 @@ function expectMidTurn(page) {
 
 // Everything on screen shows the editor's state now, each read sent once and none cancelled, the chat subscribed once.
 function expectCaughtUp(page) {
-  expect(page.chat()).toEqual(["Build the report", "Retry", "Final check: every requirement proven"]);
+  expect(page.chat()).toEqual(["Build the report", "Carry on with the report", "Final check: every requirement proven"]);
   expect(page.chatWorking()).toBe(false);
   expect(page.turnActive()).toBe(false);
   expect(page.planLine()).toEqual({ active: false, label: "View plan and history",

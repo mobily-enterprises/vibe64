@@ -36,7 +36,7 @@ function browserDraftStorage(identity) {
 
 // Only application policy and mounted product data live here. The supplied
 // binding owns retention, draft/receipt recovery, transport and subscriptions.
-function createConversationApplication(conversation, { identity, viewer, summarySession }) {
+function createConversationApplication(conversation, { identity, viewer, summarySession, sendControl }) {
   const { active, current } = conversation;
   const mounted = useVibe64MountedSessionData({ ...identity, active,
     summarySession: computed(() => toValue(summarySession)?.sessionId === identity.sessionId ? toValue(summarySession) : null) });
@@ -80,7 +80,26 @@ function createConversationApplication(conversation, { identity, viewer, summary
       ...(authored.attachmentIds?.length ? { attachmentIds: authored.attachmentIds } : {}),
       ...(submissionKind === "steer" ? { steer: true } : {}) } };
   }
+  /**
+   * The person's Pause or Resume of the chat's plan: a control, never a chat message, so it goes to the server at once,
+   * on the conversation's own route but past its delivery. That delivery holds a message while a turn that can't be
+   * steered runs (deferWhileWorking), and a Pause held there reached the server only once that turn had ended, too late
+   * to keep the plan's next step from starting (15 Dec 2026). The server decides it before anything else (controlPlan);
+   * a Resume that starts the plan's next step shows that step's own turn.
+   * @param {{ message?: string, planAction: "pause" | "resume" }} payload
+   * @param {{ messageId?: string }} options
+   */
+  async function controlPlan(payload, { messageId = crypto.randomUUID() } = {}) {
+    if (!available.value) throw new Error("This conversation is no longer available.");
+    if (!access.canUseChat.value) throw new Error(access.restrictionMessage.value || "AI access is not ready.");
+    try {
+      const result = await sendControl({ messageId, text: String(payload.message || ""), data: { planAction: payload.planAction } });
+      if (result?.ok === false) throw vibe64ApiError(result, "The plan did not change.");
+      return result;
+    } finally { void mounted.refresh({ reason: "agent-message-accepted" }).catch(() => {}); }
+  }
   async function send(payload, options = {}) {
+    if (payload?.planAction) return controlPlan(payload, options);
     const prepared = prepareMessage(payload, options);
     try {
       const result = await conversation.send(prepared, options);
@@ -229,6 +248,7 @@ function useVibe64ConversationRuntime({ sessionId, projectSlug, sessionsApiPath,
       });
       const target = mainConversationTarget(conversation.identity.conversationId);
       return createConversationApplication(conversation, { viewer, summarySession,
+        sendControl: input => api.sendConversationMessage(conversationId, input),
         identity: Object.freeze({ ...identity.value, ...target, actorKey: conversation.identity.actorKey }) });
     }
   });

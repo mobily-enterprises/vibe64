@@ -15,7 +15,7 @@ import { goalWaitsForAccount } from "./serviceGoalAccountWait.js";
  * is told to continue it, through the goal's own resume as the person who set it (serviceGoalAccountWait.js). The saved
  * intent rules every other session out without taking a lock; under the goal's lock it checks again, so each continues
  * once however many events, passes or servers reach it. A chat's request is never continued here: an interrupted
- * request stops for the person's Retry (assistantRoutingInterruptions.js).
+ * request waits for the person's next message (assistantRoutingInterruptions.js).
  * @param {object} dependencies
  * @param {ServiceState} dependencies.state
  * @param {RuntimeLogger} dependencies.logger

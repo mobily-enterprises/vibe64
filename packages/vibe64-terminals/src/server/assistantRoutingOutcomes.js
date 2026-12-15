@@ -1,5 +1,5 @@
 import { PLAN_PROOF_HOW, workPlanItemList, workPlanItemsKey, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
-import { planWaitStop } from "../shared/planState.js";
+import { planRunState, planWaiting } from "../shared/planState.js";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { turnChangedFiles } from "./planSourceChanges.js";
 import {
@@ -16,7 +16,7 @@ import { read, endWithPlan, failure, activeMessage, receiptTurnId, worksPlan, sa
 import { createAssistantRoutingHandoffs } from "./assistantRoutingHandoffs.js";
 import { createAssistantRoutingInterruptions } from "./assistantRoutingInterruptions.js";
 import { NO_CHECK_RUNNER } from "./planItemChecks.js";
-import { interruptionStop, restartResumes } from "./turnInterruptions.js";
+import { restartResumes } from "./turnInterruptions.js";
 import { createAssistantRoutingPlanChecks } from "./assistantRoutingPlanChecks.js";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
@@ -29,28 +29,33 @@ import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinis
 /** @typedef {import("./types.js").AssistantRoutingAdmission} AssistantRoutingAdmission */
 /** @typedef {import("./types.js").AssistantRoutingPlanFinish} AssistantRoutingPlanFinish */
 
+// Why a plan waits once the editor stopped during its final check (a crash, or a Checking record no check runs).
+const CHECK_INTERRUPTED = "Vibe64 stopped during the final check";
 // A turn's end waits this long between tries for a lock another operation holds, so the tries never spin.
 const TURN_END_RETRY_MS = 250;
-// What a plan's stop records where its AI needs the person: their reply, then Retry, carries it on.
-const NEEDS_ANSWER = "The AI needs your answer: reply in chat, then press Retry to carry the plan on.";
+// What a plan waiting for the person's answer records: their reply carries it on (15 Dec 2026).
+const NEEDS_ANSWER = "The AI needs your answer: your reply in chat carries the plan on.";
 // A wait names what it waits for, in the AI's own words: the person reads "Waiting for: <waitsFor>".
 const WAITS_FOR_MAX = 300;
 const WAIT_UNNAMED = "A wait names what it waits for: give waitsFor, one line of at most 300 characters in your own words (another " +
   "session's commit, a deploy finishing, a test machine, a release, a person outside this chat), which the person reads as " +
   "\"Waiting for: <waitsFor>\". Ask the person a decision as numbered questions in your final reply. Only a wait takes waitsFor.";
-// A failed final check's one automatic fix never waits: the check runs again once it is through, and a second failure stops
-// the plan with Retry (the owner, 9 Dec 2026). 14 Dec 2026: a fix turn that found nothing to change waited for "the final
-// check to run again on the test machine", which only Retry runs, and the plan sat waiting.
+// A failed final check's one automatic fix never waits: the check runs again once it is through, and a second failure
+// leaves the plan waiting for the person (the owner, 9 Dec 2026). 14 Dec 2026: a fix turn that found nothing to change
+// waited for "the final check to run again on the test machine", which nothing ran, and the plan sat waiting.
 const FIX_RECHECKS = "This request is the plan's one automatic fix after its final check failed, and the check runs again once " +
-  "it is through: a wait would stop it there. If you changed nothing because the failure wasn't the change's (load, a time " +
+  "it is through: a wait would hold it there. If you changed nothing because the failure wasn't the change's (load, a time " +
   "limit, a flaky test), say why in your reply and report the plan finished (handoff with its revisions): its Review and " +
-  "Deslop and the final check then run again, and a second failure stops the plan with Retry. Anything you need from the " +
-  "person is a numbered question in your reply, which stops the plan for their answer whatever you report.";
+  "Deslop and the final check then run again, and a second failure leaves the plan waiting for you. Anything you need from " +
+  "the person is a numbered question in your reply, which leaves the plan waiting for their answer whatever you report.";
 /**
- * The automatic fix's own turn, which never waits (FIX_RECHECKS): not its Review and Deslop, which waits with its Needs you
- * questions, nor its AI-run check turn (`checks`), whose every outcome but complete is the check's failure.
+ * The automatic fix's own turns, which never wait (FIX_RECHECKS): the plan's implementation while its record says its
+ * one automatic fix is used (`automaticFix: "used"`, 15 Dec 2026: the plan keeps it, not the request); not its Review
+ * and Deslop, which waits with its Needs you questions, nor an AI-run check turn (`checks`), whose every outcome but
+ * complete is the check's failure.
  */
-const fixTurn = (state, checks) => state.automaticFix === true && state.stage === "implementation" && !checks;
+const fixTurn = async (context, state, checks) => state.stage === "implementation" && state.planInvolved === true && !checks &&
+  (await readPlanState(context).catch(() => null))?.automaticFix === "used";
 
 /**
  * Whether a request's turn may report the plan finished, which the server refuses while an item is open: an
@@ -181,10 +186,68 @@ function endedWithoutReport(state, run, outcome, plan) {
   };
 }
 
+// What a request reporting the plan's revisions hears while the plan isn't its to move: the person paused it, or it waits
+// for the person, and only their own Resume or message carries it on (15 Dec 2026).
+const PAUSED_REPORT = "The plan is paused: only the person's Resume carries it on. Report this request's outcome without " +
+  "the plan's revisions, and tell the person so: never say the plan's next step runs.";
+const waitingReport = (waiting, at) => `This chat's plan is waiting for the person (${waiting?.why || "waiting"}${at ? `, ` +
+  `since ${at}` : ""}): only their own next message carries it on. Report this request's outcome without the plan's ` +
+  "revisions, and never say the plan's next step runs.";
+
 /** Whether the plan's state record says Checking and was written before `since` (an ISO time; "" is never). */
 async function checkingBefore(context, since) {
   const planState = await readPlanState(context);
-  return planState?.state === "checking" && (planState.at || "") < (since || "");
+  return planRunState(planState) === "checking" && (planState.at || "") < (since || "");
+}
+
+/**
+ * Refuses a report of the plan's own (its revisions) from a request that isn't the plan's, while the plan waits for the
+ * person (Colleague's, another session's) or is paused (a message the person sent meanwhile): that request is its own,
+ * whatever its report names, and only the person's own message or Resume carries the plan on (15 Dec 2026). Answered ok,
+ * such a report moved nothing, and the AI told the person the plan went on (10 Dec 2026, whs2: three reports were
+ * answered ok while Plan A stayed stopped, and the AI said Vibe64's Review and Deslop was running). The plan's own turn
+ * that ran as the person paused it still reports (worksPlan).
+ * @returns {Promise<boolean>} whether the request is not the plan's now, so its report involves no plan
+ */
+async function refuseHeldReport(context, state, input, resumes) {
+  const planState = await readPlanState(context).catch(() => null);
+  const planNow = planRunState(planState);
+  const held = planNow === "waiting" || planNow === "paused" && !await worksPlan(context, state);
+  if (held && input.expectedRevision !== undefined && !resumes) {
+    if (planNow === "paused") throw failure(PAUSED_REPORT, "vibe64_assistant_workflow_plan_paused");
+    throw failure(waitingReport(planState.waiting, planState.at), "vibe64_assistant_workflow_plan_waiting");
+  }
+  return held;
+}
+
+/**
+ * The plan's turn that ran as the person paused it ends its request, and nothing starts after it (decision point 2):
+ * the plan keeps its phase, and Resume carries it on.
+ */
+async function endPaused(records, context, state) {
+  endWithPlan(state);
+  await records.save(context, state);
+}
+
+/**
+ * The person's message that carried on a plan whose next step is its final check, answered first (admission's
+ * `checkAfterAnswer`), ended: once its turn completed, the check runs, as after the plan's Review and Deslop; a turn that
+ * didn't complete leaves the plan waiting for the person (a question already did), and a paused plan starts nothing.
+ * @returns {Promise<object | null>} what beginPlanCheck answered, for the turn's end to run
+ */
+async function checkAfterAnswer({ planChecks, records }, context, state, run, paused) {
+  delete state.checkAfterAnswer;
+  if (paused) {
+    await endPaused(records, context, state);
+    return null;
+  }
+  if (run.state !== "completed") {
+    const message = `The answer before the plan's final check ${run.state || "stopped"}: your next message runs the check.`;
+    await planChecks.waitWithRequest(context, state, planWaiting({ kind: "ended", message }));
+    return null;
+  }
+  Object.assign(state, { workflow: true, stage: "implementation", reason: "implementation" });
+  return planChecks.beginPlanCheck(context, state);
 }
 
 /**
@@ -302,9 +365,7 @@ function createAssistantRoutingOutcomes({
     serverRun,
     reviewFirst,
     logger,
-    routingState,
-    // A failed final check's automatic fix goes through the person's own send, as their Fix it does.
-    send: (...args) => admission.send(...args)
+    routingState
   });
 
   /**
@@ -335,22 +396,11 @@ function createAssistantRoutingOutcomes({
       // A plan change made while the plan is being implemented hands the implementation back once it is saved.
       const resumes = state.stage === "planning" && state.resumeImplementation === true && input.decision === "handoff";
       if (!resumes) refusePlanningOutcome(state, input);
-      // A request while the plan is stopped is its own, whatever its report names: only the person's Fix it or Retry
-      // goes on with the plan, so the report neither moves it on nor is refused for leaving it unfinished.
-      const planState = await readPlanState(context).catch(() => null);
-      // A report of the plan's own (its revisions) while the plan is stopped is refused, saying so: answered ok, it moved
-      // nothing, and the AI told the person the plan went on (10 Dec 2026, whs2: three reports were answered ok while
-      // Plan A stayed stopped, and the AI said Vibe64's Review and Deslop was running).
-      if (planState?.state === "stopped" && input.expectedRevision !== undefined && !resumes) {
-        const since = planState.at ? `, since ${planState.at}` : "";
-        throw failure(`This chat's plan is stopped (${planState.stopped?.summary || "stopped"}${since}): no report moves it on, and ` +
-          "nothing of it runs until the person chooses Retry or Fix it above the message box. Report this request's outcome " +
-          "without the plan's revisions, and tell the person so: never say the plan's next step runs.", "vibe64_assistant_workflow_plan_stopped");
-      }
-      const involvesPlan = planState?.state !== "stopped" && (resumes || input.expectedRevision !== undefined || state.planInvolved);
+      const held = await refuseHeldReport(context, state, input, resumes);
+      const involvesPlan = !held && (resumes || input.expectedRevision !== undefined || state.planInvolved);
       // The AI's turn that runs the plan's final check, without a host runner: complete is its pass, any other its failure.
       const checks = assistantRunsWholeChecks(state);
-      if (input.decision === "wait" && fixTurn(state, checks)) throw failure(FIX_RECHECKS, "vibe64_assistant_workflow_fix_rechecks");
+      if (input.decision === "wait" && await fixTurn(context, state, checks)) throw failure(FIX_RECHECKS, "vibe64_assistant_workflow_fix_rechecks");
       // The plan's Review and Deslop: the one turn that completes a plan.
       const planReview = assistantRunsPlanReview(state);
       const plan = await readWorkPlan(context);
@@ -400,7 +450,7 @@ function createAssistantRoutingOutcomes({
       }
       // A report never starts the plan: a turn that only made it reports on it too (11 Dec 2026, daniela: a Senior chat's
       // new plan, waiting for approval, was taken for Building and stopped as its turn ended). The person's Implement
-      // plan, Retry or Fix it starts it, or the turn they asked in chat: plan start, or its first built tick.
+      // plan or Resume starts it, or the turn they asked in chat: plan start, or its first built tick.
       state.planInvolved = involvesPlan;
       state.workPlan = involvesPlan ? plan : null;
       state.outcome = {
@@ -421,7 +471,7 @@ function createAssistantRoutingOutcomes({
   /**
    * Finished work is saved when the chat's Automatically save changes is on
    * now; Save itself runs after the lock, and waits while a plan in the session
-   * is Checking or Stopped (planFinish.saveFinished).
+   * is Checking, waiting or paused (planFinish.saveFinished).
    */
   function saveAfter(context, state) {
     return savesAutomatically(context.session.metadata) ? { context, state, save: true } : null;
@@ -433,18 +483,18 @@ function createAssistantRoutingOutcomes({
    * reviews and deslops the plan's changes, proves each item and completes the plan; its final check follows
    * (assistantRoutingPlanChecks.js), so the check proves the reviewed code. Where it can't start by itself (a chat
    * without automatic steps, a request that doesn't review its plan: a lesson's, a goal's or Fix it with AI's, or a
-   * goal running) the plan stops there, and Retry starts it; so does a refused delivery.
+   * goal running) the plan waits for the person there, and their next message starts it; so does a refused delivery.
    * @returns {Promise<void>}
    */
   async function startPlanReview(context, state, plan) {
     Object.assign(state, { planReview: true, planInvolved: true, workPlan: plan });
     if (!routingState.allowAuto || state.reviewsPlan !== true ||
         assistantGoalIsActive((await records.currentGoal(context.session.sessionId, context)).goal)) {
-      await planChecks.stopWithRequest(context, state, {
-        reason: "ended",
-        summary: "its Review and Deslop waits for Retry",
-        message: "Every item is proven. Its Review and Deslop doesn't start by itself in this chat: Retry starts it."
-      });
+      await planChecks.waitWithRequest(context, state, planWaiting({
+        kind: "ended",
+        why: "its Review and Deslop needs your message to start",
+        message: "Every item is proven. Its Review and Deslop doesn't start by itself in this chat: your next message starts it."
+      }));
       return;
     }
     await records.prepareFollowup(context, state, "review");
@@ -466,7 +516,7 @@ function createAssistantRoutingOutcomes({
   async function reviewFirst(context, state, plan) {
     delete state.planVerification;
     delete state.wholeChecks;
-    await records.recordPlanState(context, { state: "building" });
+    await records.recordPhase(context, "building");
     await startPlanReview(context, state, plan);
   }
 
@@ -530,6 +580,9 @@ function createAssistantRoutingOutcomes({
       if (interruption && await afterInterruption(sessionId, context, state, interruption)) return;
       // Whether this request works the chat's plan, as the plan's state says (worksPlan): read once, as the turn ended.
       const works = await worksPlan(context, state);
+      // Decision point 2 (15 Dec 2026): Vibe64 goes on with a plan only while the person has it on (endPaused); why the
+      // plan waits (a question, an unfinished turn) is still recorded.
+      const paused = works && (await readPlanState(context).catch(() => null))?.on === false;
       if (!state.workflow && state.stage !== "planning" && !works) {
         state.status = "complete";
         await records.save(context, state);
@@ -537,13 +590,13 @@ function createAssistantRoutingOutcomes({
       }
       // A turn that ends asking the person something ends its request, whatever outcome was reported, also when the AI
       // added a short message after its questions: their reply is the next request. The tail holds every message since
-      // the person's latest one, as far as the lookback can read. A plan this turn worked stops: the AI needs the
-      // person's answer, then their Retry.
+      // the person's latest one, as far as the lookback can read. A plan this turn worked waits for the person's answer,
+      // which carries it on.
       if (!state.stopped && run.state === "completed" && assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(
         await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 })
       ))) {
         if (works) {
-          await planChecks.stopWithRequest(context, state, { reason: "question", message: NEEDS_ANSWER });
+          await planChecks.waitWithRequest(context, state, planWaiting({ kind: "question", message: NEEDS_ANSWER }));
           return;
         }
         // Ended, its AI's question is the person's to answer: the session needs them (sessionWaitsForPerson).
@@ -551,15 +604,19 @@ function createAssistantRoutingOutcomes({
         await records.save(context, state);
         return;
       }
+      if (state.checkAfterAnswer === true && works) {
+        checking = await checkAfterAnswer({ planChecks, records }, context, state, run, paused);
+        return;
+      }
       let outcome = state.outcome;
       // A turn whose report the person's steer made stale, or the person's own turn (takePersonsTurn), ended without one.
       const goesOn = works && !state.stopped && run.state === "completed" && !outcome && state.reportSteered === state.turnId;
       // The AI's turn that ran the plan's final check, without a host runner: its report is the check's result. One that
-      // goes on (goesOn) runs the check again.
+      // goes on (goesOn) runs the check again, unless the person paused the plan: then it ended without a result.
       if (assistantRunsWholeChecks(state) && works) {
         const reported = !state.stopped && run.state === "completed" && outcome?.turnId === state.turnId ? outcome : null;
         delete state.reportSteered;
-        if (goesOn) checking = await planChecks.beginPlanCheck(context, state);
+        if (goesOn && !paused) checking = await planChecks.beginPlanCheck(context, state);
         else completed = await planChecks.checkTurnEnded(context, state, reported);
         return;
       }
@@ -578,7 +635,8 @@ function createAssistantRoutingOutcomes({
       // and the whole review ran again before the final check.
       if (assistantRunsPlanReview(state) && !state.stopped && run.state === "completed" && plan?.status === "completed" &&
           await finalReplyConfirmed(context.runtime.store, sessionId, state)) {
-        checking = await planChecks.beginPlanCheck(context, state);
+        if (paused) await endPaused(records, context, state);
+        else checking = await planChecks.beginPlanCheck(context, state);
         return;
       }
       // Its step goes on with a turn that reads the steer, the step as prepared (a refused step's next stage included).
@@ -586,11 +644,13 @@ function createAssistantRoutingOutcomes({
       delete state.reportSteered;
       if (state.stopped || run.state !== "completed" || !outcome || outcome.turnId !== state.turnId ||
           (plan?.revision || null) !== outcome.planRevision || (plan?.progressRevision || null) !== outcome.progressRevision) {
-        // A turn of the plan that ended without finishing stops it, saying which way: only the person's Fix it or Retry
-        // goes on. Any other request ends with why: the person's next message goes on.
+        // A turn of the plan that ended without finishing leaves the plan waiting for the person, saying which way: their
+        // next message carries it on. The person's Stop already did (assistantRoutingCancellation.js, its one owner).
+        // Any other request ends with why: the person's next message goes on.
         const ended = state.stopped ? null : endedWithoutReport(state, run, outcome, plan);
         if (works) {
-          await planChecks.stopWithRequest(context, state, ended ? { reason: "ended", ...ended } : { reason: "stop", message: "Stopped at your request." });
+          if (ended) await planChecks.waitWithRequest(context, state, planWaiting({ kind: "ended", why: ended.summary, message: ended.message }));
+          else await endPaused(records, context, state);
           return;
         }
         state.status = "complete";
@@ -620,11 +680,11 @@ function createAssistantRoutingOutcomes({
         if (state.stage === "review") completed = await saveAfter(context, state);
         return;
       }
-      // The AI reported it waits, asking nothing (a question stopped the plan above): the plan stops waiting for what the
-      // report names, in the AI's words, and the next message the session receives carries it on (shared/planState.js,
-      // planWaitStop; 11 Dec 2026, sas geoff: a "wait" stopped the plan as "ended", and nothing said how it went on).
+      // The AI reported it waits, asking nothing (a question waits above): the plan waits for what the report names, in
+      // the AI's words ("Waiting for: <what>"), and the person's next message carries it on (shared/planState.js, waiting
+      // kind "outside"; 11 Dec 2026, sas geoff: a "wait" stopped the plan as "ended", and nothing said how it went on).
       if (outcome.decision === "wait" && works) {
-        await planChecks.stopWithRequest(context, state, planWaitStop(outcome));
+        await planChecks.waitWithRequest(context, state, planWaiting({ kind: "outside", why: outcome.waitsFor, message: outcome.explanation }));
         return;
       }
       // The AI's "wait" ends its request: its reply says what it needs, and the person's next message goes on. Nothing
@@ -640,9 +700,11 @@ function createAssistantRoutingOutcomes({
       if (!goesOn) state.stalledTurns = outcome.progress ? 0 : (state.stalledTurns || 0) + 1;
       const stalled = state.stalledTurns >= 2 ? "Two turns reported no progress. Send a message to go on." : "";
       if (stalled && works) {
-        await planChecks.stopWithRequest(context, state, { reason: "stalled", message: `Two turns reported no progress: ${outcome.explanation}` });
+        await planChecks.waitWithRequest(context, state, planWaiting({ kind: "stalled", message: `Two turns reported no progress: ${outcome.explanation}` }));
         return;
       }
+      // Everything after this goes on with the plan (its Review and Deslop, its next turn): never while it is paused.
+      if (paused) return endPaused(records, context, state);
       // A plan its implementing turn reported finished goes to its Review and Deslop (recordOutcome refused the report
       // while an item was open or not yet proven), Building's last step, a fix after a failed final check included: the final check
       // follows the review, so it proves the reviewed code.
@@ -685,25 +747,23 @@ function createAssistantRoutingOutcomes({
       try {
         await delivery.deliver(sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
       } catch (error) {
-        // A plan's next turn that can't start stops the plan, unless its message may have left.
+        // A plan's next turn that can't start leaves the plan waiting for the person, unless its message may have left.
         if (works) await planChecks.refusedStep(context, state, error);
         else await settleRefusedStep(context, state, error);
       }
     };
-    let owed = null;
     await exclusiveAtTurnEnd(sessionId, routingOptions, async context => {
       await endTurn(context);
       if (!admission.isClosing() && !routingState.running.has(records.keyFor(sessionId, context))) {
-        owed = await planChecks.owedAtTurnEnd(context);
+        await planChecks.owedAtTurnEnd(context);
       }
     });
-    // After the lock: messages that joined the plan and that no turn of it will receive now are answered first
-    // (admission's answerJoined), and, once the turn has ended, finished work's automatic save, or the automatic fix of
-    // a final check the AI's turn ran and failed, or of one a turn of the person's ran beside (owed). A turn that began
-    // the plan's final check has neither: that check is its caller's to run (`checking`).
+    // Under the lock, a final check a turn of the person's ran beside starts what it owes (its automatic fix or report
+    // turn) once that turn has ended. After the lock: messages that joined the plan and that no turn of it will receive
+    // now are answered first (admission's answerJoined), then finished work's automatic save. A turn that began the
+    // plan's final check has neither: that check is its caller's to run (`checking`).
     if (joined) await admission.answerJoined(sessionId, routingOptions);
     await planChecks.afterCheck(sessionId, completed);
-    if (owed) await planChecks.afterCheck(sessionId, owed);
     return checking;
   }
 
@@ -728,20 +788,20 @@ function createAssistantRoutingOutcomes({
         await records.save(context, state);
       }
       // The plan's final check on the host's runner: this server runs it now, or an earlier one did. Only an orderly
-      // restart (a planned stop or an update) keeps the plan's state, so its check runs again from the start; a crash
-      // is a failure like any other: the plan stops, and nothing runs until the person's Retry (a check that crashed
-      // the editor must never rerun itself in a loop).
+      // restart (a planned stop or an update) keeps the plan's state, so its check runs again from the start; after a
+      // crash the plan waits for the person, and nothing runs until their next message (a check that crashed the editor
+      // must never rerun itself in a loop).
       if (state.status === "working" && state.planVerification?.status === "running" && !assistantRunsWholeChecks(state) && !state.stopped) {
         if (records.checkRunning(context) || (state.serverRunId || "") === serverRun.id) return;
         const ended = await serverRun.endOf(state.serverRunId || "");
         if (!ended || restartResumes(ended.cause)) {
           checking = await planChecks.beginPlanCheck(context, state);
         } else {
-          await planChecks.stopWithRequest(context, state, {
-            reason: "interrupted",
-            summary: interruptionStop(ended).summary,
-            message: "The editor stopped unexpectedly while the plan's final check ran: Retry runs it again."
-          });
+          await planChecks.waitWithRequest(context, state, planWaiting({
+            kind: "interrupted",
+            why: CHECK_INTERRUPTED,
+            message: "The editor stopped unexpectedly while the plan's final check ran: your next message runs it again."
+          }));
         }
         return;
       }
@@ -750,20 +810,20 @@ function createAssistantRoutingOutcomes({
       // this server runs keep it, as does a record this server wrote (its check's end may be waiting for this lock).
       // For a record older than this server, how the editor before this one ended decides (the record names no run),
       // as for a check its request owns: after an orderly restart the host's runner runs the check again from the
-      // start, beside the message's request (planChecks.checkAgain; 10 Dec 2026, the plan stopped and waited for
-      // Retry); after a crash, or without a host runner, the plan stops. A Checking record never outlives its check.
+      // start, beside the message's request (planChecks.checkAgain; 10 Dec 2026, the plan stopped and waited for the
+      // person); after a crash, or without a host runner, the plan waits for the person, never rerun by itself. A Checking
+      // record never outlives its check.
       if (state.planVerification?.status !== "running" && !records.checkRunning(context) &&
           await checkingBefore(context, serverRun.startedAt)) {
         const ended = await serverRun.previousEnd();
         if (checkRunner && (!ended || restartResumes(ended.cause))) {
           checking = await planChecks.checkAgain(context, state);
         } else {
-          await records.stopPlan(context, {
-            reason: "interrupted",
-            stoppedIn: "checking",
-            summary: "Vibe64 restarted during the final check",
-            message: "The plan's final check stopped when Vibe64 restarted: Retry runs it again."
-          });
+          await records.waitForPerson(context, planWaiting({
+            kind: "interrupted",
+            why: CHECK_INTERRUPTED,
+            message: "The plan's final check stopped when Vibe64 restarted: your next message runs it again."
+          }));
         }
       }
       if (["sending", "uncertain"].includes(state.delivery) && state.attemptedMessageId &&
@@ -817,7 +877,7 @@ function createAssistantRoutingOutcomes({
     });
     // The ended turn's end first, which resumes an interrupted turn at once; then the final check run again, and one
     // that turn's end began (a Review and Deslop that completed the plan, whose end the editor before never decided),
-    // start whatever that end did, as the person's Retry starts its check (planChecks.startPlanCheck). Reconcile never
+    // start whatever that end did, as the person's Resume starts its check (planChecks.startPlanCheck). Reconcile never
     // waits for either to end: restart recovery goes on to the next session at once.
     let begun = null;
     try {
@@ -842,5 +902,9 @@ function createAssistantRoutingOutcomes({
 }
 
 export {
-  createAssistantRoutingOutcomes
+  FIX_RECHECKS,
+  NEEDS_ANSWER,
+  PAUSED_REPORT,
+  createAssistantRoutingOutcomes,
+  waitingReport
 };

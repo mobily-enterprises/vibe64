@@ -7,20 +7,23 @@ import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionSt
 import { sessionTool } from "../../packages/vibe64-sessions/src/server/assistantContracts.js";
 import { readPlanState, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { sessionWaitsForPerson } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
-import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { planWaiting } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { createSessionsService } from "./vibe64SessionsTestHelpers.js";
 
 // The session list and one session's detail carry `planChecking`, whether the session's Main chat plan is Checking
-// (its final check runs), and `planStopped`, its Stopped record's reason, summary and message while it is Stopped,
-// read from the plan's one state record. An archived session is never Checking or Stopped.
+// (on, its final check runs), `planWaiting`, why it waits for the person (its kind and why), and `planPaused` while the
+// person paused it, read from the plan's one record. An archived session carries none.
 const REFUSED = "The plan's final check couldn't run (jskit check): the test machine refused the check.";
 const STATES = Object.freeze({
-  checking: { state: "checking", at: "2026-12-08T08:10:00.000Z", part: { index: 2, count: 9, label: "database tests" } },
-  building: { state: "building", at: "2026-12-08T08:00:00.000Z" },
+  checking: { on: true, phase: "checking", at: "2026-12-08T08:10:00.000Z", part: { index: 2, count: 9, label: "database tests" } },
+  building: { on: true, phase: "building", at: "2026-12-08T08:00:00.000Z" },
   none: null,
-  stopped: { state: "stopped", at: "2026-12-09T08:20:00.000Z", stopped: planStopRecord({ reason: "check-not-run", stoppedIn: "checking",
+  stopped: { on: true, phase: "checking", at: "2026-12-09T08:20:00.000Z", waiting: planWaiting({ kind: "check-not-run",
     message: REFUSED, checkId: "c-9" }) },
-  archived: { state: "checking", at: "2026-12-08T08:10:00.000Z" }
+  paused: { on: false, phase: "building", at: "2026-12-15T08:20:00.000Z", waiting: planWaiting({ kind: "question" }) },
+  // Paused during its final check, which still runs to its end.
+  pausedChecking: { on: false, phase: "checking", at: "2026-12-15T08:25:00.000Z" },
+  archived: { on: true, phase: "checking", at: "2026-12-08T08:10:00.000Z" }
 });
 
 async function sessionsWithPlans(t, { terminals } = {}) {
@@ -61,8 +64,9 @@ test("the session list and detail carry planChecking for checking, building, no 
   assert.equal(listed.ok, true);
   const byId = Object.fromEntries(listed.sessions.map((session) => [session.sessionId, session.planChecking]));
   assert.deepEqual(
-    { checking: byId.checking, building: byId.building, none: byId.none, stopped: byId.stopped },
-    { checking: true, building: false, none: false, stopped: false }
+    { checking: byId.checking, building: byId.building, none: byId.none, stopped: byId.stopped, paused: byId.paused,
+      pausedChecking: byId.pausedChecking },
+    { checking: true, building: false, none: false, stopped: false, paused: false, pausedChecking: true }
   );
 
   const detail = {};
@@ -71,7 +75,8 @@ test("the session list and detail carry planChecking for checking, building, no 
     assert.equal(inspected.ok, true, sessionId);
     detail[sessionId] = inspected.planChecking;
   }
-  assert.deepEqual(detail, { checking: true, building: false, none: false, stopped: false, archived: false });
+  assert.deepEqual(detail, { checking: true, building: false, none: false, stopped: false, paused: false, pausedChecking: true,
+    archived: false });
 
   // Colleague's AI reads the detail through the inspect tool, which declares the field.
   const tool = sessionTool("inspect");
@@ -83,24 +88,30 @@ test("the session list and detail carry planChecking for checking, building, no 
   assert.deepEqual((await tool.output.schema.create(listedShown)).errors, {});
 });
 
-// 9 Dec 2026: a session whose plan stopped at its final check, waiting for the person's Retry or Fix it, read as
-// finished everywhere a session's state shows. The list and the detail carry the plan's Stopped record, and every reader
-// takes the session's wait for the person from it through one rule (sessionWaitsForPerson).
-test("the session list and detail carry a Stopped plan's record, and a Stopped plan needs the person", async (t) => {
+// 9 Dec 2026: a session whose plan stopped at its final check, waiting for the person, read as finished everywhere a
+// session's state shows. The list and the detail carry why the plan waits, and every reader takes the session's wait for
+// the person from it through one rule (sessionWaitsForPerson). A paused plan (15 Dec 2026) needs no one: only the
+// person's Resume turns it back on.
+test("a waiting plan needs the person, a paused one does not", async (t) => {
   const service = await sessionsWithPlans(t);
-  const expected = { reason: "check-not-run", summary: "the final check couldn't run", message: REFUSED };
+  const expected = { kind: "check-not-run", why: "the final check couldn't run" };
   const listed = await service.listSessions({});
   const byId = Object.fromEntries(listed.sessions.map((session) => [session.sessionId, session]));
-  assert.deepEqual(byId.stopped.planStopped, expected);
-  for (const sessionId of ["checking", "building", "none"]) assert.equal(byId[sessionId].planStopped, undefined, sessionId);
+  assert.deepEqual([byId.stopped.planWaiting, byId.stopped.planPaused], [expected, undefined]);
+  for (const sessionId of ["checking", "building", "none"]) {
+    assert.deepEqual([byId[sessionId].planWaiting, byId[sessionId].planPaused], [undefined, undefined], sessionId);
+  }
+  assert.deepEqual([byId.paused.planWaiting, byId.paused.planPaused], [{ kind: "question", why: "the AI asked you something" }, true]);
   const inspected = await service.inspectSession("stopped");
-  assert.deepEqual(inspected.planStopped, expected);
-  assert.equal((await service.inspectSession("archived")).planStopped, undefined);
+  assert.deepEqual(inspected.planWaiting, expected);
+  assert.equal((await service.inspectSession("archived")).planWaiting, undefined);
   // Its short headline: why it couldn't run is the AI's report turn's to say, in the chat (the owner, 9 Dec 2026).
-  const waits = { needsPerson: true, waitsFor: "Plan stopped: the final check couldn't run" };
+  const waits = { needsPerson: true, waitsFor: "Waiting for you: the final check couldn't run" };
   assert.deepEqual(sessionWaitsForPerson(byId.stopped), waits);
   assert.deepEqual(sessionWaitsForPerson(inspected), waits);
   assert.deepEqual(sessionWaitsForPerson(byId.building), { needsPerson: false, waitsFor: "" });
+  assert.deepEqual(sessionWaitsForPerson(byId.paused), { needsPerson: false, waitsFor: "" });
+  assert.deepEqual(sessionWaitsForPerson((await service.inspectSession("paused"))), { needsPerson: false, waitsFor: "" });
   // A request that ended asking the person something needs them too, as does one whose step waits for Check delivery;
   // a request that just ended doesn't (a request never waits, 10 Dec 2026); an archived session never does.
   const ended = (fields) => ({ status: "active", metadata: { assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "complete",
@@ -129,7 +140,7 @@ test("a plan read that fails reads as not Checking, in the list and the detail",
   const listed = await service.listSessions({});
   assert.equal(listed.ok, true);
   assert.equal(listed.sessions.every((session) => session.planChecking === false), true);
-  assert.equal(listed.sessions.every((session) => session.planStopped === undefined), true);
+  assert.equal(listed.sessions.every((session) => session.planWaiting === undefined && session.planPaused === undefined), true);
   const inspected = await service.inspectSession("checking");
   assert.equal(inspected.ok, true);
   assert.equal(inspected.planChecking, false);

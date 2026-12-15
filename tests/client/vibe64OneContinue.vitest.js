@@ -46,15 +46,17 @@ const feedback = { report: vi.fn(() => ({})), dismiss: vi.fn() };
 // A plan with 2 of 6 items built and item 3 next, and the same plan built, as an older editor saved it.
 const BUILDING = { step: "implementation", items: 6, built: 2, tested: 0, working: [], ready: [{ item: 3, title: "Threads report" }], blocked: [], waiting: [] };
 const BUILT = { step: "review" };
+// A plan's v2 record (shared/planState.js): on until the person pauses it, its phase, and why it waits, when it does.
+const record = (fields = {}) => ({ schemaVersion: 2, on: true, phase: "building", at: "2026-12-07T09:40:00.000Z", ...fields });
 // The owner's request: item 3 stopped when Claude signed out. A request runs or ends (10 Dec 2026): it ended, and the
-// plan stopped in its own record, which only Retry carries on.
+// plan waits for the person in its own record, still on: their next message carries it on (15 Dec 2026).
 const OWNER = { messageId: "plan-request", status: "complete", stage: "implementation", workflow: true, delivery: "pending",
   resolvedMode: "junior", planInvolved: true, input: { message: "Implement the plan." },
   followup: { messageId: "item-resume", message: "Continue the plan.", displayMessage: "Continue" },
   interruptions: [{ at: "2026-11-29T13:32:00.000Z", cause: "account", awaitsAccount: "item-resume" }],
   error: "The AI account needs signing in again: Claude isn't connected." };
-const SIGNED_OUT = { ...BUILDING, planState: { state: "stopped", at: "2026-11-29T13:32:00.000Z", stopped: { reason: "interrupted",
-  summary: "the AI account is signed out", message: "Sign in to it again in AI Accounts, then choose Retry.", stoppedIn: "building" } } };
+const SIGNED_OUT = { ...BUILDING, planState: record({ waiting: { kind: "interrupted", why: "the AI account is signed out",
+  message: "Sign in to it again in AI Accounts, then send a message to go on." } }) };
 // The plan's Review and Deslop owed once a planned restart's window ends.
 const OWED = { messageId: "plan-request", status: "complete", stage: "review", workflow: true, delivery: "pending",
   resolvedMode: "senior", planReview: true, planInvolved: true, input: { message: "Implement the plan." },
@@ -67,7 +69,7 @@ afterEach(() => { mocks.chat = null; feedback.report.mockClear(); });
 async function renderChat({ request = null, step = BUILDING, running = false, goal = null, routing = ROUTING, purpose = "", revision = "" } = {}) {
   const { default: Chat } = await import("../../src/components/studio/vibe64-session/Vibe64AutopilotChat.vue");
   mocks.passes = { recommendation: ref(null), starting: ref(""), error: ref(""), passes: ref([]), unavailable: ref(""),
-    planRetry: vi.fn(async () => true), planFix: vi.fn(async () => true) };
+    planPause: vi.fn(async () => true), planResume: vi.fn(async () => true) };
   const props = reactive({
     active: true,
     session: { sessionId: "shop-session", ...(purpose ? { purpose } : {}), metadata: { assistant_routing: JSON.stringify(routing),
@@ -82,7 +84,7 @@ async function renderChat({ request = null, step = BUILDING, running = false, go
     assistantAccountUnavailable: ref(false), conversationLogVisible: ref(true), approvalMode: ref(false), chatTurns: ref([]),
     composerDraft: ref(""), composerSending: ref(false), numberedQuestions: ref([]), answerChoices: ref([]),
     numberedQuestionSelectItems: ref([]), composerAttachments: ref([]), previewAttachmentState: ref({}),
-    mainChatApprovals: reactive({ entries: [] }) };
+    mainChatApprovals: reactive({ entries: [] }), submitComposerMessage: vi.fn(async () => true) };
   const view = new Proxy(parts, { get: (values, key) => key in values ? values[key] : (values[key] = ref(undefined)) });
   const app = createSSRApp({ render: () => h(Chat, { view }) });
   app.mixin({ created() {
@@ -95,37 +97,23 @@ async function renderChat({ request = null, step = BUILDING, running = false, go
   const html = await renderToString(app);
   const buttons = [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/gu)]
     .map(([, inner]) => inner.replace(/<[^>]+>/gu, "").replace(/&#39;/gu, "'").replace(/&amp;/gu, "&").replace(/\s+/gu, " ").trim());
-  return { html, buttons, props, chat: mocks.chat, passes: mocks.passes };
+  return { html, buttons, props, chat: mocks.chat, passes: mocks.passes, view };
 }
 
 const continues = (buttons) => buttons.filter((label) => /^Continue\b/u.test(label));
 
-it("shows the owner's plan item that stopped when its AI account signed out as the stopped plan, with one Retry, and the hints wait", async () => {
+it("shows the owner's plan item that stopped when its AI account signed out as the waiting plan, with Pause, and the hints wait", async () => {
   // Seen on 29 Nov 2026: two Continues, on the strip and on the bar under it, for the same waiting step. The plan's own
-  // record says it stopped: one Retry, no Continue.
+  // record says it waits for the person: their next message carries it on, so no Continue and no Retry, only Pause.
   const { html, buttons } = await renderChat({ request: OWNER, step: SIGNED_OUT });
   expect(continues(buttons)).toEqual([]);
-  expect(buttons.filter((label) => label === "Retry")).toHaveLength(1);
-  expect(html).toContain("Plan stopped:");
+  expect(buttons.filter(Boolean)).toEqual(["Pause", "Send"]);
+  expect(plain(html)).toContain("Waiting for you: the AI account is signed out");
+  expect(plain(html)).toContain("Your next message carries the plan on.");
   // Nothing runs: the message box offers Send, and nothing offers Stop.
   expect(buttons).not.toContain("Stop");
-  // The prompt hints wait while the step asks for an action, so nothing sits between the conversation and it.
+  // The prompt hints wait while the step offers an action, so nothing sits between the conversation and it.
   expect(mocks.hints.held?.value).toBe(true);
-});
-
-// 12 Dec 2026: the AI engine stopped a plan; the person's "Continue!" started a turn that went on with the plan's work,
-// while Retry stayed greyed out. A running turn that can carry the plan takes the press: Retry goes, as the plan's own
-// action, and the server joins it to that turn.
-it("a stopped plan's Retry can be pressed while the person's message's turn, which can carry the plan, runs", async () => {
-  const answering = { messageId: "continue-1", status: "working", stage: "implementation", workflow: true, delivery: "accepted",
-    mode: "senior", reviewsPlan: true, resolvedMode: "senior", turnId: "turn-2", input: { message: "Continue!" } };
-  const { chat, passes } = await renderChat({ request: answering, step: SIGNED_OUT, running: true });
-  expect(chat.nextStep.primary).toMatchObject({ kind: "retry", label: "Retry", enabled: true, waits: "" });
-  await chat.sendRoutingAction("retry");
-  expect(passes.planRetry).toHaveBeenCalledOnce();
-  // A reply that may only answer can't carry it: Retry waits for that answer.
-  const replying = await renderChat({ request: { ...answering, workflow: false, stage: null }, step: SIGNED_OUT, running: true });
-  expect(replying.chat.nextStep.primary).toMatchObject({ kind: "retry", enabled: false, waits: "available when this answer ends" });
 });
 
 // whs2, 10 Dec 2026: a request outside a plan waited for a Continue that only brought the same answer. It ends now, saying
@@ -149,47 +137,68 @@ it("offers a paused goal's Continue in the same place, once", async () => {
 });
 
 
-// The owner's simple plan machine (7 Dec 2026): Building, Checking, Done or Stopped, read from the plan's own state
-// (step.planState). "A failure in the tests should stop things, with the correct message, and then the retry is up to
-// the user."
-const STOPPED = { ...BUILDING, planState: { state: "stopped", at: "2026-12-07T09:40:00.000Z", stopped: {
-  reason: "check-failed", summary: "unit tests failed", stoppedIn: "checking", part: "unit tests",
+// The plan is on until the person pauses it (15 Dec 2026): Working, Checking, Waiting for you, Paused or Done, read from
+// the plan's own record (step.planState). A failed final check, after its one automatic fix, waits for the person.
+const WAITING = { ...BUILDING, planState: record({ phase: "checking", waiting: {
+  kind: "check-failed", why: "the final check failed", part: "unit tests",
   message: "The plan's final check stopped at its first failing part: unit tests (npm test) exited 1.",
   firstLines: ["✖ tests/threads.test.js", "  AssertionError: expected 2 to equal 3"], checkId: "c-1234",
-  log: "vibe64-helper check follow c-1234" } } };
+  log: "vibe64-helper check follow c-1234" } }) };
+const PAUSED = { ...BUILDING, planState: record({ on: false }) };
 const plain = (html) => html.replace(/<[^>]+>/gu, " ").replaceAll("&#39;", "'").replace(/\s+/gu, " ");
 
-it("shows a stopped plan's headline with Fix it and Retry, and nothing else; Fix it and Retry send the plan's own actions", async () => {
-  const { html, buttons, props, chat, passes } = await renderChat({ step: STOPPED });
-  expect(chat.nextStep.state).toBe("stopped");
-  expect(plain(html)).toContain("Plan stopped: unit tests failed");
+it("shows a waiting plan's line with Pause and nothing else; Pause sends the plan's own action", async () => {
+  const { html, buttons, props, chat, passes } = await renderChat({ step: WAITING });
+  expect(chat.nextStep.state).toBe("waiting");
+  expect(plain(html)).toContain("Waiting for you: the final check failed");
   // The failure's message, first lines and log stay in the plan's record, for the AI (8 Dec 2026).
   expect(plain(html)).not.toContain("The plan's final check stopped at its first failing part");
   expect(html).not.toContain("✖ tests/threads.test.js");
   expect(html).not.toContain("vibe64-helper check follow c-1234");
-  // Its two actions, and the message box's Send: no Continue, no Stop, nothing behind More.
-  expect(buttons.filter(Boolean)).toEqual(["Retry", "Fix it", "Send"]);
-  expect(continues(buttons)).toEqual([]);
-  // Fix it: the AI gets what stopped the plan and builds again. Retry: the plan goes back to where it stopped.
-  await chat.sendRoutingAction(chat.nextStep.primary.kind);
-  expect(passes.planFix).toHaveBeenCalledOnce();
+  // Pause, and the message box's Send, which carries the plan on: no Retry, no Fix it, no Continue, no Stop.
+  expect(buttons.filter(Boolean)).toEqual(["Pause", "Send"]);
   await chat.pressNextStepSecondary(chat.nextStep.secondary.kind);
-  expect(passes.planRetry).toHaveBeenCalledOnce();
+  expect(passes.planPause).toHaveBeenCalledOnce();
   expect(props.conversationRuntime.continueWorkflow).not.toHaveBeenCalled();
   expect(props.sendAgentMessage).not.toHaveBeenCalled();
   expect(props.interruptAgentTurn).not.toHaveBeenCalled();
-  // Refused, the reason stays beside them.
-  passes.planFix.mockResolvedValueOnce(false);
-  passes.error.value = "The plan isn't stopped any more.";
-  expect(await chat.sendRoutingAction("fix")).toBe(false);
-  expect(chat.routingActionError).toBe("The plan isn't stopped any more.");
+  // Refused, the reason stays beside it.
+  passes.planPause.mockResolvedValueOnce(false);
+  passes.error.value = "There's no running plan to pause.";
+  expect(await chat.sendRoutingAction("pause")).toBe(false);
+  expect(chat.routingActionError).toBe("There's no running plan to pause.");
 });
 
-// 7 Dec 2026: a lesson's stopped plan, and one in Fix it with AI, offered no way on; one rule in every Main chat now.
-it("offers a stopped plan's Fix it and Retry in a lesson too", async () => {
-  const { buttons, chat } = await renderChat({ step: STOPPED, purpose: "learning" });
-  expect(chat.nextStep.state).toBe("stopped");
-  expect(buttons.filter(Boolean)).toEqual(["Retry", "Fix it", "Send"]);
+// 7 Dec 2026: a lesson's plan, and one in Fix it with AI, offered no way on; one rule in every Main chat now.
+it("offers a waiting plan's Pause and a paused plan's Resume in a lesson too", async () => {
+  const waiting = await renderChat({ step: WAITING, purpose: "learning" });
+  expect(waiting.buttons.filter(Boolean)).toEqual(["Pause", "Send"]);
+  const paused = await renderChat({ step: PAUSED, purpose: "learning" });
+  expect(paused.buttons.filter(Boolean)).toEqual(["Resume", "Send"]);
+});
+
+// The person's Pause holds the plan once what runs finishes; Resume turns it back on. Neither waits for a turn: Pause
+// sits beside the running plan's Stop, and a paused plan's Resume goes while the turn Pause let finish still runs.
+it("offers Pause beside a working plan's Stop, and a paused plan's Resume, never held by the turn", async () => {
+  const working = { messageId: "plan-request", status: "working", stage: "implementation", workflow: true, delivery: "accepted",
+    resolvedMode: "senior", turnId: "turn-2", input: { message: "Implement the plan." } };
+  const running = await renderChat({ request: working, step: { ...BUILDING, planState: record() }, running: true });
+  expect([running.chat.nextStep.state, running.chat.nextStep.headline]).toEqual(["running", "Plan: working · 2 of 6 built"]);
+  expect(running.chat.nextStep.primary).toMatchObject({ kind: "pause", label: "Pause", enabled: true, waits: "" });
+  expect(running.buttons).toEqual(expect.arrayContaining(["Pause", "Stop"]));
+  await running.chat.sendRoutingAction(running.chat.nextStep.primary.kind);
+  expect(running.passes.planPause).toHaveBeenCalledOnce();
+  expect(running.props.interruptAgentTurn).not.toHaveBeenCalled();
+
+  const { html, buttons, chat, passes } = await renderChat({ step: PAUSED });
+  expect([chat.nextStep.state, chat.nextStep.headline, chat.nextStep.supporting]).toEqual(["paused", "Paused · 2 of 6 built", "Resume carries the plan on."]);
+  expect(plain(html)).toContain("Paused · 2 of 6 built");
+  expect(buttons.filter(Boolean)).toEqual(["Resume", "Send"]);
+  await chat.sendRoutingAction(chat.nextStep.primary.kind);
+  expect(passes.planResume).toHaveBeenCalledOnce();
+  const finishing = await renderChat({ request: working, step: PAUSED, running: true });
+  expect(finishing.chat.nextStep.primary).toMatchObject({ kind: "resume", label: "Resume", enabled: true, waits: "" });
+  expect(finishing.chat.nextStep.secondary).toEqual({ kind: "stop", label: "Stop" });
 });
 
 // 7 Dec 2026: Implement plan after an ordinary reply read a request field the simple machine removed, and threw.
@@ -203,73 +212,38 @@ it("Implement plan after an ordinary reply sends the current plan's revision, fr
   expect(props.sendAgentMessage).toHaveBeenCalledWith(expect.objectContaining({ planRevision: "plan-rev-7" }));
 });
 
-// E68, 8 Dec 2026: a typed "Fix it" went to the AI, which said typing doesn't press it. A message that is only the
-// stopped plan's button's words presses the button, and nothing goes to the AI.
-it("a message that is only a stopped plan's button's words presses that button instead of going to the AI", async () => {
-  const { chat, props, passes } = await renderChat({ step: STOPPED });
-  // While delivery is held (Main owns unsent speech), the typed words press nothing and the draft stays.
-  chat.conversationView = { composerBlocked: true };
-  chat.composerDraft = "Fix it";
-  expect(await chat.sendComposerMessage()).toBe(false);
-  expect(passes.planFix).not.toHaveBeenCalled();
-  expect(chat.composerDraft).toBe("Fix it");
-  chat.conversationView = { composerBlocked: false };
-  await chat.sendComposerMessage();
-  expect(passes.planFix).toHaveBeenCalledOnce();
-  expect(props.sendAgentMessage).not.toHaveBeenCalled();
-  expect(chat.composerDraft).toBe("");
-  chat.composerDraft = "retry.";
-  await chat.sendComposerMessage();
-  expect(passes.planRetry).toHaveBeenCalledOnce();
-  const paused = await renderChat({ step: { ...BUILDING, planState: { state: "stopped", at: "2026-12-07T09:40:00.000Z", stopped: {
-    reason: "message", summary: "you sent a message", stoppedIn: "building", message: "", firstLines: [] } } } });
-  paused.chat.composerDraft = "Resume";
-  await paused.chat.sendComposerMessage();
-  expect(paused.passes.planRetry).toHaveBeenCalledOnce();
-  expect(paused.props.sendAgentMessage).not.toHaveBeenCalled();
+// E68, 8 Dec 2026: a typed "Fix it" pressed the stopped plan's button. Since 15 Dec 2026 nothing is pressed by typing:
+// while the plan is on, the person's message is its next turn, so whatever they type goes to the AI as their message.
+it("a message that is only a button's words goes as the person's message, pressing nothing", async () => {
+  const { chat, passes, view } = await renderChat({ step: WAITING });
+  for (const typed of ["Pause", "Resume", "Retry", "Fix it"]) {
+    chat.composerDraft = typed;
+    await chat.sendComposerMessage();
+  }
+  expect(view.submitComposerMessage).toHaveBeenCalledTimes(4);
+  expect([passes.planPause, passes.planResume].map((action) => action.mock.calls.length)).toEqual([0, 0]);
 });
 
-// The owner, 8 Dec 2026: a plan a message paused says so in one line, and Resume goes on with it, as Retry did; while
-// the answer runs Resume is disabled, with no line saying why. Other stops keep their words (a failed check, Fix it).
-it("a plan paused by a message says so in one line, with Resume alone, disabled while the answer runs", async () => {
-  const step = { ...BUILDING, planState: { state: "stopped", at: "2026-12-07T09:40:00.000Z", stopped: { reason: "message",
-    summary: "you sent a message", stoppedIn: "building", message: "Your message went to the AI at once.", firstLines: [] } } };
-  const { html, buttons, chat, passes } = await renderChat({ step });
-  expect(chat.nextStep.headline).toBe("Plan is paused. A message was received. Press 'Resume'.");
-  expect([chat.nextStep.supporting, chat.nextStep.next]).toEqual(["", ""]);
-  expect(plain(html)).toContain("Plan is paused. A message was received. Press 'Resume'.");
-  expect(plain(html)).not.toContain("Plan stopped");
-  expect(plain(html)).not.toContain("Your message went to the AI");
-  expect(buttons).toContain("Resume");
-  expect(buttons).not.toContain("Retry");
-  expect(buttons).not.toContain("Fix it");
-  await chat.sendRoutingAction("retry");
-  expect(passes.planRetry).toHaveBeenCalledOnce();
-
-  const running = await renderChat({ step, running: true });
-  expect(running.chat.nextStep.primary).toMatchObject({ label: "Resume", enabled: false, waits: "" });
-  expect(running.html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Resume/u);
-  expect(plain(running.html)).not.toContain("available when this answer ends");
-});
-
-it("the plan bar says Building, waiting on background commands with the part running, Done and Stopped in the plan's own words", async () => {
-  const at = "2026-12-07T09:12:03.000Z";
+it("the plan bar says Working, waiting on background commands with the part running, Waiting for you, Paused and Done in the plan's own words", async () => {
   const cases = [
-    [{ ...BUILDING, planState: { state: "building", at } }, true, /Plan: building · 2 of 6 built/u],
-    [{ ...BUILDING, built: 6, ready: [], planState: { state: "checking", at, part: { index: 2, count: 4, label: "unit tests" } } }, false,
+    [{ ...BUILDING, planState: record() }, true, /Plan: working · 2 of 6 built/u],
+    [{ ...BUILDING, built: 6, ready: [], planState: record({ phase: "checking", part: { index: 2, count: 4, label: "unit tests" } }) }, false,
       /Plan: waiting on background commands · the full test suite, part 2 of 4 \(unit tests\)/u],
-    [{ ...BUILDING, built: 6, ready: [], planState: { state: "checking", at } }, false,
+    [{ ...BUILDING, built: 6, ready: [], planState: record({ phase: "checking" }) }, false,
       /Plan: waiting on background commands · the full test suite(?!,)/u],
     [{ step: "completed" }, false, /Plan done/u],
-    [STOPPED, false, /Plan stopped: unit tests failed/u]
+    [WAITING, false, /Waiting for you: the final check failed/u],
+    [PAUSED, false, /Paused · 2 of 6 built/u]
   ];
   for (const [step, running, line] of cases) {
     const { html, buttons, chat } = await renderChat({ step, running });
-    expect(plain(html), step.planState?.state || step.step).toMatch(line);
-    // Its full test suite runs with no AI turn (after Retry, or on a host's check runner): ▶ and Stop all the same.
-    if (step.planState?.state === "checking") {
+    const name = JSON.stringify(step.planState || step.step);
+    expect(plain(html), name).toMatch(line);
+    expect(plain(html), name).not.toMatch(/Plan stopped|Retry|Fix it/u);
+    // Its full test suite runs with no AI turn (on a host's check runner): ▶, Stop and Pause all the same.
+    if (step.planState?.phase === "checking" && !step.planState.waiting) {
       expect([chat.nextStep.state, chat.nextStep.icon]).toEqual(["running", "$playCircle"]);
-      expect(buttons).toContain("Stop");
+      expect(buttons).toEqual(expect.arrayContaining(["Stop", "Pause"]));
     }
   }
 });
@@ -289,6 +263,7 @@ it("shows none of the plan states the simple machine removed, whatever a request
     const { html, buttons } = await renderChat(input);
     expect(plain(html), name).not.toMatch(removed);
     expect(buttons, name).not.toContain("Don't start it");
+    expect(buttons.filter((label) => ["Retry", "Fix it"].includes(label)), name).toEqual([]);
   }
 });
 

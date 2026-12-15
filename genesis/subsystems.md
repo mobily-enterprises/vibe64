@@ -901,11 +901,13 @@ shows the person its numbers when it ends, never stopping or slowing a command.
 Owns Main chat's request routing and plan workflow (`assistantRouting*.js`, with
 the shared rules in Session runtime's `assistantRouting.js` and
 `assistantFinishing.js`): Router, Auto's and the direct chats' reported
-outcomes, the plan's simple state (`shared/planState.js`: Building with its Review and
-Deslop last, Checking, Done, or Stopped until the person's Retry or Fix it), the
+outcomes, the plan's simple state (`shared/planState.js`: on until the person pauses it,
+Building with its Review and Deslop last, then Checking, then Done; waiting for
+the person, still on, where it can't go on by itself, until their next message;
+Paused until their Resume), the
 plan's finish (`assistantRoutingPlanFinish.js`: archive, automatic save) and its
 final check after the Review and Deslop (`assistantRoutingPlanChecks.js`; skipped, the plan Done at once, when the
-chat's "Run full test suite after plan" is off; after a failed check, one report-only turn). Owns when the project's full
+chat's "Run full test suite after plan" is off; after a failed check, one automatic fix, then one report-only turn). Owns when the project's full
 test suite last passed (`fullTestSuiteRecord.js`, the project's `settings/full-test-suite.json`, written by a passing
 final check and, through the host check policy's `recordWholeRun` in `hostChecks.js`, by a whole run that passed every
 Verification entry on one tree). Owns the chat's Passes list (`projectPasses.js`:

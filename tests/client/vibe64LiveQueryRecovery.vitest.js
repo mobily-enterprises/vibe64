@@ -201,7 +201,7 @@ const checkedItems = (state) => state.sections.filter((row) => row.checked !== u
 // One browser missed "plan archived": a reconnect read the session and chat again but not the plan line.
 it("after a reconnect the plan line shows the plan as the editor has it now, reading each plan read once", async () => {
   const building = { step: "implementation", items: 1, built: 0, tested: 0, working: [], ready: [], blocked: [], waiting: [],
-    planState: { state: "building", at: "2026-12-07T09:12:03.000Z" } };
+    planState: { on: true, phase: "building", at: "2026-12-07T09:12:03.000Z" } };
   const text = "Status: active\n# Reporting\n- [ ] Prove privacy\n";
   const archived = { id: "a1", archivedAt: "2026-12-07T10:00:00.000Z", built: 1, checked: 1, total: 1 };
   const server = {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { manageWorkPlan, readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { workPlanStep, workPlanWork } from "../shared/assistantWorkPlan.js";
-import { planActionJoinsTurn, workPlanState } from "../shared/planState.js";
+import { planRunState, workPlanState } from "../shared/planState.js";
 import { listSessionPasses, passesRunRequest } from "./planPasses.js";
 import {
   VIBE64_ASSISTANT_SELECTION_METADATA,
@@ -25,11 +25,11 @@ import {
   endWithPlan,
   failure,
   fromAnotherSession,
+  fromColleague,
   joinSteering,
   worksPlan,
   read,
   readCancelled,
-  receiptTurnId,
   runsFullTestSuite
 } from "./assistantRoutingRequests.js";
 import { continuable, createAssistantRoutingContinue } from "./assistantRoutingContinue.js";
@@ -83,7 +83,7 @@ const PLAN_SUITE_RUNNING = "The plan is waiting on background commands (its full
  * @param {object} context the session's context
  */
 async function fullTestSuiteRequest(context) {
-  if ((await readPlanState(context).catch(() => null))?.state === "checking") {
+  if (planRunState(await readPlanState(context).catch(() => null)) === "checking") {
     throw notSent(`${PLAN_SUITE_RUNNING}: run the full test suite once it stops.`, "vibe64_assistant_routing_plan_running");
   }
   // The plan's rules refuse a whole run while it is built; the refusal goes to the person who pressed Run, so it says
@@ -102,24 +102,33 @@ const STOPPED_TURN_POLL_MS = 100;
 /** Whether the person stopped the saved request after its turn was accepted. */
 const isStoppedRequest = request => request?.stopped === true && request.delivery === "accepted" && Boolean(request.turnId);
 
-// The plan's actions above the message box (`passAction`): Retry (`continue`) and Fix it (`fix`).
-const PLAN_ACTIONS = Object.freeze(["continue", "fix"]);
-// The plan's stop the person's message makes at a plan Checking with no check of this server's running (the AI's own
-// check turn, between its turns): that request ends, so nothing would decide the check. A plan Building never stops for
-// a message (items 31 and 32): only Stop stops it.
-const MESSAGE_STOP = Object.freeze({ reason: "message", message: "You sent a message while the plan was running: Retry goes on with it." });
+// What the person's message that carries the plan on (or Resume) tells the plan's next turn first (15 Dec 2026).
+const PERSONS_MESSAGE_FIRST = "The person's message comes first: answer it or do what it asks, then carry on with the plan.";
+// The same where the plan's next step is its final check: the turn answers, and Vibe64 runs the check once it ends.
+const PERSONS_MESSAGE_BEFORE_CHECK = "The person's message comes first: answer it or do what it asks. When your turn ends, " +
+  "Vibe64 runs the plan's final check again by itself: don't run it, and report no outcome of the plan.";
+// A failed final check's waiting kind: the person's message there is one more fix and check, and gives back the plan's
+// one automatic fix.
+const CHECK_FAILED = "check-failed";
+// What the person's message at a failed final check tells its fix turn first (15 Dec 2026).
+const PERSONS_MESSAGE_BEFORE_FIX = "The person's message comes first: answer it or do what it asks, then fix what failed in " +
+  "the plan's final check, as below.";
 
 /**
- * What the person's Retry or Fix it starts (shared/planState.js). Retry (Resume after a message) continues the step the
- * plan was in: a plan its Review and Deslop completed goes to its final check, however it stopped; else its Review and
- * Deslop once every item is proven, else its implementation, which proves the items built but not yet proven (a plan an
- * earlier editor sent to its Review and Deslop with items only built comes back to it). Fix it is Building, the AI told what
- * stopped the plan; a plan its Review and Deslop completed opens again for the fix. Refused only where nothing can go
- * on: no plan, one done, one not approved yet (Implement plan starts it), Fix it at a plan that didn't stop, a
- * Custom chat's implementation (its one model only reads a plan), or an implementation outside Auto in a chat whose
- * requests don't review their plan (a lesson): there Auto's own Implement plan is what works a plan.
+ * What the person's Resume or their message that carries a plan on starts (shared/planState.js), by one rule: the
+ * person's message at a failed final check (its `waiting` kind check-failed) is one more fix and check (15 Dec 2026):
+ * the plan's implementation told what failed, as the automatic fix is (`fix`), a plan its Review and Deslop completed
+ * opening again for it, except in a Custom chat, whose one model only reads a plan; otherwise a plan its Review and
+ * Deslop completed goes to its final check (E75, 8 Dec 2026: a
+ * message paused Katie's plan in its Review and Deslop, which then completed it; Resume reopened it as "Continue
+ * implementing", and each report started another Review and Deslop); every item proven is its Review and Deslop; and
+ * otherwise it builds and proves (the owner, 9 Dec 2026: only proven things go to Review and Deslop; a plan an earlier
+ * editor sent to its Review and Deslop with items only built comes back to it). Refused only where nothing can go on:
+ * no plan, one done, one not approved yet (Implement plan starts it), a Custom chat's implementation (its one model only
+ * reads a plan), or an implementation outside Auto in a chat whose requests don't review their plan (a lesson): there
+ * Auto's own Implement plan is what works a plan.
  * @param {object} context the routing context
- * @param {"continue" | "fix"} action
+ * @param {"continue"} action the plan goes on
  * @param {string} mode the chat's mode
  * @param {object | null} request the saved request (an earlier editor's says how far its plan got)
  * @param {boolean} reviewsPlan the chat's requests review their plan (Main chat outside a lesson and Fix it with AI)
@@ -135,37 +144,33 @@ async function planActionStep(context, action, mode, request, reviewsPlan) {
   if (current.state === "ready" && step.step === "implementation" && step.built === 0) {
     throw refuse("This plan hasn't started: Implement plan starts it.", "vibe64_assistant_routing_plan_not_approved");
   }
-  if (action === "fix" && current.state !== "stopped") throw refuse("Fix it goes on with a plan that stopped.", "vibe64_assistant_routing_plan_not_stopped");
-  // Resume (Retry) continues the step the plan was in: a completed plan's next step is its final check (E75, 8 Dec
-  // 2026: a message paused Katie's plan in its Review and Deslop, which then completed it; Resume reopened it as
-  // "Continue implementing", and each report started another Review and Deslop), every item proven is its Review and
-  // Deslop, and otherwise it builds and proves (the owner, 9 Dec 2026: only proven things go to Review and Deslop).
-  if (action === "continue" && plan.status === "completed") return { kind: "check" };
-  if (action === "continue" && step.step === "review") return { kind: "review" };
+  const failed = planState?.waiting?.kind === CHECK_FAILED && !["custom", "fix"].includes(mode) ? planState.waiting : null;
+  if (!failed && plan.status === "completed") return { kind: "check" };
+  if (!failed && step.step === "review") return { kind: "review" };
   if (["custom", "fix"].includes(mode)) {
     throw refuse("A Custom chat's model only reads a plan: choose Auto, Senior or Junior to go on with it.", "vibe64_assistant_routing_plan_requires_role");
   }
   if (!reviewsPlan && mode !== "auto") throw refuse("This chat's plan goes on in Auto: choose Auto to go on with it.", "vibe64_assistant_routing_plan_requires_auto");
-  // Fix it sends a completed plan back to building.
+  // The fix sends a completed plan back to building.
   if (plan.status === "completed") {
     await manageWorkPlan(context, { operation: "reopen", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "senior");
     plan = await readWorkPlan(context);
   }
-  return { kind: "implement", step: workPlanStep(plan), ...(action === "fix" ? { fix: current.stopped } : {}) };
+  return { kind: "implement", step: workPlanStep(plan), ...(failed ? { fix: failed } : {}) };
 }
 
 /**
  * What a fix of a failed final check must know of how the check runs again (the owner, 10 Dec 2026: "The sharding only
  * makes sense if then only the failing tests are fixed"): the parts that failed; that, with nothing changed or only the
  * failing test files, only what failed reruns, and any other change reruns every part (checkRecords.js consultWhole);
- * that a failure the machine caused gets no change, and the check runs again (a wait would leave it to Retry); and that
+ * that a failure the machine caused gets no change, and the check runs again (a wait would leave it to the person); and that
  * the Verification's split into parts is the person's (10 Dec 2026: an AI "fixed" a test machine's overload by undoing a
  * project's seven-part split, and the check ran the whole suite as one part). The rerun rule only for a host's run of
  * named parts, whose records Vibe64 keeps. "" for any other stop.
- * @param {{ reason: string, part?: string }} stopped the plan's Stopped record
+ * @param {{ kind: string, part?: string }} stopped why the plan waits (its `waiting`)
  */
-function finalCheckRules({ reason, part }) {
-  if (reason !== "check-failed") return "";
+function finalCheckRules({ kind, part }) {
+  if (kind !== CHECK_FAILED) return "";
   const rerun = part ? `The final check's parts that failed: ${part}. Run again with nothing changed, or with only the ` +
     "failing test files changed, it reruns only what failed, and every other part keeps its pass; any other change (the " +
     "app's code, a shared test helper, configuration, dependencies) reruns every part. " : "";
@@ -175,31 +180,33 @@ function finalCheckRules({ reason, part }) {
 }
 
 /**
- * What Fix it asks: the plan's implementation, told what stopped it (its message, first error lines and log), to look at
- * the environment first (CHECK_ENVIRONMENT_FIRST) and, after a failed final check, how it runs again (finalCheckRules),
- * fix it and report the plan finished, at its revision in Auto as
- * Implement plan sends it; or, where it can't, to say why in its reply. Its final check runs again only while the chat's
- * "Run full test suite after plan" is on. The person's Fix it and a failed check's automatic one ask the same, except
- * that the automatic one never waits (its check runs again once it is through; assistantRoutingOutcomes.js FIX_RECHECKS).
- * @param {{ message: string, firstLines?: string[], log?: string }} stopped the plan's Stopped record
+ * What a fix of a failed final check asks, Vibe64's one automatic fix (assistantRoutingPlanChecks.js fixOnce) or the
+ * person's message at the failed check (`persons`, their words first): the plan's implementation, told what failed
+ * (its message, first error lines and log), to look at the environment first (CHECK_ENVIRONMENT_FIRST) and how the check
+ * runs again (finalCheckRules), fix it and report the plan finished, at its revision in Auto as Implement plan sends it;
+ * or, where it can't, to say why in its reply. Its final check runs again only while the chat's "Run full test suite
+ * after plan" is on. The automatic fix never waits: its check runs again once it is through
+ * (assistantRoutingOutcomes.js FIX_RECHECKS).
+ * @param {{ message: string, firstLines?: string[], log?: string }} failed why the plan waits (its `waiting`)
  * @param {string} mode the chat's mode
  * @param {{ revision: string }} plan the current plan
  * @param {boolean} fullTestSuite the chat's "Run full test suite after plan" switch
- * @param {boolean} [automatic] a failed final check's automatic fix
+ * @param {{ message: string, displayMessage?: string } | null} [persons] the person's message, which the fix answers first
  */
-function fixRequest(stopped, mode, plan, fullTestSuite, automatic = false) {
-  const lines = stopped.firstLines?.length ? `\n\nIts first error lines:\n${stopped.firstLines.join("\n")}` : "";
-  const log = stopped.log ? `\n\nThe full log: ${stopped.log}` : "";
+function fixRequest(failed, mode, plan, fullTestSuite, persons = null) {
+  const lines = failed.firstLines?.length ? `\n\nIts first error lines:\n${failed.firstLines.join("\n")}` : "";
+  const log = failed.log ? `\n\nThe full log: ${failed.log}` : "";
+  const first = persons ? `[Vibe64: ${PERSONS_MESSAGE_BEFORE_FIX}]\n\n${persons.message}\n\n` : "";
+  const end = persons ? "The check runs again once you report the plan finished."
+    : "This is the plan's one automatic fix: never report wait; the check runs again once you report the plan finished.";
   return {
-    message: `The plan stopped: ${stopped.message}${lines}${log}\n\n${CHECK_ENVIRONMENT_FIRST}${finalCheckRules(stopped)}\n\n` +
+    message: `${first}The plan's final check failed: ${failed.message}${lines}${log}\n\n${CHECK_ENVIRONMENT_FIRST}${finalCheckRules(failed)}\n\n` +
       "Fix what failed, keep the plan's marks as they are, then report the plan " +
       `finished: its Review and Deslop${fullTestSuite ? ", then its final check, run" : " runs"} again. Preserve completed work and do not reduce scope. ` +
       "If you can't fix it, your reply tells the person in plain words what failed (the part and the test files it named), why " +
       "you think so and what you tried. Anything you need from the person (an answer, an OK, a choice, a fix outside the code) " +
-      (automatic ? "must be a numbered question in your reply. This is the plan's one automatic fix: never report wait; the " +
-        "check runs again once you report the plan finished."
-        : "must be a numbered question in your reply; report wait only for something outside the person, with waitsFor."),
-    displayMessage: "Fix what stopped the plan.",
+      `must be a numbered question in your reply. ${end}`,
+    displayMessage: persons ? persons.displayMessage || persons.message : "Fix what failed in the plan's final check.",
     ...(mode === "auto" ? { planRevision: plan.revision } : {})
   };
 }
@@ -225,23 +232,22 @@ function requestInput(input) {
 }
 
 /**
- * What the request the person's Retry sends at a plan's unfinished implementation asks: the plan's own
- * implementation, at its revision in Auto as Implement plan sends it, while the chat shows the person's Retry.
+ * What the plan's next turn at its unfinished implementation asks, when the person's message carries the plan on, or
+ * their Resume: the plan's own implementation, at its revision in Auto as Implement plan sends it, led by the person's
+ * words (PERSONS_MESSAGE_FIRST), which the chat shows as theirs. Resume has no words to answer.
  * @param {import("./types.js").WorkPlanStep} step the plan's implementation: its progress and the items it is on
  * @param {string} mode the chat's mode
  * @param {{ revision: string }} plan the current plan
+ * @param {{ message: string, displayMessage?: string }} input the person's message, or their Resume
+ * @param {boolean} answers whether the person's words come first (a message, not Resume)
  */
-function implementationContinued(step, mode, plan, carried = null) {
-  // Retry reaches building only after a stop that is no failure (a message, Stop, an ended turn, the AI's question): a
-  // failed check reruns on Retry and Fix it says what failed. The AI read a resume as a failure's fix (E75). A message
-  // that carries on a plan that waited (planWaitStop) leads with its own words, as the chat shows it.
-  const resumed = carried ? `[Vibe64: this chat's plan was waiting for ${carried.waited.summary}; the message below carries it ` +
-    `on, as its next turn.]\n\n${carried.input.message}\n\n` : "The person resumed the plan where it stopped; nothing failed. ";
+function implementationContinued(step, mode, plan, input, answers) {
+  const first = answers ? `[Vibe64: ${PERSONS_MESSAGE_FIRST}]\n\n${input.message}\n\n` : "";
   return {
-    message: resumed +
+    message: first +
       `Continue implementing the plan${step?.step === "implementation" ? ` (${workPlanWork(step)})` : ""}: read Plan and ` +
       `Progress again and work its remaining items. ${PLAN_ITEMS_TOGETHER} Preserve completed work and do not reduce scope.`,
-    displayMessage: carried ? carried.input.displayMessage || carried.input.message : "Continue implementing the plan.",
+    displayMessage: input.displayMessage || input.message,
     ...(mode === "auto" ? { planRevision: plan.revision } : {})
   };
 }
@@ -274,66 +280,11 @@ async function joinPlan({ records, continueRequest }, sessionId, context, state,
   return continueRequest(sessionId, context, state).then(() => receipt, () => receipt);
 }
 
-// The person's Retry or Fix it at a stopped plan whose running turn can't carry it (planActionJoinsTurn): it waits for that
-// turn to end, as the held buttons say.
-const PLAN_ACTION_AFTER_TURN = "This answer can't carry the plan on: choose Retry or Fix it once it ends.";
-// What the running turn that the person's Retry or Fix it joined hears before that request's words: it no longer answers
-// a stopped plan's message (assistantRoutingDelivery.js, PLAN_STOPPED_NOTE), it works the plan.
-const PLAN_JOINED_NOTE = "[Vibe64: the person chose to go on with this chat's plan, and your running turn carries it from now " +
-  "on: what you were told about the stopped plan no longer applies. Report this turn's outcome with the plan's revisions.]";
-
-/**
- * The person's Retry or Fix it at a stopped plan while the chat's AI works (shared/planState.js, planActionJoinsTurn):
- * the words that request would send go into the running turn as their steer does, and the dispatch makes the plan
- * Building again once the turn has them (`resumesPlan`): that turn's request is the plan's, its next report moving the
- * plan on, as after Retry's own request. Nothing second starts, no turn and no final check of its own. Refused, unsent,
- * where it can't join: the plan builds or checks already (no second turn or check beside it), isn't stopped, its next
- * step is its final check, or the running turn can't carry it; null where the action is no plan action (a goal holds the
- * chat, or a temporary chat), which goes on as any message does. An automatic Fix it never joins a turn: it waits, owed,
- * for the person's turn to end (assistantRoutingPlanChecks.js). Called under the session's lock.
- * @param {{ records: AssistantRoutingRecords, allowAuto: boolean }} routing
- * @param {object} context
- * @param {object} input the person's Retry or Fix it (`passAction`)
- * @param {object | null} state the saved request, whose turn runs
- * @param {{ turn: { id?: string } }} native the running turn
- * @returns {Promise<{ steer: object, steeringRequestId: string, steeredTurnId: string, resumesPlan: true } | null>}
- */
-async function planActionInTurn({ records, allowAuto }, context, input, state, native) {
-  if (!allowAuto || assistantGoalIsActive((await records.currentGoal(context.session.sessionId, context)).goal)) return null;
-  const planNow = (await readPlanState(context).catch(() => null))?.state;
-  if (["building", "checking"].includes(planNow)) {
-    const busy = planNow === "checking" ? PLAN_SUITE_RUNNING : "The plan is building";
-    throw notSent(`${busy}: Retry goes on once it stops.`, "vibe64_assistant_routing_plan_running");
-  }
-  const plan = planNow === "stopped" ? await readWorkPlan(context) : null;
-  if (!planActionJoinsTurn(state, workPlanStep(plan), input.passAction) || native.turn.id && native.turn.id !== state.turnId) {
-    throw notSent(PLAN_ACTION_AFTER_TURN, "vibe64_assistant_routing_plan_action_after_turn");
-  }
-  // Its refusals (a Custom chat's, say) are the action's own; Fix it at a completed plan reopens it, as without a turn.
-  const action = await planActionStep(context, input.passAction, state.mode, state, state.reviewsPlan === true);
-  const current = await readWorkPlan(context);
-  const words = action.fix ? fixRequest(action.fix, state.mode, current, runsFullTestSuite(context.session.metadata))
-    : implementationContinued(workPlanStep(current), state.mode, current);
-  const steer = { ...input, message: `${PLAN_JOINED_NOTE}\n\n${words.message}`, displayMessage: words.displayMessage, submissionKind: "steer" };
-  delete steer.passAction;
-  return { steer, steeringRequestId: state.messageId, steeredTurnId: native.turn.id, resumesPlan: true };
-}
-
-/**
- * Whether the request still runs the turn the person's Retry or Fix it was steered into (planActionInTurn), so it carries
- * the plan: it wasn't stopped or ended meanwhile, and a steer its engine started as a turn of its own is its turn
- * (joinSteering). Otherwise the plan stays stopped, as it truly is.
- * @param {object} request the saved request, after joinSteering
- * @param {object} result the engine's receipt for the steer
- */
-const carriesSteeredTurn = (request, result) => !request.stopped && request.status === "working" && request.delivery === "accepted" &&
-  (result?.deliveryMode !== "new_turn" || request.turnId === receiptTurnId(result));
-
 /**
  * The request's `unanswered` steering (joinPlan, or an answer that carried the plan on), taken once no turn of the plan
- * will receive it: its request ended, its host check runs, or the plan stopped. A plan's turn still takes it while one
- * runs, or while a step whose delivery is unconfirmed may still be that turn as the plan builds; a request the person
- * stopped keeps it (Stop stops).
+ * will receive it: its request ended, its host check runs, or the plan waits for the person or is paused. A plan's turn
+ * still takes it while one runs, or while a step whose delivery is unconfirmed may still be that turn as the plan builds;
+ * a request the person stopped keeps it (Stop stops).
  * Called under the session's lock.
  * @returns {Promise<{ input: object, user: object | null } | null>} the request of the person's own that answers it
  */
@@ -342,7 +293,7 @@ async function takeUnanswered(records, context) {
   const state = await read(context.runtime.store, sessionId);
   const waiting = (state?.steering || []).filter((entry) => entry.unanswered);
   if (!waiting.length || state.stopped) return null;
-  const building = (await readPlanState(context).catch(() => null))?.state === "building";
+  const building = planRunState(await readPlanState(context).catch(() => null)) === "working";
   // A plan's step whose message may have left (Check delivery) may still be the turn that takes it.
   if (!records.checkRunning(context) && (state.status === "working" || state.delivery === "uncertain" && building)) return null;
   for (const entry of waiting) delete entry.unanswered;
@@ -358,7 +309,7 @@ async function takeUnanswered(records, context) {
 
 /**
  * The person's messages that joined the plan and that no turn of it will receive (takeUnanswered) go to the AI as one
- * request of the person's own, as a message to a stopped or checking plan does. Never throws: a refusal (the person's
+ * request of the person's own, as a message to a paused or checking plan does. Never throws: a refusal (the person's
  * own newer message being prepared, say) is logged, and the message stays in the chat for them to send again.
  * @param {{ exclusive: Function, records: AssistantRoutingRecords, send: Function, logger: RuntimeLogger,
  *   isClosing: () => boolean }} routing
@@ -383,15 +334,15 @@ async function answerJoined({ exclusive, records, send, logger, isClosing }, ses
 
 /**
  * Whether a steer joins the saved request (joinSteering): a workflow's, as always, and the person's own into any request
- * that works the chat's plan (worksPlan), Senior's change to a building plan included (12 Dec 2026: its steer joined
- * nothing, so the turn the engine started for it was nobody's, and the plan's next step, refused beside it, stopped the
- * plan). Another session's message joins only a workflow's, as before.
+ * that works the chat's plan (worksPlan) while the plan is on, Senior's change to a building plan included (12 Dec 2026:
+ * its steer joined nothing, so the turn the engine started for it was nobody's, and the plan's next step, refused beside
+ * it, stopped the plan). Another session's message joins only a workflow's, as before.
  * @param {object} context the session's context
  * @param {object | null} request the saved request, whose turn runs
  * @param {object} input the steer
  */
 const joinsRequest = async (context, request, input) => request?.workflow === true ||
-  !fromAnotherSession(input) && await worksPlan(context, request);
+  !fromAnotherSession(input) && (await readPlanState(context).catch(() => null))?.on === true && await worksPlan(context, request);
 
 /**
  * Stop ends the turn: the next message is a new request, which Router routes afresh. Sent while the stopped turn is
@@ -412,6 +363,44 @@ async function afterStoppedTurn(agent, sessionId, context, state, native) {
     current = await agent.sessionState(sessionId, context);
   }
   return current;
+}
+
+/**
+ * The person's Pause or Resume of the chat's plan (`planAction`, 15 Dec 2026): only the person turns the plan off and
+ * on, never Colleague or another session. Pause turns it off and interrupts nothing: a running turn, or a running final
+ * check, finishes and records its result, and nothing starts after it (assistantRoutingOutcomes.js, decision point 2).
+ * Resume turns it on; where a turn of the plan or its check still runs (or the plan waits for the person, whose next
+ * message carries it on), that is all, and that turn's end goes on. Neither writes a message to the chat. Called under
+ * the session's lock.
+ * @param {{ records: AssistantRoutingRecords, agent: SessionAgentManager, preparing: boolean }} routing
+ * @param {string} sessionId
+ * @param {object} context
+ * @param {{ planAction: string, messageId: string }} input
+ * @returns {Promise<object | null>} the answer; null where Resume starts the plan's next step, as a request of the
+ *   person's own (planActionStep), which turns the plan on once it is admitted
+ */
+async function controlPlan({ records, agent, preparing }, sessionId, context, input) {
+  if (!["pause", "resume"].includes(input.planAction)) {
+    throw notSent("Choose Pause or Resume.", "vibe64_assistant_routing_plan_action_invalid");
+  }
+  if (fromColleague(input) || fromAnotherSession(input)) {
+    throw notSent("Only the person pauses or resumes this chat's plan.", "vibe64_assistant_routing_plan_action_not_person");
+  }
+  const record = await readPlanState(context).catch(() => null);
+  const answer = { ok: true, delivered: false, messageId: input.messageId, planAction: input.planAction };
+  if (input.planAction === "pause") {
+    if (!record) throw notSent("There's no running plan to pause.", "vibe64_assistant_routing_plan_not_running");
+    await records.setPlanOn(context, false);
+    return answer;
+  }
+  if (!record) throw notSent("There's no paused plan to resume.", "vibe64_assistant_routing_plan_not_running");
+  const request = await read(context.runtime.store, sessionId);
+  const runs = Boolean(record.waiting) || preparing || records.checkRunning(context) ||
+    (await agent.sessionState(sessionId, context))?.turn?.active === true ||
+    request?.status === "working" && await worksPlan(context, request);
+  if (!runs) return null;
+  await records.setPlanOn(context, true);
+  return answer;
 }
 
 /**
@@ -455,7 +444,7 @@ async function withSessionSelection(resolveSessionStart, sessionId, context) {
  * @param {Parameters<typeof withSessionSelection>[0]} dependencies.resolveSessionStart the sessions owner's choice of a
  *   new session's AI, which the first message of a session with none records
  * @param {{ begin: Function, start: Function }} dependencies.planChecker the plan's final check (outcomes'
- *   beginPlanCheck and startPlanCheck), which the person's Retry runs again at a plan stopped in it
+ *   beginPlanCheck and startPlanCheck), which the person's Resume runs again at a plan held in it
  * @param {import("./types.js").ServerRun} dependencies.serverRun This editor process's run, which a steer's own turn
  *   names once its request takes it (joinSteering)
  */
@@ -559,7 +548,7 @@ function createAssistantRoutingAdmission({
     let context;
     let state;
     let direct;
-    // The person's Retry at a plan stopped in its final check: the check runs again (planChecks.beginPlanCheck).
+    // The person's Resume at a plan whose next step is its final check: the check runs (planChecks.beginPlanCheck).
     let checks = false;
     const task = { cancelled: false, finished: Promise.withResolvers() };
     let key;
@@ -569,8 +558,8 @@ function createAssistantRoutingAdmission({
     // A retry of an existing request keeps that request's own delivery state, and the person's No to the whole-project
     // checks is no message at all.
     let refusedBeforeAdmission = !input.reviewAction;
-    // The person's Retry or Fix it is the plan's action, decided under the lock (planActionInTurn), never a bare steer.
-    if (input.submissionKind === "steer" && !explicitTask && !input.passAction) {
+    // The person's Pause or Resume is decided under the lock (controlPlan), never a bare steer.
+    if (input.submissionKind === "steer" && !explicitTask && !input.planAction) {
       const steered = await writesWhileAssistantWorks.withoutLock(sessionId, () => steerWithoutLock(sessionId, input, options));
       if (steered) return steered;
     }
@@ -594,14 +583,20 @@ function createAssistantRoutingAdmission({
         );
       }
       context = await withSessionSelection(resolveSessionStart, sessionId, context);
+      if (input.planAction !== undefined) {
+        const preparing = routingState.running.has(key);
+        direct = await controlPlan({ records, agent, preparing }, sessionId, context, input);
+        if (direct) return;
+      }
       const preferences = assistantRoutingFromMetadata(context.session.metadata) ||
         (options.purpose || explicitTask ? { mode: options.purpose || "senior" } : null);
       if (!routingState.allowAuto && preferences?.mode === "auto") {
         throw failure("Auto is available in Main chat only. Choose Senior or Junior.", "vibe64_assistant_routing_auto_main_chat_only");
       }
-      // The plan's actions above the message box: Retry (`continue`) and Fix it (`fix`).
-      if (input.passAction !== undefined && !PLAN_ACTIONS.includes(input.passAction)) {
-        throw Object.assign(failure("Choose Retry or Fix it above the message box.", "vibe64_assistant_routing_pass_action_invalid"), { delivery: "not-sent" });
+      // The plan's old buttons are gone (15 Dec 2026): the person's message or Resume carries a plan on, and a failed final
+      // check's automatic fix is Vibe64's own turn (assistantRoutingPlanChecks.js fixOnce).
+      if (input.passAction !== undefined) {
+        throw notSent("That plan action is gone: send a message to carry the plan on, or choose Resume.", "vibe64_assistant_routing_pass_action_invalid");
       }
       // Passes ticked together in Passes run as one Senior request of their own, never joining a plan.
       const passesRun = input.passes !== undefined ? passesRunRequest(input, await listSessionPasses(listPasses, context.session)) : "";
@@ -669,15 +664,6 @@ function createAssistantRoutingAdmission({
             `vibe64_assistant_routing_${explicit.code}_turn_active`
           );
         }
-        // The person's Retry or Fix it at a stopped plan joins the running turn as their steer does, the plan Building
-        // again with it, where that turn can carry the plan; otherwise it waits for the turn to end (planActionInTurn).
-        const joining = input.passAction && !options.automaticFix
-          ? await planActionInTurn({ records, allowAuto: routingState.allowAuto }, context, input, state, native) : null;
-        if (joining) {
-          Object.assign(task, joining);
-          direct = true;
-          return;
-        }
         if (input.submissionKind === "send") throw failure("The assistant started another turn. Review it before sending.", "vibe64_assistant_routing_turn_started");
         // A steered message joins the running turn on that turn's mode and model,
         // even after the saved Chat mode (or Custom model) changed.
@@ -699,44 +685,42 @@ function createAssistantRoutingAdmission({
       if (routingState.running.has(key)) {
         throw failure("This conversation is preparing a request. Cancel it or wait before sending another.", "vibe64_assistant_routing_request_preparing");
       }
-      // Retry and Fix it go on with a plan that is not running. Sent while it builds or checks (a page from before, say)
-      // they start nothing: never a second final check beside the running one (7 Dec 2026: a Continue during a
-      // two-hour check started another), and the running one goes on.
-      const running = input.passAction && state?.messageId !== input.messageId ? (await readPlanState(context).catch(() => null))?.state : "";
-      if (["building", "checking"].includes(running)) {
-        const busy = running === "checking" ? PLAN_SUITE_RUNNING : "The plan is building";
-        throw notSent(`${busy}: Retry goes on once it stops.`, "vibe64_assistant_routing_plan_running");
-      }
-      // A message never stops a plan that builds (item 32, the owner: "A plan continues when a person speaks"): between
-      // its turns (or while Senior changes it) it joins the plan's next turn (joinPlan). While the host runs the final
-      // check, it goes to the AI and the check runs on, its end the plan's (E81: "unless the user presses STOP, tests must
-      // continue"); the request that worked the plan ends. Only Stop stops a plan. Another session's message never joins
-      // or stops it, and between the plan's turns starts no turn of its own, which would leave the plan nothing to go on.
+      // The plan's record as this message found it: whether the plan is on decides what the message is (decision point
+      // 1, 15 Dec 2026).
+      const planRecord = await readPlanState(context).catch(() => null);
+      // A message never stops a plan (item 32, the owner: "A plan continues when a person speaks"): between its turns (or
+      // while Senior changes it) it joins the plan's next turn (joinPlan). While the host runs the final check, it goes to
+      // the AI and the check runs on, its end the plan's (E81: "unless the user presses STOP, tests must continue"); the
+      // request that worked the plan ends. Another session's message never joins it, and between the plan's turns starts
+      // no turn of its own, which would leave the plan nothing to go on.
       if (state?.messageId !== input.messageId && await worksPlan(context, state)) {
         const checkRuns = records.checkRunning(context);
         const anotherSession = fromAnotherSession(input);
-        const planNow = (await readPlanState(context).catch(() => null))?.state;
-        if (!checkRuns && anotherSession && ["building", "checking"].includes(planNow)) {
+        const planNow = planRunState(planRecord);
+        if (!checkRuns && anotherSession && ["working", "checking"].includes(planNow)) {
           throw notSent("This chat's plan is between two of its turns, so another session's message can't start a turn now. " +
-            "Send it again once the plan's next turn runs or the plan stops.", "vibe64_assistant_routing_project_message_plan_between_turns");
+            "Send it again once the plan's next turn runs or the plan waits for the person.", "vibe64_assistant_routing_project_message_plan_between_turns");
         }
         // Only a request whose next turn will run (working, or its delivery unconfirmed) takes it: a refused step has none.
-        if (!anotherSession && planNow === "building" && (state.status === "working" || continuable(state))) {
+        if (!anotherSession && planNow === "working" && (state.status === "working" || continuable(state))) {
           // A follow-up turn carries no attachments: such a message waits for the plan's running turn (a steer) or its end.
           if (input.attachmentIds?.length) {
             throw notSent("A message with attachments can't join the plan between its turns: send it while the plan's turn " +
-              "runs, or once the plan stops or ends.", "vibe64_assistant_routing_attachments_plan_between_turns");
+              "runs, or once the plan waits for you, is paused or ends.", "vibe64_assistant_routing_attachments_plan_between_turns");
           }
           if (explicit) {
-            const words = `${explicit.name} runs in a turn of its own: send it once the plan stops or ends.`;
+            const words = `${explicit.name} runs in a turn of its own: send it once the plan is paused or ends.`;
             throw notSent(words, `vibe64_assistant_routing_${explicit.code}_plan_building`);
           }
           direct = await joinPlan({ records, continueRequest }, sessionId, context, state, input);
           return;
         }
-        if (checkRuns || !anotherSession && await records.stopPlan(context, MESSAGE_STOP)) {
+        if (checkRuns) {
           endWithPlan(state);
           await records.save(context, state);
+        } else if (planNow === "checking") {
+          // The AI's own check turn, between its deliveries: the message waits for it rather than end the check.
+          throw notSent("The plan's final check is running: send your message again once it ends.", "vibe64_assistant_routing_plan_running");
         }
       }
       if (state?.messageId !== input.messageId && assistantRoutingRequestCanBeReplaced(state)) {
@@ -799,20 +783,19 @@ function createAssistantRoutingAdmission({
         // code, and a lesson teaches Save.
         const ownFinishes = routingState.allowAuto && !context.runtime?.learningScope && mode !== "fix" && !explicitTask &&
           !passesRun && !suiteRun && !options.purpose && !assistantGoalIsActive(goal);
-        // The person's Retry or Fix it: the plan's step it starts (planActionStep), by one rule in every Main chat request,
-        // a lesson's and Fix it with AI's too, whose stopped plan had no other way on (7 Dec 2026). Where a request can't
-        // work a plan (a goal, a task, generated work) the words go as an ordinary message. Every other message while the
-        // plan is stopped, an answer to the AI's question too, is a request of its own: Retry carries the plan on (the
-        // owner, 11 Dec 2026, retiring item 33's answer that carried it on by itself). But a plan whose AI waits for
-        // something outside the chat (planWaitStop) goes on with the next message the session receives, the person's,
-        // Colleague's or another session's, as Retry does, with that message's words (the owner, 14 Dec 2026: "It's insane
-        // that it asks me to retry"); one that can't carry it (a Custom chat's) is a request of its own.
-        const planNow = input.passAction ? null : await readPlanState(context).catch(() => null);
-        const waited = planNow?.state === "stopped" && planNow.stopped?.reason === "wait" ? planNow.stopped : null;
-        const action = input.passAction || (waited ? "continue" : "");
+        // Decision point 1 (15 Dec 2026): while the plan is on, the person's own message with nothing of the plan running
+        // is its next turn, answering them first (planActionStep), waiting for them or not; never Colleague's or another
+        // session's (the owner), a task, generated work or a goal's, which go as ordinary messages. A step that can't go on
+        // (a Custom chat's) is refused with why. Resume starts the same step with no words; paused, a message is ordinary.
+        const resumes = input.planAction === "resume";
+        const carries = !resumes && !hasPlanRevision && planRecord?.on === true &&
+          !fromAnotherSession(input) && !fromColleague(input) && !records.checkRunning(context);
+        const action = resumes || carries ? "continue" : "";
         const planStep = routingState.allowAuto && action && !explicitTask && !passesRun && !suiteRun && !options.purpose &&
-          !assistantGoalIsActive(goal) ? await planActionStep(context, action, mode, state, ownFinishes)
-            .catch((error) => waited ? null : Promise.reject(error)) : null;
+          !assistantGoalIsActive(goal) ? await planActionStep(context, action, mode, state, ownFinishes) : null;
+        // The person's words that a plan whose next step is its final check answers first: that turn's end runs the
+        // check (`checkAfterAnswer`); Resume runs it at once.
+        const answersFirst = carries && planStep?.kind === "check";
         // Another session's message is a request of its own, which never reports a plan finished, unless it carries on
         // the plan that waited.
         const finishes = ownFinishes && (!fromAnotherSession(input) || Boolean(planStep));
@@ -824,12 +807,14 @@ function createAssistantRoutingAdmission({
         if (hasPlanRevision && (!plan || plan.status !== "active" || plan.revision !== input.planRevision)) {
           throw failure("The active plan changed. Read the current plan before sending your request.", "vibe64_assistant_routing_plan_changed");
         }
-        // The plan's Review and Deslop (Retry at a built plan), on Senior; its final check, on Senior where an AI turn runs it.
+        // The plan's Review and Deslop (a built plan), on Senior; its final check, on Senior where an AI turn runs it, and
+        // the person's words answered before it on Senior too.
         const reviewing = planStep?.kind === "review";
-        checks = planStep?.kind === "check";
+        checks = planStep?.kind === "check" && !answersFirst;
         const implementing = planStep?.kind === "implement";
         let resolvedMode = mode;
-        if (explicitTask || passesRun || suiteRun || reviewing || checks) resolvedMode = ["custom", "fix"].includes(mode) ? mode : "senior";
+        const onSenior = explicitTask || passesRun || suiteRun || reviewing || checks || answersFirst;
+        if (onSenior) resolvedMode = ["custom", "fix"].includes(mode) ? mode : "senior";
         else if (mode === "auto") resolvedMode = "";
         const review = mode === "auto" && finishes;
         // A Senior, Junior or Custom chat's request is its agent's work from the
@@ -843,7 +828,7 @@ function createAssistantRoutingAdmission({
           ...(explicitTask ? { task: explicitTask } : {}),
           // The plan's Review and Deslop, in a Junior chat too.
           ...(reviewing ? { planReview: true } : {}),
-          reason: explicitTask || passesRun || suiteRun || reviewing ? "review" : checks ? "implementation" : "",
+          reason: explicitTask || passesRun || suiteRun || reviewing ? "review" : checks ? "implementation" : answersFirst ? "conversation" : "",
           reviewsPlan: finishes,
           workPlan: mode === "auto" || planStep ? plan : null,
           schemaVersion: ASSISTANT_ROUTING_REQUEST_SCHEMA,
@@ -864,20 +849,24 @@ function createAssistantRoutingAdmission({
           stalledTurns: 0,
           steering: [],
           planInvolved: hasPlanRevision || Boolean(planStep),
-          // A failed final check's one automatic fix, sent as the person's Fix it (assistantRoutingPlanChecks.js): its
-          // request says so through its Review and Deslop to the check, so the check's next failure stops the plan.
-          ...(planStep?.fix && options.automaticFix === true ? { automaticFix: true } : {}),
+          ...(answersFirst ? { checkAfterAnswer: true } : {}),
           submittedBy: context.vibe64User ? Object.fromEntries(["username", "id", "role", "email", "preferredName"]
             .filter((name) => context.vibe64User[name] !== undefined)
             .map((name) => [name, context.vibe64User[name]])) : null
         };
         if (implementing) {
-          const words = planStep.fix ? fixRequest(planStep.fix, mode, plan, runsFullTestSuite(context.session.metadata), state.automaticFix)
-            : implementationContinued(planStep.step, mode, plan, waited ? { waited, input } : null);
+          // At a failed final check, the person's message is one more fix and check, their words first (Resume has none).
+          const fullTestSuite = runsFullTestSuite(context.session.metadata);
+          const words = planStep.fix ? fixRequest(planStep.fix, mode, plan, fullTestSuite, carries ? input : null)
+            : implementationContinued(planStep.step, mode, plan, input, carries);
           Object.assign(state.input, words);
         }
-        // The message that carries on a plan waiting in its Review and Deslop joins that request, whose turn leads with it.
-        if (waited && reviewing) state.steering.push({ messageId: input.messageId, text: input.displayMessage || input.message });
+        // The message that carries on a plan at its Review and Deslop joins that request, whose turn leads with it.
+        if (carries && reviewing) {
+          state.steering.push({ messageId: input.messageId, text: input.displayMessage || input.message });
+          state.input.message = `[Vibe64: ${PERSONS_MESSAGE_FIRST}]\n\n${input.message}`;
+        }
+        if (answersFirst) state.input.message = `[Vibe64: ${PERSONS_MESSAGE_BEFORE_CHECK}]\n\n${input.message}`;
         // Ticked passes run as Genesis's requests for each, while the chat shows the person's own words.
         if (passesRun) Object.assign(state.input, { message: passesRun, displayMessage: input.displayMessage || input.message });
         // Run the full test suite asks its own words, and the request keeps what it is.
@@ -904,8 +893,14 @@ function createAssistantRoutingAdmission({
         );
         await records.save(context, state);
         records.mark(input.messageId, "route-saved");
-        // Implement plan, Retry and Fix it start the plan Building (the final check marks itself Checking).
-        if ((hasPlanRevision || planStep) && !checks) await records.recordPlanState(context, { state: "building" });
+        // Implement plan, Resume and the person's message that carries the plan on start it Building, on (the final check
+        // marks itself Checking, once Resume has turned the plan on). Why it waited goes with that; so does the plan's one
+        // automatic fix after a failed final check (`automaticFix`), which the person's message carrying it on gives back.
+        if (hasPlanRevision || planStep) {
+          const keepsFix = planRecord?.automaticFix && planRecord.waiting?.kind !== CHECK_FAILED && !hasPlanRevision;
+          if (checks) await records.setPlanOn(context, true);
+          else await records.recordPlanState(context, { on: true, phase: "building", ...(keepsFix ? { automaticFix: planRecord.automaticFix } : {}) });
+        }
       }
       if (closing) throw failure("The assistant is shutting down. Reconnect before sending.", "vibe64_assistant_routing_unavailable");
       task.close = async () => {
@@ -934,9 +929,7 @@ function createAssistantRoutingAdmission({
             { delivery: "not-sent" }
           );
         }
-        // A Retry or Fix it that joins the running turn sends that action's words (planActionInTurn).
-        const sent = task.steer || input;
-        const result = await dispatch(sessionId, sent, current);
+        const result = await dispatch(sessionId, input, current);
         records.mark(input.messageId, "dispatched");
         // A Cancel that arrived during dispatch stops the turn this message started.
         if (result?.delivered === true && records.isCancelling(sessionId, current, input.messageId)) {
@@ -946,23 +939,15 @@ function createAssistantRoutingAdmission({
           const persisted = await read(current.runtime.store, sessionId);
           if (persisted?.messageId === task.steeringRequestId &&
             !persisted.steering.some(({ messageId }) => messageId === input.messageId)) {
-            joinSteering(persisted, sent, task.steeredTurnId, result, serverRun.id);
-            // The Retry or Fix it reached the turn its request still runs: that request is the plan's, as Retry's own
-            // would be, and the plan Building again, so the turn's end goes on with the plan or stops it, never leaving it
-            // Building with nothing running. A turn that ended meanwhile leaves the plan stopped.
-            const plan = task.resumesPlan && carriesSteeredTurn(persisted, result) &&
-              (await readPlanState(current).catch(() => null))?.state === "stopped" ? await readWorkPlan(current).catch(() => null) : null;
-            const carries = plan?.status === "active";
-            if (carries) Object.assign(persisted, { planInvolved: true, workPlan: plan, stalledTurns: 0 });
+            joinSteering(persisted, input, task.steeredTurnId, result, serverRun.id);
             await records.save(current, persisted);
-            if (carries) await records.recordPlanState(current, { state: "building" });
           }
         }
         return result;
       });
     }
     if (direct) return direct;
-    // The plan's final check the host's runner runs once this request is admitted, when the person's Retry starts it.
+    // The plan's final check the host's runner runs once this request is admitted, when the person's Resume starts it.
     let checking = null;
     try {
       if (!state.resolvedMode) {
@@ -1024,9 +1009,9 @@ function createAssistantRoutingAdmission({
     } finally {
       routingState.running.delete(key);
       task.finished.resolve();
-      // The final check a Retry started runs on after its answer, as a turn's end runs it, never inside this request's
-      // preparation: that held the chat for the whole check, refusing every message, and the Retry's own answer waited
-      // as long (7 Dec 2026). Routing's close waits for it (planChecker.start).
+      // The final check a Resume started runs on after its answer, as a turn's end runs it, never inside this request's
+      // preparation: that held the chat for the whole check, refusing every message, and the answer waited as long
+      // (7 Dec 2026). Routing's close waits for it (planChecker.start).
       if (checking) {
         planChecker.start(sessionId, checking);
       }
@@ -1060,5 +1045,6 @@ function createAssistantRoutingAdmission({
 }
 
 export {
-  createAssistantRoutingAdmission
+  createAssistantRoutingAdmission,
+  fixRequest
 };

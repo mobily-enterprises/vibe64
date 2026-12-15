@@ -183,7 +183,7 @@ in full](#a-deep-run-reads-every-file-in-full)), and the pass is finished when
 that plan is archived completed: Vibe64 archives it once its final check
 passes (or as soon as its Review and Deslop completes it, with **Run full test
 suite after plan** off), or you archive it yourself once it is completed, for
-example after its final check stopped and you decide the work is done
+example after its final check failed and you decide the work is done
 (Colleague can do that archive for you, at your word). The AI in the chat never finishes
 a pass: no step of a pass asks it to record one, and its own archive of a plan
 records nothing.
@@ -204,9 +204,9 @@ main.** If Genesis can't record it, the note says why instead. A plan that is
 not a pass run makes no commit, and no plan is ever recorded twice.
 
 A plan that ends before it completes (you archive it while it is being built,
-or stopped there) records nothing, and saving partway through a pass records
-nothing either: a Save while the pass's plan is still being built, checking or
-stopped saves the work so far, as any Save does, and the pass stays unfinished.
+or while it waits for you or is paused there) records nothing, and saving
+partway through a pass records nothing either: a Save while the pass's plan is
+still being built, checking, waiting for you or paused saves the work so far, as any Save does, and the pass stays unfinished.
 
 ### Save keeps the pass's work as a commit of its own
 
@@ -346,6 +346,7 @@ plan's steps and its Review and Deslop (which never counts as a pass), how a
 deep run's parts are counted and how suggestions work, the Full test suite reminder included. Accepting a part as it is stays yours. At your word it can archive a completed plan, as the plan viewer's
 **Archive** does, which finishes the pass that plan ran. It
 can start passes for you by sending them to main chat, one or several with a
-run, each as a request of its own, and it can press a stopped plan's **Retry**
-at your word.
+run, each as a request of its own. It never carries on, pauses or resumes a
+plan: a plan waiting for you goes on with your own next message, and a paused
+one with your **Resume**.
 

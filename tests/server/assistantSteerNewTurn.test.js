@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { planRunState } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { completePlan, planWith, tickItems, writePlan } from "../fixtures/assistantPlanFlow.js";
 
@@ -204,12 +205,14 @@ test("a plan's request whose new account cannot be used ends, sending nothing, a
 // own. The end of Senior's turn then sent Junior's implementation, which was refused because the person's turn ran, and
 // the plan stopped: "the AI ended its turn without finishing. The plan's next turn couldn't start: Wait for the current
 // turn to finish before sending a new request." A plan's next step refused because the person's own turn runs stops
-// nothing: that turn carries the plan, and the step starts when it ends.
+// nothing: that turn carries the plan, and the step starts when it ends. Refused beside any other turn, the plan waits
+// for the person.
 const person = { messageId: "steer-2", message: "Ah it doesn't kill them but it hides them all", submissionKind: "steer" };
 const BUSY = "The plan's next turn couldn't start: Wait for the current turn to finish before sending a new request.";
 const steered = (text) => text.includes(`Accepted steering: ${JSON.stringify([{ messageId: person.messageId, text: person.message }])}`);
-const planState = async (f) => (await readPlanState(f.context))?.state;
-const stopMessage = async (f) => (await readPlanState(f.context))?.stopped?.message || "the plan did not stop";
+// Where the plan's record leaves it (working, checking, waiting or paused), and why it waits.
+const planState = async (f) => planRunState(await readPlanState(f.context));
+const stopMessage = async (f) => (await readPlanState(f.context))?.waiting?.message || "the plan does not wait";
 
 /**
  * A plan building in Auto: Implement plan sent Junior's implementation, turn-1, of its one item, open or, with
@@ -220,7 +223,7 @@ async function building(t, { proven = false, ...options } = {}) {
   await publishPlanFixture(f.context, proven ? planWith() : planWith().replace("- [x] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(f.context);
   await f.service.send("session-1", { ...request, messageId: "plan-1", planRevision: revision }, f.context);
-  assert.deepEqual([await planState(f), f.state().stage, f.state().turnId], ["building", "implementation", "turn-1"]);
+  assert.deepEqual([await planState(f), f.state().stage, f.state().turnId], ["working", "implementation", "turn-1"]);
   return f;
 }
 
@@ -239,7 +242,7 @@ async function personSpeaks(f, turnId, input = person) {
 
 /** The person's turn ran beside the plan's ended turn, nothing else started, and the request now waits for its end. */
 async function carriedBy(f, own, sends, stage) {
-  assert.equal(await planState(f), "building", await stopMessage(f));
+  assert.equal(await planState(f), "working", await stopMessage(f));
   assert.equal(f.sends.length, sends, "nothing starts beside the person's turn");
   assert.deepEqual([f.state().status, f.state().delivery, f.state().turnId, f.state().stage, f.state().error],
     ["working", "accepted", own, stage, undefined]);
@@ -275,7 +278,7 @@ test("the person's message that starts a turn of its own as Senior's change to a
   assert.equal(f.sends[3].selection.modelId, f.assignments.junior.modelId);
   assert.ok(steered(f.sends[3].input.message), "the step names the person's message");
   assert.deepEqual([f.state().stage, f.state().resolvedMode, f.state().turnId, f.state().stalledTurns], ["implementation", "junior", "turn-4", 1]);
-  assert.equal(await planState(f), "building");
+  assert.equal(await planState(f), "working");
   // The same ends published again decide nothing twice.
   await f.service.afterTurn("session-1", end("turn-2"), f.context);
   await f.service.afterTurn("session-1", end(own), f.context);
@@ -294,7 +297,7 @@ test("the person's message that starts a turn of its own as a building plan's tu
     assert.equal(f.sends.length, 3, await stopMessage(f));
     assert.equal(f.sends[2].input.displayMessage, next, decision);
     assert.ok(steered(f.sends[2].input.message), decision);
-    assert.equal(await planState(f), "building", decision);
+    assert.equal(await planState(f), "working", decision);
   }
 });
 
@@ -312,7 +315,7 @@ test("the person's message that starts a turn of its own as a turn hands the pla
   assert.ok(steered(f.sends[2].input.message));
   // Senior's change, once saved and reported, resumes the implementation as it always does.
   assert.deepEqual([f.state().stage, f.state().resumeImplementation], ["planning", true]);
-  assert.equal(await planState(f), "building");
+  assert.equal(await planState(f), "working");
 });
 
 test("the plan's final check an AI turn runs waits for the person's own turn the same way, then starts", async (t) => {
@@ -340,13 +343,14 @@ test("the plan's final check an AI turn runs waits for the person's own turn the
   assert.equal(await planState(f), "checking");
 });
 
-test("a plan's next step refused because a turn that is not the person's runs stops the plan as before", async (t) => {
+test("a plan's next step refused because a turn that is not the person's runs leaves the plan waiting for the person, saying why", async (t) => {
   // A turn no message of the person's started (a goal's, say) runs as the plan's turn ends.
   const f = await building(t);
   await reportOutcome(f, "continue", { involved: true });
   f.agent.sessionState = running("turn-goal");
   await f.service.afterTurn("session-1", end("turn-1"), f.context);
   assert.equal(await stopMessage(f), BUSY);
+  assert.deepEqual([await planState(f), (await readPlanState(f.context)).waiting.why], ["waiting", "the plan's next turn couldn't start"]);
   assert.equal(f.state().status, "complete");
   // Another session's message steered into Senior's turn as it ends, which the engine starts as a turn of its own: not
   // the person's either.

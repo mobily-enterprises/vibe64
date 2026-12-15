@@ -3,7 +3,7 @@ import test from "node:test";
 import { fixture, planCommands, planDocument, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { readPlanState, readWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { workPlanStatusLine, workPlanStep } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
-import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { planRunState, planWaiting } from "../../packages/vibe64-terminals/src/shared/planState.js";
 
 // A plan the person approves by asking in chat is Building as soon as the turn starts it, as Implement plan makes it.
 // 11 Dec 2026, whs2 on pass: the person said "go ahead with Plan B" in chat, the AI started four helpers on its first
@@ -25,6 +25,8 @@ const tick = async (plan, revisions) => {
   const read = await plan({ operation: "read" });
   return plan({ operation: "write", text: read.text.replace("- [ ] Required-name validation", "- [~] Required-name validation"), ...await revisions() });
 };
+// Where the plan's record leaves it: working, checking, waiting or paused (planRunState).
+const runState = async (f) => planRunState(await readPlanState(f.context));
 const end = (state, result = "completed") => ({ payload: { agentRun: { active: false, state: result, providerTurnId: state.turnId } } });
 
 test("a plan the person asks for in chat is Building from the moment the turn starts it, and its bar says so", async t => {
@@ -39,26 +41,32 @@ test("a plan the person asks for in chat is Building from the moment the turn st
   const { plan } = await planCommands(f);
   const started = await plan({ operation: "start" });
   assert.deepEqual([started.ok, started.state, started.started, started.message], [true, "building", true, "The plan is Building: start every ready item."]);
-  assert.equal((await readPlanState(f.context)).state, "building");
-  assert.equal(await barLine(f), "Plan: building · 0 of 1 built");
+  assert.deepEqual(await readPlanState(f.context).then(({ on, phase }) => [on, phase]), [true, "building"]);
+  assert.equal(await barLine(f), "Plan: working · 0 of 1 built");
   // Starting it again changes nothing: it is running already.
   const again = await plan({ operation: "start" });
   assert.deepEqual([again.state, again.started, again.message], ["building", false, "The plan is running already."]);
 });
 
-test("a stopped plan starts again only by the person's Retry or Fix it: plan start is refused and the plan stays stopped", async t => {
+test("plan start leaves a plan waiting for the person as it is, and never turns a paused plan back on", async t => {
   const f = await fixture(t, { mode: "auto" });
   routed(f, { mode: "junior", reason: "implementation" });
   await f.service.send("session-1", asked, f.context);
-  const stopped = { state: "stopped", stopped: planStopRecord({ reason: "check_failed", message: "The final check failed." }) };
-  await writePlanState(f.context, stopped);
   const { plan } = await planCommands(f);
+  // Waiting for the person, the plan is on: plan start changes nothing, and the person's next message carries it on.
+  const waiting = { on: true, phase: "checking", waiting: planWaiting({ kind: "check-failed", message: "The final check failed." }) };
+  await writePlanState(f.context, waiting);
+  const started = await plan({ operation: "start" });
+  assert.deepEqual([started.ok, started.started, started.state], [true, false, "checking"]);
+  assert.equal(await runState(f), "waiting");
+  // Paused, only the person's Resume turns it back on.
+  await writePlanState(f.context, { on: false, phase: "building" });
   await assert.rejects(plan({ operation: "start" }), error => {
-    assert.equal(error.code, "vibe64_assistant_plan_start_stopped");
-    assert.match(error.message, /^The plan stopped: only the person's Retry or Fix it starts it again\./u);
+    assert.equal(error.code, "vibe64_assistant_plan_start_paused");
+    assert.match(error.message, /^The person paused this plan: only their Resume turns it back on\./u);
     return true;
   });
-  assert.equal((await readPlanState(f.context)).state, "stopped");
+  assert.equal(await runState(f), "paused");
 });
 
 test("a turn that may only answer starts no plan: it is told to hand the build on with plan act", async t => {
@@ -127,19 +135,21 @@ test("an implementing turn that ticks an item built without plan start starts th
   await f.service.send("session-1", asked, f.context);
   const { plan, revisions } = await planCommands(f);
   await tick(plan, revisions);
-  assert.equal((await readPlanState(f.context)).state, "building");
-  assert.equal(await barLine(f), "Plan: building · 1 of 1 built, 0 proven");
+  assert.equal(await runState(f), "working");
+  assert.equal(await barLine(f), "Plan: working · 1 of 1 built, 0 proven");
 });
 
-test("a tick on a stopped plan leaves it stopped: only the person's Retry or Fix it starts it again", async t => {
+test("a tick on a paused plan leaves it paused: only the person's Resume turns it back on", async t => {
   const f = await fixture(t, { mode: "auto" });
   await publishPlanFixture(f.context, notBuilt);
   routed(f, { mode: "junior", reason: "implementation" });
   await f.service.send("session-1", asked, f.context);
-  await writePlanState(f.context, { state: "stopped", stopped: planStopRecord({ reason: "stop", message: "Stopped at your request." }) });
+  await writePlanState(f.context, { on: false, phase: "building",
+    waiting: planWaiting({ kind: "ended", why: "you stopped the AI's turn", message: "Stopped at your request." }) });
   const { plan, revisions } = await planCommands(f);
   await tick(plan, revisions);
-  assert.equal((await readPlanState(f.context)).state, "stopped", "the tick is kept, and the plan stays stopped");
+  assert.equal((await readWorkPlan(f.context)).text.includes("- [~] Required-name validation"), true, "the tick is kept");
+  assert.equal(await runState(f), "paused", "the plan stays paused");
 });
 
 // The owner, 11 Dec 2026: an amendment while the plan runs hands the work from Junior to Senior and back; the plan's state
@@ -149,43 +159,46 @@ test("an amendment while the plan is Building goes Junior, Senior, Junior, and t
   await publishPlanFixture(f.context, notBuilt);
   const current = await readWorkPlan(f.context);
   await f.service.send("session-1", { messageId: "implement-1", message: "Implement the plan.", submissionKind: "send", planRevision: current.revision }, f.context);
-  assert.equal((await readPlanState(f.context)).state, "building", "Implement plan starts it");
+  assert.equal(await runState(f), "working", "Implement plan starts it");
   const { plan, revisions } = await planCommands(f);
   // Junior is asked for a change of scope while it builds: it hands the change to Senior.
   await plan({ operation: "handoff" });
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.deepEqual([f.state().stage, f.state().resolvedMode, f.state().resumeImplementation], ["planning", "senior", true]);
-  assert.equal((await readPlanState(f.context)).state, "building", "Senior's amendment keeps it Building");
+  assert.equal(await runState(f), "working", "Senior's amendment keeps it Building");
   const read = await plan({ operation: "read" });
   await plan({ operation: "write", ...await revisions(), text: read.text.replace("- [ ] Required-name validation\n  Depends on: none",
     "- [ ] Required-name validation\n  Depends on: none\n- [ ] Trim the name before checking it\n  Depends on: none") });
   await reportOutcome(f, "handoff", { involved: true, explanation: "Added the trim item." });
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.deepEqual([f.state().stage, f.state().resolvedMode, f.state().status], ["implementation", "junior", "working"]);
-  assert.equal((await readPlanState(f.context)).state, "building");
-  assert.equal(await barLine(f), "Plan: building · 0 of 2 built");
+  assert.equal(await runState(f), "working");
+  assert.equal(await barLine(f), "Plan: working · 0 of 2 built");
   await tick(plan, revisions);
-  assert.equal(await barLine(f), "Plan: building · 1 of 2 built", "the bar counts as Junior ticks");
+  assert.equal(await barLine(f), "Plan: working · 1 of 2 built", "the bar counts as Junior ticks");
 });
 
 // 11 Dec 2026, daniela: "Make a plan with two items ... and build it straight away"; the AI saved the plan and started
 // it, the bar said "Plan: building · 0 of 2 built", and the person's Stop ended the request but left the plan Building,
-// with nothing running and no Retry: the request's own fields said it wasn't the plan's. The plan's state alone decides
-// (worksPlan): Building, the chat's request is the plan's, whatever its fields say.
-test("a plan the AI started is the chat's request's, as its state says: Stop stops it with Retry, and a turn that ends unfinished stops it too", async t => {
+// with nothing running and no Retry: the request's own fields said it wasn't the plan's. The plan's state decides
+// (worksPlan): Building, the chat's request is the plan's, and plan start marks it so (`planInvolved`), so it stays the
+// plan's once the person pauses it.
+test("a plan the AI started is the chat's request's: Stop leaves it waiting for the person, and so does a turn that ends unfinished", async t => {
   for (const ending of ["stop", "ended"]) {
     const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
     await f.service.send("session-1", { messageId: "request-1", submissionKind: "send",
       message: "Make a plan with two items and build it straight away." }, f.context);
     const { plan } = await planCommands(f);
     await plan({ operation: "new", text: notBuilt });
+    assert.equal(f.state().planInvolved, false, "not the plan's before it starts");
     await plan({ operation: "start" });
-    assert.equal((await readPlanState(f.context)).state, "building", ending);
-    assert.equal(f.state().planInvolved, false, "the request's own fields don't say it's the plan's: the plan's state does");
+    assert.equal(await runState(f), "working", ending);
+    assert.equal(f.state().planInvolved, true, "plan start makes the request the plan's");
     if (ending === "stop") await f.service.stop("session-1", f.context);
     await f.service.afterTurn("session-1", end(f.state(), ending === "stop" ? "interrupted" : "completed"), f.context);
-    const { state, stopped } = await readPlanState(f.context);
-    assert.deepEqual([state, stopped.reason], ["stopped", ending], ending);
-    assert.match(await barLine(f, false), /^Plan stopped/u, ending);
+    const { on, waiting } = await readPlanState(f.context);
+    assert.deepEqual([on, waiting.kind], [true, "ended"], ending);
+    assert.equal(waiting.why, ending === "stop" ? "you stopped the AI's turn" : "the AI ended its turn without reporting", ending);
+    assert.match(await barLine(f, false), /^Waiting for you: /u, ending);
   }
 });

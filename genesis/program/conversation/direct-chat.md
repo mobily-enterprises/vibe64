@@ -161,8 +161,8 @@ the steer may change the work. A workflow turn that ends without reporting
 again, completed and not stopped, ends its request, naming which way it ended
 (`endedWithoutReport`: "the AI's turn <state>", "the AI ended its turn without
 reporting", "the AI's report named another turn", "the plan changed after the
-AI's report"); a turn that carries the plan stops the plan with that reason, for
-Retry, and any other request ends with it as its error, "Send a message to go
+AI's report"); a turn that carries the plan leaves the plan waiting for the
+person with that reason (`waiting` kind `ended`), and any other request ends with it as its error, "Send a message to go
 on."; a direct chat's implementation turn that ends without reporting is an
 ordinary reply that nothing follows (`afterTurn` in
 `assistantRoutingOutcomes.js`).
@@ -864,7 +864,8 @@ as every Continue implementation turn's was until 24 Nov. A person the
 host no longer resolves, or who may no longer open the session, gets no
 authority: the turn still runs, each tool call is refused, and
 `vibe64.agent_message.tool_authority_refused` records why. The person's own
-Retry, Fix it or Check delivery is their browser Send and keeps its authority.
+message that carries a plan on, Resume or Check delivery is their browser Send
+and keeps its authority.
 Vibe64's own send runs without any request (`runWithoutActionRequest`), as
 everything that follows a turn's end does
 ([serviceTurnPublication.js](../../../packages/vibe64-terminals/src/server/serviceTurnPublication.js)):
@@ -1045,8 +1046,7 @@ A host may show a session's running checks in Main chat: it provides a component
 `Vibe64AutopilotChat.vue` renders it once with the session's `projectSlug`, `sessionId` and `iconTarget` immediately
 before the next-step card, with no wrapper of its own, so the composer's layout is unchanged when the host shows nothing.
 `iconTarget` is the selector of the place for the host's icon: `Vibe64NextStep.vue`'s `checksHostId` span, the first of
-its actions (closed and stopped rows; on a stopped row inside its actions, so it wraps with Retry, alone there when the
-row has none) while a next step shows (`tests/client/vibe64NextStep.vitest.js`), else a span in the message box's icon
+its actions (alone there when the row has none) while a next step shows (`tests/client/vibe64NextStep.vitest.js`), else a span in the message box's icon
 row, straight after the chat mode button (`Vibe64ChatModeControls.vue`, whose menu activator is the only thing it draws
 in the row) and before Add to message (`tests/client/vibe64SessionChecksSlot.vitest.js`). `Vibe64StreamTerminal.vue` is
 a read-only terminal over `useVibe64TerminalDisplay.js` (its `scrollbackRows`, 5000 here, and `terminalFollowing`) for
@@ -1505,7 +1505,7 @@ counts the session's files changed since the plan was last brought up to date
 in from main never counts);
 every plan write announces itself, a completed plan that cannot be archived
 included, and no routing save changes the plan. A change of the plan's state
-(entering Checking, Stopped, Done, or the record dropped by an archive or a
+(entering Checking, waiting for the person, Pause or Resume, Done, or the record dropped by an archive or a
 replacement: `recordPlanState` without a part, `dropsPlanState` in
 `agentSessionCommand.js` and `serviceAgentConversations.js`, and
 `assistantRoutingPlanFinish.js`) also publishes `plan-state-changed`, which reads
@@ -2173,7 +2173,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `src/components/studio/vibe64-session/Vibe64NextStep.vue`
 - `tests/client/vibe64NextStep.vitest.js`
 - `tests/client/vibe64OneContinue.vitest.js`
-- `tests/e2e/plan-stopped.spec.ts`
+- `tests/e2e/plan-waiting.spec.ts`
 - `src/components/studio/vibe64-session/Vibe64ConversationLog.vue`
 - `src/lib/vibe64ConversationPresentation.js`
 - `src/composables/useVibe64ConversationVoice.js`
@@ -2635,55 +2635,57 @@ the rest: the supporting line, the plan's freshness line, why an action waits,
 a closed Details (the request's status label and error) with Report a problem
 when the request has an error, and, on a phone, the secondary actions the row
 has no room for (View plan); Stop stays on the row. It
-closes again whenever the step changes. A stopped plan (`step.stopped`, the plan's
-Stopped state), whatever stopped it, is one compact row (`vibe64-next-step--one-row`;
-the owner, 7 Dec 2026: "A failure in the tests should stop things, with the
-correct message, and then the retry is up to the user.", and 8 Dec 2026: "I just
-want to be able to *talk* about shit"): its icon, its headline in short plain
-words, never a part's internal label ("Plan stopped: tests still failing after
-one fix", two lines at most, cut with an ellipsis, the whole of it in its tooltip
-and accessible name), and Retry (text) beside Fix it (filled), which wrap under
-the headline only where the row can't hold them, with no More, Details, Stop or
-Report a problem. Under it, the stop's message only where no AI explains it
-(`planStopWhy`): a final check's stop, failed or not run, is said once and
-explained in the AI's report turn's reply, and its message, first error lines,
-check ids and log command stay in the plan's record for the AI (`assistantNextStep` copies only `part` onto
-`step.stopped`), so the card never pushes the message box out of view. A held
-action says why as its tooltip and accessible description, never as a line.
-A message that is only a stopped plan's button's words (Resume, Fix it, Retry,
-any case, quoted or with a full stop) presses that button instead of going to the AI
-(`typedNextStepAction`; E68, 8 Dec 2026). A plan stopped where the AI needs the person (reason `question`: its question) shows "Plan
-stopped: the AI needs your answer: reply, then press Retry" (`planStopLine`) with Retry, as every stop that only waits for
-the person: the reply is a request of its own (`PLAN_ANSWER_NOTE` tells its turn to say Retry), and Retry carries the plan
-on (the owner, 11 Dec 2026: "if keeping the structure simple means answering and then clicking a button, be it. But it
-should say 'retry'"; this retires item 33's answer that carried the plan on by itself, 8 Dec 2026). Anything the AI needs from the person (an answer, an OK, a choice) must be a
-numbered question; a `wait` is only for something outside the person (another session's commit, a deploy finishing, a
-test machine, a release, or a pause the person asked for). A plan stopped by the AI's
-`wait` report (reason `wait`, `planWaitStop`) shows "Waiting for: <waitsFor>", the report's required one line in the AI's
-own words, with no button: the session doesn't need the person (`planStopNeedsPerson`), and the next message it receives,
-the person's, Colleague's or another session's, carries the plan on as Retry would, with that message's words (the owner,
-14 Dec 2026: "It's insane that it asks me to retry"). A failed final check's automatic fix never waits: `recordOutcome`
-refuses a `wait` from the fix's own turn (`fixTurn`: its request's `automaticFix`, in Implementation, not its AI-run check
-turn; `FIX_RECHECKS`, `vibe64_assistant_workflow_fix_rechecks`), and its words (`fixRequest`'s `automatic`) say never to
-wait and that a failure the machine caused gets no change, why in the reply and the plan reported finished, so its check
-always runs again (14 Dec 2026: a fix waited for "the final check to run again on the test machine", which only Retry
-runs). Its Review and Deslop still reports wait with its Needs you questions, and the person's own Fix it may wait for
-something outside them. A plan a message paused (reason
-`message`: only a plan Checking in an AI check turn, between its turns; a building plan never stops for a message) shows one line instead, "Plan is paused. A
-message was received. Press 'Resume'.", with Resume alone (the `retry` kind, sent
-through `planRetry`), disabled while the answer runs with no line under it (the
-owner, 8 Dec 2026; `tests/client/vibe64OneContinue.vitest.js`).
-Its buttons emit the step's own kinds (`press`); the chat sends Fix it through
-`planFix` and Retry through `planRetry` (`useVibe64Passes.js`), and a pressed
-secondary Retry keeps its focus (`pendingAction`, `v-pending`). It has at most one filled action (Implement plan, Check
-delivery, Fix it, a stopped plan's lone Retry, a goal's or lost progress's
-Continue), which follows the shared disabled-says-why pattern: held by other
-chat work, it stays greyed out with its reason as its tooltip and accessible
+closes again whenever the step changes. Since 15 Dec 2026 a plan is on until the
+person pauses it (`shared/planState.js`; the owner, 7 Dec 2026: "A failure in
+the tests should stop things, with the correct message", 8 Dec 2026: "I just
+want to be able to *talk* about shit", and 14 Dec 2026: "It's insane that it
+asks me to retry"): there is no Stopped card, no Retry and no Fix it, and the
+card reads the plan's view (`workPlanState`: Working, Checking, Waiting for you,
+Paused or Done). A plan waiting for the person (`waiting`, the plan still on)
+is the one-row `waiting` card: its icon (`$pending`), its line in short plain
+words, never a part's internal label (`planWaitingLine`: "Waiting for you:
+<why>", or "Waiting for: <what>" for the AI's wait outside the chat, its
+`waitsFor`), "Your next message carries the plan on." and Pause as its
+secondary action; no button carries it on, the message box does. The wait's
+own message shows behind More, in Details, only where no AI explains it
+(`WAITS_WITHOUT_WHY` excludes a final check's waits, a question and a wait
+outside the chat): a final check's wait is explained in the AI's report turn's
+reply, and its message, first error lines, check ids and log command stay in
+the plan's record for the AI, so the card never pushes the message box out of
+view. The AI's numbered questions while the plan is on read "Waiting for you:
+<work>" with "It asked 2 questions. Answer below; your reply carries the plan
+on." and Pause. A paused plan (`on: false`, which hides why it waited until
+Resume) is the `paused` card: "Paused · N of M built" (or "Paused · every item
+built"), "Resume carries the plan on." and Resume, never held by a turn, with
+Stop beside it while the turn Pause let finish still runs. Working and Checking
+rows keep Stop and add Pause (Stop: end the turn now, leaving the plan waiting;
+Pause: hold the plan once what runs finishes). Pause and Resume show only where
+the person may act on the chat's plan (`planControls`: the owner's Main chat, a
+lesson's and Fix it with AI's too, with no goal holding it). A half-built plan
+with no record offers Implement plan. Anything the AI needs from the person (an
+answer, an OK, a choice) must be a numbered question; a `wait` is only for
+something outside the chat (another session's commit, a deploy finishing, a
+test machine, a release). A failed final check's automatic fix never waits:
+`recordOutcome` refuses a `wait` from the fix's own turn (`fixTurn`: the plan's
+record says its one automatic fix is used, in Implementation, not its AI-run
+check turn; `FIX_RECHECKS`, `vibe64_assistant_workflow_fix_rechecks`), and its
+words (`fixRequest`'s automatic branch) say never to wait and that a failure
+the machine caused gets no change, why in the reply and the plan reported
+finished, so its check always runs again (14 Dec 2026). Its Review and Deslop
+still reports wait with its Needs you questions.
+Its buttons emit the step's own kinds (`press`); the chat sends Pause through
+`planPause` and Resume through `planResume` (`useVibe64Passes.js`, a
+`planAction` that never creates a message of the chat's), and a pressed
+secondary Pause keeps its focus (`pendingAction`, `v-pending`). It has at most
+one filled action (Implement plan, Check delivery, Resume, a goal's or lost
+progress's Continue), which follows the shared disabled-says-why pattern: held
+by other chat work, it stays greyed out with its reason as its tooltip and
+accessible
 description ("available when this answer ends"), while Check delivery, which
 only reads the saved attempt, stays available. A request never offers a
 Continue of its own (10 Dec 2026): one that ended shows its error (a `notice`
 card, no action), and the person's next message goes on. A refused action (a
-Retry, Implement plan, Check delivery,
+Pause, Resume, Implement plan, Check delivery,
 or the finished plan's Yes or No) goes through the shell's action feedback to
 the snackbar and stays beside its control until the person acts again or the
 saved request's id, stage, status or delivery changes; a read that brings back
@@ -2763,7 +2765,7 @@ progress journal. All public current/page/history reads and mutations share the 
 per-path queue for the entire pair read or publication/cleanup; internal owner
 reads remain unlocked to avoid recursive queue waits. Reads reject missing,
 linked, conflicting or changed documents.
-A plan file the owner cannot use never stops the plan (assistantWorkPlanFiles.js
+A plan file the owner cannot use never holds the plan up (assistantWorkPlanFiles.js
 reads each file and names the ones it cannot use): an unreadable current
 record or document refuses with vibe64_work_plan_file_unreadable naming the file
 and its fix. An unreadable or changed archive is left out of History and named in
@@ -3054,7 +3056,7 @@ failed parts, on the same tree or on one changed since only in the files their
 runs named as failing, as `narrowed` (their failing files and the line that says
 so; their pass completes the part, and on such a changed tree each other test
 part's pass carries over, answered: `consultWhole`), and each
-part is kept as the host finishes it (`onPartEnd`, so a Retry right after Stop
+part is kept as the host finishes it (`onPartEnd`, so a run right after Stop
 goes on where it stopped), a failed one with its failures at the final check's
 limit of 20 (reaching it, the part's next check runs whole); the quick
 check's pass is kept in the records under the command it ran, and answers the
@@ -3236,10 +3238,11 @@ changes the plan.** with `ASSISTANT_PLAN_CHANGE_MESSAGE`, and sets
 saved (with the plan's revisions), and routing then continues the same request's
 implementation in a new turn, Junior's in Auto, with **Plan changed.
 Implementation continues.**. While the plan is Building its chat's request works
-it (`worksPlan`), Senior's change to it included: its question or wait stops the
-plan for the person's answer, and a refusal, stall, interruption, Stop or
-unreported end stops the plan with why, each for Retry, so a plan never reads
-Building with nothing to build it.
+it (`worksPlan`), Senior's change to it included: its question or wait, a
+refusal, stall, interruption, Stop or unreported end leaves the plan waiting for
+the person with why (`waitWithRequest`, `records.waitForPerson`), still on, and
+their next message carries it on, so a plan never reads Working with nothing to
+build it.
 A stopped or failed turn never uses the handoff. Junior's own `write` that
 changes Plan content (`vibe64_work_plan_content_senior_only`) is often a slip
 while ticking marks, so it hands nothing on: Junior hears the refusal with how to
@@ -3315,8 +3318,8 @@ never the turn's change, and Progress alone never satisfies it. Implementation t
 its Review and Deslop completes it, rather than that a final check follows. An outcome whose plan has more items built
 than the request's previous plan resets the request's step allowance, so a plan
 that keeps building items is not stopped after eight automatic steps; turns that
-build nothing still are. Retry of a stopped implementation follows the plan as
-it now is.
+build nothing still are. The person's message that carries a waiting
+implementation on, or their Resume, follows the plan as it now is.
 
 Stop ends the turn. A message admitted while the saved request is stopped and
 its own native turn still runs (`isStoppedTurn`) is never steered into it:
@@ -3361,23 +3364,25 @@ the review found (`vibe64_assistant_workflow_plan_changed_in_review`), so an
 item that names the whole run (a plan made before this rule) is rewritten, as a
 plan change, into what the review proves, with continue, and ticked in the next
 turn. When the review can't start at that turn's end (a chat without automatic
-steps, a goal active) or its delivery is refused, the plan stops there. It is
-never decided again at a later turn's end: only the person's Retry starts it. A
-Review and Deslop that asks the person something makes the plan wait too
-(`question`): their answer carries it on as Retry does, starting the review
-again with the answer before the review's own message (`answered`).
+steps, a goal active) or its delivery is refused, the plan waits for the person
+there ("its Review and Deslop needs your message to start"). It is never decided
+again at a later turn's end: only the person's next message, or their Resume,
+starts it. A Review and Deslop that asks the person something makes the plan
+wait too (`question`): their reply carries it on, the review starting again
+with the reply first (`PERSONS_MESSAGE_FIRST`).
 
-The plan's actions (`passAction: "continue"` for Retry, `"fix"` for Fix it; any
-other plan `passAction` is refused with
-`vibe64_assistant_routing_pass_action_invalid`) are described with the plan's
-state below (`planActionStep`): at a built plan Retry starts its Review and
-Deslop, on Senior in a Senior, Junior or Auto chat and on a Custom chat's own
-model; a plan not yet approved refuses them
-(`vibe64_assistant_routing_plan_not_approved`). They follow one rule in every
-Main chat request, a lesson's and Fix it with AI's too (7 Dec 2026: a lesson's
-stopped plan had no way on), where an implementation goes on only in Auto
-(`vibe64_assistant_routing_plan_requires_auto`); temporary chats, generated
-work, explicit pass runs and a goal never run them.
+What carries a plan on is described with the plan's state below
+(`planActionStep`, its one action `continue`): the person's own message while
+the plan is on, or their Resume (`planAction: "resume"`). The plan's old
+`passAction` values are refused, unsent (`vibe64_assistant_routing_pass_action_invalid`:
+"That plan action is gone: send a message to carry the plan on, or choose
+Resume."). At a built plan it starts its Review and Deslop, on Senior in a
+Senior, Junior or Auto chat and on a Custom chat's own model; a plan not yet
+approved refuses it (`vibe64_assistant_routing_plan_not_approved`). It follows
+one rule in every Main chat request, a lesson's and Fix it with AI's too (7 Dec
+2026: a lesson's stopped plan had no way on), where an implementation goes on
+only in Auto (`vibe64_assistant_routing_plan_requires_auto`); temporary chats,
+generated work, explicit pass runs and a goal never carry a plan on.
 
 `finishPlan` (`assistantRoutingPlanFinish.js`) is how a plan finishes: once the
 Review and Deslop reports complete with the plan completed, routing archives it,
@@ -3423,12 +3428,14 @@ else).
 
 Whether the chat's request works its plan is the plan's own state's to say
 (`worksPlan`, 11 Dec 2026), never the request's fields: Building, the chat's one
-request is the plan's, however the plan started (Implement plan, Retry, Fix it,
-the AI's `plan start` or first built tick); Checking, the request that runs the
+request is the plan's, however the plan started (Implement plan, Resume, the
+person's message that carried it on, the AI's `plan start` or first built
+tick); Checking, the request that runs the
 check is (an AI check turn's, or the one the host's check started under), and a
 message beside the host's check is a request of its own. That one reading decides
 whether a message joins the plan, whether Stop, an interruption or a turn's
-unfinished end stops it, and whether a turn's end moves it on (11 Dec 2026,
+unfinished end leaves it waiting for the person, and whether a turn's end moves
+it on (and only while the plan is on) (11 Dec 2026,
 daniela: Stop ended a request whose AI had started the plan, and the plan stayed
 Building with nothing running, as the request's fields said it wasn't the plan's).
 Once the plan is gone (archived), no state is left to say so: a request that was
@@ -3451,52 +3458,147 @@ request goes on as its step's rules say: plans carry no identity across
 revisions that would tell a replacement from a rewrite.
 
 A plan's state is kept simple (the owner, 7 Dec 2026: "We need to keep the state
-machine SIMPLE. Really, really SIMPLE. A failure in the tests should stop
-things, with the correct message, and then the retry is up to the user."):
-**Plan ready** until it runs, then **Building**, **Checking**, **Done**, or
-**Stopped** with one reason (`shared/planState.js`). One record beside the plan
-keeps it (`state.json`, `readPlanState`/`writePlanState` in
-`assistantWorkPlan.js`; `records.recordPlanState` and `records.stopPlan` publish
-`work-plan-changed`), and the plan summary's step carries it (`step.planState`),
-so the plan bar and the next step read it with the plan. No record is a plan not
-running; archiving or replacing the plan drops it, and nothing else is read for
-it (no reading of an earlier editor's request: there is no past, 10 Dec 2026).
-Implement plan, Retry and
-Fix it start Building. A plan the person approves by asking in chat starts when
-the turn's AI runs `vibe64-helper plan start` (no input) before any work on it,
-as the plan guidance tells an implementing turn (`workPlanInstructions`), so the
-plan bar says Building from the start, never "Plan not started yet" while the
-plan is being built (11 Dec 2026: whs2's bar said so for the whole turn that
-built Plan B). Routing's `startPlan` (`assistantRoutingHandoffs.js`) checks,
-under the routing lock, that it is the running request's active native turn,
-never a pass or a task, and one that may act (a turn that may only answer or
-only plan is told to run `plan act`), with an active plan: a plan not running
-becomes Building, one already Building or Checking stays as it is, and a stopped
-plan is refused (`vibe64_assistant_plan_start_stopped`): only the person's Retry
-or Fix it starts it again. Building, the chat's request works the plan
-(`worksPlan`), so Stop, a turn that ends unfinished and Retry act on it however it
-started. The AI's first tick of an item as built (a plan write
-that builds more items than the plan had) starts a plan not running the same way,
-for a turn that did not run `plan start`; a turn that may not start it, or a
-stopped plan, keeps the tick and leaves the plan as it is. A report never starts a
-plan: a turn that only made the plan reports on it too (11 Dec 2026, daniela: a
-Senior chat's new plan, waiting for approval, went Building on the report and
-stopped as the turn ended). So a plan runs only once someone starts it: the
-person's buttons, `plan start`, or the AI's work on it.
+machine SIMPLE. Really, really SIMPLE."), and since 15 Dec 2026 a plan is on
+until the person pauses it (the owner, 14 Dec 2026: "It's insane that it asks
+me to retry"; the whs2 bar said a plan had stopped while its work was done).
+One record beside the plan keeps it (`plans/state.json`, schemaVersion 2,
+`readPlanState`/`writePlanState` in `assistantWorkPlan.js`, which refuse any
+other schema as unreadable): `{ on, phase: "building" | "checking", at, part?,
+waiting?, automaticFix? }` (`shared/planState.js`). `on` is the person's flag:
+only Implement plan, the AI's `plan start` on a plan with no record, and Resume
+turn it on, only Pause turns it off, and nothing Vibe64 does by itself changes
+it (`records.recordPhase` keeps it). `phase` is where the plan is: Building
+(its items, then its Review and Deslop) or Checking (its final check, with the
+running part as `part`). `waiting` is there only when the plan can't go on by
+itself (`planWaiting`: `kind` one of `question`, `ended`, `stalled`,
+`interrupted`, `outside`, `check-failed`, `check-not-run`, `check-stopped`,
+`check-stale`; `why`, the words after "Waiting for you: ", `PLAN_WAITING_WHY`
+by kind or the wait's own, or for `outside` the AI's `waitsFor`; the message
+the AI reads; and for a final check the part, its first 20 error lines, the
+check's id and log command, and `owed`). `automaticFix: "used"` records the
+failed final check's one automatic fix. `records.recordPlanState` writes it and
+publishes `work-plan-changed` (and `plan-state-changed`, except for a running
+check's part); `records.waitForPerson(context, waiting)` records why it waits
+only where a record exists and waits for nothing yet (the first reason stays),
+aborting a final check still running (`runningChecks`), in the phase it was in;
+`records.setPlanOn` writes the flag and `records.clearWaiting` drops why it
+waited. The plan summary's step carries the record (`step.planState`), so the
+plan bar and the next step read it with the plan, through one derived view
+(`workPlanState`, top wins): `done` (completed with no record), `paused`
+(`on: false`, which hides `waiting` until Resume), `waiting`, `checking`,
+`working`, or `ready` (no record: Plan ready). No record is a plan not running;
+archiving or replacing the plan drops it, and nothing else is read for it (no
+reading of an earlier editor's request: there is no past, 10 Dec 2026). The
+state upgrade `20261215-plan-on-flag` (`planOnFlagUpgrade.js`) moved every
+schemaVersion 1 record before this release reads them: Building and Checking
+stay on; a plan the person stopped (or a message stopped) is paused; the AI's
+`wait` is `outside`; every other stop is waiting with its reason as its kind
+(and `automaticFix: "used"` after a stop that followed the fix); an earlier
+editor's failed `verification.json` became a `check-failed` wait and the file
+went; a record it can't read stops the upgrade with its path.
+
+Implement plan, Resume and the person's message that carries the plan on start
+it Building, on (admission's `recordPlanState`; Resume at a plan whose next
+step is its final check only turns it on, and the check marks itself
+Checking). A plan the person approves by asking in chat starts when the turn's
+AI runs `vibe64-helper plan start` (no input) before any work on it, as the
+plan guidance tells an implementing turn (`workPlanInstructions`), so the plan
+bar says Working from the start, never "Plan not started yet" while the plan is
+being built (11 Dec 2026: whs2's bar said so for the whole turn that built Plan
+B). Routing's `startPlan` (`assistantRoutingHandoffs.js`) checks, under the
+routing lock, that it is the running request's active native turn, never a pass
+or a task, and one that may act (a turn that may only answer or only plan is
+told to run `plan act`), with an active plan: a plan with no record becomes
+Building and on, one already running stays as it is, and a paused plan is
+refused (`vibe64_assistant_plan_start_paused`, `PLAN_PAUSED_REFUSAL`: "The
+person paused this plan: only their Resume turns it back on."). Building, the
+chat's request works the plan (`worksPlan`), so Stop, a turn that ends
+unfinished and Pause act on it however it started. The AI's first tick of an
+item as built (a plan write that builds more items than the plan had) starts a
+plan with no record the same way, for a turn that did not run `plan start`; a
+turn that may not start it, or a paused plan, keeps the tick and leaves the
+plan as it is. A report never starts a plan: a turn that only made the plan
+reports on it too (11 Dec 2026, daniela: a Senior chat's new plan, waiting for
+approval, went Building on the report and stopped as the turn ended). So a plan
+runs only once someone starts it: the person's Implement plan, `plan start`, or
+the AI's work on it.
+
+Two decision points read the flag, and nothing else does. (1) A person's
+message arrives (`route()` in `assistantRoutingAdmission.js`): while the plan is
+on (`planRecord.on === true`), the person's own message (never Colleague's,
+`fromColleague`, the request's `orchestrator` marker, nor another session's,
+`fromAnotherSession`) with no final check of this server running is the plan's
+next turn (`carries`): a running plan turn takes it as steering (`joinsRequest`),
+between turns it joins the plan's next turn (`joinPlan`, below), and otherwise
+`planActionStep(context, "continue", …)` starts the plan's next step with the
+person's words first (`PERSONS_MESSAGE_FIRST`: "The person's message comes
+first: answer it or do what it asks, then carry on with the plan."), the chat
+showing their words; why the plan waited goes, and so does `automaticFix` when
+it waited at a failed final check. While the plan is off, the message is an
+ordinary request whose turn hears `PLAN_PAUSED_NOTE` ("This chat's plan is
+paused by the person: answer or do what they ask without working the plan, and
+don't tick it or report it finished."), and `recordOutcome` refuses such a request's report
+that would tick the plan or report it finished ("The plan is paused: only the
+person's Resume carries it on"). (2) A turn ends reporting
+`continue`, `handoff` or a review's completion (`endOfTurn` in
+`assistantRoutingOutcomes.js`): while the plan is on Vibe64 goes on (the next
+turn, the Review and Deslop, the final check); while it is off the request ends
+(`status: "complete"`) and nothing starts, the phase left as it is. The same
+gate guards the handoff to the Review and Deslop, the review's completion to
+the check, a final check's automatic fix and report turn, and what a check
+owes at a turn's end (`owedAtTurnEnd`).
+
+The person's Pause and Resume are `planAction: "pause" | "resume"` on the
+plan's existing route (`controlPlan`, under the session's lock): only the
+person's, never Colleague's or another session's
+(`vibe64_assistant_routing_plan_action_not_person`), and neither writes a
+message to the chat. Pause turns the flag off and interrupts nothing: a running
+turn, or a running final check, finishes and records its result (a check that
+passes while paused is Done, archived and saved; one that fails waits, without
+the automatic fix), and nothing starts after it; with no record it is refused
+("There's no running plan to pause."). Resume turns it on; where nothing of the
+plan runs (no turn of the plan, no check, no request being prepared, and the
+plan not waiting) it starts the plan's next step as a request of the person's
+own, with the message "Resume" and no words to answer (`planActionStep`):
+implement, review or check; otherwise it only sets the flag, and the running
+turn's end goes on. `planActionStep` chooses the step by one rule: at a failed
+final check (`waiting.kind` `check-failed`, outside a Custom chat) one more fix
+and check (`fix`, the plan's implementation told what failed, as the automatic
+fix is, a completed plan opening again for it); else a plan its Review and
+Deslop completed goes to its final check (E75, 8 Dec 2026: a message paused
+Katie's plan in its Review and Deslop, which then completed it, and going on
+reopened it as "Continue implementing", each report starting another Review and
+Deslop); else every item proven is its Review and Deslop; else its
+implementation (`implementationContinued`). It refuses only where nothing can
+go on (`plan_missing`, `plan_not_approved`, `plan_requires_role`,
+`plan_requires_auto`). Where the next step is the final check and the person
+sent words, one plan turn on Senior answers them first
+(`PERSONS_MESSAGE_BEFORE_CHECK`, `checkAfterAnswer`) and its end runs the
+check; Resume runs it at once. At a failed check the person's words lead the
+fix (`PERSONS_MESSAGE_BEFORE_FIX`). A message during the final check's AI turn,
+between that turn's deliveries, is refused unsent ("The plan's final check is
+running: send your message again once it ends.").
 
 Building is the plan's implementation turns, each AI `continue` starting the
 next with no step limit, then its Review and Deslop: once the implementing turn
 reports the plan finished (every item built), one Senior turn reviews and
 deslops its changes, proves each item and completes the plan
 (`startPlanReview`); where it can't start by itself (no automatic steps, a
-lesson, a goal, Fix it with AI) the plan stops there, and Retry starts it. Building stops on the
-person's Stop (`assistantRoutingCancellation.js`), a question the turn asked, a
-turn that waited or ended without a confirmed outcome, two turns without
-progress, a next turn that couldn't start (one whose message may have left
+lesson, a goal, Fix it with AI) the plan waits for the person there, and their
+next message starts it. Where Building can't go on by itself the plan waits for
+the person, still on (`waitWithRequest` in `assistantRoutingPlanChecks.js`:
+`records.waitForPerson`, the request ended with the plan, `endWithPlan`): a
+question the turn asked (`question`, `NEEDS_ANSWER`: "The AI needs your answer:
+your reply in chat carries the plan on."), a turn that ended without a
+confirmed outcome (`ended`, with `endedWithoutReport`'s words), the AI's `wait`
+(`outside`, its `waitsFor`, read as "Waiting for: <what>"), two turns without
+progress (`stalled`), the person's Stop (`assistantRoutingCancellation.js`,
+`ended`: "you stopped the AI's turn"), a next turn that couldn't start
+(`ended`: "the plan's next turn couldn't start"; one whose message may have left
 waits for Check delivery instead, and one refused beside the person's own turn
 waits for that turn's end, `takePersonsTurn`), or an interruption (B2's
-`assistantRoutingInterruptions.js`, reason `interrupted`); each stop ends the
-request (`stopWithRequest`), so nothing continues it but the plan's actions.
+`assistantRoutingInterruptions.js`, `interrupted`). Each ends the request, so
+nothing continues the plan but the person's next message or Resume.
 
 Checking (`assistantRoutingPlanChecks.js`) follows the Review and Deslop's
 completion: the host's check runner (the optional
@@ -3505,96 +3607,106 @@ runs the whole Verification after the lock (`runWhole`, with an abort `signal`,
 an `onPart` callback, called once per part as its check is made, with "part N of
 M" and the part's `checkId`, which the plan bar shows while the plan is
 Checking whatever request a message made meanwhile (`reportPart` records
-`part: { index, count, label, checkId }`, the record's `at` the part's start, so
-`plan read` gives the AI the check to follow with `vibe64-helper check follow
-<id>`; no person-facing text shows the id), and the session's `tree`, `treeIdentity`,
-on which a part that passed doesn't run again, so Retry or Resume goes on at the
-part where the check stopped: E79, 8 Dec 2026), running every part and reporting
-every failing part, which the plan's one stop names with each part's files, first
-lines and log (`checkStop`; E80, 8 Dec 2026: stopping at the first failing part
-made one Fix it round per failure), until the parts that ran have failed 20 tests
-between them: the host then runs no further part (`notRun`) and answers
-`stoppedAfterFailures`, and `checkStop` leads the message with "Stopped after 20
-failing tests: something systemic is likely." and makes the headline "Plan
-stopped: the final check stopped after 20 failures" (every part of a whole run also
-gets `V64_TEST_MAX_FAILURES=20`, so a runner that reads it stops mid-part);
-the plan panel names the plan's state in a word (`workPlanStateWord`: Building,
-"Waiting on background commands · part N of M", Done or Stopped; never
-"Completed" while its final check runs), the plan bar reads "Plan: waiting on
-background commands · the full test suite, part N of M (label)"
-(`workPlanStatusLine`), and Retry's message reads "Resume the plan where it stopped.";
-without a runner one AI turn runs it (`wholeChecks: { status: "run" }`, the
-`checks` intent: it runs every entry, reports every failure, fixes nothing)
-and its `complete` is the pass, anything else the failure. Only a plan its
-Review and Deslop completed is checked: one an earlier editor sent to its check
-while still active goes to that review first (`reviewFirst`), from
-`beginPlanCheck` or an AI turn's pass, never archived unreviewed. A Retry's check
-runs detached from its request's preparation, tracked as routing's shutdown work,
-so its answer and the person's next message never wait for it. A pass is Done:
-`finishPlan` archives the plan and saves the work; an error as the check ends (a
-notice, the archive) stops the plan with `check-not-run` and that error. A failure, or a check that
-couldn't run, stops the plan with one message (`checkStop`): the failing part,
-its first error lines (`firstLines`) and `vibe64-helper check follow <runId>` for
-the full log. A check the host answers `stopped` (the AI's `check stop` at the
-person's word; the person's own Stop stops the plan first) stops it with
-`check-stopped`, "the final check was stopped", and no AI turn explains it:
-nothing failed, and Retry runs it again (11 Dec 2026: public's "general" was told
-its stopped check "couldn't run", and the AI asked why). Nothing reruns a part or blames an item. A failure (`check-failed`)
-gets one automatic fix (the owner, 9 Dec 2026: "AI fixes it, re-checks once,
-AND if it STILL fails, Stop, but always explained clearly why ... written in the
-ai message, not in a ... banner"): the plan stops as for the person's Fix it, the
-chat notes it, and after the lock (`afterCheck`) Vibe64 sends Fix it through the
-person's own admission (`passAction: "fix"`, the `automaticFix` option), the
-same request, words and turn; that request keeps `automaticFix: true` through
-its Review and Deslop to the check, so the check's next failure stops the plan
-for the person, headline "Plan stopped: tests still failing after one fix"
-(`PLAN_STOP_AFTER_FIX`); the person's own Fix it or Retry is a request without
-it. A host's run that stopped the plan (failed after its fix, or couldn't run)
-gets one Senior report turn (`reportFailure`) on the chat's request as it is (the
-check's own, or the answered message's that replaced it, E81), shown as "What
-failed in the final check?" or "Why couldn't the final check run?". Every message
-Vibe64 sends the AI by itself (`deliver`'s automatic follow-up: a plan's next
-step, its Review and Deslop, a report turn; and a failed final check's automatic
-fix from its first turn, a request of its own marked `automaticFix`; not the
-person's Continue, Fix it or Retry) is Vibe64's
-in the chat: its turn carries `actorId` "app" (`conversationReviewActorMetadata`
-keeps it over the person who sent the request) and the chat shows it as Vibe64's
-row, never the person's bubble (`conversationTurnPresentation`; 11 Dec 2026, the
-owner saw "Why couldn't the final check run?" in their own bubble and asked who
-wrote it). It checks the
+`part: { index, count, label, checkId }`, the record's `at` the part's start,
+the flag left as it is, so `plan read` gives the AI the check to follow with
+`vibe64-helper check follow <id>`; no person-facing text shows the id), and the
+session's `tree`, `treeIdentity`, on which a part that passed doesn't run
+again, so the next run goes on at the part where the check stopped: E79, 8 Dec
+2026), running every part and reporting every failing part, which the plan's
+one wait names with each part's files, first lines and log (`checkStop`; E80, 8
+Dec 2026: stopping at the first failing part made one fix round per failure),
+until the parts that ran have failed 20 tests between them: the host then runs
+no further part (`notRun`) and answers `stoppedAfterFailures`, and `checkStop`
+leads the message with "Stopped after 20 failing tests: something systemic is
+likely." and makes the line "Waiting for you: the final check stopped after 20
+failures" (every part of a whole run also gets `V64_TEST_MAX_FAILURES=20`, so a
+runner that reads it stops mid-part); the plan panel names the plan's state in
+a word (`workPlanStateWord`: Working, "Checking · part N of M", Waiting for you,
+Paused or Done; never "Completed" while its final check runs), and the plan bar
+reads "Plan: waiting on background commands · the full test suite, part N of M
+(label)" (`workPlanStatusLine`); without a runner one AI turn runs it
+(`wholeChecks: { status: "run" }`, the `checks` intent: it runs every entry,
+reports every failure, fixes nothing) and its `complete` is the pass, anything
+else the failure. Only a plan its Review and Deslop completed is checked: one an
+earlier editor sent to its check while still active goes to that review first
+(`reviewFirst`), from `beginPlanCheck` or an AI turn's pass, never archived
+unreviewed. A check Resume or the person's message starts runs detached from its
+request's preparation, tracked as routing's shutdown work, so its answer and the
+person's next message never wait for it. A pass is Done: `finishPlan` archives
+the plan and saves the work; an error as the check ends (a notice, the archive)
+leaves the plan waiting with `check-not-run` and that error. A failure, or a
+check that couldn't run, leaves the plan waiting with one message (`checkStop`,
+`waitingOf`): the failing part, its first error lines (`firstLines`) and
+`vibe64-helper check follow <runId>` for the full log. A check the host answers
+`stopped` (the AI's `check stop` at the person's word; the person's own Stop
+leaves the plan waiting first, `check-stopped`) waits with `check-stopped`,
+"the final check was stopped", and no AI turn explains it: nothing failed, and
+the person's next message runs it again (11 Dec 2026: public's "general" was
+told its stopped check "couldn't run", and the AI asked why). A pass on a tree
+a message's answer changed meanwhile counts for the tree it ran on only: the
+plan waits with `check-stale` ("the code changed while the final check ran"),
+never rerun by itself. Nothing reruns a part or blames an item. A failure
+(`check-failed`) while the plan's one automatic fix is unused, the plan on, a
+turn allowed now (`ownTurnWhen`) and the chat not Custom gets that fix (the
+owner, 9 Dec 2026: "AI fixes it, re-checks once, AND if it STILL fails, Stop,
+but always explained clearly why ... written in the ai message, not in a ...
+banner"): `checkEnded` hands it to `fixOnce`, which records `{ on: true,
+phase: "building", automaticFix: "used" }` (reopening a completed plan), notes
+`AUTOMATIC_FIX_NOTICE` in the chat ("The plan's final check failed: Vibe64 has
+the AI fix it once, then runs the check again.") and delivers the fix turn
+itself (`prepareFollowup`, `fixRequest`'s automatic branch, `deliver`), as
+`startPlanReview` delivers Vibe64's own turns; a delivery it can't make leaves
+the plan waiting. The fix goes through its Review and Deslop to the check
+again, and the check's next failure, or any failure with `automaticFix: "used"`,
+leaves the plan waiting for the person, still on (`CHECK_FAILED_AFTER_FIX`: "the
+final check still fails after one fix"); their next message is one more fix and
+check, and gives the automatic fix back. A host's run that left the plan
+waiting (failed after its fix, or couldn't run) gets one Senior report turn
+(`reportFailure`) on the chat's request as it is (the check's own, or the
+answered message's that replaced it, E81), shown as "What failed in the final
+check?" or "Why couldn't the final check run?". Every message Vibe64 sends the
+AI by itself (`deliver`'s automatic follow-up: a plan's next step, its Review
+and Deslop, a report turn, the automatic fix; not the person's message or
+Resume) is Vibe64's in the chat: its turn carries `actorId` "app"
+(`conversationReviewActorMetadata` keeps it over the person who sent the
+request) and the chat shows it as Vibe64's row, never the person's bubble
+(`conversationTurnPresentation`; 11 Dec 2026, the owner saw "Why couldn't the
+final check run?" in their own bubble and asked who wrote it). It checks the
 environment first (`CHECK_ENVIRONMENT_FIRST`) and writes in its reply what
 failed (the parts and test files), why, what was tried and what the person
-should do (Retry, a decision, a fix outside the code); it fixes nothing, changes
-nothing the plan's record says, and leaves Fix it and Retry to the person. The
-automatic fix and the report turn start only when Vibe64 may take a turn
-(`ownTurnWhen`: a chat that takes automatic turns, no goal running) and the fix
-not in a Custom chat; while a request of the person's is unresolved (its answer
-runs, is being sent, or asked them something) the Stopped record owes them
-(`owed: "fix" | "report"`), and the end of that request's turn starts it through
-the same path, once (`owedAtTurnEnd`; the person's Stop of that turn drops it).
-The AI's own check turn is its own report. With the chat's "Run full test suite after plan" switch off,
-a host whose runner has a quick check (`runQuickCheck`, such as `jskit check`)
-runs it in Checking instead of the whole Verification, before Save: its failure
-gets the same automatic fix and stop as a failed final check, its pass is no full-suite pass, and
-a project without one is Done with the skip notice. Without that capability,
-`beginPlanCheck` never enters Checking: the plan is Done at once (archived, saved
-as automatic save says, one notice that the suite was off, no full-suite pass
-recorded), and a Retry of a check stopped earlier finishes the same way
-(`verification: "skipped"`). Only an orderly restart (a planned stop or an update,
-`restartResumes`) keeps Checking, which runs the whole check again (`reconcile`);
-a crash stops the plan. A Checking record never outlives its check: startup
-recovery (`serviceTurnRecovery.js`) also visits a session whose plan reads
-Checking whatever its request says (a message may have replaced the check's
-request, E81), and `reconcile` stops a plan that no check runs or resumes (no
-running `planVerification`, none on this server, and a Checking record written
-before this server started, `checkingBefore`, so a check this editor is ending
-keeps its own end, and a message this editor answered first changes nothing)
-with reason `interrupted`, stopped in Checking, its headline "Vibe64 restarted
-during the final check": "The plan's final check stopped when Vibe64 restarted:
-Retry runs it again." A passing full test suite (a host's
+should do (`reportWords`: "tell me when it's sorted: your next message carries
+the plan on and runs the check again", a decision, a fix outside the code); it
+fixes nothing and changes nothing the plan's record says. The automatic fix and
+the report turn start only when Vibe64 may take a turn (`ownTurnWhen`: a chat
+that takes automatic turns, no goal running) and the plan is on, the fix not in
+a Custom chat; while a request of the person's is unresolved (its answer runs,
+is being sent, or asked them something) the wait owes them (`waiting.owed:
+"fix" | "report"`), and the end of that request's turn starts it through the
+same path, once (`owedAtTurnEnd`; the person's Stop of that turn drops it, and a
+paused plan keeps it recorded). The AI's own check turn is its own report. With
+the chat's "Run full test suite after plan" switch off, a host whose runner has
+a quick check (`runQuickCheck`, such as `jskit check`) runs it in Checking
+instead of the whole Verification, before Save: its failure gets the same
+automatic fix and wait as a failed final check, its pass is no full-suite pass,
+and a project without one is Done with the skip notice. Without that
+capability, `beginPlanCheck` never enters Checking: the plan is Done at once
+(archived, saved as automatic save says, one notice that the suite was off, no
+full-suite pass recorded), and a plan carried on at a check that waited
+earlier finishes the same way (`verification: "skipped"`). Only an orderly
+restart (a planned stop or an update, `restartResumes`) keeps Checking, which
+runs the whole check again (`reconcile`); a crash leaves the plan waiting. A
+Checking record never outlives its check: startup recovery
+(`serviceTurnRecovery.js`) also visits a session whose plan reads Checking
+whatever its request says (a message may have replaced the check's request,
+E81), and `reconcile` leaves waiting a plan that no check runs or resumes (no
+running check, none on this server, and a Checking record written before this
+server started, `checkingBefore`, so a check this editor is ending keeps its
+own end, and a message this editor answered first changes nothing), with kind
+`interrupted` and `CHECK_INTERRUPTED`, "Vibe64 stopped during the final check":
+the person's next message runs it again. A passing full test suite (a host's
 run, or the AI's check turn reporting `complete`; never a skipped one) is
 recorded for the Full test suite reminder (`recordFullTestSuitePass`, see
-Passes below); a failed write is logged and never stops the plan.
+Passes below); a failed write is logged and never holds the plan up.
 
 Whether a session waits on background commands is read from that one record:
 `planChecking` (`assistantWorkPlan.js`, beside `readPlanState`, Main chat only)
@@ -3602,42 +3714,42 @@ is true only for a record in Checking, and every place that shows a session's
 state reads it (the terminals service's `planChecking(sessionId, { runtime,
 session })`); no other state is written. While it is true, idle-project closing
 skips the project (`plan-check-running` in `serviceProjectRuntime.js`), the next
-step shows the running card with ▶ and Stop even with no AI turn (right after
-Retry included), and Stop stops the check: routing's `cancel` and
+step shows the running card with ▶, Pause and Stop even with no AI turn (right
+after Resume included), and Stop stops the check: routing's `cancel` and
 `stopWithoutLock` answer true when all the request had running was the host's
-check (`onlyHostCheck`) and they stopped the plan, so `stopRequestAndTurn`
-interrupts no turn that doesn't exist and reports no failure. The chat's working
-line reads "Still working · waiting on background commands (the full test suite,
-part N of M)…" (`backgroundWorkLabel` in `src/lib/vibe64BackgroundWorkLabel.js`,
-from `workPlanBackgroundWork`; the short form `BACKGROUND_WORK_SHORT`, "Waiting on
-background commands", is the session tab's tooltip and the plan view's chip), and
-admission refuses Retry or Fix it with "The plan is waiting on background
-commands (its full test suite): Retry goes on once it stops." A turn that starts
-while the plan is Checking hears `PLAN_CHECKING_NOTE` (the check keeps running,
-only the person's Stop stops it, and a code change makes its result not count:
-the plan stops and Resume runs it on the new code).
+check (`onlyHostCheck`) and they left the plan waiting (`check-stopped`), so
+`stopRequestAndTurn` interrupts no turn that doesn't exist and reports no
+failure; neither touches the flag. The chat's working line reads "Still working
+· waiting on background commands (the full test suite, part N of M)…"
+(`backgroundWorkLabel` in `src/lib/vibe64BackgroundWorkLabel.js`, from
+`workPlanBackgroundWork`; the short form `BACKGROUND_WORK_SHORT`, "Waiting on
+background commands", is the session tab's tooltip). A turn that starts while
+the plan is Checking hears `PLAN_CHECKING_NOTE` (the check keeps running, only
+the person's Stop stops it, and a code change makes its result not count).
 
-The person's message never stops or pauses a plan that builds; only Stop stops a
-plan (items 31-34, 8 Dec 2026, the owner: "A plan continues when a person
-speaks"). Steered into the plan's running turn, it joins that turn
-(`joinSteering`, which makes the turn's report stale) and the plan goes on: the
-turn's next report moves it as any report does. Steered as that turn ends, and
-started by the engine as a turn of its own, it carries the plan: the step the
-ended turn decided waits for its end (`takePersonsTurn`, above). One exception: a Review and
-Deslop that completed the plan, and whose final reply is there, goes to the
-final check at its turn's end, report stale or not (`afterTurn`; the owner, 11
-Dec 2026, after a status question ran public's whole review again). The plan's
-state decides, and the check tests the code as it now is. Sent between the plan's turns
-(`worksPlan`: the plan is Building, Senior's change to it too), it joins the plan's request as accepted
-steering (`joinPlan`): the chat shows the bubble at once (`writeMessage`), no
-request of its own is dispatched, and the plan's next turn carries it in its
-"Accepted steering" line (`steeringLine`, `prepareFollowup`); where that turn's
-delivery is unconfirmed (`continuable`), the message checks it
-(`continueRequest`), sending the step once as it was prepared. An entry stays `unanswered` until a turn's delivery receives
-it; one no turn will receive (its request ended, its host check runs, or the plan
-stopped, `takeUnanswered`) is sent after the turn as one request of the person's
-own, "Answer my message above." (`answerJoined`), so a message is never lost.
-Between turns, a message with attachments
+The person's message never stops or pauses a plan; only Pause holds it, and
+Stop ends the AI's turn, leaving it waiting (items 31-34, 8 Dec 2026, the owner:
+"A plan continues when a person speaks"). Steered into the plan's running turn
+(the plan on), it joins that turn (`joinSteering`, which makes the turn's report
+stale) and the plan goes on: the turn's next report moves it as any report
+does. Steered as that turn ends, and started by the engine as a turn of its
+own, it carries the plan: the step the ended turn decided waits for its end
+(`takePersonsTurn`, above). One exception: a Review and Deslop that completed
+the plan, and whose final reply is there, goes to the final check at its turn's
+end, report stale or not (`afterTurn`; the owner, 11 Dec 2026, after a status
+question ran public's whole review again). The plan's state decides, and the
+check tests the code as it now is. Sent between the plan's turns while it works
+(`worksPlan`: the plan is Building and on, Senior's change to it too), it joins
+the plan's request as accepted steering (`joinPlan`): the chat shows the bubble
+at once (`writeMessage`), no request of its own is dispatched, and the plan's
+next turn carries it in its "Accepted steering" line (`steeringLine`,
+`prepareFollowup`); where that turn's delivery is unconfirmed (`continuable`),
+the message checks it (`continueRequest`), sending the step once as it was
+prepared. An entry stays `unanswered` until a turn's delivery receives it; one
+no turn will receive (its request ended, its host check runs, or the plan waits
+for the person or is paused, `takeUnanswered`) is sent after the turn as one
+request of the person's own, "Answer my message above." (`answerJoined`), so a
+message is never lost. Between turns, a message with attachments
 (`vibe64_assistant_routing_attachments_plan_between_turns`) or a named pass
 (`vibe64_assistant_routing_<code>_plan_building`) is refused unsent, since a
 follow-up turn carries neither. A message asking to change the plan reaches
@@ -3648,59 +3760,44 @@ final check (`checkRunning`), a message ends the request working the plan and
 goes to the AI as a request of its own, and the check goes on to its end:
 `runPlanCheck` applies its result to the plan while it is Checking, with the
 check's own request as it was (`pending.request`, never saved over the
-message's), and a pass on a tree the answer changed pauses the plan for Resume
-(E81, 8 Dec 2026: only Stop stops a check, and Stop reaches a check running
-beside a message's answer too). Only a plan Checking with no check of this
-server running (the AI's own check turn, between its turns) still stops for the
-person's message (`MESSAGE_STOP`, reason `message`, Resume). Retry or Fix it sent while the plan builds or
-checks starts nothing (`vibe64_assistant_routing_plan_running`): never a second
-final check beside the running one (7 Dec 2026). While the
-plan is stopped, a message's turn hears so (`PLAN_STOPPED_NOTE`: answer it as a
-request of its own, don't steer the reply back to the plan, and name Retry or
-Fix it only if the person asks to go on) and its report
-moves nothing of the plan. A message from another session (`projectMessage` in
-its `turnMetadata`, `fromAnotherSession` in admission) never touches the plan,
+message's), and a pass on a tree the answer changed leaves the plan waiting
+(`check-stale`; E81, 8 Dec 2026: only Stop stops a check, and Stop reaches a
+check running beside a message's answer too). A message from another session
+(`projectMessage` in its `turnMetadata`, `fromAnotherSession` in admission), or
+Colleague's (`fromColleague`), never carries a plan on, pauses or resumes it,
 whatever its state or Router's reading: it is never a plan stage (`stage` null,
-no workflow, no plan), it never joins or stops a building plan or reports one finished,
-steered into the plan's running turn it joins that turn and the plan goes on,
-and between two of the plan's turns, with no check running, it is refused
-unsent (`vibe64_assistant_routing_project_message_plan_between_turns`: "Send it
-again once the plan's next turn runs or the plan stops.") rather than end the
-request working the plan; its turn hears `PROJECT_MESSAGE_NOTE` (8 Dec 2026:
-another session's "please update" started a plan the owner had not approved).
-The person's plan actions are the existing
-`passAction`: `continue` is **Retry** (**Resume** after a message; the person's
-answer at a `question` stop is a Retry too, joined as accepted steering and told
-"The person answered the question you asked", `answered`), which
-continues the step the plan was in: the final check on a plan its Review and
-Deslop completed, however it stopped and never reopening it (E75, 8 Dec 2026: a
-message paused Katie's plan in its Review and Deslop, which then completed it, and
-Retry reopened it as "Continue implementing", each report starting another Review
-and Deslop), else its Review and Deslop once every item is built, else its
-implementation, told "The person resumed the plan where it stopped; nothing
-failed.", and `fix` is **Fix it**, Building with the
-stopped message, first lines and log told to the AI (`planActionStep`,
-`fixRequest`), with `CHECK_ENVIRONMENT_FIRST` before "Fix what failed" so
-failures the machine caused don't send it chasing bugs in the app, and after a
-failed final check `finalCheckRules` (10 Dec 2026: an AI "fixed" a test
-machine's overload by undoing a project's seven-part split): the parts that
-failed, that nothing changed or only the failing test files reruns only what
-failed while any other change reruns every part, that a failure the machine
-caused gets no code change but an explanation and the person's Retry, and that
-the Verification's split into parts is the person's decision; a plan its
-Review completed opens again for the fix, whose finished report goes through
-the Review and Deslop to the check again (only while the chat's full test suite
-switch is on: off, Fix it's words promise only the Review and Deslop). They are
-refused only where nothing can go on (`plan_missing`, `plan_not_approved`,
-`plan_not_stopped`, `plan_requires_role`, `plan_requires_auto`). A plan not
-running with items built (an earlier editor's half-built plan) offers Retry on
-the plan's line (`assistantNextStep`). The plan's Review and Deslop stays light
-and never counts as Genesis's Review or Deslop pass (the owner, 13 Dec 2026):
-`finishPlan` records neither, whatever its final check found, and nothing else
-does; a pass's record moves only when the pass itself runs. A host's report of the machine reads each active plan's
-state (`readVibe64ActivePlans` in `workingTurns.js`). The Colleague guides
-`docs/colleague-usage/plans.md` and `docs/colleague-usage/full-test-suite.md`
-explain it to the person.
+no workflow, no plan), it never joins a building plan between turns or reports
+one finished, steered into the plan's running turn it joins that turn and the
+plan goes on, and another session's, between two of the plan's turns with no
+check running, is refused unsent
+(`vibe64_assistant_routing_project_message_plan_between_turns`: "Send it again
+once the plan's next turn runs or the plan waits for the person.") rather than
+end the request working the plan; its turn hears `PROJECT_MESSAGE_NOTE` (8 Dec
+2026: another session's "please update" started a plan the owner had not
+approved). A fix of a failed final check, the automatic one or the person's
+(`fixRequest`), tells the AI the failed message, first lines and log, with
+`CHECK_ENVIRONMENT_FIRST` before "Fix what failed" so failures the machine
+caused don't send it chasing bugs in the app, and `finalCheckRules` (10 Dec
+2026: an AI "fixed" a test machine's overload by undoing a project's seven-part
+split): the parts that failed, that nothing changed or only the failing test
+files reruns only what failed while any other change reruns every part, that a
+failure the machine caused gets no code change but an explanation and the
+check runs again, and that the Verification's split into parts is the person's
+decision; a plan its Review completed opens again for the fix, whose finished
+report goes through the Review and Deslop to the check again (only while the
+chat's full test suite switch is on: off, the fix's words promise only the
+Review and Deslop). A plan not running with items built and no record (an
+earlier editor's half-built plan, or one whose record a failed archive cleared)
+offers Implement plan on the plan's line (`assistantNextStep`). The plan's
+Review and Deslop stays light and never counts as Genesis's Review or Deslop
+pass (the owner, 13 Dec 2026): `finishPlan` records neither, whatever its final
+check found, and nothing else does; a pass's record moves only when the pass
+itself runs. A host's report of the machine reads each active plan's state
+(`readVibe64ActivePlans` in `workingTurns.js`, which reports a waiting or paused
+plan as `"stopped"`, so the VPS report's contract is unchanged). The Colleague
+guides `docs/colleague-usage/plans.md`, `docs/colleague-usage/plan-steps.md`
+and `docs/colleague-usage/full-test-suite.md` explain it to the person, and
+`docs/design/simple-plan-machine.md` records the decision.
 
 A pass the person starts is an ordinary request of its own and never joins a
 plan: Run in Passes sends its `genesisTask` with its run (`explicitPass`,
@@ -3725,26 +3822,23 @@ runs as an ordinary request of its own. The one automatic turn after
 implementation is the plan's Review and Deslop.
 
 The next step above the composer (`assistantNextStep`) is the one place that
-decides whether something waits and what continues it. Nothing that stopped
-starts again by itself (the owner, 7 Dec 2026: "A failure in the tests should
-stop things, with the correct message, and then the retry is up to the user"),
-except a goal at its usage limit, which Vibe64 continues once the limit resets.
-Precedence, top wins: a stopped plan's card comes before everything (one way on,
-Retry: where the AI asked something its questions wait in the message box, and the
-card says to reply, then press Retry; 11 Dec 2026); then a decision (questions the
-chat shows, or a request awaiting the person's answer: "Needs you: …" ("The
-assistant needs you" without a stage), "It asked 2 questions. Answer below; your
-reply goes back to it.", with no Stop: nothing runs); a plan not yet
-started ("Plan ready: 3 items", or "Plan ready: 2 of 6 built", "Implement plan
-starts …", with Implement plan and View plan); a stopped plan (`workPlanState`:
-one a message paused reads "Plan is paused. A message was received. Press
-'Resume'." with Resume, which goes on as Retry does; any other reads "Plan
-stopped: …" with its message, first error lines and log, and Fix it with Retry
-beside it where something failed (`check-failed`, `check-not-run`, `stalled`),
-else Retry alone; the actions show only where Main chat can go on with a plan,
-`planContinues`); the chat's routing request when it shows, which never waits
-(10 Dec 2026): a delivery left unconfirmed ("Did the AI get …?", Check
-delivery), or a request that ended with an error ("Stopped before it
+decides whether something waits and what continues it. Nothing that waits
+starts again by itself, except a goal at its usage limit, which Vibe64
+continues once the limit resets. Precedence, top wins: a decision while the
+plan isn't paused (questions the chat shows, or a request awaiting the person's
+answer: with the plan on, "Waiting for you: …", "It asked 2 questions. Answer
+below; your reply carries the plan on." and Pause; otherwise "Needs you: …"
+("The assistant needs you" without a stage), "It asked 2 questions. Answer
+below; your reply goes back to it.", with no Stop: nothing runs); a plan not
+yet started ("Plan ready: 3 items", or "Plan ready: 2 of 6 built", "Implement
+plan starts …", with Implement plan and View plan); a paused plan ("Paused · N
+of M built", "Resume carries the plan on.", Resume, never held by a turn, Stop
+beside it while the turn Pause let finish runs); a plan waiting for the person
+(`planWaitingLine`: "Waiting for you: <why>", or "Waiting for: <what>", "Your
+next message carries the plan on.", Pause, and the wait's own message in
+Details where no AI explains it); the chat's routing request when it shows,
+which never waits (10 Dec 2026): a delivery left unconfirmed ("Did the AI get
+…?", Check delivery), or a request that ended with an error ("Stopped before it
 finished." and why, no action: the person's next message goes on); a request
 the person stopped shows no card (its chat's stop entry and the snackbar,
 `turnStopSentence`, name who stopped it, never "you"); a goal waiting for Continue
@@ -3753,29 +3847,33 @@ the person stopped shows no card (its chat's stop entry and the snackbar,
 or "Goal waits for the usage limit", with "Continue starts its next turn." or,
 for a usage limit that resets, "Vibe64 continues it at 13:35."; in Auto
 "Choose Senior or Junior to continue it." and no action); what runs (the plan's
-line), with Stop; the progress Vibe64 lost track of ("Vibe64 lost track of the
+line), with Pause and Stop; the progress Vibe64 lost track of ("Vibe64 lost track of the
 assistant", "Continue sends “Continue.” as your message."); a plan not running
-with items built or at its Review and Deslop (an earlier editor's half-built
-plan), its line with Retry; otherwise the plan's line, or "Plan done". The work is named as
+with items built or at its Review and Deslop and no record (an earlier editor's
+half-built plan), its line with Implement plan; otherwise the plan's line, or
+"Plan done". The plan's actions show only where the person may act on the
+chat's plan (`planControls`). The work is named as
 the plan names it (`workPlanWork`: the item, Review and Deslop, or changing the
 plan). Each action's kind says what it carries on: `check`, Check delivery
 (`reviewAction: "retry"`, which only an uncertain delivery accepts); `implement`;
 `goal` (`changeGoal("resume")`);
-a stopped plan's `fix` (`planFix` in `useVibe64Passes.js`: "Fix what stopped the
-plan.", `passAction: "fix"`) and `retry` (`planRetry`: "Resume the plan where it
-stopped.", `passAction: "continue"`), each the person's own message; and `lost`
+the plan's `pause` (`planPause` in `useVibe64Passes.js`, `planAction: "pause"`)
+and `resume` (`planResume`, `planAction: "resume"`), which act on the plan
+alone; and `lost`
 (`continueConversation`, which sends "Continue." as the person's message, or
 keeps a draft or attachments for review instead). What runs has Stop as its
-secondary action (the owner, 29 Nov 2026: "we STILL need one here"); a stopped
-plan's secondary is its Retry. The chat's `stopNextStep` is the composer's own
+secondary action (the owner, 29 Nov 2026: "we STILL need one here"), and Pause
+as its primary while a plan works or checks; a waiting plan's secondary is its
+Pause. The chat's `stopNextStep` is the composer's own
 Stop (`requestAgentInterrupt`) while an answer runs, otherwise the background
 work's Stop (`skip-review`, `interruptAgentTurn` in `serviceAssistant.js`);
 both reach that one server Stop. Pressed, Stop shows "Stopping…" and stays
 focusable (`v-pending`); refused, "It did not stop. Try Stop again." shows beside
 it. A pressed
-action shows "Continuing…", "Starting…", "Retrying…" or "Checking…"; a held one
-says when it becomes available, as its tooltip ("available when this answer
-ends", "… once your message is sent", "… once your spoken message is sent").
+action shows "Continuing…", "Starting…", "Pausing…", "Resuming…" or
+"Checking…"; a held one says when it becomes available, as its tooltip
+("available when this answer ends", "… once your message is sent", "… once
+your spoken message is sent").
 
 The plan's line (`workPlanStatusLine`), which the next step and the problem
 report read, comes from the plan itself: the plan summary's `step`
@@ -3793,10 +3891,12 @@ never says whose turn runs meanwhile: a message the person sends replaces an
 ended request, or joins the running turn as a steer, so a turn running beside
 one is not a request of theirs. A title its author ended with a full stop keeps
 one where the line goes on after it (`workPlanTitleInText`), as does the
-completed plan's archive notice. "Plan:
-Review and Deslop" reads as such only while a request is working; with nothing
-running it the line reads "Plan: built, ready for Review and Deslop", and the
-next step offers the plan's Retry where it can start it. The plan
+completed plan's archive notice. By the plan's view the line reads "Plan:
+working · N of M built" (or "Plan: working · Review and Deslop"), the Checking
+line above, `planWaitingLine`, "Paused · N of M built" (or "Paused · every item
+built"), or "Plan done"; a plan with items built and no record reads "Plan
+ready: N of M built", and the next step offers Implement plan where it can
+start it. The plan
 viewer exposes that step from its summary read, which reloads on every plan
 change. While files changed since the plan's last update the line ends with
 that count ("· 12 files changed since the plan's last update"), never with the
@@ -3847,8 +3947,8 @@ checklist; only the report of a turn that changed files without moving an item
 is refused (above). The plan guidance (`workPlanInstructions`) tells every role
 to keep the marks, State lines and Progress current itself, the last item too before its turn ends, and an implementation turn that
 stops short of reporting the plan finished leaves it where it is: the next step
-then reads "Plan: built, ready for Review and Deslop" once every item is built,
-and the plan's Retry starts it. A Junior chat's turn reports the plan
+then reads "Plan: working · N of N built" while the plan is on, and the
+person's next message (or Resume) carries it on to its Review and Deslop. A Junior chat's turn reports the plan
 finished like any other in Main chat's own requests (`reviewsPlan`), so its
 built plan goes on to the plan's Review and Deslop on Senior too.
 
@@ -3899,11 +3999,12 @@ explicitly completed through its existing lifecycle operation.
 After the exact native turn succeeds, continue retains role/stage; handoff moves
 a plan reported finished to its Review and Deslop, that review's saved substantial in-scope rework back to
 the implementation, and otherwise ends the work. Save is a separate choice. A wait ends the request ("Waiting for: <waitsFor>"; a
-plan's stops, for the next message); accepted steering invalidates an older outcome and retains the running role; once the steered
+plan's waits, and the person's next message carries it on); while the plan is paused, a continue or handoff ends the
+request and starts nothing; accepted steering invalidates an older outcome and retains the running role; once the steered
 turn reports again and succeeds, it advances, completes and saves as an unsteered turn would. Stop prevents late work.
 Failed/interrupted turns, missing outcomes, changed plans and missing final-explanation proof end the request with why
-(a plan's stop it, for Retry). Two no-progress turns or eight automatic steps end it the same way; a plan's Retry
-resets that allowance. Planning never admits implementation itself.
+(a plan's leave it waiting for the person). Two no-progress turns or eight automatic steps end it the same way; the
+person's message that carries the plan on resets that allowance. Planning never admits implementation itself.
 
 The same durable follow-up owner captures fresh message identity, full original
 request, accepted steering, involved plan and recent visible messages. Ordinary
@@ -3913,15 +4014,15 @@ accepted/failed states; workflow stage is never encoded into delivery. Saved rec
 win over interrupted transport errors. Retry only inspects the same receipt.
 A restart never re-sends a message that may have gone out (uncertain delivery keeps Check delivery); a next step
 whose scheduling it cut off is decided once at recovery, and any other step it left unsent ends, saying why (a plan's
-stops, for Retry; Refused automatic steps, below); uncertain delivery keeps Check delivery. Explanations remain
+waits for the person; Refused automatic steps, below); uncertain delivery keeps Check delivery. Explanations remain
 persisted Status messages. Existing and projected outcome messages render collapsed under Workflow details,
-without rewriting saved history; the newest one also says where a running or stopped plan is now, in the plan
+without rewriting saved history; the newest one also says where a running, waiting or paused plan is now, in the plan
 bar's words (`chatTurnsWithPlanState` in `src/lib/vibe64ChatDelivery.js`, "Plan: waiting on background
 commands · the full test suite, part 2 of 4 (unit tests)"). When the current error is that saved outcome
 explanation, the composer shows only actions. Separate delivery or cleanup
 errors keep their own collapsed details and recovery controls. The submit owner
 retains the pending action name so its button immediately reports Starting,
-Retrying or Checking until delivery settles; duplicate submissions and Stop
+Pausing, Resuming or Checking until delivery settles; duplicate submissions and Stop
 are disabled during that submission.
 
 An Auto plan not yet approved (Plan ready, nothing built) offers View plan and
@@ -4783,10 +4884,10 @@ workflow turn that ends with such questions waits for the person's answer
 (`awaitingAnswer`), reading the same questions from the saved tail since the
 person's latest message, which holds every message the lookback can reach.
 The person's next message is a new request that Router routes, except where a
-turn of the plan asked: the question makes the plan wait (`question`, "Plan
-waiting: the AI asked you something"), and the person's answer carries it on as
-Retry does, the answer joined as accepted steering (an answer with attachments,
-or another session's message, stays a request of its own).
+turn of the plan asked: the question makes the plan wait (`question`,
+"Waiting for you: the AI asked you something"), and while the plan is on the
+person's answer carries it on, its next turn answering it first (another
+session's or Colleague's message stays a request of its own).
 Numbered question labels and their suggested choices use the shared inline
 Markdown renderer, preserving bold text, code, and links without interpreting
 raw HTML. Their file links use the same source-editor navigation as prose.
@@ -6137,8 +6238,8 @@ with the correct message, and then the retry is up to the user."
 
 A next step the server's recovery decides for a turn an earlier server sent and never saw end (a restart cut off its
 scheduling) is delivered like any other: the restart kept the state, and the step was the turn's own. A refused step is
-never sent later: the person's next message is a new request that replaces it like any unsent handoff, a stopped plan's
-Retry starts the plan's next turn from the plan as it now is, and Check delivery of an uncertain step only asks the AI
+never sent later: the person's next message is a new request that replaces it like any unsent handoff (a plan's, while
+the plan is on, its next turn from the plan as it now is; a plan's refused step leaves it waiting for the person), and Check delivery of an uncertain step only asks the AI
 for the receipt (`continueRequest`).
 
 The turn end itself is never lost to a busy lock: in Main chat, `exclusiveAtTurnEnd` queues again for the session's
@@ -6573,7 +6674,7 @@ pass (`retryAfterMs`, 5 seconds: at boot the AI engine may not be ready yet, 7
 Dec 2026); failing again it is stopped, unless the run before still runs it
 then: routing's `stopUnrecovered` leaves
 the request ended with "Vibe64 could not resume this turn after the restart:
-<reason>. Send a message to go on." (a plan's stops, its message naming Retry), writes the red
+<reason>. Send a message to go on." (a plan's waits for the person, whose next message carries it on), writes the red
 `not-resumed` entry once, logs `vibe64.turn_resume.recovery_stopped`, and records
 the run that sent it (`recoveryStopped`), so later restarts skip that request,
 and a Main chat agent run it left marked active, until it is sent again. Nothing
@@ -6613,15 +6714,15 @@ retry is up to the user") decides the rest, with one automatic step:
   send a message." after a sign-out, "Once the limit resets, send a message."
   at a usage limit), and its red entry (`not-resumed`, `sign-in` or
   `usage-limit`) is written once. A request that works the plan (`worksPlan`)
-  stops the plan instead (`records.stopPlan`, reason `interrupted` with a few
-  words such as "the connection to the AI was lost") and ends, its Retry the
-  plan's: its one message names Retry (`interruptionStop`'s `action`; a resume
-  that can't be sent the same), since a plan stopped where nothing failed for
-  the AI to fix offers Retry alone. A send an earlier run left unsent keeps its
+  leaves the plan waiting for the person instead, still on
+  (`records.waitForPerson`, kind `interrupted` with a few words such as "the
+  connection to the AI was lost", `interruptionStop`'s `summary`), and ends; its
+  one message says to send a message (a resume that can't be sent the same).
+  A send an earlier run left unsent keeps its
   delivery, so an uncertain one is checked, never sent twice. Nothing is
   scheduled: no backoff, no wait for a usage limit's reset, no continuation when
   an AI account is set, and no loop rule, since nothing repeats by itself. The
-  person's next message (a plan's Retry) is the only way on, and the AI reads
+  person's next message (which carries a waiting plan on) is the only way on, and the AI reads
   the red entry with the conversation; a message the AI account still refuses
   is refused unsent with that reason.
 
@@ -7011,12 +7112,11 @@ with several selected sends `passes` (the selected ids, in that order) and
 Data pass and Deslop since their last completed run.** (`seriesMessage` in
 `useVibe64Passes.js`), one request of its own that never joins a plan; a pass
 that never completed reads the whole app for `since-last` (`passesRunRequest`). Nothing in the list marks a
-pass done: the read carries no such field and no route records one. A stopped plan's Retry is the next step's, never the
-list's. During a goal the list says **A pass can't start during a
-goal. Continue it above the message box, or cancel it in Goal, first.** A
-`passAction: "continue"` (the next step's Retry, or Colleague's) at a built plan
-starts its Review and Deslop as a request of its own on Senior
-(`planActionStep`). Several passes are never suggested.
+pass done: the read carries no such field and no route records one. A plan's Pause and Resume are the next step's,
+never the list's. During a goal the list says **A pass can't start during a
+goal. Continue it above the message box, or cancel it in Goal, first.** The
+person's message or Resume at a built plan, while it is on, starts its Review
+and Deslop as a request of its own on Senior (`planActionStep`). Several passes are never suggested.
 The session's `passes` read adds each pass's `filesSince` (`countChangedFiles` in
 `projectPasses.js`): the files that differ between its `since-last` run's
 `commit` and HEAD (`git diff --name-only`), every file in HEAD (`git ls-tree -r`)

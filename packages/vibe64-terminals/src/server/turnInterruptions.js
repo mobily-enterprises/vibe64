@@ -1,7 +1,8 @@
 // A turn that ends without finishing and without the person stopping it: what ended it, the permanent entry in its
 // chat's history, the note its AI gets when it is resumed, and the words that stop it. A chat's turn is resumed by
-// itself only after an orderly restart (restartResumes); every other end stops it for the person's Retry
-// (assistantRoutingInterruptions.js). Goals and AI tasks keep their own resume and the rule that stops a loop.
+// itself only after an orderly restart (restartResumes); every other end leaves it to the person's next message
+// (assistantRoutingInterruptions.js: a plan waits for the person, still on). Goals and AI tasks keep their own resume
+// and the rule that stops a loop.
 //
 // A server run is one editor process's life. Each writes a small record in the system root as it starts and adds its
 // stop as it shuts down; a run whose record has no stop ended without shutting down. A turn's request names the run
@@ -396,13 +397,13 @@ function turnEnding(run = {}, { now = Date.now(), history = [] } = {}) {
 /**
  * Whether a chat's turn this cause ended is resumed by itself: only after Vibe64 stopped in order and started again (a
  * restart or an update), which keeps the state. A crash, the AI engine, a lost connection, an overloaded service, a
- * sign-out, a usage limit and the AI's own error stop it for the person's Retry (7 Dec 2026: "A failure ... should
- * stop things, with the correct message, and then the retry is up to the user").
+ * sign-out, a usage limit and the AI's own error leave it to the person's next message (7 Dec 2026: "A failure ...
+ * should stop things, with the correct message, and then the retry is up to the user"; a plan waits for them, still on).
  * @param {string} cause
  */
 const restartResumes = cause => turnInterruptionPlanned(cause);
 
-// The words a stopped plan's bar shows after "Plan stopped: ", by what ended its turn.
+// The words a waiting plan's bar shows after "Waiting for you: ", by what ended its turn.
 const STOP_SUMMARIES = Object.freeze({
   [INTERRUPTION_CAUSE.CRASH]: "Vibe64 stopped unexpectedly",
   [INTERRUPTION_CAUSE.ENGINE]: "the AI engine stopped",
@@ -413,17 +414,16 @@ const STOP_SUMMARIES = Object.freeze({
 
 /**
  * How a chat's turn this interruption stopped reads: its red entry's outcome (an entry the chat already renders), the
- * plain error beside the button that goes on, and the few words a stopped plan's bar shows after "Plan stopped: ".
+ * plain error, which says the person's next message goes on, and the few words a waiting plan's bar shows after
+ * "Waiting for you: ".
  * @param {{ cause: string, detail?: string, crashMessage?: string, unknownRun?: boolean }} interruption
- * @param {{ action?: "Continue" | "Retry" }} [options] the button the error names: a chat request's Continue, or a
- *   stopped plan's Retry (its only button where nothing failed for the AI to fix, shared/assistantNextStep.js)
  * @returns {{ outcome: string, error: string, summary: string }}
  */
-function interruptionStop(interruption, { action = "" } = {}) {
-  // The plain words of what ended it, without the time its red entry shows; how to go on: the plan's action (Retry), or
-  // for a request, which ends, the person's next message.
+function interruptionStop(interruption) {
+  // The plain words of what ended it, without the time its red entry shows; then how to go on: the person's next
+  // message, which carries a waiting plan on, or for a request, which ends, starts the next.
   const headline = turnInterruptionHeadline({ ...interruption, at: "" }, utcClock);
-  const goOn = action ? `choose ${action}` : "send a message";
+  const goOn = "send a message";
   if (interruption.cause === INTERRUPTION_CAUSE.SIGN_IN) {
     const error = `${headline} Sign in to it again in AI Accounts, then ${goOn}.`;
     return { outcome: "sign-in", error, summary: "the AI account is signed out" };
@@ -433,7 +433,7 @@ function interruptionStop(interruption, { action = "" } = {}) {
     return { outcome: "usage-limit", error, summary: "the AI account reached its usage limit" };
   }
   const summary = STOP_SUMMARIES[interruption.cause] || "the turn was interrupted";
-  return { outcome: "not-resumed", error: `${headline} ${action ? `Choose ${action} to try again.` : "Send a message to go on."}`, summary };
+  return { outcome: "not-resumed", error: `${headline} Send a message to go on.`, summary };
 }
 
 /**

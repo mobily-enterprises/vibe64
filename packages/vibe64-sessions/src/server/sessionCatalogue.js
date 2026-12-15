@@ -139,10 +139,11 @@ function createSessionCatalogue({
   }
 
   /**
-   * Each session's Main chat plan as every place that shows a session reads it, from the plan's one state record (one
-   * small read per session): `planChecking`, whether it is Checking (its final check runs), and, while it is Stopped,
-   * `planStopped`, its Stopped record's reason, summary and message, from which the session's wait for the person is
-   * read (sessionWaitsForPerson). An archived session has neither, and a read that fails reads as neither.
+   * Each session's Main chat plan as every place that shows a session reads it, from the plan's one record (one small
+   * read per session, shared/planState.js in vibe64-terminals): `planChecking`, whether its final check runs (in
+   * its final check, not waiting, even paused), `planWaiting`, why it waits for the person (its kind and why), and `planPaused` while the
+   * person paused it, from which the session's wait for the person is read (sessionWaitsForPerson). An archived session
+   * has none, and a read that fails reads as none.
    */
   async function sessionPlans(runtime, sessions) {
     const reads = await Promise.allSettled(sessions.map(async (session) => (
@@ -150,10 +151,12 @@ function createSessionCatalogue({
     )));
     return reads.map((read) => {
       const plan = read.status === "fulfilled" ? read.value : null;
-      const stopped = plan?.state === "stopped" ? plan.stopped : null;
+      const waiting = plan?.waiting || null;
       return {
-        planChecking: plan?.state === "checking",
-        ...(stopped ? { planStopped: { reason: stopped.reason, summary: stopped.summary, message: stopped.message } } : {})
+        // A plan paused during its final check still runs it to its end (as assistantWorkPlan.js's planChecking reads).
+        planChecking: Boolean(plan) && !waiting && plan.phase === "checking",
+        ...(waiting ? { planWaiting: { kind: waiting.kind, why: waiting.why } } : {}),
+        ...(plan?.on === false ? { planPaused: true } : {})
       };
     });
   }

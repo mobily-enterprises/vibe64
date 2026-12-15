@@ -15,6 +15,7 @@ import {
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { conversationStopFields } from "./conversationStop.js";
+import { planWaiting } from "../shared/planState.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -23,8 +24,21 @@ import { conversationStopFields } from "./conversationStop.js";
 /** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 
-// The plan the person's Stop stops (records.stopPlan).
-const STOPPED_PLAN = Object.freeze({ reason: "stop", message: "Stopped at your request: Retry goes on with the plan." });
+// Why the plan waits once the person's Stop ended its turn (records.waitForPerson), or its final check on the host's
+// runner: still on, whatever the person's flag says, and their next message carries it on (15 Dec 2026). This module is
+// the one owner of what Stop leaves: a stopped request's turn end decides nothing again (assistantRoutingOutcomes.js).
+const STOPPED_TURN = planWaiting({
+  kind: "ended", why: "you stopped the AI's turn", message: "Stopped at your request: your next message carries the plan on."
+});
+const STOPPED_CHECK = planWaiting({
+  kind: "check-stopped", message: "The plan's final check was stopped at your request: your next message runs it again."
+});
+/**
+ * What the person's Stop leaves the plan waiting with: its final check stopped, when the host runs one now, else its
+ * turn stopped.
+ * @param {boolean} checkRuns this server runs the plan's final check (records.checkRunning)
+ */
+const stoppedWaiting = (checkRuns) => checkRuns ? STOPPED_CHECK : STOPPED_TURN;
 
 /**
  * Stop's mark on the saved request: it ends, stopped, its outcome gone, no longer waiting for the person's answer, which
@@ -76,7 +90,7 @@ function createAssistantRoutingCancellation({
 }) {
   /**
    * Whether the only work running for the request is the plan's final check on the host's runner, which no AI turn
-   * runs: the request is the check's own (Retry starts no turn), or a message's that is not at work (E81). Stopping
+   * runs: the request is the check's own (Resume starts no turn), or a message's that is not at work (E81). Stopping
    * that check leaves Stop no turn to interrupt. Read before Stop marks the request.
    */
   const onlyHostCheck = (context, state) => records.checkRunning(context) &&
@@ -137,11 +151,13 @@ function createAssistantRoutingCancellation({
         if (!state) return false;
         const checkOnly = onlyHostCheck(context, state);
         const pending = markStopped(state, conversationStopFields(routingOptions));
-        // The person's Stop of a request working the plan stops the plan (shared/planState.js), its final check too,
-        // and ends the request: only the plan's Retry or Fix it goes on. A final check the host runs beside a message's
-        // answer (E81) is the plan's: Stop stops it too, as only Stop does.
+        // The person's Stop of a request working the plan ends its turn and its request, and aborts the plan's final
+        // check on the host: the plan, still on (Stop never touches the person's flag), waits for their next message
+        // (shared/planState.js). A final check the host runs beside a message's answer (E81) is the plan's: Stop stops it
+        // too, as only Stop does.
         const works = await worksPlan(context, state);
-        const stoppedPlan = (works || records.checkRunning(context)) && await records.stopPlan(context, STOPPED_PLAN);
+        const checkRuns = records.checkRunning(context);
+        const stoppedPlan = (works || checkRuns) && await records.waitForPerson(context, stoppedWaiting(checkRuns));
         if (works) endWithPlan(state);
         await records.save(context, state);
         if (!task && state.helper) {
@@ -256,7 +272,8 @@ function createAssistantRoutingCancellation({
     });
     if (!state) return false;
     await records.announce(context, state);
-    const stoppedPlan = (bound || records.checkRunning(context)) && await records.stopPlan(context, STOPPED_PLAN);
+    const checkRuns = records.checkRunning(context);
+    const stoppedPlan = (bound || checkRuns) && await records.waitForPerson(context, stoppedWaiting(checkRuns));
     if (!task && state.helper) {
       const releasing = exclusive(sessionId, routingOptions, async current => {
         const latest = await read(current.runtime.store, sessionId);
@@ -373,5 +390,7 @@ function createAssistantRoutingCancellation({
 }
 
 export {
+  STOPPED_CHECK,
+  STOPPED_TURN,
   createAssistantRoutingCancellation
 };

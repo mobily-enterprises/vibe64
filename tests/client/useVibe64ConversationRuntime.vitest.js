@@ -333,6 +333,31 @@ describe("retained project conversation ownership", () => {
     expect(runtime.draft.value).toBe("Keep this independent typed draft");
     expect(runtime.conversationLog.turns.map(turn => turn.user.messageId)).toEqual(["speech-a", "speech-b"]);
   });
+  it("sends the plan's Pause to the server at once while a turn that can't be steered runs, never held as a chat message", async () => {
+    const f = fixture({ status: "working", steering: false });
+    const runtime = f.runtime.value;
+    f.owners[0].session.value.agentSession.turn = { active: true, id: "opencode-turn", state: "active" };
+    f.snapshot(runtime.identity, { status: "working", capabilities: { steering: false, attachments: true } });
+    await vi.waitFor(() => expect(runtime.steerable.value).toBe(false));
+    // A message the person typed waits for the turn to end; Pause never waits behind it.
+    const follower = runtime.send({ message: "Then rename it", submissionKind: "send" }, { messageId: "follower" });
+    await vi.waitFor(() => expect(runtime.delivery.state.messages.map(message => message.id)).toEqual(["follower"]));
+    mocks.request.mockResolvedValueOnce({ ok: true, delivered: false, messageId: "pause-1", planAction: "pause" });
+    expect(await runtime.sendAgentMessage({ message: "Pause", planAction: "pause", submissionKind: "send", messageId: "pause-1" }))
+      .toMatchObject({ ok: true, planAction: "pause" });
+    // On the conversation's own route, past its delivery.
+    expect(mocks.request).toHaveBeenCalledOnce();
+    expect(mocks.request.mock.calls[0][0]).toMatch(/\/conversations\/[^/]+\/messages$/u);
+    expect(mocks.request.mock.calls[0][1]).toMatchObject({ method: "POST",
+      body: { messageId: "pause-1", text: "Pause", data: { planAction: "pause" } } });
+    expect(runtime.delivery.state.messages.map(message => message.id)).toEqual(["follower"]);
+    // The server's refusal says why, as the plan's control shows it.
+    mocks.request.mockResolvedValueOnce({ ok: false, error: "There's no paused plan to resume." });
+    await expect(runtime.send({ message: "Resume", planAction: "resume" })).rejects.toThrow("There's no paused plan to resume.");
+    expect(mocks.request.mock.calls[1][1].body).toMatchObject({ text: "Resume", data: { planAction: "resume" }, messageId: expect.any(String) });
+    expect(await runtime.cancelMessage("follower")).toBe(true);
+    expect(await follower).toBe(false);
+  });
   it("keeps Codex steering immediate and never converts a failed authored steer into an ordinary follower", async () => {
     const f = fixture();
     const runtime = f.runtime.value;

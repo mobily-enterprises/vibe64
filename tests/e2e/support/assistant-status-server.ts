@@ -694,29 +694,39 @@ export async function relayConversation(page: Page, server: { url: string; tempo
   if (server.colleague) await relay(/\/api\/vibe64\/colleague(?:[/?]|$)/u);
   // How far a page's clock may run ahead of real time on the connections it opens from now on (allowClockAhead).
   let clockAhead = 0;
+  // The page's open connections (past engine.io's open packet), each with the pongs its page still owes (ping).
+  const open = new Set<{ send: (message: string) => void; pongs: Array<() => void> }>();
   await page.routeWebSocket(/\/socket\.io\//u, (route) => {
     const url = new URL(route.url());
     const upstream = new WebSocket(`${server.url.replace("http", "ws")}${url.pathname}${url.search}`, { origin: server.url });
     const pending: string[] = [];
+    const connection = { send: (message: string) => route.send(message), pongs: [] as Array<() => void> };
+    const closed = () => {
+      open.delete(connection);
+      for (const answered of connection.pongs.splice(0)) answered();
+    };
     upstream.on("open", () => { for (const message of pending.splice(0)) upstream.send(message); });
     upstream.on("message", (data, isBinary) => {
       const text = isBinary ? "" : data.toString();
+      if (text.startsWith("0{")) open.add(connection);
       // Engine.io's open packet ("0{...}") tells the page how long it waits for the server's next ping.
       if (clockAhead && text.startsWith("0{")) {
-        const open = JSON.parse(text.slice(1));
-        route.send(`0${JSON.stringify({ ...open, pingTimeout: open.pingTimeout + clockAhead })}`);
+        const handshake = JSON.parse(text.slice(1));
+        route.send(`0${JSON.stringify({ ...handshake, pingTimeout: handshake.pingTimeout + clockAhead })}`);
         return;
       }
       route.send(isBinary ? data as Buffer : text);
     });
-    upstream.on("close", () => route.close().catch(() => {}));
+    upstream.on("close", () => { closed(); route.close().catch(() => {}); });
     // A reconnect after the test closed its server finds nothing listening.
-    upstream.on("error", () => route.close().catch(() => {}));
+    upstream.on("error", () => { closed(); route.close().catch(() => {}); });
     route.onMessage((message) => {
+      // The page's pong ("3") answers a ping, the server's or this relay's: the server takes either as a heartbeat.
+      if (message === "3") connection.pongs.shift()?.();
       if (upstream.readyState === WebSocket.OPEN) upstream.send(message);
       else pending.push(String(message));
     });
-    route.onClose(() => upstream.close());
+    route.onClose(() => { closed(); upstream.close(); });
   });
   return {
     /**
@@ -727,7 +737,17 @@ export async function relayConversation(page: Page, server: { url: string; tempo
      * the server's pingTimeout plus this allowance instead.
      * @param {number} milliseconds
      */
-    allowClockAhead: (milliseconds: number) => { clockAhead = milliseconds; }
+    allowClockAhead: (milliseconds: number) => { clockAhead = milliseconds; },
+    /**
+     * Pings each of the page's open connections as the server does, resolving once each page has answered. The page
+     * also keeps its own watch (vibe64RealtimeLiveness.js, 14 Dec 2026): a connection it has heard nothing on for 50 s
+     * by its own clock, whatever the open packet allows, it closes and opens again. A test that moves the page's clock
+     * 30 s more than once pings before each move, as real time would have brought the server's pings by then.
+     */
+    ping: () => Promise.all([...open].map((connection) => new Promise<void>((answered) => {
+      connection.pongs.push(answered);
+      connection.send("2");
+    })))
   };
 }
 

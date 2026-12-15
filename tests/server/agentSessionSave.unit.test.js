@@ -7,7 +7,7 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
 import { createAgentSessionCommandService } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import { writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { planWaiting } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { sessionCommandProject, sessionHelper } from "./agentSessionUpdateTestHelpers.js";
 
 const PERSON = { id: "person-1" };
@@ -215,36 +215,49 @@ test("session save refuses outside the main chat's own turn with automatic save 
 
 // 9 Dec 2026: a plan stopped before its final check passed, and its unchecked files were saved by an automatic save. A
 // plan's work is never saved that no check looked at: while a plan in the session (Main chat's or an open temporary
-// chat's) is Checking or Stopped, the AI's own Save refuses, as Automatically save changes waits; the person's Save
-// button stays theirs.
-test("session save refuses while a plan in the session is Checking or Stopped, and saves while it is being built", async (t) => {
+// chat's) is Checking, Waiting for you or Paused (15 Dec 2026: where it used to be Stopped), the AI's own Save refuses,
+// as Automatically save changes waits, saying what carries the plan on, never Retry; the person's Save button stays theirs.
+test("session save refuses while a plan in the session is Checking, Waiting or Paused, and saves while it is being built", async (t) => {
+  const AT = "2026-12-09T07:00:00.000Z";
+  const waitingNext = "Don't run it again while that plan waits. Tell the person their next message in that plan's chat " +
+    "carries it on, and this work waits for its final check to pass, or for them to choose Save.";
   const cases = [
     {
       name: "Checking",
-      planState: { state: "checking", at: "2026-12-09T07:00:00.000Z" },
+      planState: { on: true, phase: "checking", at: AT },
       message: "Not saved: the final check of the plan is running, and a plan's work is saved only once its check has passed.",
       next: "Don't run it again until that check has passed."
     },
     {
-      name: "Stopped: its check couldn't run",
-      planState: { state: "stopped", at: "2026-12-09T07:00:00.000Z", stopped: planStopRecord({ reason: "check-not-run", stoppedIn: "checking",
+      name: "Waiting: its check couldn't run",
+      planState: { on: true, phase: "checking", at: AT, waiting: planWaiting({ kind: "check-not-run",
         message: "The plan's final check couldn't run (jskit check): the test machine refused the check." }) },
-      message: "Not saved: the plan stopped before its final check passed, and a plan's work is saved only once its check has passed.",
-      next: "Don't run it again while that plan is stopped. Tell the person this work waits for that plan's final check to " +
-        "pass, or for them to choose Save."
+      message: "Not saved: the plan is waiting for the person before its final check passed, and a plan's work is saved " +
+        "only once its check has passed.",
+      next: waitingNext
     },
     {
-      name: "Stopped: the person's Stop",
-      planState: { state: "stopped", at: "2026-12-09T07:00:00.000Z", stopped: planStopRecord({ reason: "stop", message: "Stopped at your request." }) },
-      message: "Not saved: the plan stopped before its final check passed, and a plan's work is saved only once its check has passed."
+      name: "Waiting: the person's Stop",
+      planState: { on: true, phase: "building", at: AT,
+        waiting: planWaiting({ kind: "ended", why: "you stopped the AI's turn", message: "Stopped at your request." }) },
+      message: "Not saved: the plan is waiting for the person before its final check passed, and a plan's work is saved " +
+        "only once its check has passed."
     },
     {
-      name: "an open temporary chat's plan Stopped",
+      name: "Paused, while it waited",
+      planState: { on: false, phase: "building", at: AT, waiting: planWaiting({ kind: "question" }) },
+      message: "Not saved: the plan is paused before its final check passed, and a plan's work is saved only once its " +
+        "check has passed.",
+      next: "Don't run it again while that plan is paused. Tell the person Resume carries it on, and this work waits for " +
+        "its final check to pass, or for them to choose Save."
+    },
+    {
+      name: "an open temporary chat's plan Waiting",
       conversations: [temporaryChat({ status: "ready", title: "Try the menu" })],
-      chatPlanStates: { "temporary-1": { state: "stopped", at: "2026-12-09T07:00:00.000Z",
-        stopped: planStopRecord({ reason: "ended", message: "Every item is built. Retry starts its review." }) } },
-      message: 'Not saved: the plan in the chat "Try the menu" stopped before its final check passed, and a plan\'s work is ' +
-        "saved only once its check has passed."
+      chatPlanStates: { "temporary-1": { on: true, phase: "building", at: AT, waiting: planWaiting({ kind: "ended" }) } },
+      message: 'Not saved: the plan in the chat "Try the menu" is waiting for the person before its final check passed, ' +
+        "and a plan's work is saved only once its check has passed.",
+      next: waitingNext
     }
   ];
   for (const entry of cases) {
@@ -259,7 +272,7 @@ test("session save refuses while a plan in the session is Checking or Stopped, a
     assert.deepEqual(f.calls, [], `${entry.name}: Save never ran`);
   }
   const building = await scriptedSave(t, {
-    planState: { state: "building", at: "2026-12-09T07:00:00.000Z" },
+    planState: { on: true, phase: "building", at: AT },
     results: [{ ok: true, status: "saved", reconciled: true, saveCommit: OWN_COMMIT, changedPaths: ["a.txt"] }]
   });
   const saved = await building.helper(["save"]);

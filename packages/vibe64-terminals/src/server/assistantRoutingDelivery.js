@@ -1,6 +1,7 @@
 import path from "node:path";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
+import { planRunState } from "../shared/planState.js";
 import { workPlanItemsKey, workPlanStartNote, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { turnSourceStart } from "./planSourceChanges.js";
 import { workPlanInstructions } from "./assistantWorkPlanInstructions.js";
@@ -39,25 +40,22 @@ import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { runWithoutActionRequest } from "@local/vibe64-core/server/projectRequestContext";
 
-// What the turn of a message the person sent while the plan is stopped (shared/planState.js) hears before it.
-// It lets the AI talk about anything (item 27, 8 Dec 2026): Retry and Fix it are named only for a person who asks to go on.
-// Automatic save waits meanwhile (automaticSaveWait.js), so the turn never promises it.
-const PLAN_STOPPED_NOTE = "This chat's plan is stopped, and your reply doesn't change that. Answer the message below as a request of " +
-  "its own: don't continue the plan's items or its Review and Deslop, and report your outcome without the plan's revisions. " +
-  "Don't steer your reply back to the plan: only if the person asks to go on with it, tell them to choose Retry or Fix it above the message box. " +
-  "Nothing is saved automatically while the plan is stopped, and vibe64-helper session save refuses: never say this work will be saved automatically.";
-// The same, where the plan stopped because the AI needed the person's answer: this message is likely it, and Retry
-// carries the plan on with it (the owner, 11 Dec 2026: answering, then a button, "But it should say 'retry'").
-const PLAN_ANSWER_NOTE = "This chat's plan stopped because you needed the person's answer, and the message below is likely " +
-  "it. Take it in and say briefly what you will do with it, then tell them to press Retry above the message box to carry the " +
-  "plan on with it. Don't continue the plan's items or its Review and Deslop in this turn, and report your outcome without " +
-  "the plan's revisions. Nothing is saved automatically while the plan is stopped, and vibe64-helper session save refuses: " +
-  "never say this work will be saved automatically.";
+// What the turn of a message the person sent while they paused the plan (shared/planState.js) hears before it: the
+// message is ordinary chat, and only their Resume carries the plan on (15 Dec 2026). It lets the AI talk about anything
+// (item 27, 8 Dec 2026). Automatic save waits meanwhile (automaticSaveWait.js), so the turn never promises it.
+const PLAN_PAUSED_NOTE = "This chat's plan is paused by the person: answer or do what they ask without working the plan, " +
+  "and don't tick it or report it finished.";
+// What both hear of saves: automatic save waits until the plan's final check passes (automaticSaveWait.js).
+const PLAN_SAVE_WAITS = "Nothing is saved automatically until the plan's final check passes, and vibe64-helper session save " +
+  "refuses: never say this work will be saved automatically.";
+// What a message that isn't the person's own (Colleague's) hears while the plan waits for the person: only the person's
+// own next message carries it on (the owner, 15 Dec 2026), so this one is a request of its own.
+const PLAN_WAITING_NOTE = "This chat's plan is waiting for the person, and only their own next message carries it on: " +
+  "answer the message below as a request of its own, without working the plan, ticking it or reporting it finished.";
 // What a turn that starts while the plan's final check runs on the host hears before its message: the check goes on, and
-// a code change makes it run again (assistantRoutingPlanChecks.js); automatic save waits for it. Where an AI turn runs
-// the check, admission stops the plan first, and PLAN_STOPPED_NOTE applies.
+// a code change makes its result not count (assistantRoutingPlanChecks.js); automatic save waits for it.
 const PLAN_CHECKING_NOTE = "The plan's final check is running in the background. Your messages don't stop it; only the person's Stop does. " +
-  "If this turn changes the code, the check's result won't count: the plan stops and Resume runs it on the new code. " +
+  "If this turn changes the code, the check's result won't count: the plan waits for the person, still on, and the person's next message runs it on the new code. " +
   "Nothing is saved automatically, and vibe64-helper session save refuses, until the check passes.";
 // What another session's message (projectMessage.js) hears before it in a chat with a plan: admission makes it a request
 // of its own, never a stage of the plan.
@@ -135,11 +133,9 @@ function createAssistantRoutingDelivery({
     const checks = assistantRunsWholeChecks(state);
     // A follow-up Vibe64 sends by itself is Vibe64's message in the chat, never the person's (11 Dec 2026: the owner saw
     // "Why couldn't the final check run?" in their own bubble and asked who wrote it); the person's Continue is theirs.
+    // A failed final check's automatic fix is one such follow-up (fixOnce, 15 Dec 2026).
     const automatic = followup && context.continuedByPerson !== true;
-    // So is a failed final check's automatic fix from its first turn, a request of its own (`automaticFix`; 14 Dec 2026:
-    // the owner saw "Fix what stopped the plan." in their own bubble and asked who sent it).
-    const vibe64Sent = (followup || state.automaticFix === true) && context.continuedByPerson !== true;
-    const vibe64Sends = vibe64Sent ? { actorId: "app", actorDisplayName: "Vibe64" } : {};
+    const vibe64Sends = automatic ? { actorId: "app", actorDisplayName: "Vibe64" } : {};
     const selection = state.assignments[modelRole];
     const input = activeMessage(state);
     const messageId = input.messageId || state.messageId;
@@ -258,20 +254,22 @@ function createAssistantRoutingDelivery({
     // receives, as a commit range in the message is Deslop's. A run sent by
     // name, as Run in Passes sends Genesis's own request, goes verbatim.
     let request = state.task === "ui-pass" && !state.input.genesisTask ? uiPassRequest(input.message) : input.message;
-    // The plan's Review and Deslop that the person's Retry starts, which adds no words of its own: its request, with
+    // The plan's Review and Deslop that the person's message or Resume starts, which adds no words of its own: its request, with
     // Genesis's requests last. One a message carries on, after the AI's wait (admission joins it), leads with that message.
     if (planReview && !followup) {
       request = [state.steering?.length ? input.message : "", await records.planReviewMessage(context)].filter(Boolean).join("\n\n");
     }
-    // A message the person sent while the plan is stopped is a request of its own, and one while its final check runs
-    // leaves the check running: its turn hears so. Another session's message hears it is a request of its own.
+    // A message the person sent while they paused the plan is a request of its own, as is Colleague's while the plan
+    // waits for the person, and one while its final check runs leaves the check running: its turn hears so. Another
+    // session's message hears it is a request of its own.
     if (!followup && !await worksPlan(context, state)) {
       const planNow = await readPlanState(context).catch(() => null);
-      const planState = planNow?.state;
+      const planState = planRunState(planNow);
       const anotherSession = fromAnotherSession(state.input);
       const notes = [
         anotherSession && (planState || (await readWorkPlan(context).catch(() => null))?.status === "active") ? PROJECT_MESSAGE_NOTE : "",
-        planState === "stopped" && !anotherSession ? (planNow.stopped?.reason === "question" ? PLAN_ANSWER_NOTE : PLAN_STOPPED_NOTE) : "",
+        anotherSession ? "" : planState === "paused" ? `${PLAN_PAUSED_NOTE} ${PLAN_SAVE_WAITS}`
+          : planState === "waiting" ? `${PLAN_WAITING_NOTE} ${PLAN_SAVE_WAITS}` : "",
         planState === "checking" ? PLAN_CHECKING_NOTE : ""
       ].filter(Boolean);
       request = [...notes.map((note) => `[Vibe64: ${note}]`), request].join("\n\n");
@@ -430,5 +428,10 @@ function createAssistantRoutingDelivery({
 }
 
 export {
+  PLAN_CHECKING_NOTE,
+  PLAN_PAUSED_NOTE,
+  PLAN_SAVE_WAITS,
+  PLAN_WAITING_NOTE,
+  PROJECT_MESSAGE_NOTE,
   createAssistantRoutingDelivery
 };

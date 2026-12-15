@@ -34,6 +34,7 @@ import { createSecureRequestsActions } from "../../packages/vibe64-terminals/src
 import { createSecureRequestsService } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsService.js";
 import { createSecureRequestTools } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestTools.js";
 import { nestedActionExecutor } from "../../packages/vibe64-terminals/src/server/secureRequests/SecureRequestsFeature.js";
+import { CHECK_FAILED_AFTER_FIX, PLAN_WAITING_WHY } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { withMainChatOperations } from "./vibe64SessionsTestHelpers.js";
 import { __testables as codexAppServerHelperThreadsTestables } from "@local/vibe64-runtime/server/codexAppServerHelperThreads";
 import { Vibe64ColleagueFeature, Vibe64ColleagueFocusFeature } from "../../packages/vibe64-colleague/src/server/Vibe64ColleagueFeature.js";
@@ -1725,7 +1726,7 @@ test("a watch on a session waits for its plan's full test suite: finished and as
   assert.equal(await step(assignment), "");
   assert.equal(await step(finished), "");
   assert.equal(await step(assignment), "");
-  // The check ends (Done or Stopped): each watch fires once.
+  // The check ends (Done, or the plan waits for the person): each watch fires once.
   session.planChecking = false;
   assert.equal(await step(finished), "finished");
   assert.equal(await step(assignment), "reply");
@@ -1733,36 +1734,37 @@ test("a watch on a session waits for its plan's full test suite: finished and as
   assert.equal(await step(assignment), "");
 });
 
-// 9 Dec 2026: a plan stopped at its final check, waiting for the person's Retry or Fix it, read as finished in the MCP
-// session list: its request had ended. A session whose plan is Stopped (sessions.inspect's planStopped) needs the
-// person, with the stop's line, whatever stopped it, and a watch on it reports that as attention.
-test("a session whose plan is Stopped needs the person, with its stop's line, and its watch reports attention", async () => {
+// 9 Dec 2026: a plan stopped at its final check read as finished in the MCP session list: its request had ended. Since
+// 15 Dec 2026 a plan stays on and waits for the person instead: a session whose plan waits (sessions.inspect's
+// planWaiting) needs the person, with the plan's waiting line, whatever it waits for, and a watch on it reports that as
+// attention. A paused plan (planPaused) waits for nobody, even with why it waited kept for its Resume.
+test("a session whose plan waits needs the person, with its waiting line, and its watch reports attention; a paused one doesn't", async () => {
   const route = { schemaVersion: 8, status: "complete", delivery: "accepted", stage: "implementation" };
-  let planStopped = null;
+  let plan = {};
   const actions = { execute: async ({ actionId }) => actionId === "vibe64.sessions.inspect"
-    ? { status: "active", planChecking: false, ...(planStopped ? { planStopped } : {}),
+    ? { status: "active", planChecking: false, ...plan,
       agentSession: { turn: { id: "main-1", active: false, state: "completed" } },
       metadata: { assistant_routing_request: JSON.stringify(route) } }
     : { conversationLog: [{ messages: [{ role: "assistant", messageId: "built", text: "Every item is built." }] }] } };
   const watch = { sessionId: "session-1", projectSlug: "alpha", condition: "finished" };
   const done = await readWatchedConversation(actions, watch, {});
-  assert.deepEqual([done.status, done.needsUser, done.attention, done.waitsFor], ["completed", false, false, undefined]);
+  assert.deepEqual([done.status, done.needsUser, done.attention, done.waitsFor, done.details], ["completed", false, false, undefined, undefined]);
   watch.cursor = watchUpdate(watch, done).cursor;
-  for (const [stopped, waitsFor] of [
-    // A final check's stop, not run or failed, is its short line alone; its message is the AI's to explain (planStopWhy).
-    [{ reason: "check-not-run", summary: "the final check couldn't run",
-      message: "The plan's final check couldn't run (jskit check): the test machine refused the check." },
-    "Plan stopped: the final check couldn't run"],
-    [{ reason: "check-failed", summary: "unit tests failed", message: "unit tests (npm test) exited 1; its log: vibe64-helper check follow c-1" },
-      "Plan stopped: unit tests failed"],
-    [{ reason: "stalled", summary: "2 turns without progress", message: "Two turns reported no progress: the tests need a database." },
-      "Plan stopped: 2 turns without progress. Two turns reported no progress: the tests need a database."]
+  for (const [planWaiting, waitsFor] of [
+    [{ kind: "check-not-run", why: PLAN_WAITING_WHY["check-not-run"] }, "Waiting for you: the final check couldn't run"],
+    [{ kind: "check-failed", why: CHECK_FAILED_AFTER_FIX }, "Waiting for you: the final check still fails after one fix"],
+    [{ kind: "stalled", why: PLAN_WAITING_WHY.stalled }, "Waiting for you: 2 turns without progress"],
+    [{ kind: "outside", why: "the staging deploy to finish" }, "Waiting for: the staging deploy to finish"]
   ]) {
-    planStopped = stopped;
+    plan = { planWaiting };
     const observed = await readWatchedConversation(actions, watch, {});
-    assert.deepEqual([observed.status, observed.needsUser, observed.attention, observed.waitsFor], ["completed", true, true, waitsFor], stopped.reason);
-    assert.equal(watchUpdate(watch, observed).reason, "attention", stopped.reason);
+    assert.deepEqual([observed.status, observed.needsUser, observed.attention, observed.waitsFor], ["completed", true, true, waitsFor], planWaiting.kind);
+    assert.equal(watchUpdate(watch, observed).reason, "attention", planWaiting.kind);
   }
+  plan = { planWaiting: { kind: "question", why: PLAN_WAITING_WHY.question }, planPaused: true };
+  const paused = await readWatchedConversation(actions, watch, {});
+  assert.deepEqual([paused.status, paused.needsUser, paused.attention, paused.waitsFor, paused.details],
+    ["completed", false, false, undefined, { planPaused: true }]);
 });
 
 test("autonomous watch tools do not speak interactive progress", async (t) => {

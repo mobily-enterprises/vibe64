@@ -76,8 +76,9 @@ async function implementAndReview(f) {
 }
 
 /**
- * A failed final check's one automatic Fix it, taken to the check again: the fix's turn reports the plan finished, its
- * Review and Deslop completes it, and the final check runs once more.
+ * A fix of a failed final check (Vibe64's one automatic fix, or the person's message at the failed check), taken to the
+ * check again: the fix's turn reports the plan finished, its Review and Deslop completes it, and the final check runs
+ * once more.
  */
 async function fixedOnce(f) {
   await finish(f, "handoff");

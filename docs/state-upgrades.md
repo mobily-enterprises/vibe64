@@ -3206,6 +3206,63 @@ upgrades that wrote `waiting` (`20261010-assistant-workflow`,
 this one ends what they left. Focused evidence:
 `requestsNeverWaitUpgrade.unit.test.js` and `stateUpgrades.unit.test.js`.
 
+## A plan is on until paused (`20261215-plan-on-flag`)
+
+A plan stays on until the person pauses it, and it has no Stopped state. Its
+record (`plans/state.json`, Terminals' `assistantWorkPlan.js`) moves from
+schema version 1 (`state`: building, checking or stopped, with a `stopped`
+record) to 2: `{ on, phase, at, part?, waiting?, automaticFix? }`, the
+person's on/off flag, Building or Checking, and, when the plan can't go on by
+itself, why it waits for the person (`shared/planState.js`). This release
+reads only version 2, and no longer reads an earlier editor's
+`plans/verification.json`. The owner is Terminals' `planOnFlagUpgrade.js`,
+supplied by the candidate CLI; the script refuses to run without it.
+
+It visits every project's open and closing sessions, Main chat's `plans/` and
+each temporary chat's (`conversations/<id>/plans/`), and publishes through the
+same verified backup publisher as `20261211-requests-never-wait`. Each plan
+keeps where it was:
+
+- Building or Checking: `{ on: true, phase }`, with the check's part.
+- Stopped by the person's Stop, or by their message (`reason` `stop` or
+  `message`): Paused, `{ on: false, phase: stoppedIn }`.
+- Stopped by the AI's wait for something outside the chat (`wait`): on, waiting
+  for it in the AI's words, `waiting: { kind: "outside", why: summary, message }`.
+- Any other stop (`question`, `ended`, `stalled`, `interrupted`,
+  `check-failed`, `check-not-run`, `check-stopped`): on, waiting for the person,
+  `waiting: { kind: reason, why }` with the reason's new words and the stop's
+  facts (its message, a final check's part, first 20 error lines, check id and
+  log, and what it still owes). A stop whose summary was the one after the
+  automatic fix ("tests still failing after one fix") waits with "the final
+  check still fails after one fix" and records `automaticFix: "used"`.
+- An earlier editor's `verification.json` is removed. A failed one, in a folder
+  with no `state.json` (the previous release read `state.json` first), becomes
+  `{ on: true, phase: "checking", waiting: { kind: "check-failed", why } }`
+  with the message, command, exit and check id the previous release showed.
+
+The texts are frozen in the owner as this release's `shared/planState.js`
+gives them. A version 2 record is left byte for byte, so a retry changes
+nothing. A record it can't read (not JSON, not an object, over 1 MiB, an
+unknown schema version, state or stop reason, a stop without its phase, a wait
+without what it waits for), and a `verification.json` that isn't version 1,
+stop the upgrade before anything is written, naming the file. Without the
+upgrade, this release reads a version 1 record as no running plan; there is no
+lazy backfill. An archived session is left as it is: its plan never runs
+again, and nothing reads its record.
+
+Cost: per open or closing session, one listing of its `conversations` folder
+and an `lstat` of each chat's `plans` folder and its two records; it reads
+only `state.json` and `verification.json`, never a plan, its Progress or an
+archive, and writes one file per record it changes. Measured
+(`planStateV2Upgrade.unit.test.js`): 300 sessions with 4.8 GiB of sparse plans
+and a 4 GiB archive read under 1 MiB more than a small workspace, the whole
+test in about half a second. The largest hosted workspace has a few hundred
+open sessions, well inside the host's start limit.
+
+Run it as the OS user that owns the session state, with Vibe64 and every
+session process stopped. Focused evidence: `planStateV2Upgrade.unit.test.js`
+and `stateUpgrades.unit.test.js`.
+
 ## Auto plan handoff (no upgrade)
 
 The saved Auto request (`assistant_routing_request`, schema version 8) may hold

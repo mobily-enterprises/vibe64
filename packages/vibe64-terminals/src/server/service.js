@@ -54,8 +54,8 @@ import { createServicePlannedRestart } from "./servicePlannedRestart.js";
 import { readPlanState } from "./assistantWorkPlan.js";
 
 /**
- * The session's Main chat plan's state record (`{ state, at, part?, stopped? }`, null when the plan isn't running),
- * which the session list and sessions.inspect read once per session: whether it is Checking, and its Stopped record.
+ * The session's Main chat plan's record (`{ on, phase, at, part?, waiting?, automaticFix? }`, null when the plan isn't
+ * running), which the session list and sessions.inspect read once per session: whether it is Checking, waiting or paused.
  */
 function sessionPlanState(sessionId, { runtime }) {
   return readPlanState({ runtime: { store: runtime.store }, session: { sessionId } });
@@ -742,7 +742,7 @@ function createService({
     recoverActiveGoals: goals.recoverActiveGoals,
     recoverInterruptedTurns: plannedRestart.afterRecoveryStarts(createServiceTurnRecovery({ ...openChats, serverRun, ensureAgentSession })),
     // A goal its AI account stopped continues once an AI account is set (vibe64-accounts tells it); an interrupted
-    // chat request waits for the person's Retry.
+    // chat request waits for the person's next message.
     continueGoalsAfterAccountSet: createServiceGoalsAfterAccountSet({ ...openChats, goals }),
     openBrowserConversation: assistant.openBrowserConversation,
     openTemporaryBrowserConversation: assistant.openTemporaryBrowserConversation,

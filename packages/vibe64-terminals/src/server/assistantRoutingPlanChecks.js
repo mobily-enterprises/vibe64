@@ -1,26 +1,26 @@
 // A plan's Checking (shared/planState.js), its one final check: once its Review and Deslop has completed the plan,
 // the project's whole Verification runs once, every part of it, and reports every failing part (E80, 8 Dec 2026: it
-// stopped at the first, so each Fix it found only the next failure and the whole check ran again). The host's check
+// stopped at the first, so each fix found only the next failure and the whole check ran again). The host's check
 // runner runs it after the turn's lock (runWhole); a host without one gives it to one AI turn, which runs it and
 // reports pass or fail: the same state. A pass is Done (the plan is archived and the work saved, as
-// assistantRoutingPlanFinish.js does); a failure, or a check that couldn't run, stops the plan with one message: the
-// failing parts, their first error lines and where their full logs are. A failure gets one automatic fix (the owner,
-// 9 Dec 2026: "AI fixes it, re-checks once, AND if it STILL fails, Stop, but always explained clearly why something
-// isn't quite right and what the user should do -- written in the ai message, not in a ... banner"): after the lock
-// Vibe64 sends Fix it, as the person's press sends it (assistantRoutingAdmission.js), and the request that starts says
-// so (`automaticFix`), through its Review and Deslop to the check again; the second failure stops the plan for the
-// person. A host's run that stopped the plan gets one report turn (reportFailure) whose reply explains it; the retry
-// stays the person's. A chat whose "Run full test suite after plan" is off skips Checking: the plan is Done without its
-// suite. Replaced 7 Dec 2026: per-item reruns and attribution after a failed run, and the automatic hand-back, which the
-// owner found too complicated.
-import { randomUUID } from "node:crypto";
+// assistantRoutingPlanFinish.js does); a failure, or a check that couldn't run, leaves the plan waiting for the person
+// with one message: the failing parts, their first error lines and where their full logs are. A failure gets one
+// automatic fix (the owner, 9 Dec 2026: "AI fixes it, re-checks once, AND if it STILL fails, Stop, but always explained
+// clearly why something isn't quite right and what the user should do -- written in the ai message, not in a ...
+// banner"): Vibe64 delivers it itself (fixOnce), recorded on the plan (`automaticFix: "used"`, 15 Dec 2026), through
+// its Review and Deslop to the check again; the second failure leaves the plan waiting for the person, still on, and
+// their next message is one more fix and check (assistantRoutingAdmission.js). A host's run that left the plan waiting
+// gets one report turn (reportFailure) whose reply explains it. A chat whose "Run full test suite after plan" is off
+// skips Checking: the plan is Done without its suite. Replaced 7 Dec 2026: per-item reruns and attribution after a
+// failed run, and the automatic hand-back, which the owner found too complicated.
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import {
   assistantGoalIsActive, assistantRoutingOutcomeNotice, assistantRoutingStatusIsPending
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { ASSISTANT_PLAN_CHECK_MESSAGE, CHECK_ENVIRONMENT_FIRST } from "@local/vibe64-runtime/shared/assistantWholeChecks";
-import { PLAN_STOP_AFTER_FIX } from "../shared/planState.js";
-import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
+import { CHECK_FAILED_AFTER_FIX, planWaiting } from "../shared/planState.js";
+import { manageWorkPlan, readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
+import { fixRequest } from "./assistantRoutingAdmission.js";
 import { recordFullTestSuitePass } from "./fullTestSuiteRecord.js";
 import { treeIdentity } from "./planItemChecks.js";
 import { endWithPlan, noticeKey, read, runsFullTestSuite, takePersonsTurn } from "./assistantRoutingRequests.js";
@@ -37,16 +37,28 @@ const runFacts = (run) => ({
   ...(Array.isArray(run.parts) ? { parts: run.parts.map(partFacts) } : {})
 });
 
-// What the person's Fix it sends (the chat's useVibe64Passes.js), which the automatic fix sends the same way.
-const FIX_IT_MESSAGE = "Fix what stopped the plan.";
 // The chat's line as the automatic fix starts.
-const AUTOMATIC_FIX_NOTICE = "The plan's final check failed: Vibe64 has the AI fix it once, as Fix it does, then runs the check again.";
+const AUTOMATIC_FIX_NOTICE = "The plan's final check failed: Vibe64 has the AI fix it once, then runs the check again.";
+
+/**
+ * A stop as this module still describes it (checkStop's `{ reason, message, summary?, ... }`) as the plan's `waiting`
+ * (planWaiting, 15 Dec 2026): its reason is the kind and its summary the why; where it stopped is the record's phase.
+ * @param {{ reason: string, summary?: string }} stop
+ */
+const waitingOf = ({ reason, summary, ...facts }) => planWaiting({ ...facts, kind: reason, why: summary });
+
+/**
+ * Whether the plan's record is in its final check and not waiting for the person, paused or not: a check that ends
+ * while the person paused the plan still records its result (15 Dec 2026).
+ * @param {{ phase?: string, waiting?: object } | null} record the plan's record
+ */
+const checkingNow = (record) => record?.phase === "checking" && !record.waiting;
 
 /** Labels as words read them: "a", "a and b", "a, b and c". */
 const joined = (labels) => (labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`);
 
 /**
- * Why a final check stopped the plan, from the runner's answer: every failing part (or the run, from a host that names
+ * Why a final check left the plan waiting, from the runner's answer: every failing part (or the run, from a host that names
  * no parts), each with its command and exit, the files its output named and the run to follow for its full log, their
  * first error lines (each part's under its label when several failed), and any parts a host never ran; or, for a
  * refusal, why it couldn't run. Null when it passed. A host that stopped the run once its parts' failures reached its
@@ -57,10 +69,10 @@ const joined = (labels) => (labels.length < 2 ? labels.join("") : `${labels.slic
  */
 function checkStop(answer) {
   // A check stopped from outside while the plan was Checking (the AI's `check stop` at the person's word; the person's
-  // own Stop stops the plan first): nothing failed, and Retry runs it again (11 Dec 2026, public's "general", told the
-  // check "couldn't run" and asked the AI why).
+  // own Stop leaves the plan waiting first): nothing failed, and the person's next message runs it again (11 Dec 2026,
+  // public's "general", told the check "couldn't run" and asked the AI why).
   if (answer?.refusal?.reason === "stopped") {
-    return { reason: "check-stopped", message: "The plan's final check was stopped before it finished: Retry runs it again." };
+    return { reason: "check-stopped", message: "The plan's final check was stopped before it finished: your next message runs it again." };
   }
   if (answer?.refusal) {
     const { reason, part = "", runId = "" } = answer.refusal;
@@ -92,38 +104,41 @@ function checkStop(answer) {
 }
 
 /**
- * What the report turn asks once a final check stopped the plan: it only explains, in its own reply, in plain words (the
- * owner, 9 Dec 2026: "always explained clearly why something isn't quite right and what the user should do -- written
- * in the ai message"). For a failure, what failed (the parts and the test files they named), why (the environment or
- * the code, CHECK_ENVIRONMENT_FIRST), what was tried (the automatic fix, `fixed`) and what the person should do; for a
- * check that couldn't run, which check, why and what to do. Never the commands, check ids or log lines, unless asked.
- * @param {{ reason: string, message: string, firstLines?: string[], log?: string }} stopped the plan's Stopped record
- * @param {boolean} fixed the request's automatic fix ran before this failure
+ * What the report turn asks once a final check left the plan waiting for the person: it only explains, in its own
+ * reply, in plain words (the owner, 9 Dec 2026: "always explained clearly why something isn't quite right and what the
+ * user should do -- written in the ai message"). For a failure, what failed (the parts and the test files they named),
+ * why (the environment or the code, CHECK_ENVIRONMENT_FIRST), what was tried (the automatic fix, `fixed`) and what the
+ * person should do; for a check that couldn't run, which check, why and what to do. Never the commands, check ids or
+ * log lines, unless asked.
+ * @param {{ kind: string, message: string, firstLines?: string[], log?: string }} stopped why the plan waits (its `waiting`)
+ * @param {boolean} fixed the plan's automatic fix ran before this failure (`automaticFix: "used"`)
  * @returns {{ displayMessage: string, message: string }}
  */
 function reportWords(stopped, fixed) {
   const lines = stopped.firstLines?.length ? `\n\nIts first error lines:\n${stopped.firstLines.join("\n")}` : "";
   const log = stopped.log ? `\n\nThe full log: ${stopped.log}` : "";
   const quiet = "Do not quote commands, check ids or log lines unless they ask.";
-  if (stopped.reason === "check-not-run") {
+  if (stopped.kind === "check-not-run") {
     return {
       displayMessage: "Why couldn't the final check run?",
-      message: "The plan's final check couldn't run, so the plan has stopped: nothing in the code failed, and nothing was fixed. " +
-        "This turn only explains: change no files, run no fix and no check. Find out why it couldn't run: the test machine " +
-        "and its log, the services and the environment it needs. Then tell the person, in plain words, in your reply: which " +
-        "check couldn't run and why, and what they should do: Retry once that is sorted, or what only they can do. " +
+      message: "The plan's final check couldn't run, so the plan waits for the person: nothing in the code failed, and " +
+        "nothing was fixed. This turn only explains: change no files, run no fix and no check. Find out why it couldn't run: " +
+        "the test machine and its log, the services and the environment it needs. Then tell the person, in plain words, in " +
+        "your reply: which check couldn't run and why, and what they should do: tell me when it's sorted: your next message " +
+        "carries the plan on and runs the check again; or what only they can do. " +
         `${quiet}\n\nWhy it couldn't run: ${stopped.message}${log}`
     };
   }
-  const tried = fixed ? "Vibe64 already had the AI fix it once (Fix it) and ran the check again, which failed again"
-    : "nothing yet: Fix it has the AI fix it";
+  const tried = fixed ? "Vibe64 already had the AI fix it once and ran the check again, which failed again"
+    : "nothing yet: the person's next message has the AI fix it and runs the check again";
   return {
     displayMessage: "What failed in the final check?",
-    message: `The plan's final check failed${fixed ? " again after one automatic fix" : ""}, so the plan has stopped. This turn ` +
-      `only explains: change no files, run no fix. ${CHECK_ENVIRONMENT_FIRST} Then tell the person, in plain words, in your ` +
-      "reply: what failed (each failing part, and the test files it named), why you think it failed (the environment or " +
-      `the code, and the evidence), what was tried (${tried}), and what they should do next: Retry, once an environmental ` +
-      `cause is fixed; a decision only they can make; or a fix outside the code. ${quiet}` +
+    message: `The plan's final check failed${fixed ? " again after one automatic fix" : ""}, so the plan waits for the person. ` +
+      `This turn only explains: change no files, run no fix. ${CHECK_ENVIRONMENT_FIRST} Then tell the person, in plain words, ` +
+      "in your reply: what failed (each failing part, and the test files it named), why you think it failed (the environment " +
+      `or the code, and the evidence), what was tried (${tried}), and what they should do next: once an environmental cause ` +
+      "is fixed, tell me when it's sorted: your next message carries the plan on and runs the check again; a decision only " +
+      `they can make; or a fix outside the code. ${quiet}` +
       `\n\nThe failure: ${stopped.message}${lines}${log}`
   };
 }
@@ -148,21 +163,21 @@ function reportWords(stopped, fixed) {
  *   and Deslop, for a plan an earlier editor sent to its check before that review completed it
  * @param {{ allowAuto: boolean }} dependencies.routingState whether this chat takes Vibe64's own turns (the failed
  *   check's automatic fix and its report turn), as the plan's Review and Deslop does
- * @param {(sessionId: string, input: object, options: object) => Promise<object>} dependencies.send the person's own
- *   send (admission's), which the automatic fix goes through as their Fix it does
  */
 function createAssistantRoutingPlanChecks({
-  records, delivery, planFinish, exclusiveAtTurnEnd, checkRunner, settleRefusedStep, agent, serverRun, reviewFirst, logger, routingState,
-  send
+  records, delivery, planFinish, exclusiveAtTurnEnd, checkRunner, settleRefusedStep, agent, serverRun, reviewFirst, logger, routingState
 }) {
   // A refused step the person's own running turn carries on once it ends.
   const personsTurnCarries = (context, state, error) => takePersonsTurn({ agent, records, serverRun }, context, state, error);
   /**
-   * Stops the plan (records.stopPlan) and ends the request that worked it: nothing is left to continue or wait for,
-   * so only the person's Fix it or Retry goes on.
+   * Leaves the plan waiting for the person (records.waitForPerson), still on, and ends the request that worked it:
+   * nothing is left to continue, and the person's next message carries the plan on (15 Dec 2026: no Stopped state).
+   * @param {object} context under the session's lock
+   * @param {object} state the request that worked the plan
+   * @param {ReturnType<typeof planWaiting>} waiting why the plan waits (planWaiting)
    */
-  async function stopWithRequest(context, state, stop) {
-    await records.stopPlan(context, stop);
+  async function waitWithRequest(context, state, waiting) {
+    await records.waitForPerson(context, waiting);
     endWithPlan(state);
     delete state.planVerification;
     await records.save(context, state);
@@ -171,12 +186,17 @@ function createAssistantRoutingPlanChecks({
   /**
    * A plan's next turn the delivery refused: one whose message may have left waits for Check delivery
    * (settleRefusedStep), as it may be running; one refused because the person's own turn runs waits for that turn's end,
-   * which carries the plan on (takePersonsTurn); any other that never left stops the plan with why.
+   * which carries the plan on (takePersonsTurn); any other that never left leaves the plan waiting for the person, saying
+   * why.
    */
   async function refusedStep(context, state, error) {
     if (state.attemptedMessageId) return settleRefusedStep(context, state, error);
     if (await personsTurnCarries(context, state, error)) return;
-    await stopWithRequest(context, state, { reason: "ended", message: `The plan's next turn couldn't start: ${error.message}` });
+    await waitWithRequest(context, state, planWaiting({
+      kind: "ended",
+      why: "the plan's next turn couldn't start",
+      message: `The plan's next turn couldn't start: ${error.message}`
+    }));
   }
 
   /**
@@ -201,7 +221,7 @@ function createAssistantRoutingPlanChecks({
       text: quick ? "The plan is built and reviewed: the full test suite is off for this chat, so Vibe64 runs the project's quick " +
         "check before saving." : "The plan is built and reviewed: Vibe64 runs its final check, the project's whole Verification, once."
     });
-    // Its signal aborts when the plan stops while it runs.
+    // Its signal aborts when the plan starts waiting for the person while it runs.
     // The request as it is now: the check's end uses it if a message replaced the request meanwhile (E81).
     return {
       messageId: state.messageId,
@@ -243,7 +263,7 @@ function createAssistantRoutingPlanChecks({
       });
       return { skipped: true, finished: await checkEnded(context, state, null) };
     }
-    await records.recordPlanState(context, { state: "checking" });
+    await records.recordPhase(context, "checking");
     state.planVerification = { status: "running", startedAt: new Date().toISOString() };
     state.status = "working";
     if (checkRunner) {
@@ -269,7 +289,9 @@ function createAssistantRoutingPlanChecks({
       if (state.attemptedMessageId) {
         await settleRefusedStep(context, state, error);
       } else if (!await personsTurnCarries(context, state, error)) {
-        await stopWithRequest(context, state, { reason: "check-not-run", message: `The plan's final check couldn't start: ${error.message}` });
+        await waitWithRequest(context, state, planWaiting({
+          kind: "check-not-run", message: `The plan's final check couldn't start: ${error.message}`
+        }));
       }
     }
     return null;
@@ -284,14 +306,14 @@ function createAssistantRoutingPlanChecks({
    * @returns {Promise<object>} what runPlanCheck runs after the lock
    */
   async function checkAgain(context, state) {
-    await records.recordPlanState(context, { state: "checking" });
+    await records.recordPhase(context, "checking");
     return hostCheck(context, state, new Date().toISOString(), quickInstead(context));
   }
 
   /**
    * After the lock: the host's runner runs the whole Verification, every part, then, under the
-   * lock, the plan is Done or Stopped. A plan stopped meanwhile (the person's message or Stop, which also abort the
-   * runner's signal) or a request replaced is left as it is. A check the chat's switch skipped runs nothing: its
+   * lock, the plan is Done or waits for the person. A plan that started waiting meanwhile (the person's Stop, which also
+   * aborts the runner's signal) is left as it is. A check the chat's switch skipped runs nothing: its
    * finished plan is saved as automatic save says.
    * @param {string} sessionId
    * @param {{ messageId: string, session: object, running: { signal: AbortSignal, end: () => boolean } }
@@ -302,7 +324,7 @@ function createAssistantRoutingPlanChecks({
     if (pending.skipped) return planFinish.saveFinished(sessionId, pending.finished);
     let answer;
     let current = true;
-    // The session's tree: a part that passed on the same tree doesn't run again, so Retry or Resume goes on at the
+    // The session's tree: a part that passed on the same tree doesn't run again, so the check run again goes on at the
     // part where the check stopped (E79, 8 Dec 2026).
     const tree = await treeIdentity(pending.session).catch(() => "");
     try {
@@ -312,17 +334,18 @@ function createAssistantRoutingPlanChecks({
     } catch (error) {
       answer = { refusal: { reason: error.message } };
     } finally {
-      // Whether this run was still the session's final check as it ended: Stop forgets it, and a Retry after that runs
+      // Whether this run was still the session's final check as it ended: Stop forgets it, and a check run again after that runs
       // a check of its own. A message replaces the request, never the check.
       current = pending.running.end() !== false;
     }
     let finished = null;
     await exclusiveAtTurnEnd(sessionId, {}, async context => {
-      // The check's end is the plan's while the plan is still Checking (only Stop stops it). A message may have replaced
-      // the check's request meanwhile (E81): then the plan ends with the check's own request as it was, and the
-      // message's request goes on untouched.
-      if ((await readPlanState(context))?.state !== "checking") return;
-      // A newer final check runs now (Retry after a Stop whose run took a while to end): this run's late answer is not
+      // The check's end is the plan's while the plan is still Checking (only Stop stops it), paused or not: Pause lets a
+      // running check finish and record its result (15 Dec 2026). A message may have replaced the check's request
+      // meanwhile (E81): then the plan ends with the check's own request as it was, and the message's request goes on
+      // untouched.
+      if (!checkingNow(await readPlanState(context))) return;
+      // A newer final check runs now (run again after a Stop whose run took a while to end): this run's late answer is not
       // its, and neither stops nor changes it, whatever request a message made meanwhile.
       if (!current) return;
       const state = await read(context.runtime.store, sessionId);
@@ -333,8 +356,9 @@ function createAssistantRoutingPlanChecks({
         // the new tree needs.
         const changed = !own && !checkStop(answer) && tree && await treeIdentity(pending.session).catch(() => "") !== tree;
         if (changed) {
-          const message = "The code changed while the plan's final check ran: Resume runs it on the new code.";
-          await records.stopPlan(context, { reason: "message", stoppedIn: "checking", message });
+          // Never rerun by itself: the person's next message runs it on the new code.
+          const message = "The code changed while the plan's final check ran: your next message runs it on the new code.";
+          await records.waitForPerson(context, planWaiting({ kind: "check-stale", message }));
         } else {
           // A project with no quick check (`none`) is Done as the switch says; a quick check's pass is no full-suite pass.
           const run = answer?.none ? null : answer;
@@ -348,11 +372,13 @@ function createAssistantRoutingPlanChecks({
           finished = await checkEnded(context, request, checkStop(run || { exit: 0 }), run, { saves: own, suitePassed });
         }
       } catch (error) {
-        // Whatever fails as the check ends (its notice, the plan's archive) stops the plan with why: never Checking
-        // with nothing running.
-        const message = `The plan's final check ended, but Vibe64 couldn't finish it: ${error.message}`;
-        if (own) await stopWithRequest(context, state, { reason: "check-not-run", stoppedIn: "checking", message });
-        else await records.stopPlan(context, { reason: "check-not-run", stoppedIn: "checking", message });
+        // Whatever fails as the check ends (its notice, the plan's archive) leaves the plan waiting for the person, saying
+        // why: never Checking with nothing running.
+        const waiting = planWaiting({
+          kind: "check-not-run", message: `The plan's final check ended, but Vibe64 couldn't finish it: ${error.message}`
+        });
+        if (own) await waitWithRequest(context, state, waiting);
+        else await records.waitForPerson(context, waiting);
       }
     });
     await afterCheck(sessionId, finished);
@@ -361,9 +387,9 @@ function createAssistantRoutingPlanChecks({
   /**
    * Starts the final check beginPlanCheck or checkAgain began (runPlanCheck), after the lock, and never waits for it to
    * end: a whole Verification runs for as long as it takes (about 40 minutes for a large project), and nothing that
-   * starts it waits that long. The person's Retry answers at once (7 Dec 2026: it held the chat for the whole check),
-   * and restart recovery goes on to the next session's resume (10 Dec 2026: every session after it would have waited).
-   * Routing's close waits for it, so it writes nothing once routing has closed.
+   * starts it waits that long. The person's message or Resume answers at once (7 Dec 2026: what carried the plan on
+   * then held the chat for the whole check), and restart recovery goes on to the next session's resume (10 Dec 2026:
+   * every session after it would have waited). Routing's close waits for it, so it writes nothing once routing has closed.
    * @param {string} sessionId
    * @param {Parameters<typeof runPlanCheck>[1]} pending what beginPlanCheck or checkAgain answered
    */
@@ -381,28 +407,13 @@ function createAssistantRoutingPlanChecks({
   }
 
   /**
-   * What follows a final check's end after the lock: the plan's one automatic fix (checkEnded), sent as the person's
-   * Fix it is, through the same admission, words and turn; or the finished plan's save (planFinish.saveFinished). A Fix
-   * it refused (the person pressed Retry meanwhile, say) is logged, and the plan stays as that left it.
+   * What follows a final check's end after the lock: the finished plan's save (planFinish.saveFinished); nothing for a
+   * check that left the plan waiting or started its automatic fix, which checkEnded delivered under the lock.
    * @param {string} sessionId
-   * @param {{ automaticFix: { user: object | null } } | object | null} ended what checkEnded answered
+   * @param {object | null} ended what checkEnded answered
    */
-  async function afterCheck(sessionId, ended) {
-    if (!ended?.automaticFix) return planFinish.saveFinished(sessionId, ended);
-    const { user } = ended.automaticFix;
-    try {
-      const input = { messageId: randomUUID(), message: FIX_IT_MESSAGE, passAction: "fix", submissionKind: "send" };
-      await send(sessionId, input, { automaticFix: true, ...(user ? { vibe64User: user } : {}) });
-    } catch (error) {
-      logOperationalEvent(logger, "warn", {
-        component: "vibe64.plan_check",
-        event: "vibe64.plan_check.automatic_fix_refused",
-        sessionId,
-        code: error?.code,
-        error: error?.message
-      }, "The failed final check's automatic Fix it could not start.");
-    }
-    return null;
+  function afterCheck(sessionId, ended) {
+    return planFinish.saveFinished(sessionId, ended);
   }
 
   /**
@@ -414,10 +425,10 @@ function createAssistantRoutingPlanChecks({
    */
   async function reportPart(sessionId, { label, index, count, checkId }) {
     await exclusiveAtTurnEnd(sessionId, {}, async context => {
-      if ((await readPlanState(context))?.state !== "checking") return;
+      if (!checkingNow(await readPlanState(context))) return;
       if (Number.isSafeInteger(index) && Number.isSafeInteger(count) && typeof label === "string") {
         const named = typeof checkId === "string" && checkId ? { checkId } : {};
-        await records.recordPlanState(context, { state: "checking", part: { index, count, label, ...named } });
+        await records.recordPhase(context, "checking", { part: { index, count, label, ...named } });
       }
     });
   }
@@ -440,9 +451,9 @@ function createAssistantRoutingPlanChecks({
   }
 
   /**
-   * When Vibe64 may start a turn of its own once a final check stopped the plan (its automatic fix or its report turn):
-   * "now"; "after-answer" while a request of the person's is unresolved (a message the check ran beside, E81, whose
-   * answer runs, is being sent, or asked them something): Vibe64 starts nothing beside it, and the end of its turn
+   * When Vibe64 may start a turn of its own once a final check left the plan waiting (its automatic fix or its report
+   * turn): "now"; "after-answer" while a request of the person's is unresolved (a message the check ran beside, E81,
+   * whose answer runs, is being sent, or asked them something): Vibe64 starts nothing beside it, and the end of its turn
    * starts it (owedAtTurnEnd); or "never", in a chat that takes no automatic turns or with a goal running.
    * @param {object} context under the session's lock
    * @param {object | null} state the check's request, or null at a turn's end
@@ -458,73 +469,131 @@ function createAssistantRoutingPlanChecks({
   }
 
   /**
-   * What explains a stop now (explainStop): the automatic fix's notice, its sender for afterCheck, or the report turn,
-   * on the chat's request as it is (`current`).
-   * @param {"fix" | "report"} explains
-   * @param {{ fixed: boolean, user: object | null, noticeOf: object }} how
+   * A failed final check's one automatic fix, Vibe64's own turn (as its Review and Deslop is, startPlanReview), on the
+   * chat's request as it is (`state`): the plan is recorded Building with its fix used (`automaticFix: "used"`, 15 Dec
+   * 2026: the plan keeps it, not the request), a plan its Review and Deslop completed opens again, and the plan's
+   * implementation is told what failed (admission's fixRequest), on Junior in Auto as Implement plan sends it, or the
+   * chat's own role. Its report of the plan finished goes through its Review and Deslop to the check again. A fix that
+   * can't start leaves the plan waiting with the failure, unless its message may have left (Check delivery).
+   * @param {object} context under the session's lock
+   * @param {object} state the request the fix goes on
+   * @param {ReturnType<typeof planWaiting>} failed the check's failure (planWaiting, kind check-failed)
+   * @param {object} noticeOf the request whose chat line says the fix starts
    */
-  async function explainStop(context, current, explains, { fixed, user, noticeOf }) {
-    if (explains === "fix") {
-      await records.writeNotice(context, noticeOf, { messageId: `assistant-plan-check-fixing:${noticeKey(noticeOf)}`, text: AUTOMATIC_FIX_NOTICE });
-      return { automaticFix: { user } };
+  async function fixOnce(context, state, failed, noticeOf) {
+    let plan = await readWorkPlan(context);
+    if (plan?.status === "completed") {
+      await manageWorkPlan(context, { operation: "reopen", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "senior");
+      plan = await readWorkPlan(context);
     }
-    if (current) await reportFailure(context, current, fixed);
-    return null;
+    if (!plan) return waitWithRequest(context, state, failed);
+    await records.recordPlanState(context, { on: true, phase: "building", automaticFix: "used" }, { partOnly: false });
+    await records.writeNotice(context, noticeOf, { messageId: `assistant-plan-check-fixing:${noticeKey(noticeOf)}`, text: AUTOMATIC_FIX_NOTICE });
+    endWithPlan(state);
+    for (const field of ["planVerification", "wholeChecks", "checkAfterAnswer"]) delete state[field];
+    Object.assign(state, {
+      planInvolved: true,
+      planReview: false,
+      workflow: true,
+      review: state.mode === "auto",
+      reviewsPlan: true,
+      reason: "implementation",
+      workPlan: plan,
+      resolvedMode: state.mode === "auto" ? "junior" : state.mode
+    });
+    await records.prepareFollowup(context, state, "implementation");
+    const { message, displayMessage } = fixRequest(failed, state.mode, plan, runsFullTestSuite(context.session.metadata));
+    state.followup = { ...state.followup, message, displayMessage };
+    state.status = "working";
+    await records.save(context, state);
+    try {
+      await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
+    } catch (error) {
+      logOperationalEvent(logger, "warn", {
+        component: "vibe64.plan_check",
+        event: "vibe64.plan_check.automatic_fix_refused",
+        sessionId: context.session.sessionId,
+        code: error?.code,
+        error: error?.message
+      }, "The failed final check's automatic fix could not start.");
+      if (state.attemptedMessageId) return settleRefusedStep(context, state, error);
+      await waitWithRequest(context, state, failed);
+    }
   }
 
   /**
-   * A turn ended: a final check that stopped the plan while a turn of the person's ran (ownTurnWhen "after-answer")
-   * owes its automatic fix or its report turn (the Stopped record's `owed`), and Vibe64 starts it now, through the same
-   * path, once no turn runs. The person's Stop of that turn, or a chat that takes no automatic turns now, drops it.
-   * Cheap at every turn's end: one read of the plan's state.
+   * What follows a check that left the plan waiting, now, on the chat's request as it is (`current`): the automatic fix
+   * (fixOnce) or the report turn (reportFailure).
+   * @param {"fix" | "report"} explains
+   * @param {{ fixed: boolean, failed: ReturnType<typeof planWaiting>, noticeOf: object }} how
+   */
+  async function explainStop(context, current, explains, { fixed, failed, noticeOf }) {
+    if (!current) return;
+    if (explains === "fix") return fixOnce(context, current, failed, noticeOf);
+    return reportFailure(context, current, fixed);
+  }
+
+  /**
+   * A turn ended: a final check that left the plan waiting while a turn of the person's ran (ownTurnWhen
+   * "after-answer") owes its automatic fix or its report turn (the waiting's `owed`), and Vibe64 starts it now, through
+   * the same path, once no turn runs. The person's Stop of that turn, or a chat that takes no automatic turns now, drops
+   * it. Cheap at every turn's end: one read of the plan's state.
    * @param {object} context under the session's lock
-   * @returns {Promise<object | null>} what afterCheck does after the lock
    */
   async function owedAtTurnEnd(context) {
     const planState = await readPlanState(context).catch(() => null);
-    const owed = planState?.state === "stopped" ? planState.stopped?.owed : "";
-    if (!owed) return null;
+    const owed = planState?.waiting?.owed || "";
+    // A paused plan starts nothing (15 Dec 2026): what it owes stays recorded.
+    if (!owed || planState.on === false) return;
     const when = await ownTurnWhen(context, null);
-    if (when === "after-answer") return null;
+    if (when === "after-answer") return;
     const current = await read(context.runtime.store, context.session.sessionId);
-    const { owed: _owed, ...stopped } = planState.stopped;
-    await records.recordPlanState(context, { state: "stopped", stopped });
-    if (when === "never" || !current || current.stopped) return null;
-    const fixed = stopped.summary === PLAN_STOP_AFTER_FIX;
-    return explainStop(context, current, owed, { fixed, user: current.submittedBy || null, noticeOf: current });
+    const { owed: _owed, ...waiting } = planState.waiting;
+    const { at: _at, ...record } = planState;
+    await records.recordPlanState(context, { ...record, waiting }, { partOnly: false });
+    if (when === "never" || !current || current.stopped) return;
+    await explainStop(context, current, owed, { fixed: planState.automaticFix === "used", failed: waiting, noticeOf: current });
   }
 
   /**
    * The final check ended: passed, the plan is Done (finishPlan; its passes are recorded only for a host's own run,
    * `run`) and the full test suite's pass is recorded (a host's run, or the AI's turn's report, `suitePassed`; a plan
-   * finished without its suite records none); otherwise it stops with why. A failure the request's automatic fix hasn't
-   * met yet gets that fix (afterCheck sends it), unless Vibe64 may take no turn now or the chat's one model only reads a
-   * plan (Custom, as Fix it refuses); one after it stops the plan with its short headline (PLAN_STOP_AFTER_FIX). A host's
-   * run that stops the plan gets the report turn, whose reply explains it, a message's request the check ran beside
-   * (E81) included; the AI's own check turn is its own report. While the person's own turn runs, the stop owes them,
-   * and that turn's end starts them (owedAtTurnEnd).
-   * @returns {Promise<object | null>} what afterCheck does after the lock: the automatic fix, or saveFinished's input
+   * finished without its suite records none); otherwise the plan waits for the person, still on, saying why. A failure
+   * while the plan's one automatic fix is unused (its record's `automaticFix`) gets that fix now (fixOnce), unless the
+   * person paused the plan, Vibe64 may take no turn now or the chat's one model only reads a plan (Custom); one after
+   * it waits with its short headline (CHECK_FAILED_AFTER_FIX). A host's run that leaves the plan waiting gets the report
+   * turn, whose reply explains it, a message's request the check ran beside (E81) included; the AI's own check turn is
+   * its own report. While the person's own turn runs, the fix or report is owed, and that turn's end starts it
+   * (owedAtTurnEnd).
+   * @returns {Promise<object | null>} what afterCheck does after the lock: saveFinished's input, or null
    */
   async function checkEnded(context, state, stop, run = null, { saves = true, suitePassed = Boolean(run) } = {}) {
     if (stop) {
-      const fixed = state.automaticFix === true;
+      const planState = await readPlanState(context).catch(() => null);
+      const fixed = planState?.automaticFix === "used";
       // A check whose request a message replaced (`saves` false) is the plan's alone: every request of the chat's is
       // the person's, even one its own end is told as (a check run again after a restart, checkAgain).
       const when = await ownTurnWhen(context, saves ? state : null);
-      // A failure the automatic fix hasn't met gets it (not in a Custom chat, as Fix it refuses there); a host's run
-      // that stops the plan gets the report turn; the AI's own check turn is its own report.
-      // A stopped check has nothing to explain: its stop says so, and Retry runs it again.
-      const explains = stop.reason === "check-failed" && !fixed && !["custom", "fix"].includes(state.mode) ? "fix"
+      // A failure the automatic fix hasn't met gets it (not in a Custom chat, whose one model only reads a plan); a
+      // host's run that leaves the plan waiting gets the report turn; the AI's own check turn is its own report. A
+      // stopped check has nothing to explain: its message says so, and the person's next message runs it again. A check
+      // that ends while the person paused the plan records its result and starts nothing after it (15 Dec 2026).
+      const explains = planState?.on === false ? "" : stop.reason === "check-failed" && !fixed && !["custom", "fix"].includes(state.mode) ? "fix"
         : run && stop.reason !== "check-stopped" ? "report" : "";
-      const afterFix = stop.reason === "check-failed" && fixed ? { summary: PLAN_STOP_AFTER_FIX } : {};
-      const owed = when === "after-answer" && explains ? { owed: explains } : {};
-      const record = { ...afterFix, ...stop, ...owed, stoppedIn: "checking" };
-      if (saves) await stopWithRequest(context, state, record);
-      else await records.stopPlan(context, record);
-      if (when !== "now" || !explains) return null;
-      // The report follows the chat's request as it is now: the check's own, or the answered message's that replaced it.
+      const afterFix = stop.reason === "check-failed" && fixed ? { summary: CHECK_FAILED_AFTER_FIX } : {};
+      const failed = waitingOf({ ...afterFix, ...stop });
+      // The fix now goes on the chat's request as it is: the check's own, or the answered message's that replaced it.
       const current = saves ? state : await read(context.runtime.store, context.session.sessionId);
-      return explainStop(context, current, explains, { fixed, user: state.submittedBy || null, noticeOf: state });
+      if (explains === "fix" && when === "now" && current) {
+        await fixOnce(context, current, failed, state);
+        return null;
+      }
+      const owed = when === "after-answer" && explains ? { owed: explains } : {};
+      const waiting = waitingOf({ ...afterFix, ...stop, ...owed });
+      if (saves) await waitWithRequest(context, state, waiting);
+      else await records.waitForPerson(context, waiting);
+      if (when === "now" && explains) await explainStop(context, current, explains, { fixed, failed, noticeOf: state });
+      return null;
     }
     const plan = await readWorkPlan(context);
     if (!plan || !saves && plan.status === "active") {
@@ -554,16 +623,16 @@ function createAssistantRoutingPlanChecks({
   }
 
   /**
-   * The plan stopped at a host's final check (it failed after its automatic fix, or it couldn't run): one Senior turn,
-   * Vibe64's own as the plan's Review and Deslop is (and gated as its automatic fix is, ownTurnWhen), explains it in its
-   * reply (reportWords), the environment first. It fixes nothing and changes nothing the plan's record says: Fix it and
-   * Retry stay the person's. It is no step of the plan, so its end completes the request. A refused delivery is logged
-   * and leaves the plan Stopped as it is.
+   * The plan waits for the person after a host's final check (it failed after its automatic fix, or it couldn't run):
+   * one Senior turn, Vibe64's own as the plan's Review and Deslop is (and gated as its automatic fix is, ownTurnWhen),
+   * explains it in its reply (reportWords), the environment first. It fixes nothing and changes nothing the plan's
+   * record says: the person's next message carries the plan on. It is no step of the plan, so its end completes the
+   * request. A refused delivery is logged and leaves the plan waiting as it is.
    * @param {object} state the chat's request, which the report turn follows
    * @param {boolean} fixed the plan's automatic fix ran before this failure
    */
   async function reportFailure(context, state, fixed) {
-    const stopped = (await readPlanState(context))?.stopped;
+    const stopped = (await readPlanState(context))?.waiting;
     if (!stopped) return;
     // What the request still kept of its own step (an answered message's outcome, say) ends with it.
     endWithPlan(state);
@@ -582,8 +651,8 @@ function createAssistantRoutingPlanChecks({
         sessionId: context.session.sessionId,
         code: error?.code,
         error: error?.message
-      }, "The stopped final check's report turn could not start.");
-      // One whose message may have left waits for Check delivery; one that never left ends: the plan stays Stopped.
+      }, "The failed final check's report turn could not start.");
+      // One whose message may have left waits for Check delivery; one that never left ends: the plan waits as it is.
       if (state.attemptedMessageId) return settleRefusedStep(context, state, error);
       endWithPlan(state);
       await records.save(context, state);
@@ -592,7 +661,7 @@ function createAssistantRoutingPlanChecks({
 
   /**
    * The AI turn that ran the final check, without a host runner, ended: complete is its pass; any other report, or
-   * none, stops the plan with what it said.
+   * none, leaves the plan waiting for the person with what it said.
    * @param {{ decision: string, explanation: string } | null} outcome its report, when it made one for this turn
    */
   function checkTurnEnded(context, state, outcome) {
@@ -611,8 +680,8 @@ function createAssistantRoutingPlanChecks({
     owedAtTurnEnd,
     checkTurnEnded,
     refusedStep,
-    stopWithRequest
+    waitWithRequest
   });
 }
 
-export { checkStop, createAssistantRoutingPlanChecks, runFacts };
+export { AUTOMATIC_FIX_NOTICE, checkStop, createAssistantRoutingPlanChecks, reportWords, runFacts };

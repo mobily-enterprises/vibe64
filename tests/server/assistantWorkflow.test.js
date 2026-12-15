@@ -3,6 +3,7 @@ import test from "node:test";
 import { fixture, planCommands, publishPlanFixture, planDocument, reportOutcome } from "../fixtures/assistantRouting.js";
 import { startPlan } from "../fixtures/assistantPlanFlow.js";
 import { manageWorkPlan, readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { planRunState } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { parseRoutingDecision, assistantWorkflowInstructions, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantWorkflowUpgradeChanges } from "@local/vibe64-runtime/shared/assistantWorkflowUpgrade";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
@@ -29,9 +30,12 @@ async function review(f) { await execute(f); await finish(f, "handoff"); }
 const noticeTexts = f => [...f.notices.values()].map(turn => turn.system.text);
 const started = f => noticeTexts(f).filter(text => text.includes("started automatically"));
 const AUTO_SAVE_STARTED = "Save started automatically (Chat settings: Automatically save changes)";
-// Why the plan stopped (shared/planState.js), when it did.
-const stopReason = async f => (await readPlanState(f.context))?.stopped?.reason;
-const retry = (messageId = "retry-1") => ({ messageId, message: "Retry the plan.", passAction: "continue", submissionKind: "send" });
+// Why the plan waits for the person (shared/planState.js, its waiting kind), when it does.
+const waitingKind = async f => (await readPlanState(f.context))?.waiting?.kind;
+// Where the plan's record leaves it: working, checking, waiting or paused (planRunState).
+const runState = async f => planRunState(await readPlanState(f.context));
+// The person's next message, which carries a plan that waits for them on.
+const goOn = (messageId = "next-1") => ({ messageId, message: "Go on.", submissionKind: "send" });
 // A notice of a plan's pass starting, or of one that can't run.
 const passNotices = f => noticeTexts(f).filter(text => / started: the plan's next pass | can't run: /u.test(text));
 
@@ -145,14 +149,14 @@ for (const stage of ["implementation", "review"]) test(`continue retains ${stage
   assert.equal(f.state().status, "working"); assert.equal(f.helperCalls(), 1);
 });
 
-// The simple plan machine (7 Dec 2026): a plan step that waits stops the plan (11 Dec 2026, sas geoff: it stopped as
-// "ended"), waiting for what it names; nothing goes on by itself, and the next message the session receives carries it on,
-// as Retry would (14 Dec 2026, the owner: "It's insane that it asks me to retry").
-for (const stage of ["implementation", "review"]) test(`wait at ${stage} stops the plan, and the next message carries it on`, async t => {
+// The plan machine (15 Dec 2026): a plan step that waits leaves the plan waiting for what it names (11 Dec 2026, sas
+// geoff: it stopped as "ended"), still on; nothing goes on by itself, and the person's next message carries it on (14 Dec
+// 2026, the owner: "It's insane that it asks me to retry").
+for (const stage of ["implementation", "review"]) test(`wait at ${stage} leaves the plan waiting for what it names, and the person's next message carries it on`, async t => {
   const f = await fixture(t); if (stage === "review") await review(f); else await execute(f);
   const count = f.sends.length;
   await finish(f, "wait", { explanation: "A required resource is unavailable.", waitsFor: "the resource to be available" });
-  assert.equal(f.state().status, "complete"); assert.equal(await stopReason(f), "wait"); assert.equal(f.sends.length, count);
+  assert.equal(f.state().status, "complete"); assert.equal(await waitingKind(f), "outside"); assert.equal(f.sends.length, count);
   await f.restart().reconcile("session-1", f.context); assert.equal(f.sends.length, count);
   await f.service.send("session-1", { messageId: "available-1", message: "The resource is available now.", submissionKind: "send" }, f.context);
   // Every item is proven: the message goes on with its Review and Deslop, which reads it first.
@@ -160,19 +164,20 @@ for (const stage of ["implementation", "review"]) test(`wait at ${stage} stops t
   assert.match(f.sends.at(-1).input.message, /The resource is available now\./u);
 });
 
-for (const state of ["completed", "failed", "interrupted"]) test(`native ${state} without an outcome cannot complete or advance review: the plan stops`, async t => {
+for (const state of ["completed", "failed", "interrupted"]) test(`native ${state} without an outcome cannot complete or advance review: the plan waits for the person`, async t => {
   const f = await fixture(t); await review(f); const before = f.state();
   await f.service.afterTurn("session-1", end(before, state), f.context);
-  assert.equal((await readPlanState(f.context)).state, "stopped"); assert.equal(f.sends.length, 2);
+  assert.equal(await runState(f), "waiting"); assert.equal(f.sends.length, 2);
   assert.equal((await readWorkPlan(f.context)).status, "active");
 });
 
-test("Stop during review suppresses a late outcome and the plan's Retry starts a new Senior turn", async t => {
+test("Stop during review suppresses a late outcome and the person's next message starts a new Senior turn", async t => {
   const f = await fixture(t); await review(f); await report(f, "continue"); const old = f.state();
   assert.equal(await f.service.cancel("session-1", f.context), false, "caller must still interrupt native work");
   await f.restart().afterTurn("session-1", end(old), f.context);
-  assert.equal(f.sends.length, 2); assert.equal(f.state().stopped, true); assert.equal(await stopReason(f), "stop");
-  await f.service.send("session-1", retry(), f.context);
+  assert.equal(f.sends.length, 2); assert.equal(f.state().stopped, true); assert.equal(await waitingKind(f), "ended");
+  assert.equal((await readPlanState(f.context)).on, true, "Stop leaves the plan on");
+  await f.service.send("session-1", goOn(), f.context);
   assert.equal(f.sends.length, 3); assert.notEqual(f.sends[2].input.messageId, f.sends[1].input.messageId);
   assert.equal(f.sends[2].selection.modelId, f.assignments.senior.modelId);
 });
@@ -203,7 +208,7 @@ test("a changed plan after the outcome cannot advance the workflow", async t => 
   const plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "write", text: plan.text + "\n- [ ] Another agreed condition\n", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "senior");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(await stopReason(f), "ended"); assert.equal(f.sends.length, 1);
+  assert.equal(await waitingKind(f), "ended"); assert.equal(f.sends.length, 1);
 });
 
 test("completed work found after a restart goes on with the plan's next step once, never replayed", async t => {
@@ -222,14 +227,14 @@ test("uncertain Senior delivery is checked against its original receipt without 
   assert.equal(f.sends.length, 2); assert.equal(f.state().delivery, "accepted"); assert.equal(f.state().followup.messageId, pending.followup.messageId);
 });
 
-for (const blocked of ["goal", "question", "access"]) test(`${blocked} prevents the plan's next step: the plan stops`, async t => {
+for (const blocked of ["goal", "question", "access"]) test(`${blocked} prevents the plan's next step: the plan waits for the person`, async t => {
   const f = await fixture(t); await execute(f); await report(f, "handoff");
   if (blocked === "goal") f.agent.readGoal = async () => ({ goal: { status: "active" } });
   if (blocked === "question") f.agent.sessionState = async () => ({ turn: { active: false, waitingForInput: true } });
   if (blocked === "access") f.connections.set("codex:openai", { available: false, errorCode: "disabled", message: "Account disabled" });
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  // The plan's Review and Deslop couldn't start: the plan stops with why, and Retry goes on.
-  assert.equal((await readPlanState(f.context)).state, "stopped"); assert.equal(f.sends.length, 1);
+  // The plan's Review and Deslop couldn't start: the plan waits with why, and the person's next message goes on.
+  assert.equal(await runState(f), "waiting"); assert.equal(f.sends.length, 1);
 });
 
 const customOverride = { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex", modelProviderId: "openai",
@@ -313,9 +318,9 @@ test("Router has exactly four purposes and the agent outcome contract has four d
   assert.match(assistantWorkflowInstructions({ stage: "review" }), /continue, handoff, wait, or complete/);
 });
 
-test("two no-progress turns stop the plan; turns that make progress chain without a step limit", async t => {
+test("two no-progress turns leave the plan waiting for the person; turns that make progress chain without a step limit", async t => {
   const f = await fixture(t); await execute(f); await finish(f, "continue", { progress: false }); await finish(f, "continue", { progress: false });
-  assert.equal(await stopReason(f), "stalled"); assert.match((await readPlanState(f.context)).stopped.message, /Two turns/);
+  assert.equal(await waitingKind(f), "stalled"); assert.match((await readPlanState(f.context)).waiting.message, /Two turns/);
   const g = await fixture(t); await execute(g);
   for (let i = 0; i < 9; i++) await finish(g, "continue");
   assert.equal(g.state().status, "working"); assert.equal(g.sends.length, 10);
@@ -360,10 +365,10 @@ test("a Router disconnected after classification cannot strand an authorised rev
   assert.equal(f.state().stage, "review"); assert.equal(f.sends.length, 2); assert.equal(f.helperCalls(), 1);
 });
 
-test("Retry after two turns without progress starts a fresh allowance", async t => {
+test("the person's message after two turns without progress starts a fresh allowance", async t => {
   const f = await fixture(t); await f.service.send("session-1", request, f.context);
   await finish(f, "continue", { progress: false }); await finish(f, "continue", { progress: false });
-  await f.service.send("session-1", retry(), f.context);
+  await f.service.send("session-1", goOn(), f.context);
   await finish(f, "continue", { progress: false }); assert.equal(f.state().status, "working"); assert.equal(f.state().stalledTurns, 1);
 });
 
@@ -476,7 +481,7 @@ for (const decision of ["continue", "handoff"]) test(`a final question stops the
   assert.equal(f.sends.length, 1, "no automatic turn may start before the person answers");
   // The plan's step ends with the plan stopped on the question; the plan's stop, not the request, waits for the person.
   assert.equal(f.state().status, "complete"); assert.equal(f.state().stage, "implementation"); assert.equal(f.state().awaitingAnswer, undefined);
-  assert.equal(await stopReason(f), "question");
+  assert.equal(await waitingKind(f), "question");
 });
 
 // The AI often asks, reports its outcome and closes with one short line; the
@@ -490,7 +495,7 @@ for (const [role, decision] of [["commentary", "wait"], ["commentary", "continue
     await f.service.afterTurn("session-1", end(f.state()), f.context);
     assert.equal(f.sends.length, 1, "no automatic turn may start before the person answers");
     assert.equal(f.state().status, "complete"); assert.equal(f.state().awaitingAnswer, undefined); assert.equal(f.state().error, undefined);
-    assert.equal(await stopReason(f), "question", "the plan stops on the question, whatever outcome was reported");
+    assert.equal(await waitingKind(f), "question", "the plan stops on the question, whatever outcome was reported");
   });
 }
 
@@ -508,22 +513,22 @@ test("a final question without an outcome is never resumed from the saved reques
   assert.equal(f.sends.length, 2); assert.equal(f.sends[1].input.messageId, "answer-1"); assert.equal(f.state().messageId, "answer-1");
 });
 
-test("Stop after a plan's question marks its ended request stopped, changes no stopped plan, and the plan's Retry carries it on", async t => {
+test("Stop after a plan's question marks its ended request stopped, changes nothing of the waiting plan, and the person's answer carries it on", async t => {
   // Its turn was sent and ended asking, so nothing runs: the request already ended (a request never waits, 10 Dec 2026).
   const f = await fixture(t); await execute(f);
   await report(f, "continue"); askPerson(f);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.deepEqual([f.state().status, f.state().delivery, f.state().awaitingAnswer], ["complete", "accepted", undefined]);
-  assert.equal(await stopReason(f), "question", "the question stopped the plan");
+  assert.equal(await waitingKind(f), "question", "the plan waits for the answer");
   // Its question moved to the plan's stop, so the request holds no answer: Stop finds a sent turn, and its caller's
   // interrupt finds none running.
   assert.equal(await f.service.stop("session-1", f.context), false);
   assert.deepEqual([f.state().status, f.state().stopped, f.state().awaitingAnswer, f.state().error], ["complete", true, undefined, undefined]);
-  assert.equal(await stopReason(f), "question", "Stop changes no stopped plan");
+  assert.equal(await waitingKind(f), "question", "Stop keeps why the plan waits");
   assert.equal(f.sends.length, 1, "nothing starts by itself");
-  await f.service.send("session-1", retry(), f.context);
-  assert.equal(f.sends.length, 2, "the plan's Retry carries it on");
-  assert.deepEqual([f.state().messageId, f.state().status], ["retry-1", "working"]);
+  await f.service.send("session-1", goOn(), f.context);
+  assert.equal(f.sends.length, 2, "the person's answer carries it on");
+  assert.deepEqual([f.state().messageId, f.state().status, await runState(f)], ["next-1", "working", "working"]);
 });
 
 const checkedPlan = planDocument() + "\n- [x] Required-name validation verified\n";
@@ -631,7 +636,7 @@ test("a person's steer into Senior's Review and Deslop keeps the plan Building: 
   await completePlan(f);
   await report(f, "complete");
   await steer(f);
-  assert.equal((await readPlanState(f.context)).state, "building", "the steer never stops the plan");
+  assert.equal(await runState(f), "working", "the steer never stops the plan");
   await report(f, "complete");
   steeredTail(f, "status", "Plan complete: the form rejects a blank name and its tests pass.");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
@@ -649,7 +654,7 @@ for (const [name, steered, final] of [
   await report(f, "complete");
   steeredTail(f, steered, final);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal((await readPlanState(f.context)).state, "building");
+  assert.equal(await runState(f), "working");
   assert.match(f.state().error, /final explanation was not confirmed/u);
   assert.equal((await planHistory(f.context)).length, 0, "the plan is not completed");
   assert.deepEqual(f.saves, []);
@@ -678,11 +683,11 @@ test("a person's steer into Junior's implementation keeps the plan Building: its
   await execute(f);
   await report(f, "handoff");
   await steer(f);
-  assert.equal((await readPlanState(f.context)).state, "building", "the steer never stops the plan");
+  assert.equal(await runState(f), "working", "the steer never stops the plan");
   await report(f, "handoff");
   steeredTail(f, "status", "Implemented the blank-name check and its tests.");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal((await readPlanState(f.context)).state, "building");
+  assert.equal(await runState(f), "working");
   assert.deepEqual([f.state().stage, f.state().planReview], ["review", true]);
   assert.equal(f.sends.length, 3, "the request, the steer and Senior's Review and Deslop");
 });

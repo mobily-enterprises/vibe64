@@ -320,16 +320,17 @@ it("the regular passes show in the order they run, then One-off passes: the Visu
   }
 });
 
-it("no pass runs after a plan: the menu has no After a plan or Deeply, and a stopped plan's Retry and Fix it only act on the plan", async () => {
+it("no pass runs after a plan: the menu has no After a plan or Deeply, and the plan's Pause and Resume only act on the plan", async () => {
   const { state, send } = passes();
   const menu = mount(Vibe64PassesMenu, { passes: state });
   expect(Object.keys(menu).filter((key) => /afterPlan|deeply|planLine|plansPasses/iu.test(key))).toEqual([]);
-  // Retry: the plan goes back to the state it stopped in. Fix it: the AI gets what stopped it and builds again.
-  await state.planRetry();
-  expect(send).toHaveBeenLastCalledWith({ message: "Resume the plan where it stopped.", passAction: "continue", submissionKind: "send" });
-  await state.planFix();
-  expect(send).toHaveBeenLastCalledWith({ message: "Fix what stopped the plan.", passAction: "fix", submissionKind: "send" });
-  expect(state.planContinue, "the plan's only Continue is Retry").toBeUndefined();
+  // Pause turns the plan off, Resume back on (15 Dec 2026): each the plan's own action, never a pass's.
+  await state.planPause();
+  expect(send).toHaveBeenLastCalledWith({ message: "Pause", planAction: "pause", submissionKind: "send" });
+  await state.planResume();
+  expect(send).toHaveBeenLastCalledWith({ message: "Resume", planAction: "resume", submissionKind: "send" });
+  // They are the plan's only actions here: the person's message carries a waiting plan on.
+  expect(Object.keys(state).filter((key) => /^plan/u.test(key))).toEqual(["planPause", "planResume"]);
 });
 
 // The owner, 13 Dec 2026: a plan's Review and Deslop never count as a pass, so Passes has no Mark done, even on a read

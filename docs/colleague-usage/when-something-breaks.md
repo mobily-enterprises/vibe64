@@ -70,7 +70,7 @@ happened. See [Fix a problem with AI in the AI task window](ai-tasks.md).
 ## The plan
 
 A plan file Vibe64 cannot use (another account's, one whose permissions changed,
-or one that no longer matches its saved content) never stops the plan. **History**
+or one that no longer matches its saved content) never holds the plan up. **History**
 names each such file and what is wrong with it, above the plans it still lists,
 and the current plan keeps working. Someone who administers the computer gives
 the file back to the account Vibe64 runs as, or restores it from a backup; it

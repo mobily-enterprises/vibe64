@@ -10,6 +10,7 @@ import { createSessionChangedPublisher, vibe64ProjectSessionsRoom } from "@local
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { createAssistantRoutingRecords } from "../../packages/vibe64-terminals/src/server/assistantRoutingRecords.js";
 import { manageWorkPlan, readPlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { planWaiting } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { createService } from "../../packages/vibe64-terminals/src/server/service.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
 import { fixture, planCommands } from "../fixtures/assistantRouting.js";
@@ -18,7 +19,8 @@ import { completePlan, finish, implement, tickItems } from "../fixtures/assistan
 configureStudioProjectContext({ env: process.env });
 
 // Whether a session's plan is Checking shows in the session list (its tab, Colleague, MCP), and the list reads it only
-// when a change asks it to. Every change of the plan's state (entering Checking, Stopped, Done, archived or replaced)
+// when a change asks it to. Every change of the plan's state (entering Checking, Waiting for you, Paused, Resume, Done,
+// archived or replaced)
 // publishes one `plan-state-changed` change that reaches the project's pages and refreshes their list; a running
 // check's part updates are the plan view's alone (`work-plan-changed`, viewer-only).
 
@@ -43,7 +45,7 @@ test("a plan state change reaches the project's pages and refreshes their sessio
   assert.equal(events.some((event) => event.realtime.audience?.room === vibe64ProjectSessionsRoom("shop")), false);
 });
 
-test("entering Checking, Stopped and Done each publish one plan state change; a part update publishes none", async (t) => {
+test("entering Checking, Waiting for you, Paused, Resume and Done each publish one plan state change; a part update publishes none", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-state-list-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, "source"), { recursive: true });
@@ -57,17 +59,23 @@ test("entering Checking, Stopped and Done each publish one plan state change; a 
     listPasses: async () => []
   });
   const context = { runtime: { store, stateRoot: root }, session: { sessionId: "s1" } };
-  await records.recordPlanState(context, { state: "building" });
+  await records.recordPlanState(context, { on: true, phase: "building" });
   assert.equal(reasons(published), 1, "Building");
-  await records.recordPlanState(context, { state: "checking" });
+  await records.recordPhase(context, "checking");
   assert.equal(reasons(published), 2, "entering Checking");
-  await records.recordPlanState(context, { state: "checking", part: { index: 2, count: 9, label: "database tests" } });
+  await records.recordPhase(context, "checking", { part: { index: 2, count: 9, label: "database tests" } });
   assert.equal(reasons(published), 2, "a part update");
   assert.equal(published.at(-1), "work-plan-changed", "the plan view reads the part");
-  assert.equal(await records.stopPlan(context, { reason: "stop", message: "Stopped." }), true);
-  assert.equal(reasons(published), 3, "Stopped");
+  assert.equal(await records.waitForPerson(context, planWaiting({ kind: "check-stopped" })), true);
+  assert.equal(reasons(published), 3, "Waiting for you");
+  assert.equal(await records.setPlanOn(context, false), true);
+  assert.equal(reasons(published), 4, "Paused");
+  assert.equal(await records.setPlanOn(context, true), true);
+  assert.equal(reasons(published), 5, "Resume");
+  assert.deepEqual(await readPlanState(context).then(({ on, phase, waiting }) => [on, phase, waiting?.kind]), [true, "checking", "check-stopped"],
+    "Resume shows why it waits again");
   await records.recordPlanState(context, null);
-  assert.equal(reasons(published), 4, "Done");
+  assert.equal(reasons(published), 6, "Done");
   assert.equal(await readPlanState(context), null);
 });
 
@@ -88,7 +96,7 @@ test("a plan the person archives publishes one plan state change", async (t) => 
   const context = { runtime, session: await store.readSession(sessionId) };
   const plan = await manageWorkPlan(context, { operation: "new", text: "# One\n\nStatus: active\n\n- [ ] Store\n" }, "senior");
   const { writePlanState } = await import("../../packages/vibe64-terminals/src/server/assistantWorkPlan.js");
-  await writePlanState(context, { state: "checking", at: "2026-12-08T08:00:00.000Z" });
+  await writePlanState(context, { on: true, phase: "checking", at: "2026-12-08T08:00:00.000Z" });
   const archived = await service.archiveSessionWorkPlan(sessionId, { expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" });
   assert.equal(archived.ok, true, JSON.stringify(archived));
   assert.equal(await readPlanState(context), null);

@@ -38,8 +38,8 @@ function assertEnded(request, label) {
 }
 
 /**
- * The person steers a question into the running turn, which answers it and ends without reporting: the plan stops
- * (shared/planState.js) and its request ends, nothing left to continue.
+ * The person steers a question into the running turn, which answers it and ends without reporting: the plan, still on,
+ * waits for the person (shared/planState.js) and its request ends, nothing left to continue.
  */
 async function steeredAndEnded(f) {
   const { turnId } = f.state();
@@ -50,16 +50,22 @@ async function steeredAndEnded(f) {
     f.agent.sessionState = idle;
   }
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal((await readPlanState(f.context)).state, "stopped");
+  const record = await readPlanState(f.context);
+  assert.deepEqual([record.on, record.waiting?.kind], [true, "ended"]);
   assertEnded(f.state(), "the turn that ended without reporting");
 }
 
-/** Stop stops the running step and the plan: its request ends, and only the plan's Retry or Fix it goes on. */
+/**
+ * Stop ends the running step's turn: its request ends, and the plan stays on, waiting for the person, whose next message
+ * carries it on.
+ */
 async function stopped(f) {
   const running = f.state();
   await f.service.stop("session-1", f.context);
   await f.service.afterTurn("session-1", end(running, "interrupted"), f.context);
-  assert.deepEqual([f.state().status, f.state().stopped, (await readPlanState(f.context)).state], ["complete", true, "stopped"]);
+  const record = await readPlanState(f.context);
+  assert.deepEqual([f.state().status, f.state().stopped, record.on, record.waiting?.kind, record.waiting?.why],
+    ["complete", true, true, "ended", "you stopped the AI's turn"]);
 }
 
 /** The plan is archived by the person, under the request that ended at its step. */

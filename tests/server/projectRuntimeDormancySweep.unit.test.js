@@ -110,19 +110,22 @@ test("the dormancy sweep reads session records only and closes an idle runtime w
 });
 
 // A plan's final check (the full test suite) runs with no AI turn, and the session reads as busy while it does: idle
-// cleanup leaves its project open. Once the plan has stopped, the project closes as before.
-test("idle cleanup leaves a project open while a session's plan check runs, and closes it once the plan stopped", async (t) => {
+// cleanup leaves its project open. Once the check has ended and the plan waits for the person, the project closes as
+// before.
+test("idle cleanup leaves a project open while a session's plan check runs, and closes it once the plan waits for the person", async (t) => {
   const { created, outputs, session } = await startDormancyFixture(t);
   await outputs.terminals.openProjectRuntime();
   const context = { runtime: { store: created.store }, session: { sessionId: session.sessionId } };
-  await writePlanState(context, { state: "checking", at: "2026-12-08T08:10:00.000Z" });
+  await writePlanState(context, { on: true, phase: "checking", at: "2026-12-08T08:10:00.000Z" });
   const later = Date.now() + 31 * 60 * 1000;
   const checking = await outputs.terminals.closeDormantProjectRuntimes({ nowMs: later });
   assert.deepEqual(checking.results.map((result) => [result.reason, result.dormant, result.skipped]),
     [["plan-check-running", false, true]]);
-  await writePlanState(context, { state: "stopped", at: "2026-12-08T08:20:00.000Z", stopped: { reason: "stop", message: "" } });
-  const stopped = await outputs.terminals.closeDormantProjectRuntimes({ nowMs: later });
-  assert.deepEqual(stopped.results.map((result) => [result.reason, result.dormant, result.ok]), [["idle-timeout", true, true]]);
+  await writePlanState(context, {
+    on: true, phase: "checking", at: "2026-12-08T08:20:00.000Z", waiting: { kind: "check-failed", why: "the final check failed" }
+  });
+  const waiting = await outputs.terminals.closeDormantProjectRuntimes({ nowMs: later });
+  assert.deepEqual(waiting.results.map((result) => [result.reason, result.dormant, result.ok]), [["idle-timeout", true, true]]);
 });
 
 // 2026-11-05: idle cleanup closed a project while its owner was typing a

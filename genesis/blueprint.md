@@ -479,9 +479,9 @@ chat) says so when it tries a change, and how the person gets it.
 Routing progress appears with the message, without a duplicate banner above the
 composer.
 A plan's steps are Implementation, Review and Deslop, and Completed, and once
-the person approves it, it runs to the end; only a question for the person or
-Stop stops it, and Retry (or the person's answer) resumes it from the plan as it
-now is. It stays in
+the person approves it, it is on until they pause it and runs to the end; where
+it can't go on by itself it waits for the person, whose next message carries it
+on from the plan as it now is. It stays in
 Implementation until every item is built. Each item names the items it depends
 on (an indented "Depends on: none" or "Depends on: 1, 3" line, which planning
 writes for every item; an item without one depends on every earlier item, so
@@ -509,74 +509,83 @@ failed first, then deslops the same changes without changing what they do, runs
 the focused tests for what changed and ends Done, completing the plan, Needs
 you, or with rework handed back to the implementation, whose next finished
 report starts a fresh Review and Deslop. When it can't start by itself (a lesson, Fix it with AI or
-a goal holding the chat, or a refused delivery) the plan stops there, and the
-person's Retry starts it: Deslop never rewrites a learner's code without the
-learner's Retry. Once it is Done, the plan is Checking (unless the chat's Run
+a goal holding the chat, or a refused delivery) the plan waits for the person
+there, and their next message starts it: Deslop never rewrites a learner's code
+without the learner's go-ahead. Once it is Done, the plan is Checking (unless the chat's Run
 full test suite after plan is off: then the plan is Done at once): the project's
-whole Verification runs once, every part of it, and the plan stops once with
-every failing part (E80, 8 Dec 2026); once the parts have failed 20 tests
+whole Verification runs once, every part of it, and reports every failing part
+at once (E80, 8 Dec 2026); once the parts have failed 20 tests
 between them, something systemic is likely, so no further part starts, every
 part's test runner is told that limit so it can stop itself, and the plan says
-it stopped after 20 failures. While the plan is Checking, the session is
+the check stopped after 20 failures. While the plan is Checking, the session is
 waiting on background commands, and it says so wherever a session's state
 shows: the chat's working line ("Still working · waiting on background
 commands", with the suite's part), the session tab's busy sign (still, not
 pulsing, when animations are off) and its tooltip, the plan bar and plan view,
 the session list, and what Colleague and outside agents read; an idle project
-is not closed while it runs. The plan bar shows Stop for the running check,
-with or without an AI turn, and Stop stops it without reporting a failure. A
-turn the person starts meanwhile is told the check keeps running, that only
-Stop stops it, and that changing the code makes its result not count. A
-Checking plan never outlives its check: after a restart in which nothing runs
-or resumes it, the plan stops and Retry runs it again. No
+is not closed while it runs. The plan bar shows Pause and Stop for the running
+check, with or without an AI turn, and Stop stops it without reporting a
+failure. A turn the person starts meanwhile is told the check keeps running,
+that only Stop stops it, and that changing the code makes its result not count.
+A Checking plan never outlives its check: after a restart in which nothing runs
+or resumes it, the plan waits for the person, and their next message runs it
+again. No
 other step of a plan runs the whole-project checks (such as one whole run of
 the test suite). Where the host runs checks (its check runner, a capability a
 host provides; see docs/host-check-runner-contract.md) the host runs it;
 elsewhere one AI turn on Senior runs it and reports pass or fail. A pass is
 Done: the plan and its Progress move together to History and the work is
-saved. A failure, or a check that couldn't run, stops the plan with one
-message the plan keeps for the AI (the failing parts, their first error lines
-and where each full log is); the card shows only its headline, such as "Plan
-stopped: database tests and browser tests failed", and its buttons, never
-commands, check ids, file lists or error lines. Every stopped card, whatever
-stopped it, is one compact row, so it never pushes the message box out of view,
-and a message sent while the plan is stopped is answered as a conversation of
-its own, except the answer to a question the AI asked: then the card says "Plan
-waiting: the AI asked you something", with no buttons, and the answer carries
-the plan on. The buttons are Fix it (Building again, the AI told what failed and to
-look at the environment the checks ran in before the code; its finished report
-goes through the Review and Deslop and the final check again) and Retry, or Resume after a message (the step the plan was
-in: Checking, or a plan its Review and Deslop completed, runs the whole check
-again; never reopening a completed plan). Nothing reruns a part (the owner, 7 Dec
-2026: "A failure in the tests should stop things, with the correct message, and
-then the retry is up to the user"; docs/design/simple-plan-machine.md), but a
-failed final check gets one automatic Fix it, sent as the person's own Fix it is but shown as Vibe64's, then the
-check again (the owner, 9 Dec 2026: "AI fixes it, re-checks once, AND if it STILL
-fails, Stop, but always explained clearly why something isn't quite right and
-what the user should do -- written in the ai message, not in a ... banner"). When
-it fails again, or couldn't run, the card reads a short plain headline ("Plan
-stopped: tests still failing after one fix") and the AI gets one turn ("What
-failed in the final check?" or "Why couldn't the final check run?"): it checks
-the environment first and writes in its reply what failed, why, what was tried
-and what the person should do, and fixes nothing; the plan stays stopped. A message from another session (such as
-"please update") is answered as a request of its own: it never starts,
-continues, pauses or stops the chat's plan.
-The person's messages never stop or pause a plan that is being built; only
-Stop stops a plan (the owner, 8 Dec 2026: "A plan continues when a person
-speaks"). A message sent while the AI's turn runs joins that turn and the plan
-goes on; one sent between the plan's turns joins its next turn, and where that
+saved. A failure gets one automatic fix, shown as Vibe64's in the chat: the AI
+is told what failed and to look at the environment the checks ran in before
+the code, and its finished report goes through the Review and Deslop and the
+final check again (the owner, 9 Dec 2026: "AI fixes it, re-checks once, AND if
+it STILL fails, Stop, but always explained clearly why something isn't quite
+right and what the user should do -- written in the ai message, not in a ...
+banner"). Nothing else reruns by itself (the owner, 7 Dec 2026: "A failure in
+the tests should stop things, with the correct message"; docs/design/simple-plan-machine.md).
+When it fails again, or couldn't run, the plan waits for the person with one
+message it keeps for the AI (the failing parts, their first error lines and
+where each full log is); the card shows only a short plain line, such as
+"Waiting for you: the final check still fails after one fix", never commands,
+check ids, file lists or error lines, and the AI gets one turn ("What failed in
+the final check?" or "Why couldn't the final check run?"): it checks the
+environment first and writes in its reply what failed, why, what was tried and
+what the person should do, and fixes nothing.
+
+A plan is on until the person pauses it (the owner, 14 Dec 2026: "It's insane
+that it asks me to retry"): there is no Stopped state, no Retry and no Fix it.
+Only the person turns it on (Implement plan, Resume) or off (Pause). While it
+is on, the AI's job is to finish it, and every message the person sends is the
+plan's next turn, which answers them first and then carries on. Where the plan
+can't go on by itself (the AI asked something, a turn ended unfinished or was
+interrupted, two turns made no progress, the person pressed Stop, the AI waits
+for something outside the chat, the final check failed after its one fix or
+couldn't run), the bar says "Waiting for you: <why>" (or "Waiting for: <what>",
+in the AI's words, for something outside the chat), the plan is still on, and
+the person's next message carries it on: after a failed check it is one more
+fix and check, their words first. The card is one compact row, so it never
+pushes the message box out of view, with Pause beside it. Pause lets the
+current turn, or the running check, finish and record its result, and starts
+nothing after it; while paused the bar reads "Paused · 2 of 6 built", messages
+are ordinary chat that can't tick the plan or report it finished, and Resume
+carries the plan on. Stop ends the AI's turn at once and leaves the plan on,
+waiting for the person. Only the person's own messages carry a plan on: a
+message from another session (such as "please update") or from Colleague is
+answered as a request of its own, and never carries on, pauses or resumes the
+chat's plan.
+While the plan works, a message sent while the AI's turn runs joins that turn
+and the plan goes on (the owner, 8 Dec 2026: "A plan continues when a person
+speaks"); one sent between the plan's turns joins its next turn, and where that
 turn's delivery is unconfirmed it checks it; one no turn received is answered
 as the person's own request ("Answer my message above.") when the plan ends,
-stops or starts its host check. A request to change the plan mid-build hands the
-running turn over to Senior, who changes the plan, and the build resumes by
-itself. Between the plan's turns a message with attachments, or a named pass,
-is refused unsent, saying when to send it. While the host runs the final check,
-a message reaches the AI as a request of its own and the check goes on to its
-end, its result the plan's (E81). Only while the check runs in an AI turn, between
-its turns, does a message pause the plan: the line above the message box reads
-"Plan is paused. A message was received. Press 'Resume'." with Resume alone,
-which goes on as Retry does and is disabled, with no line, while the answer
-runs; a Retry or Fix it sent while the plan runs starts nothing. Nothing asks the person about the check, and a
+waits, is paused or starts its host check. A request to change the plan
+mid-build hands the running turn over to Senior, who changes the plan, and the
+build resumes by itself. Between the plan's turns a message with attachments,
+or a named pass, is refused unsent, saying when to send it. While the host runs
+the final check, a message reaches the AI as a request of its own and the check
+goes on to its end, its result the plan's (E81); if the answer changed the
+code, a pass counts only for the code it checked, and the plan waits for the
+person. Nothing asks the person about the check, and a
 question an earlier release left in a chat ("Run the full test suite?") is no
 longer shown or answered. The plan's Review and Deslop stays light and never counts as
 Genesis's Review or Deslop pass: when the plan finishes, whatever its final check
@@ -589,14 +598,13 @@ names the whole run, in a plan made before this rule, is never ticked on focused
 tests: the plan's Review and Deslop rewrites it into what the review proves and
 records in Progress that the plan's final check runs the whole suite after it. Chat links to that session's plan
 history. While a plan is open, the next step above the message box says how far
-it is, read from the plan itself ("Plan: building · 2 of 6 built", or, with
-nothing running, "2 of 6 built, 0 tested · working on: A and B · blocked: C",
-titles as plain words without Markdown; "tested" counts only items a test run
-Vibe64 recorded passed), its final check with the part running ("Plan: final
-check · part 2 of 4 (unit tests)"), needs you with the number of questions,
-stopped with its one message and Fix it or Retry, waiting for the person's
-answer to the AI's question (no buttons), ready with Implement plan (or
-Retry, when items are built and nothing runs it), or done. A
+it is, read from the plan itself ("Plan: working · 2 of 6 built", or, while it
+waits on the person's answer, "2 of 6 built, 0 tested · working on: A and B ·
+blocked: C", titles as plain words without Markdown; "tested" counts only items
+a test run Vibe64 recorded passed), its final check with the part running
+("Plan: waiting on background commands · the full test suite, part 2 of 4 (unit
+tests)"), waiting for the person with why and Pause, paused with Resume, ready
+with Implement plan (also when items are built and nothing runs it), or done. A
 plan behind its work never looks current: the plan says when the AI last brought
 it up to date and how many of the session's files changed since ("Updated 47 min
 ago · 12 files changed since"), and the next step adds the count while files
@@ -1524,7 +1532,8 @@ changes. Older hooks explicitly report when the cause is unknown.
 
 A chat has one status (10 Dec 2026, the owner: "a single source of a chat's
 status"): its request is Working or Complete and never waits; only a plan waits,
-in its own record (building, checking, or stopped with Retry and Fix it). Auto
+in its own record (on until the person pauses it: working, checking, waiting
+for the person, whose next message carries it on, or paused until Resume). Auto
 keeps a separate Planning, Implementation or Review stage. The working agent explicitly reports
 Continue, Handoff, Wait or Complete. Continue keeps its stage and role. Handoff
 (or Senior's complete) from an implementation turn on the active plan reports
@@ -1554,14 +1563,14 @@ turn or a step starts it again by itself (the owner, 7 Dec 2026: "A failure ...
 should stop things, with the correct message, and then the retry is up to the
 user"): a lost connection, an overloaded AI service, a usage limit, a sign-out
 or an account the person can't use, a crash, the AI engine stopping or the AI's
-error stops it with that reason and one plain message, and only the person's
-next message (a plan's Retry) goes on; setting an account or a limit resetting
+error stops it with that reason and one plain message (a plan's waits for the
+person), and only the person's next message goes on; setting an account or a limit resetting
 starts nothing. The one automatic step is a restart's: an update or orderly
 restart keeps the state, so the turn that was running resumes once, and a plan
 whose final check was running runs it again; a resume that can't be sent stops,
 saying why. A step any other turn or message came before ends instead, saying
-why. Two turns without reported progress stop the work, saying why (a plan's
-for Fix it or Retry, other work for the person's next message); no limit
+why. Two turns without reported progress stop the work, saying why (a plan
+waits for the person; either way their next message goes on); no limit
 counts automatic steps. Stop suppresses late automatic
 work. Recovery never replays a sent message: Retry checks its original
 receipt; a next step whose scheduling a restart cut off, nothing of it sent, is
@@ -1817,12 +1826,14 @@ implementation of the exact active saved plan; continuing planning never grants
 implementation permission. Waiting outcomes keep one explanation under Workflow details in chat history;
 the composer shows only actions. Separate delivery and cleanup errors retain recovery details.
 Main chat shows one next step above the message box, the only place that offers
-to carry on what waits: a stopped plan's Fix it and Retry, a plan's Implement
+to carry on what waits: a paused plan's Resume (a plan waiting for the person
+goes on with their next message, with Pause beside it), a plan's Implement
 plan, a goal's Continue, Check delivery for a message that may have reached the
 AI, and Continue for a turn whose progress Vibe64 lost track of. A request never
 waits there (10 Dec 2026): one that ended says why, holding its status and error
 in Details with Report a problem, and the person's next message goes on. It
-offers Stop only for what runs. A held action says when it becomes available
+offers Stop only for what runs, and Pause beside it while a plan works or
+checks. A held action says when it becomes available
 (its tooltip: "available when this answer ends"). The Passes list and the Goal
 menu point to it instead of offering their own Continue or Resume, and prompt
 hints wait while it offers an action. The card is one row: its icon, a headline cut with an

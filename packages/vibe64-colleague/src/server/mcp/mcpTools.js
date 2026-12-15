@@ -52,13 +52,6 @@ const CONDITIONS = Object.freeze({
   save: "the session's Save finishes, fails or starts"
 });
 
-// A stopped plan's buttons above the message box, sent as they send them (useVibe64Passes.js planRetry and planFix):
-// the router decides, as for the person's press, whether the plan is stopped and where it goes on.
-const PLAN_BUTTONS = Object.freeze({
-  retry: { passAction: "continue", message: "Resume the plan where it stopped.", verb: "Plan retried" },
-  fix: { passAction: "fix", message: "Fix what stopped the plan.", verb: "Plan fix started" }
-});
-
 const MAX_TEXT = 20000;
 const MAX_LIST_SESSIONS = 30;
 const SESSION_READS_AT_ONCE = 4;
@@ -146,9 +139,8 @@ function chatState(observation) {
   if (observation.working) return "working";
   if (observation.needsUser || questionsIn(observation.answer)) return "waiting-for-person";
   if (["failed", "interrupted", "cancelled", "uncertain"].includes(observation.status) || observation.error) return "failed";
-  // Its plan waits for something outside the chat (waitsFor, "Waiting for: <what>"), not for the person: not finished,
-  // and the next message carries it on.
-  if (observation.waitsFor) return "idle";
+  // Its plan is off until the person's Resume (15 Dec 2026): not finished, and nothing goes on by itself.
+  if (observation.details?.planPaused) return "paused";
   return observation.settled ? "finished" : "idle";
 }
 
@@ -231,6 +223,7 @@ function createMcpTools({
       ...(observation?.error ? { error: observation.error } : {}),
       ...(observation?.needsUser ? { needsUser: true } : {}),
       ...(observation?.waitsFor ? { waitsFor: observation.waitsFor } : {}),
+      ...(observation?.details?.planPaused ? { paused: true } : {}),
       ...(observation && questionsIn(observation.answer) ? { question: observation.answer.slice(0, 2000) } : {}),
       saved: work.status === "fulfilled" ? work.value.unsaved !== true : null,
       behindMain: work.status === "fulfilled" ? Boolean(work.value.newerSaved) : null
@@ -329,10 +322,11 @@ function createMcpTools({
       name: "list_sessions",
       title: "List sessions",
       description: "List a project's open sessions, each with its chat's state (working, background (waiting on background commands, such as the " +
-        "plan's full test suite), waiting-for-person with its question or its stopped plan, finished, failed, idle (its plan waits for something " +
-        "outside the chat, which waitsFor names as \"Waiting for: <what>\"; the next message the session receives carries it on); needsUser " +
-        "when the chat waits for the person: a question, or a plan stopped until their Retry or Fix it, whose waitsFor says why it stopped), " +
-        "whether its work is saved, and whether it is behind main.",
+        "plan's full test suite), waiting-for-person with its question or its waiting plan, paused (the person paused its plan; only their " +
+        "Resume turns it back on), finished, failed, idle); needsUser when the chat waits for the person: a question, or a plan waiting " +
+        "for them, whose waitsFor is its line (\"Waiting for you: <why>\", or \"Waiting for: <what>\" when its AI waits for something " +
+        "outside the chat) and which the person's own next message carries on, never yours), whether its work is saved, and whether it " +
+        "is behind main.",
       inputSchema: object({ projectSlug: PROJECT }, ["projectSlug"]),
       annotations: { readOnlyHint: true },
       async run(call, args) {
@@ -353,9 +347,9 @@ function createMcpTools({
       title: "Read a chat",
       description: "Read a session's chat: its recent messages (after the `since` cursor when given), whether the AI is working, " +
         "whether the session is waiting on background commands, such as the plan's full test suite (background), " +
-        "the questions it waits on the person for, with their options, and needsUser with waitsFor when its plan stopped until " +
-        "their Retry or Fix it, or waitsFor alone when its plan waits for something outside the chat, which the next message carries " +
-        "on. Pass the returned cursor as `since` next time.",
+        "the questions it waits on the person for, with their options, needsUser with waitsFor, its line, when its plan waits for " +
+        "the person (the person's own next message carries it on, never yours), and paused when the person paused its plan. Pass " +
+        "the returned cursor as `since` next time.",
       inputSchema: object({
         projectSlug: PROJECT,
         sessionId: SESSION,
@@ -384,6 +378,7 @@ function createMcpTools({
           background: session.planChecking === true,
           ...(waits.needsPerson ? { needsUser: true } : {}),
           ...(waits.waitsFor ? { waitsFor: waits.waitsFor } : {}),
+          ...(session.planPaused === true ? { paused: true } : {}),
           ...(session.agentSession?.error || turn?.error ? { error: String(session.agentSession?.error || turn?.error) } : {}),
           messages: shown,
           pendingQuestions: pendingQuestions(log),
@@ -396,7 +391,8 @@ function createMcpTools({
       title: "Send a message",
       description: "Send a message to a session's chat, exactly as if typed: an idle AI starts on it; while the AI works it " +
         "joins the running turn, as Steer does, and the AI reads it at its next step. The chat shows it as from the " +
-        "orchestrator, for you.",
+        "orchestrator, for you. It is a request of its own: a plan waiting for the person stays waiting, since only their own " +
+        "message carries it on.",
       inputSchema: object({
         projectSlug: PROJECT,
         sessionId: SESSION,
@@ -462,7 +458,7 @@ function createMcpTools({
     {
       name: "stop_turn",
       title: "Stop the AI",
-      description: "Stop a session's running AI turn, as its Stop button does.",
+      description: "Stop a session's running AI turn, as its Stop button does. A plan stays on, waiting for the person.",
       inputSchema: object({ projectSlug: PROJECT, sessionId: SESSION }, ["projectSlug", "sessionId"]),
       annotations: { destructiveHint: true },
       async run(call, args) {
@@ -471,40 +467,6 @@ function createMcpTools({
         const result = await run(call, ACTIONS.TURN_INTERRUPT, { sessionId }, { projectSlug });
         audit(call, "stop", { projectSlug, sessionId }, "Turn stopped");
         return { ok: true, stopped: result.interrupted !== false };
-      }
-    },
-    {
-      name: "retry_plan",
-      title: "Retry or fix a stopped plan",
-      description: "Press a stopped plan's Retry or Fix it, as the buttons above its message box do, when the person asks: " +
-        "retry goes on where the plan stopped (its next turn, or its final check again); fix builds again, the AI told what " +
-        "stopped it. While the chat's AI works on a turn that builds work, it joins that turn, as a message does, and the " +
-        "plan builds again with it; any other running turn, or a retry whose next step is the final check, refuses it until " +
-        "that turn ends. A plan that is building or checking refuses it.",
-      inputSchema: object({
-        projectSlug: PROJECT,
-        sessionId: SESSION,
-        action: stringField("retry (the default) or fix.", { enum: Object.keys(PLAN_BUTTONS) })
-      }, ["projectSlug", "sessionId"]),
-      async run(call, args) {
-        const projectSlug = text(args, "projectSlug");
-        const sessionId = text(args, "sessionId");
-        const action = text(args, "action", { required: false }) || "retry";
-        if (!Object.hasOwn(PLAN_BUTTONS, action)) throw refuse("Choose retry or fix.");
-        const button = PLAN_BUTTONS[action];
-        const result = await run(call, ACTIONS.MESSAGE_SEND, {
-          sessionId,
-          messageId: `mcp-${randomUUID()}`,
-          message: button.message,
-          passAction: button.passAction,
-          submissionKind: "send"
-        }, { projectSlug, orchestrator: true });
-        audit(call, `plan.${action}`, { projectSlug, sessionId }, button.verb);
-        return {
-          ok: true,
-          messageId: String(result.messageId || ""),
-          ...(result.approvalId ? { waitingForApproval: true, note: "The workspace owner approves this before the plan goes on." } : {})
-        };
       }
     },
     {

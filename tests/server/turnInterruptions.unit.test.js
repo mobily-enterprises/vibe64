@@ -221,8 +221,6 @@ test("what ended a turn this server sent, and that a chat's turn resumes by itse
     error: "The AI account reached its usage limit: You've hit your session limit. Once the limit resets, send a message.",
     summary: "the AI account reached its usage limit" });
   assert.equal(interruptionStop({ cause: "crash" }).error, "Vibe64 restarted (the server stopped unexpectedly). Send a message to go on.");
-  // A stopped plan's stop names its Retry.
-  assert.equal(interruptionStop({ cause: "crash" }, { action: "Retry" }).error, "Vibe64 restarted (the server stopped unexpectedly). Choose Retry to try again.");
 });
 
 test("a turn that ended completed after one of its background items was stopped is no interruption; a failed one still is", () => {

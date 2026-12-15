@@ -3,6 +3,7 @@ import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { trimSentenceEnd as trimEnd } from "../shared/turnInterruptionText.js";
 import { CONVERSATION_BUSY, read, activeMessage, endWithPlan, worksPlan } from "./assistantRoutingRequests.js";
+import { planWaiting } from "../shared/planState.js";
 import {
   INTERRUPTION_CAUSE,
   interruptionNotice,
@@ -16,19 +17,18 @@ import {
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
 /** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
 
-// A resume after the restart that could not go: why, and how to go on (the person's next message, or a stopped plan's
-// Retry).
-const notResumed = (error, action = "") => `Vibe64 could not resume this turn after the restart: ${trimEnd(error)}. ` +
-  (action ? `Choose ${action} to try again.` : "Send a message to go on.");
+// A resume after the restart that could not go: why, and how to go on: the person's next message, which also carries a
+// waiting plan on (15 Dec 2026).
+const notResumed = (error) => `Vibe64 could not resume this turn after the restart: ${trimEnd(error)}. Send a message to go on.`;
 
 /**
  * What follows a chat turn that an interruption ended (turnInterruptions.js): what ended it, its red entry in the
  * chat's history, and then one of two things. After an orderly restart or an update, which keeps the state, the turn is
  * resumed once in the same conversation, with Vibe64's note leading its message; a resume that can't be sent stops it.
  * Every other end (a crash, the AI engine, a lost connection, an overloaded service, a sign-out, a usage limit, the
- * AI's error) stops it with that reason and one plain message, its resume prepared for the person's Retry (Continue):
- * nothing waits to resume it, and nothing starts it by itself (7 Dec 2026). A request an earlier server left before its
- * message reached the AI follows the same rule.
+ * AI's error) ends it with that reason and one plain message, a plan's waiting for the person, whose next message
+ * carries it on: nothing waits to resume it, and nothing starts it by itself (7 Dec 2026). A request an earlier server
+ * left before its message reached the AI follows the same rule.
  * @param {object} dependencies
  * @param {AssistantRoutingRecords} dependencies.records
  * @param {AssistantRoutingDelivery} dependencies.delivery
@@ -41,13 +41,15 @@ const notResumed = (error, action = "") => `Vibe64 could not resume this turn af
  */
 function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger }) {
   /**
-   * The plan side of a stop: a request that works the plan (worksPlan) stops the plan with the reason
-   * (records.stopPlan, shared/planState.js) and ends, with nothing prepared: the plan's Retry re-enters the state it
-   * stopped in. Returns whether it did; a request not on a running plan is stopped as a chat request.
+   * The plan side of a stop: a request that works the plan (worksPlan) leaves the plan waiting for the person, still on
+   * (records.waitForPerson, shared/planState.js: "the AI's turn was interrupted", or what interrupted it), and ends, with
+   * nothing prepared, in the phase it was in. Returns whether it did; a request not on a running plan is stopped as a
+   * chat request.
    * @param {{ summary: string, message: string }} stop
    */
   async function stopPlanOf(context, state, { summary, message }) {
-    if (!await worksPlan(context, state) || !await records.stopPlan(context, { reason: "interrupted", summary, message })) return false;
+    const waiting = planWaiting({ kind: "interrupted", why: summary, message });
+    if (!await worksPlan(context, state) || !await records.waitForPerson(context, waiting)) return false;
     endWithPlan(state);
     return true;
   }
@@ -92,12 +94,12 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
   /**
    * Ends the request's interrupted turn with its reason: its red entry says what ended it and that it was not resumed,
    * and its error says the same in one plain message; the person's next message goes on. A request that works the plan
-   * stops the plan instead (stopPlanOf), for the person's Retry. Nothing is scheduled.
+   * leaves the plan waiting for that message instead (stopPlanOf). Nothing is scheduled.
    */
   async function stopTurn(sessionId, context, state, interruption) {
     const { outcome, error, summary } = interruptionStop(interruption);
     state.interruptions = recordInterruption(state.interruptions, interruption, false).history;
-    if (!await stopPlanOf(context, state, { summary, message: interruptionStop(interruption, { action: "Retry" }).error })) {
+    if (!await stopPlanOf(context, state, { summary, message: error })) {
       state.status = "complete";
       state.error = error;
     }
@@ -111,7 +113,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
    * Resumes the request's turn once after an orderly restart, which keeps the state: its resume, led by the restart's
    * note (what it stopped, and to continue from the notes) or Vibe64's, is sent now as the person it ran for. A request
    * whose message never reached the AI (`unsent`) sends that message as it was left. A resume that can't be sent stops
-   * the turn with why, for the person's Retry; one refused because a turn is already starting in the conversation (the
+   * the turn with why, for the person's next message; one refused because a turn is already starting in the conversation (the
    * person's message) stops nothing: the request ends as a refused step does (outcomes' settleRefusedStep), and that
    * message's turn becomes its turn (joinSteering), so a plan goes on with it.
    */
@@ -133,7 +135,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
       const entry = state.interruptions.at(-1);
       if (entry) entry.resumedAt = null;
       const summary = "the turn could not be resumed after the restart";
-      if (CONVERSATION_BUSY.includes(error.code) || !await stopPlanOf(context, state, { summary, message: notResumed(error.message, "Retry") })) {
+      if (CONVERSATION_BUSY.includes(error.code) || !await stopPlanOf(context, state, { summary, message: notResumed(error.message) })) {
         state.status = "complete";
         state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
         state.error = notResumed(error.message);
@@ -176,9 +178,9 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
   /**
    * A request an earlier run left before its message reached the AI (preparing, sending, or a resume saved to send):
    * nothing duplicates it, so after an orderly restart it is sent now, and after any other end it stops with its
-   * reason for the person's Retry, with its red entry either way. One whose send may have arrived is checked first: an
-   * accepted one is adopted (its turn's end is then read like any other), and one the AI cannot confirm either way waits
-   * for the person's Retry, which checks again.
+   * reason for the person's next message, with its red entry either way. One whose send may have arrived is checked
+   * first: an accepted one is adopted (its turn's end is then read like any other), and one the AI cannot confirm either
+   * way waits for the person's Check delivery, which checks again.
    * @returns {Promise<boolean>} whether the request was settled here
    */
   async function resumeUnsent(sessionId, context, state) {
@@ -211,7 +213,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
   /**
    * A turn an earlier run left that restart recovery could not settle on its last attempt (serviceTurnRecovery.js),
    * such as one whose sender the project no longer authorizes: unless its request has since been replaced or has
-   * ended, it ends (a plan's stops, for Retry) and its red entry says why, once. It names the run that sent it, so a
+   * ended, it ends (a plan waits for the person) and its red entry says why, once. It names the run that sent it, so a
    * later restart leaves it alone until it is sent again. A Main chat goal's turn is its goal recovery's.
    * @param {{ messageId: string, error: string }} input the request recovery saw, and why it could not settle it
    * @returns {Promise<boolean>} whether it was stopped
@@ -231,8 +233,8 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
 
   /**
    * Stops a turn restart recovery could not settle: its request ends with why (what was left being sent keeps its
-   * delivery, so an uncertain one is checked, never sent twice), and a request that carries the plan stops the plan
-   * instead (stopPlanOf).
+   * delivery, so an uncertain one is checked, never sent twice), and a request that carries the plan leaves the plan
+   * waiting for the person instead (stopPlanOf).
    */
   async function stopRequest(sessionId, context, state, error) {
     const ended = await serverRun.endOf(state.serverRunId || "");
@@ -241,7 +243,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
       ...(ended || { cause: INTERRUPTION_CAUSE.RESTART, at: new Date().toISOString() })
     };
     const summary = "the turn could not be resumed after the restart";
-    if (!await stopPlanOf(context, state, { summary, message: notResumed(error, "Retry") })) {
+    if (!await stopPlanOf(context, state, { summary, message: notResumed(error) })) {
       if (["routing", "sending"].includes(state.delivery)) {
         state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
       }

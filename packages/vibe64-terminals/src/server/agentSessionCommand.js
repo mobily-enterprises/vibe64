@@ -544,7 +544,8 @@ function createAgentSessionCommandService({
       // from 29 Nov stayed a new plan's after 258 saved commits came in by Update, and its Review read them all); a plan
       // reopened goes on from the base recorded for it, or HEAD where none is.
       if (builtBefore !== null && builtItems(await readWorkPlan(context).catch(() => null)) > builtBefore) {
-        // A turn that may not start it (one that only answers or plans, a pass) or a stopped plan leaves it as it is.
+        // A turn that may not start it (one that only answers or plans, a pass) or a plan the person paused leaves it as it
+        // is: only their Resume turns a paused plan back on.
         await startPlan(sessionId, turn, { vibe64User: request?.submittedBy || null }).catch(error => {
           if (!String(error?.code || "").startsWith("vibe64_assistant_plan_start_")) throw error;
         });

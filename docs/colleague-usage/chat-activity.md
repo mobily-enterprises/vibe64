@@ -37,16 +37,17 @@ part 2 of 9**), the same words it uses when an AI turn waits on commands it
 started. An idle project isn't closed while a session's full test suite runs.
 
 A session that waits for you, with nothing of it running, shows an amber
-exclamation mark in place of its dot: its plan stopped until you choose **Retry** or **Fix
-it** (its final check failed or couldn't run, 2 turns went by without
-progress, you pressed **Stop**), or its AI waits for your reply. The tab's
-tooltip then reads **Needs you** as its status and, for a stopped plan,
-**Waits for** with the plan's stop line, such as **Plan stopped: the final
-check couldn't run** (a final check's stop is explained by the AI in the chat;
-other stops add why, such as **Plan stopped: 2 turns without progress. Two
-turns reported no progress: …**). Screen readers hear the tab's short name
-(its title, its work and **needs you**) and what it waits for as its
-description. The mark changes as soon as the plan stops, also
+exclamation mark in place of its dot: its plan waits for you, still on, until
+your next message carries it on (its final check failed or couldn't run, 2
+turns went by without progress, you pressed **Stop**, the AI asked you
+something or waits for something outside the chat), or its AI waits for your
+reply. A plan you paused doesn't need you, and shows no mark. The tab's
+tooltip then reads **Needs you** as its status and, for a waiting plan,
+**Waits for** with the plan's line, such as **Waiting for you: the final check
+couldn't run** or **Waiting for you: 2 turns without progress** (a final
+check's wait is explained by the AI in the chat). Screen readers hear the tab's
+short name (its title, its work and **needs you**) and what it waits for as its
+description. The mark changes as soon as the plan waits, also
 for a session you are not viewing. A session whose AI asked a question may
 show it only once the project's session list is read again, such as when its
 turn ends.

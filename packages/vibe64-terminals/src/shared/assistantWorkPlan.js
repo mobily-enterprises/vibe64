@@ -1,6 +1,6 @@
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
-import { planStopFailed, planStopLine, planStopNeedsPerson, planStopWhy, workPlanState } from "./planState.js";
+import { planWaitingLine, workPlanState } from "./planState.js";
 
 /**
  * Keep checklist recognition identical in stored progress and the plan viewer.
@@ -325,8 +325,8 @@ function workPlanFreshness(current, now = Date.now()) {
 
 /**
  * One line saying where an open plan is, from its state (shared/planState.js): "Plan ready: …" until it runs, then
- * "Plan: building · N of M built", "Plan: waiting on background commands · the full test suite" (with the part the host
- * runs, when it says), "Plan done", or "Plan stopped: <why>" (planStopLine). It
+ * "Plan: working · N of M built", "Plan: waiting on background commands · the full test suite" (with the part the host
+ * runs, when it says), "Waiting for you: <why>" (planWaitingLine), "Paused · N of M built", or "Plan done". It
  * never names an action: the chat's next step (assistantNextStep) shows the one that goes on. A plan behind its work
  * says so: how many files changed since its last update. The chat's next step and the problem report read it.
  * @param {ReturnType<typeof workPlanStep> & { planState?: object }} step the plan's step, with its state record
@@ -422,78 +422,79 @@ function workPlanBackgroundWork(step) {
   return current.part ? `${PLAN_SUITE}, part ${current.part.index} of ${current.part.count}` : PLAN_SUITE;
 }
 
-// The plan machine's states in a word each, as the plan panel shows the current plan.
-const PLAN_STATE_WORDS = Object.freeze({ building: "Building", checking: BACKGROUND_WORK_SHORT, done: "Done", stopped: "Stopped" });
+// The plan's states in a word each, as the plan panel shows the current plan.
+const PLAN_STATE_WORDS = Object.freeze({
+  working: "Working", checking: "Checking", waiting: "Waiting for you", paused: "Paused", done: "Done"
+});
 
 /**
- * The current plan's state in a word, as the plan panel shows it: Building, Waiting on background commands (with the
- * part that runs, never its label, so the chip doesn't wrap), Done or Stopped. A plan its Review and Deslop completed
- * reads as waiting on background commands while its full test suite runs, never Completed (E79, 8 Dec 2026: Katie's
- * panel said "Completed" while the bar said "final check · part 2 of 9", and a stopped "completed" plan read as no plan
- * at all). "" before the plan has a state (one not started).
+ * The current plan's state in a word, as the plan panel shows it: Working, Checking (with the part that runs, never its
+ * label, so the chip doesn't wrap), Waiting for you, Paused or Done. A plan its Review and Deslop completed reads as
+ * Checking while its full test suite runs, never Completed (E79, 8 Dec 2026: Katie's panel said "Completed" while the
+ * bar said "final check · part 2 of 9"). "" before the plan has a record (one not started).
  * @param {object | null} step the plan's step, with its planState
  */
 function workPlanStateWord(step) {
   const current = step?.planState ? workPlanState(step) : null;
   if (current?.state === "checking" && current.part) {
-    return `${BACKGROUND_WORK_SHORT} · part ${current.part.index} of ${current.part.count}`;
+    return `${PLAN_STATE_WORDS.checking} · part ${current.part.index} of ${current.part.count}`;
   }
   return PLAN_STATE_WORDS[current?.state] || "";
 }
 
 /**
- * A Stopped plan as the plan panel shows it beside its Stopped chip: its line ("Plan stopped: <why>", planStopLine)
- * and why it stopped (planStopWhy: the stop's message, "" for a failed check, a question or a message). Null when its
- * plan isn't Stopped.
+ * A plan waiting for the person as the plan panel shows it: its line ("Waiting for you: <why>", or "Waiting for:
+ * <what>" for the AI's wait for something outside the chat, planWaitingLine). Null when the plan isn't waiting (a paused
+ * plan shows Paused, its wait again on Resume).
  * @param {object | null} step the plan's step, with its planState
- * @returns {{ line: string, why: string } | null}
+ * @returns {{ line: string } | null}
  */
-function workPlanStopped(step) {
+function workPlanWaiting(step) {
   const current = step?.planState ? workPlanState(step) : null;
-  if (current?.state !== "stopped") return null;
-  return { line: planStopLine(current.stopped), why: planStopWhy(current.stopped) };
+  if (current?.state !== "waiting") return null;
+  return { line: planWaitingLine(current.waiting) };
 }
 
 /**
  * Whether a session waits for the person, and on what, as every place that shows a session reads it (its tab,
- * sessions.inspect and the session list for Colleague's tools, its watches and the MCP list): its chat's request ended
- * asking them something, or its step's delivery waits for Check delivery, or its plan is Stopped, which only their
- * Retry, Fix it, Resume or answer carries on (shared/planState.js; 9 Dec 2026: a plan stopped at its final check read
- * as finished, its request ended). `waitsFor` is the stopped plan's line and why ("Plan stopped: 2 turns without
- * progress. Two turns reported no progress: …"; a final check's stop is its line alone, "Plan stopped: the final check
- * couldn't run", planStopWhy), "" for a request, whose question the chat shows. A plan whose AI waits for something
- * outside the chat ("Waiting for: <what>", planWaitStop) doesn't need the person: its line alone, and needsPerson only
- * where its request does. An archived session waits for no one.
- * @param {{ status?: string, metadata?: object, planStopped?: { reason: string, summary?: string, message?: string } }
- *   | null} session a session as the session list and sessions.inspect give it: its metadata and, while its plan is
- *   Stopped, its Stopped record (`planStopped`)
+ * sessions.inspect and the session list for Colleague's tools, its watches and the MCP list): its plan is on and
+ * waiting for them (shared/planState.js), or its chat's request ended asking them something, or its step's delivery
+ * waits for Check delivery. A paused plan never needs them: only their Resume turns it back on. `waitsFor` is the
+ * waiting plan's line (planWaitingLine), "" otherwise: a request's question the chat shows. An archived session waits
+ * for no one.
+ * @param {{ status?: string, metadata?: object, planWaiting?: { kind: string, why: string }, planPaused?: boolean }
+ *   | null} session a session as the session list and sessions.inspect give it: its metadata and, while its plan waits,
+ *   why (`planWaiting`), and whether its plan is paused (`planPaused`)
  * @returns {{ needsPerson: boolean, waitsFor: string }}
  */
 function sessionWaitsForPerson(session) {
   if (!session || session.status === "archived") return { needsPerson: false, waitsFor: "" };
-  const stopped = session.planStopped || null;
-  const waitsFor = stopped ? [planStopLine(stopped), planStopWhy(stopped)].filter(Boolean).join(". ") : "";
+  const waiting = session.planPaused === true ? null : session.planWaiting || null;
+  const waitsFor = waiting ? planWaitingLine(waiting) : "";
   // A request never waits (10 Dec 2026): it needs the person only where its AI asked them something, or its next step's
   // delivery waits for Check delivery.
   const request = assistantRoutingRequestForDisplay(session.metadata);
-  return { needsPerson: planStopNeedsPerson(stopped) || request?.awaitingAnswer === true || request?.delivery === "uncertain", waitsFor };
+  return { needsPerson: Boolean(waiting) || request?.awaitingAnswer === true || request?.delivery === "uncertain", waitsFor };
 }
 
 function workPlanStepLine(step, request, running = false) {
   if (!step) return "";
   const current = workPlanState(step);
   if (current.state === "done") return PLAN_DONE;
-  if (current.state === "stopped") return planStopLine(current.stopped);
+  if (current.state === "waiting") return planWaitingLine(current.waiting);
   if (current.state === "checking") {
     return `Plan: ${BACKGROUND_WORK_WORDS} · ${workPlanBackgroundWork(step)}${current.part ? ` (${current.part.label})` : ""}`;
   }
-  // Every item proven: its Review and Deslop runs (and may have completed the plan while its turn still runs).
-  if (current.state === "building" && ["review", "completed"].includes(step.step)) return `Plan: building · ${REVIEW_NAME}`;
   const built = step.step === "review" ? step.items : step.built;
   // Every item built, some not proven yet: the implementing turn proves them before the plan's Review and Deslop.
   const proven = step.step === "implementation" && built === step.items && step.unproven?.length
     ? `, ${built - step.unproven.length} proven` : "";
-  if (current.state === "building") return `Plan: building · ${built} of ${step.items} built${proven}`;
+  // A plan paused once complete, before its final check passed, has no count left to show.
+  if (current.state === "paused" && step.step === "completed") return "Paused · every item built";
+  if (current.state === "paused") return `Paused · ${built} of ${step.items} built${proven}`;
+  // Every item proven: its Review and Deslop runs (and may have completed the plan while its turn still runs).
+  if (current.state === "working" && ["review", "completed"].includes(step.step)) return `Plan: working · ${REVIEW_NAME}`;
+  if (current.state === "working") return `Plan: working · ${built} of ${step.items} built${proven}`;
   // Not running: it starts once the person approves it (Implement plan, or asking in chat).
   const ready = step.step === "implementation" ? workPlanTitles(workPlanCurrent(step)) : "";
   // While a turn runs beside it (Senior still writing it, say), the bar's ▶ and Stop are that turn's: no approval asked.
@@ -520,11 +521,9 @@ export {
   workPlanStateWord,
   workPlanStatusLine,
   workPlanStep,
-  workPlanStopped,
+  workPlanWaiting,
   workPlanTitleInText,
   workPlanWaitingWork,
   workPlanWork,
-  workPlanScope,
-  // Whether a stop is a real failure, for the plan view's tone (planState.js owns it).
-  planStopFailed
+  workPlanScope
 };

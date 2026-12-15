@@ -163,21 +163,24 @@ function assistantActHandsOn(request) {
 }
 const usesWorkPlan = state => state.planInvolved === true;
 /**
- * Whether the chat's request works the chat's plan now, as the plan's own state says (plans/state.json), never the
- * request's fields (11 Dec 2026: Stop left a plan the AI had started Building with nothing running, the request's fields
- * saying it wasn't the plan's). Building, the chat's one request is the plan's, however the plan started: the person's
- * message joins it, Stop stops it, and a turn that ends unfinished, asks or waits stops it, which only Retry or Fix it
- * carries on, or, after a wait, the next message the session receives (shared/planState.js, planWaitStop). Checking,
- * the request that runs the check is (an AI turn's, or the one the host's check started under); a message beside the
- * host's check is a request of its own, and Stop stops the check (records.checkRunning).
+ * Whether the chat's request works the chat's plan now, as the plan's own record says (plans/state.json), never the
+ * request's fields alone (11 Dec 2026: Stop left a plan the AI had started Building with nothing running, the request's
+ * fields saying it wasn't the plan's). Building and on, the chat's one request is the plan's, however the plan started:
+ * the person's message joins it, and a turn that ends unfinished, asks or waits leaves the plan waiting for the person,
+ * whose next message carries it on. Paused (15 Dec 2026), only the request that was the plan's as the person paused it
+ * (`planInvolved`) still is, so its turn ends as the plan's and starts nothing: a message while paused is a request of
+ * its own. A plan waiting for the person has no request working it. Checking, the request that runs the check is (an AI
+ * turn's, or the one the host's check started under); a message beside the host's check is a request of its own, and
+ * Stop stops the check (records.checkRunning).
  * @param {object} context the chat's context: its plan is the chat's
  * @param {object | null} request the saved routing request
  */
 async function worksPlan(context, request) {
   if (!request) return false;
-  const state = (await readPlanState(context).catch(() => null))?.state;
-  return state === "building" ||
-    state === "checking" && (assistantRunsWholeChecks(request) || request.planVerification?.status === "running");
+  const record = await readPlanState(context).catch(() => null);
+  if (!record || record.waiting) return false;
+  if (record.phase === "checking") return assistantRunsWholeChecks(request) || request.planVerification?.status === "running";
+  return record.on || request.planInvolved === true;
 }
 /**
  * Whether the request was a step of a plan: its Review and Deslop, Senior's review of it, an implementation from it, or
@@ -240,10 +243,18 @@ function runsFullTestSuite(metadata) {
 
 /**
  * Whether a message is another session's (projectMessage.js sets its turnMetadata; no browser or Colleague input can):
- * a request of its own, never a step of this chat's plan, and not the person's message, so it never stops the plan.
+ * a request of its own, never a step of this chat's plan, and not the person's message, so it never carries the plan on.
  * @param {{ turnMetadata?: Record<string, unknown> } | undefined} input the message as sent, or a request's input
  */
 const fromAnotherSession = (input) => Boolean(input?.turnMetadata?.projectMessage);
+
+/**
+ * Whether a message is Colleague's (its MCP door, the sessions owner's sendMainChatMessage, marks it with the
+ * orchestrator only server code sets): sent for the person, yet never the person's own, so it never carries a waiting
+ * plan on and never pauses or resumes one (the owner, 15 Dec 2026: only the person's own messages carry the plan on).
+ * @param {{ turnMetadata?: Record<string, unknown> } | undefined} input the message as sent, or a request's input
+ */
+const fromColleague = (input) => Boolean(input?.turnMetadata?.orchestrator);
 
 /**
  * Whether finished work is saved automatically now: the chat's Automatically
@@ -380,6 +391,7 @@ export {
   endWithPlan,
   failure,
   fromAnotherSession,
+  fromColleague,
   noticeKey,
   followupConversation,
   joinSteering,

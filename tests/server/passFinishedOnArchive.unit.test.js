@@ -13,7 +13,7 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
 import { createAssistantRoutingPlanFinish } from "../../packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js";
 import { manageWorkPlan, readPlanFinish, readPlanState, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { planStopRecord } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { planWaiting } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { createServiceAgentConversations } from "../../packages/vibe64-terminals/src/server/serviceAgentConversations.js";
 import { createServiceSessionWork } from "../../packages/vibe64-terminals/src/server/serviceSessionWork.js";
 import { commandRunner, git } from "./connectedCopiesTestHelpers.js";
@@ -213,14 +213,15 @@ test("a completed plan that ran no pass makes no record commit", async (t) => {
   }
 });
 
-test("a stopped pass plan the person closes before it completes asks Genesis nothing", async (t) => {
+test("a pass plan waiting for the person that they close before it completes asks Genesis nothing", async (t) => {
   const f = await sessionWithPlans(t);
   const head = await f.head();
   const made = await f.plan(PASS_PLAN.replace("- [x]", "- [ ]"), { completed: false });
   await writePlanState(f.context, {
-    state: "stopped", at: new Date().toISOString(), stopped: planStopRecord({ reason: "stop", message: "You pressed Stop." })
+    on: true, phase: "building", at: new Date().toISOString(),
+    waiting: planWaiting({ kind: "ended", why: "you stopped the AI's turn", message: "You pressed Stop." })
   });
-  assert.equal((await readPlanState(f.context)).state, "stopped");
+  assert.equal((await readPlanState(f.context)).waiting.kind, "ended");
 
   const closed = await f.closeByPerson(made);
 

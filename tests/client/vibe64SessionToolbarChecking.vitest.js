@@ -95,32 +95,37 @@ describe("session tab while the plan's suite runs in the background", () => {
   });
 });
 
-// 9 Dec 2026: a session whose plan stopped at its final check, waiting for the person's Retry or Fix it, looked like
-// any idle session. A session that needs the person (its plan Stopped, or its request waiting for their reply) has the
-// needs-you tab: an icon in the warning colour where its dot is (its shape says it, not only its colour), "Needs you" as
-// its status, and a short accessible name with what it waits for as its description (Material 3 review, 9 Dec 2026: the
-// whole stop message was read as its name on every focus).
+// 9 Dec 2026: a session whose plan stopped at its final check looked like any idle session. A session that needs the
+// person (its plan on and waiting for them, which their next message carries on, or its request waiting for their reply)
+// has the needs-you tab: an icon in the warning colour where its dot is (its shape says it, not only its colour), "Needs
+// you" as its status, and a short accessible name with what it waits for as its description (Material 3 review, 9 Dec
+// 2026: the whole message was read as its name on every focus). A paused plan needs no one (15 Dec 2026).
 describe("session tab that needs the person", () => {
-  const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check.";
-  const stopped = { ...base, metadata: { assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "complete",
+  const waiting = { ...base, metadata: { assistant_routing_request: JSON.stringify({ schemaVersion: 8, status: "complete",
     delivery: "accepted", stage: "implementation" }) },
-  planStopped: { reason: "check-not-run", summary: "the final check couldn't run", message: refused } };
+  planWaiting: { kind: "check-not-run", why: "the final check couldn't run" } };
 
-  it("marks a session whose plan is Stopped, with its short headline: why is the AI's to say in the chat", async () => {
-    const tab = await renderTab(stopped);
+  it("marks a session whose plan waits for the person, with its short line: why is the AI's to say in the chat", async () => {
+    const tab = await renderTab(waiting);
     expect(tab.classes).toContain("studio-ai-sessions__tab--needs-you");
     expect(tab.classes).not.toContain("studio-ai-sessions__tab--thinking");
     expect(tab.mark).toBe("needs-you icon");
     expect(tab.status).toBe("Needs you");
     expect(tab.ariaLabel).toMatch(/, needs you\.$/u);
-    expect(tab.ariaLabel).not.toMatch(/Plan stopped/u);
-    expect(tab.description.replaceAll("&#39;", "'")).toBe("Plan stopped: the final check couldn't run");
-    expect(tab.description).not.toContain("jskit check");
-    // A stop no AI explains keeps its why, in the description, never the name.
-    const stalled = await renderTab({ ...stopped, planStopped: { reason: "stalled", summary: "2 turns without progress",
-      message: "Two turns reported no progress: the tests need a database." } });
-    expect(stalled.ariaLabel).toBe(tab.ariaLabel);
-    expect(stalled.description).toBe("Plan stopped: 2 turns without progress. Two turns reported no progress: the tests need a database.");
+    expect(tab.ariaLabel).not.toMatch(/Waiting for you/u);
+    expect(tab.description.replaceAll("&#39;", "'")).toBe("Waiting for you: the final check couldn't run");
+    // The AI's wait for something outside the chat says what, in its words.
+    const outside = await renderTab({ ...waiting, planWaiting: { kind: "outside", why: "the DNS change to propagate" } });
+    expect(outside.ariaLabel).toBe(tab.ariaLabel);
+    expect(outside.description).toBe("Waiting for: the DNS change to propagate");
+  });
+
+  it("shows a paused plan as Plan paused, needing no one, even where it waited before the person paused it", async () => {
+    const paused = await renderTab({ ...waiting, planPaused: true });
+    expect(paused.classes).not.toContain("studio-ai-sessions__tab--needs-you");
+    expect(paused.mark).toBe("dot");
+    expect(paused.status).toBe("Plan paused");
+    expect([paused.ariaLabel, paused.description]).toEqual([expect.not.stringMatching(/needs you/u), ""]);
   });
 
   it("marks a session whose request waits for the person's reply, as a question does", async () => {
@@ -133,7 +138,7 @@ describe("session tab that needs the person", () => {
   });
 
   it("keeps Working while the AI is at work, and an idle session unmarked", async () => {
-    const working = await renderTab({ ...stopped, agentThinking: true });
+    const working = await renderTab({ ...waiting, agentThinking: true });
     expect(working.classes).not.toContain("studio-ai-sessions__tab--needs-you");
     expect(working.status).toBe("Working");
     expect(working.mark).toBe("dot");

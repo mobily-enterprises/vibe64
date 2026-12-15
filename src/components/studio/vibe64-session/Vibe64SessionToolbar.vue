@@ -323,7 +323,8 @@ function sessionInfoFacts(sessionItem) {
       value: sessionItem.agentThinking ? "Working"
         : sessionItem.planChecking ? BACKGROUND_WORK_SHORT
           : needsYou(sessionItem) ? NEEDS_YOU
-            : vibe64SessionStatusLabel(sessionItem.status)
+            : sessionItem.planPaused === true ? PLAN_PAUSED
+              : vibe64SessionStatusLabel(sessionItem.status)
     },
     { key: "waits-for", label: "Waits for", value: sessionWaitsFor(sessionItem) },
     {
@@ -358,11 +359,15 @@ function sessionTabLabel(sessionItem = {}) {
 
 // A session that waits for the person: its tab's status, and what its accessible name adds.
 const NEEDS_YOU = "Needs you";
+// A session whose plan the person paused, with nothing of it running: its status says so. It needs no one: only their
+// Resume turns the plan back on (15 Dec 2026).
+const PLAN_PAUSED = "Plan paused";
 
 /**
  * Whether a session's tab shows it needs the person (sessionWaitsForPerson: its request waits for their reply, or its
- * plan is Stopped until their Retry or Fix it; 9 Dec 2026: a plan stopped at its final check looked like any idle
- * session), while nothing of it runs: an AI at work or the plan's suite in the background shows that instead.
+ * plan is on and waiting for them, which their next message carries on; 9 Dec 2026: a plan stopped at its final check
+ * looked like any idle session), while nothing of it runs: an AI at work or the plan's suite in the background shows
+ * that instead. A paused plan never needs them.
  * @param {object} sessionItem
  */
 function needsYou(sessionItem = {}) {
@@ -371,7 +376,7 @@ function needsYou(sessionItem = {}) {
 }
 
 /**
- * What a session that needs the person waits for (a stopped plan's line, and why where no AI says it), the tab's
+ * What a session that needs the person waits for (a waiting plan's line, "Waiting for you: <why>"), the tab's
  * accessible description; "" for one that waits for a reply in chat, or needs no one.
  */
 function sessionWaitsFor(sessionItem = {}) {
@@ -695,7 +700,7 @@ const visibleSessions = computed(() => {
   background: rgb(var(--v-theme-error));
 }
 
-/* A session that waits for the person (a question, or a plan stopped until Retry or Fix it): an icon in the warning
+/* A session that waits for the person (a question, or a plan waiting until their next message): an icon in the warning
    colour in its dot's place, its status and accessible name saying so. */
 .studio-ai-sessions__needs-you {
   flex: 0 0 auto;

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { createAssistantRoutingStore } from "@local/vibe64-core/server/assistantRoutingStore";
 import { PLAN_STATE_CHANGED, readPlanState, readWorkPlan, writePlanState } from "./assistantWorkPlan.js";
-import { planStopRecord } from "../shared/planState.js";
 import {
   assistantModeLabel,
   assistantRoutingGoalFromMetadata,
@@ -86,40 +85,85 @@ function createAssistantRoutingRecords({
   function announceSelection(context) {
     return publish(context.session.sessionId, { reason: "assistant-routing-changed", payload: { clientRefresh: { includeList: false } } });
   }
-  // The final checks running now, by the session's routing key: a plan that stops while its check runs stops it.
+  // The final checks running now, by the session's routing key: a plan that starts waiting for the person while its
+  // check runs aborts it.
   const runningChecks = new Map();
   /**
-   * The plan's state (shared/planState.js) is now `planState` (`{ state, part? }`, or null: not running); the plan
-   * view reads it again (work-plan-changed). A change of state, not a running check's part, also refreshes the session
-   * list (plan-state-changed), which shows whether the plan is Checking.
+   * The plan's record (shared/planState.js, schemaVersion 2) is now `planState` (`{ on, phase, part?, waiting?,
+   * automaticFix? }`, or null: not running); the plan view reads it again (work-plan-changed). A change of the record,
+   * not a running check's part, also refreshes the session list (plan-state-changed), which shows whether the plan is
+   * Checking.
    */
-  async function recordPlanState(context, planState) {
+  async function recordPlanState(context, planState, { partOnly = Boolean(planState?.part) } = {}) {
     await writePlanState(context, planState ? { ...planState, at: new Date().toISOString() } : null);
     await publish(context.session.sessionId, { reason: "work-plan-changed" });
-    if (!planState?.part) await publish(context.session.sessionId, { reason: PLAN_STATE_CHANGED });
+    if (!partOnly) await publish(context.session.sessionId, { reason: PLAN_STATE_CHANGED });
   }
   /**
-   * Stops the plan with one reason (planStopRecord): the state Retry re-enters is the one it stopped in, unless
-   * `stoppedIn` says it. A final check still running stops (its runner's signal aborts) and its answer changes
-   * nothing. A plan not running stays as it is, and a plan already stopped keeps its first reason.
-   * @param {object} context under the session's lock, or a Stop without it
-   * @param {{ reason: string, message: string, stoppedIn?: "building" | "checking", summary?: string, part?: string,
-   *   firstLines?: string[], checkId?: string }} stop
-   * @returns {Promise<boolean>} whether this stopped it
+   * Vibe64 moves the plan to `phase` (its Review and Deslop again, its final check, a check's part): the person's flag
+   * stays as it is, so nothing Vibe64 does turns a paused plan back on (15 Dec 2026; a plan with no record yet is on),
+   * and its one automatic fix stays recorded. Why it waited goes: the plan goes on.
+   * @param {object} context
+   * @param {"building" | "checking"} phase
+   * @param {{ part?: object }} [fields] the running check's part
    */
-  async function stopPlan(context, stop) {
+  async function recordPhase(context, phase, fields = {}) {
     const current = await readPlanState(context).catch(() => null);
-    if (!["building", "checking"].includes(current?.state)) return false;
+    await recordPlanState(context, {
+      on: current ? current.on : true,
+      phase,
+      ...(current?.automaticFix ? { automaticFix: current.automaticFix } : {}),
+      ...fields
+    });
+  }
+  /** Rewrites the plan's current record with `change` applied: a change of the record itself, never only its part. */
+  async function changePlanRecord(context, current, change) {
+    const { at: _at, ...record } = current;
+    await recordPlanState(context, change(record), { partOnly: false });
+  }
+  /**
+   * The plan waits for the person (`waiting`, from planWaiting), in the phase it was in. A final check still running
+   * stops (its runner's signal aborts) and its answer changes nothing. A plan not running stays as it is, and a plan
+   * already waiting keeps its first reason.
+   * @param {object} context under the session's lock, or a Stop without it
+   * @param {{ kind: string, why: string, message?: string }} waiting the plan's `waiting` (planWaiting)
+   * @returns {Promise<boolean>} whether this recorded it
+   */
+  async function waitForPerson(context, waiting) {
+    const current = await readPlanState(context).catch(() => null);
+    if (!current || current.waiting) return false;
     const key = keyFor(context.session.sessionId, context);
     runningChecks.get(key)?.abort();
     runningChecks.delete(key);
-    await recordPlanState(context, { state: "stopped", stopped: planStopRecord({ ...stop, stoppedIn: stop.stoppedIn || current.state }) });
+    // The running check's part goes with it: `waiting` keeps the part it waits on.
+    await changePlanRecord(context, current, ({ part: _part, ...record }) => ({ ...record, waiting }));
+    return true;
+  }
+  /**
+   * Sets the person's flag on the plan's record: on (Resume) or off (Pause). Nothing else changes; a plan not running
+   * stays as it is.
+   * @returns {Promise<boolean>} whether a record was there to change
+   */
+  async function setPlanOn(context, on) {
+    const current = await readPlanState(context).catch(() => null);
+    if (!current) return false;
+    await changePlanRecord(context, current, (record) => ({ ...record, on: Boolean(on) }));
+    return true;
+  }
+  /**
+   * Clears why the plan waits, when the person's message carries it on.
+   * @returns {Promise<boolean>} whether it was waiting
+   */
+  async function clearWaiting(context) {
+    const current = await readPlanState(context).catch(() => null);
+    if (!current?.waiting) return false;
+    await changePlanRecord(context, current, ({ waiting: _waiting, ...record }) => record);
     return true;
   }
   /** Whether this server runs the session's final check now. */
   const checkRunning = (context) => runningChecks.has(keyFor(context.session.sessionId, context));
   /**
-   * A final check now running for the session: its signal aborts when the plan stops; `end` forgets it, answering
+   * A final check now running for the session: its signal aborts when the plan starts waiting for the person; `end` forgets it, answering
    * whether it was still the session's check (false once Stop forgot it or a newer check took its place).
    */
   function startCheck(context) {
@@ -296,7 +340,11 @@ function createAssistantRoutingRecords({
     writeNotice,
     writeMessage,
     recordPlanState,
-    stopPlan,
+    recordPhase,
+    waitForPerson,
+    // readable-check: allow setter-seam - not a slot: setPlanOn writes the person's on/off flag to the plan's record; it fills no slot.
+    setPlanOn,
+    clearWaiting,
     startCheck,
     checkRunning,
     currentGoal,

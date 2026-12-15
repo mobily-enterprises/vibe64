@@ -5,7 +5,7 @@ import { renderToString } from "@vue/server-renderer";
 import { parse } from "@vue/compiler-sfc";
 import { compile, NodeTypes } from "@vue/compiler-dom";
 import { expect, it } from "vitest";
-import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY, planChecksPlace } from "../../src/lib/vibe64SessionChecks.js";
+import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY } from "../../src/lib/vibe64SessionChecks.js";
 
 // A host shows a session's running checks in its chat, just above the next-step card, through a component it
 // provides under VIBE64_SESSION_CHECKS_KEY; public Vibe64 provides none, and then the composer is as it was.
@@ -47,7 +47,7 @@ function renderComposer({ sessionChecks, session = { sessionId: "s-7" }, session
   const app = createSSRApp(defineComponent({
     components: { Vibe64NextStep: NextStep },
     setup: () => ({ sessionChecks, projectSlug: "shop", sessionId: session?.sessionId || "", props: { session, sessionSelectionArchived },
-      checksPlanHostId: "plan-checks", checksComposerHostId: "composer-checks", planChecksPlace,
+      checksPlanHostId: "plan-checks", checksComposerHostId: "composer-checks",
       nextStep, routingRequest: null, conversationLogVisible: true, routingActionError: "", nextStepStopping: false,
       interrupting: false, routingActionSending: "", sendRoutingAction() {}, pressNextStepSecondary() {},
       backgroundItems: { visible: false }, backgroundTasksPlaced: false }),
@@ -58,7 +58,7 @@ function renderComposer({ sessionChecks, session = { sessionId: "s-7" }, session
 
 it("injects the host's component under its key, with a default that means none", () => {
   const script = descriptor.scriptSetup.content;
-  expect(script).toContain('import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY, planChecksPlace } from "@/lib/vibe64SessionChecks.js";');
+  expect(script).toContain('import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY } from "@/lib/vibe64SessionChecks.js";');
   expect(script).toMatch(/const providedSessionChecks = inject\(VIBE64_SESSION_CHECKS_KEY, NO_SESSION_CHECKS\);/u);
   expect(script).toMatch(/const sessionChecks = providedSessionChecks === NO_SESSION_CHECKS \? null : providedSessionChecks;/u);
   expect(typeof VIBE64_SESSION_CHECKS_KEY).toBe("symbol");
@@ -97,20 +97,20 @@ it("tells the host where its icon goes: the plan line's place with a next step, 
 });
 
 // 10 Dec 2026: on a workspace the checks icon vanished after the owner pressed Retry on a stopped plan, and came back
-// only with a reload ("THIS HAS HAPPENED BEFORE"). The plan line draws the icon's place in its stopped row and in a
-// running plan's actions; with one id for both, Retry made the new place under the same id, the host's Teleport (keyed
-// by its target) stayed in the removed place, and the icon was nowhere in the page. Each layout's place has its own id.
-it("gives a stopped plan's place and a running plan's place their own ids, so the icon moves when Retry runs the plan", async () => {
+// only with a reload ("THIS HAS HAPPENED BEFORE"): the stopped plan's row and a running plan's actions were two places
+// under one id, and the host's Teleport stayed in the removed one. Since 15 Dec 2026 the card has one layout whether the
+// plan works, waits or is paused, so the icon has one place, under one id, that the card keeps as it changes.
+it("keeps one place for the icon whether the plan waits, is paused or runs, under the id the host is told", async () => {
   nextStepHosts.length = 0;
-  const stopped = await renderComposer({ sessionChecks: HostChecks, nextStep: { state: "stopped", stopped: true, headline: "Plan stopped" } });
-  const running = await renderComposer({ sessionChecks: HostChecks, nextStep: { state: "running", headline: "Plan: running" } });
-  const [stoppedTarget, runningTarget] = [stopped, running].map((html) => html.match(/<i data-test="icon-target">#([^<]+)<\/i>/u)[1]);
-  expect(stoppedTarget).not.toBe(runningTarget);
-  // The card makes each place under the id the host is told, in each layout.
-  expect(nextStepHosts).toEqual([stoppedTarget, runningTarget]);
-  expect(planChecksPlace("plan-checks", { stopped: true })).toBe("plan-checks-stopped");
-  expect(planChecksPlace("plan-checks", { stopped: false })).toBe("plan-checks");
-  expect(planChecksPlace("plan-checks", null)).toBe("plan-checks");
+  const cards = [{ state: "waiting", headline: "Waiting for you: the AI asked you something" },
+    { state: "paused", headline: "Paused · 1 of 3 built" }, { state: "running", headline: "Plan: working · 1 of 3 built" }];
+  const targets = [];
+  for (const nextStep of cards) {
+    const html = await renderComposer({ sessionChecks: HostChecks, nextStep });
+    targets.push(html.match(/<i data-test="icon-target">#([^<]+)<\/i>/u)[1]);
+  }
+  expect(targets).toEqual(["plan-checks", "plan-checks", "plan-checks"]);
+  expect(nextStepHosts).toEqual(targets);
 });
 
 // The message box's icons read [chat mode ✦] [checks] [+ Add to message] [☆ Starred] … (the owner, 10 Dec 2026): the chat

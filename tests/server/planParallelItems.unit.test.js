@@ -25,7 +25,7 @@ test("two independent ready items both start: the plan's step names both, and th
   });
   assert.equal(workPlanWork(step), "0 of 2 built, 0 tested · Console message and Credit grants");
   // The plan bar says only how far it is (shared/planState.js); the items it is on are its progress's.
-  assert.equal(workPlanStatusLine({ ...step, planState: { state: "building" } }), "Plan: building · 0 of 2 built");
+  assert.equal(workPlanStatusLine({ ...step, planState: { on: true, phase: "building" } }), "Plan: working · 0 of 2 built");
   const note = workPlanStartNote(step);
   assert.match(note, /Start these plan items now, together: item 1, “Console message”, and item 2, “Credit grants”\./u);
   assert.ok(note.includes(PLAN_ITEMS_TOGETHER), "the start note carries the plan's split, in its owner's words");
@@ -146,9 +146,9 @@ test("the status line shows progress, not position, with every item in progress 
     "- [ ] Grant __credits__ to *new* accounts", "  Depends on: none", "  State: working"
   ]));
   assert.equal(workPlanWork(step), "1 of 4 built, 0 tested · Send the welcome email, Link the docs and Grant credits to new accounts");
-  assert.equal(workPlanStatusLine({ ...step, planState: { state: "building" } }), "Plan: building · 1 of 4 built");
+  assert.equal(workPlanStatusLine({ ...step, planState: { on: true, phase: "building" } }), "Plan: working · 1 of 4 built");
   const unstarted = workPlanStep(plan(["- [ ] Console message", "  Depends on: none", "- [ ] Credit grants", "  Depends on: none"]));
   assert.equal(workPlanStatusLine(unstarted, { request: { status: "complete" } }), "Plan ready: approve it to start Console message and Credit grants");
-  assert.equal(workPlanStatusLine({ step: "review", items: 1, planState: { state: "building" } }), "Plan: building · Review and Deslop");
+  assert.equal(workPlanStatusLine({ step: "review", items: 1, planState: { on: true, phase: "building" } }), "Plan: working · Review and Deslop");
   assert.equal(workPlanStatusLine(workPlanStep(plan(["- [x] Console message"], "completed"))), "Plan done");
 });

@@ -36,15 +36,19 @@ same page, and you approve it.
 - **list_projects** and **list_sessions**: your projects, and each session with
   its chat's state (working; background, waiting on background commands such as
   the plan's full test suite; waiting for you, with its question or with its
-  plan stopped until you choose **Retry** or **Fix it**; finished or failed),
-  whether it waits for you (`needsUser`) and, for a stopped plan, its stop
-  line (`waitsFor`, such as **Plan stopped: tests still failing after one
-  fix**; a final check's stop is explained by the session's AI in its chat,
-  which read_chat returns, and other stops add why), whether its work is
-  saved, and whether it is behind main.
+  plan waiting for you; paused, its plan paused until you press **Resume**;
+  finished or failed), whether it waits for you (`needsUser`) and, for a
+  waiting plan, its line (`waitsFor`, such as **Waiting for you: the final
+  check still fails after one fix**, or **Waiting for: …** when its AI waits
+  for something outside the chat; a final check's wait is explained by the
+  session's AI in its chat, which read_chat returns), whether its work is
+  saved, and whether it is behind main. A paused plan doesn't wait for you.
+  Only your own message in the chat carries a waiting plan on: the agent's
+  messages never do.
 - **read_chat**: a chat's recent messages, whether the AI is working, whether
   the session is waiting on background commands, the questions it waits on
-  with their options, and whether its stopped plan waits for you, with why.
+  with their options, whether its plan waits for you, with its line, and
+  whether you paused it.
   Its cursor returns only newer messages next time.
 - **send_message**: a message to a chat, exactly as if you typed it. An idle
   chat starts a turn with it; while the AI works, it joins the running turn, as
@@ -54,14 +58,11 @@ same page, and you approve it.
   option, or in its own words, with optional context, as the question panel
   does.
 - **stop_turn**: stops the running AI turn, as **Stop** does.
-- **retry_plan**: presses a stopped plan's **Retry** (the default) or **Fix it**
-  (`action: fix`), as the buttons above the message box do, when you ask. While
-  the chat's AI works on an answer that builds work, it joins that answer, as
-  **send_message** does, and the plan is building again with it; any other
-  running answer, or a retry whose next step is the final check, refuses it
-  until that answer ends. A plan that is building or checking refuses it.
-- **watch**: tells the agent when a chat replies, asks a question or stops its
-  plan for you (with why, `waitsFor`), finishes
+- The agent has no tool that carries a plan on, pauses or resumes it: a
+  message it sends is answered as a request of its own, and never carries a
+  waiting plan on. Your own message, **Pause** and **Resume** stay yours.
+- **watch**: tells the agent when a chat replies, asks a question or its plan
+  waits for you (with why, `waitsFor`), finishes
   (including any background commands it waits on, such as the plan's full test
   suite), fails or is saved, or when a watch source changes (such as a project's release
   on its **Packages** page). Events arrive as MCP notifications on the agent's

@@ -20,7 +20,7 @@ async function readWatchedConversation(actions, watch, context) {
     }
     return result;
   };
-  let status, runId, messages, error, route, waits;
+  let status, runId, messages, error, route, waits, paused = false;
   if (watch.conversationId) {
     const result = await execute("vibe64.terminals.temporary-conversation.read", {
       sessionId: watch.sessionId,
@@ -32,7 +32,7 @@ async function readWatchedConversation(actions, watch, context) {
     error = result.error || "";
     messages = result.messages || [];
     route = assistantRoutingRequestForDisplay(result.routingMetadata);
-    // A temporary chat waits for the person as Main chat's request does (it has no plan of its own to stop).
+    // A temporary chat waits for the person as Main chat's request does (it has no plan of its own).
     waits = sessionWaitsForPerson({ metadata: result.routingMetadata || {} });
   } else {
     const session = await execute("vibe64.sessions.inspect", { sessionId: watch.sessionId });
@@ -46,9 +46,11 @@ async function readWatchedConversation(actions, watch, context) {
     if (status !== "archived" && session.planChecking === true && !turn?.active) status = "background";
     runId = turn?.id || "";
     error = session.agentSession?.error || turn?.error || route?.error || "";
-    // Main chat waits for the person when its request does or its plan is Stopped (9 Dec 2026: a plan stopped at its
-    // final check, its request ended, read as finished): the session's one rule, with the stop's line.
+    // Main chat waits for the person when its request does or its plan, on, waits for them (9 Dec 2026: a plan stopped
+    // at its final check, its request ended, read as finished): the session's one rule, with the plan's waiting line.
+    // A paused plan waits for nobody: the person's Resume turns it back on (15 Dec 2026).
     waits = sessionWaitsForPerson(session);
+    paused = session.planPaused === true;
     const log = await execute("vibe64.sessions.conversation-log.read", { sessionId: watch.sessionId, limit: "3" });
     messages = (log.conversationLog || []).flatMap((item) => item.messages || []);
   }
@@ -59,7 +61,8 @@ async function readWatchedConversation(actions, watch, context) {
     error,
     needsUser: waits.needsPerson,
     waitsFor: waits.waitsFor,
-    replyDuringWork: watch.condition === "reply" && !watch.assignmentId
+    replyDuringWork: watch.condition === "reply" && !watch.assignmentId,
+    ...(paused ? { details: { planPaused: true } } : {})
   });
 }
 

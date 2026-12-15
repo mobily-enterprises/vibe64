@@ -34,6 +34,7 @@ import { upgradeAfterPlanPasses } from "@local/vibe64-terminals/server/afterPlan
 import { upgradePassesInPlans } from "@local/vibe64-terminals/server/passesInPlansUpgrade";
 import { upgradePlanReviewOnly } from "@local/vibe64-terminals/server/planReviewOnlyUpgrade";
 import { upgradeRequestsNeverWait } from "@local/vibe64-terminals/server/requestsNeverWaitUpgrade";
+import { upgradePlanOnFlag } from "@local/vibe64-terminals/server/planOnFlagUpgrade";
 
 try {
   const { values } = parseArgs({ options: {
@@ -102,6 +103,7 @@ try {
     upgradePassesInPlans,
     upgradePlanReviewOnly,
     upgradeRequestsNeverWait,
+    upgradePlanOnFlag,
     removeOldSessionTempFolders,
     moveSessionSecretValues,
     upgradeChatTranscriptLogs,

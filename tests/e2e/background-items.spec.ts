@@ -400,7 +400,7 @@ async function routePlan(page: Page, shown: () => boolean) {
     if (!shown()) return route.fulfill({ json: { ok: true, sessionId: server.state.session.sessionId, available: false, current: null, history: [] } });
     const text = "Status: active\n# Threads report\n\n- [~] Item 1\n- [ ] Item 2\n";
     const step = { step: "implementation", items: 2, built: 1, tested: 0, working: [], ready: [], blocked: [], waiting: [],
-      planState: { state: "building", at: new Date().toISOString() } };
+      planState: { schemaVersion: 2, on: true, phase: "building", at: new Date().toISOString() } };
     const current = { title: "Threads report", status: "active", revision: "a".repeat(64), progressRevision: "b".repeat(64), step,
       updatedAt: new Date().toISOString(), updatedHow: "updated", changedSince: { files: 0, more: false } };
     return route.fulfill({ json: { ok: true, sessionId: server.state.session.sessionId, available: true, status: "active",

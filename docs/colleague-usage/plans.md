@@ -56,7 +56,8 @@ steps](plan-steps.md#a-plans-steps)); run any other pass from
 
 1. Select the document icon beside the usage percentage inside the chat composer.
    It is highlighted in muted yellow while the current plan still needs work or
-   you: being built, or built with its final check running or stopped. Its label
+   you: being built, built with its final check running, waiting for you or
+   paused. Its label
    is **View active plan** or **View plan and history**; pointing at it, or
    reaching it with Tab, shows its tooltip, **View active plan: it still needs
    work or you** while it is yellow.
@@ -197,24 +198,26 @@ that does has its report refused, naming the command.
 No item is the full test suite: Vibe64 runs it once, as the plan's final check,
 after the plan's Review and Deslop (see [The plan's final check](full-test-suite.md)).
 It runs every part, even after one fails, until 20 tests have failed. A failure
-gets one fix by itself: Vibe64 sends **Fix it** for you (the chat shows it as
+gets one fix by itself: Vibe64 has the AI fix it (the chat shows that turn as
 Vibe64's, not yours), and the Review and
 Deslop and the final check run again. That fix never waits: when the failure
 wasn't the change's (the test machine's load, a flaky test), the AI changes
 nothing, says why in the chat, and the check still runs again by itself. If
 the check fails again, or couldn't
-run, the plan stops: the card reads **Plan stopped: tests still failing after
-one fix** (or **the final check couldn't run**), and the AI explains in the
-chat what failed, why, what was tried and what to do; the plan keeps the first
-error lines and where each full log is for it. Nothing runs again by itself:
-choose **Fix it** (the AI is told what failed, fixes it, and the Review and
-Deslop and the final check run again) or **Retry** (the final check runs again).
+run, the plan waits for you, still on: the card reads **Waiting for you: the
+final check still fails after one fix** (or **the final check couldn't run**),
+and the AI explains in the chat what failed, why, what was tried and what to
+do; the plan keeps the first error lines and where each full log is for it.
+Nothing runs again by itself: your next message carries the plan on, answered
+first. After a failure it is one more fix (the AI is told what failed, fixes
+it, and the Review and Deslop and the final check run again); after a check
+that couldn't run, the final check runs again.
 A chat can turn the full test suite off with **Run full test suite after plan**
 in [Chat settings](chat-settings.md#run-full-test-suite-after-plan): then
 Vibe64 runs only the project's quick check (`jskit check` for a JSKIT project,
 a few seconds) in the workspace before saving, where the host has one, and the
 plan is Done once it passes (at once where the host has none).
-While the plan is building, the whole Verification is refused to the AI: Vibe64
+While the plan is being built, the whole Verification is refused to the AI: Vibe64
 runs it itself. The one exception is the code before the plan's changes: the AI
 may run the whole Verification from a worktree of the commit the plan starts
 from, with nothing changed, to measure the suite before its work.
@@ -248,26 +251,28 @@ update the plan first; writing Progress alone doesn't count.
 Only proven items go to Review and Deslop. The implementing turn reports the
 plan finished once every item is proven (`- [x]`); Vibe64 refuses that report
 while an item is still not built or only built, naming each, and the turn goes
-on proving them. The bar then reads, for example, **Plan: building · 5 of 5
+on proving them. The bar then reads, for example, **Plan: working · 5 of 5
 built, 3 proven**. A plan that was already in its Review and Deslop with items
-only built when this rule came goes back to them the same way: **Retry** starts
-the implementing turn, which hears that the review waits for those items'
-proof. Then the plan's Review and Deslop starts on Senior: it verifies every
+only built when this rule came goes back to them the same way: your next
+message (or **Resume**) starts the implementing turn, which hears that the
+review waits for those items' proof. Then the plan's Review and Deslop starts on Senior: it verifies every
 item against the work and completes the plan; then the final check runs. If the
-review can't start then (a goal, a lesson), **Retry** above the message box
-starts it again (see
+review can't start then (a goal, a lesson), the plan waits for you (**Waiting
+for you: its Review and Deslop needs your message to start**), and your next
+message starts it (see
 [The next step above the message box](plan-steps.md#the-next-step-above-the-message-box)).
 An item whose last proof can't run in the session (a real phone, a suite only
 CI runs) is proven by hand, its Checked line saying so, and the review asks you
 about what stays unproven: **Needs you**, a numbered question with a
 recommended answer, also written in Progress. While
-an item is still open, a question from the AI stops the plan: reply, then press
-**Retry**.
+an item is still open, a question from the AI leaves the plan waiting for you:
+your reply carries it on.
 
 ### Talking to the AI while a plan is built
 
-Your messages never stop or pause a plan that is being built; only **Stop**
-stops it. Add something, correct the AI or steer it away from a mistake at any
+While the plan is on, your messages never stop or pause it: only **Pause**
+holds it, and **Stop** ends the AI's turn, leaving the plan waiting for you.
+Add something, correct the AI or steer it away from a mistake at any
 time:
 
 - While the AI's turn runs, your message joins that turn and the plan goes on.
@@ -280,31 +285,33 @@ time:
   reached after it had said how far it got, counts as a turn without progress.
 - Between two of the plan's turns, it joins the plan's next turn, which reads it
   before its own work. Where that turn's delivery is unconfirmed, your message
-  checks it, so the turn goes on once. If the plan ends, stops or starts its
+  checks it, so the turn goes on once. If the plan ends, waits for you, is
+  paused or starts its
   final check before a turn
   received your message, the AI answers it as a request of your own (the chat
   shows **Answer my message above.**).
 - Anything the AI needs from you (an answer, an OK, a choice) must be a
-  numbered question, and it stops the plan
-  (**Plan stopped: the AI needs your answer: reply, then press Retry**), with
-  **Needs you** on the session: reply in chat, then press **Retry**. Your reply
-  alone doesn't carry the plan on.
-- A wait is only for something outside you: another session's commit, a
-  deploy finishing, a test machine, a release, or a pause you asked for. The
-  plan waits, saying what for in the AI's own words (**Waiting for: the shop
-  session to commit its recordings**), with no button. The next message the
-  session receives carries the plan on as its next turn: yours, Colleague's or
-  another session's (that session telling it the commit is in, say). The
-  session doesn't show **Needs you** meanwhile. A failed final check's
-  automatic fix never waits: its check runs again by itself. Every other stop
-  goes on only with **Retry** (or **Fix it**).
+  numbered question, and the plan waits for you (**Waiting for you: …** with
+  **It asked 2 questions. Answer below; your reply carries the plan on.**), with
+  **Needs you** on the session. Your reply is the plan's next turn: the AI
+  answers it first, then goes on with the plan.
+- A wait is only for something outside the chat: another session's commit, a
+  deploy finishing, a test machine, a release. The plan waits, saying what for
+  in the AI's own words (**Waiting for: the shop session to commit its
+  recordings**), and your next message carries it on as its next turn.
+  Colleague's and another session's messages never carry a plan on: they are
+  answered as requests of their own. A failed final check's automatic fix
+  never waits: its check runs again by itself.
+- **Pause** holds the plan once the AI's running turn (or the final check)
+  finishes; while it is paused your messages are ordinary chat, and **Resume**
+  carries the plan on.
 - To change the plan mid-build, just ask (**also add X**): the running turn hands
   over to Senior, Senior changes the plan, and the build carries on by itself.
 
 Two messages can't join a plan between its turns and are refused unsent, so you
 can send them again: one with attachments (send it while the AI's turn runs, or
-once the plan stops or ends) and a named pass (send it once the plan stops or
-ends). While the final check runs, a message goes to the AI as a request of its
+once the plan waits for you, is paused or ends) and a named pass (send it
+once the plan is paused or ends). While the final check runs, a message goes to the AI as a request of its
 own and the check runs on (see [The plan's final check](full-test-suite.md)).
 Vibe64 doesn't check the plan at the end of a turn: when the work moved on and
 the marks didn't, the plan shows it is behind (below).
@@ -322,19 +329,18 @@ many.
 
 ## A plan's steps
 
-Once approved, a plan is **Building** (its items, then its Review and
-Deslop), then **Checking** (its final check, unless the chat turned it off),
-then **Done**; or **Stopped**,
-with its reason, until you choose **Fix it** or **Retry**. The card above the
-message box says which: **Plan: building · 2 of 6 built**, **Plan: waiting
-on background commands · the full test suite, part 2 of 4 (unit tests)**,
-**Plan done** or **Plan stopped: tests still failing after one fix**, and a
-stopped plan's card shows its short headline, why it stopped where no AI
-explains it, and **Fix it** and **Retry**; a final check's stop is explained by
-the AI in the chat, and its commands and error lines are the AI's to read.
-**Fix it** and **Retry** work while the AI answers your message after the stop,
-when that answer builds work: they join it, and the plan is **Building** again
-with it (see [When the plan stops](plan-steps.md#when-the-plan-stops)).
+Once approved, a plan is on until you pause it: **Working** (its items, then
+its Review and Deslop), then **Checking** (its final check, unless the chat
+turned it off), then **Done**; where it can't go on by itself, **Waiting for
+you** with why, and once you press **Pause**, **Paused** until **Resume**. The
+card above the message box says which: **Plan: working · 2 of 6 built**,
+**Plan: waiting on background commands · the full test suite, part 2 of 4
+(unit tests)**, **Waiting for you: the final check still fails after one fix**,
+**Paused · 2 of 6 built** or **Plan done**. A waiting plan's card says
+**Your next message carries the plan on.**: your next message is the plan's
+next turn, answered first. A final check's wait is explained by the AI in the
+chat, and its commands and error lines are the AI's to read (see [When the
+plan waits for you](plan-steps.md#when-the-plan-waits-for-you)).
 While the final check runs, the session is waiting on
 background commands: its tab shows a busy sign with the tooltip **Waiting on
 background commands**, and the session list, Colleague and agents driving
@@ -351,8 +357,8 @@ which opens this session's existing viewer. The plan icon remains available and
 opens History when there is no current plan. With **Automatically save
 changes** on (the default; see [Choose what happens once work is
 finished](chat-settings.md)), Vibe64 then runs the ordinary **Save** once and
-notes the result in chat. When the review is stopped or needs you, the plan
-stays current, the plan is stopped, and nothing is saved automatically.
+notes the result in chat. When you stop the review or it needs you, the plan
+stays current, waiting for you, and nothing is saved automatically.
 
 Nothing else runs by itself after a plan: no pass, and no review of work done
 without a plan. Ask for those from [Passes](passes.md) or by typing the request
@@ -382,8 +388,8 @@ update or archive-and-replace; Senior asks if that choice is unclear.
 Archiving preserves the exact Plan and Progress pair and removes it from the current slot;
 it does not mark unfinished work completed. Archive is disabled while the
 assistant or its review is running. Wait for that work to finish.
-A stopped plan's step (its implementation or its Review and Deslop) ends with
-the archived plan: the chat no longer offers **Retry** for it, and your next
+A waiting or paused plan's step (its implementation or its Review and Deslop)
+ends with the archived plan: nothing carries it on any more, and your next
 message starts a new request.
 If archiving fails, the plan stays visible and shared error feedback explains
 the problem. If the plan changed, refresh the viewer before trying again.
@@ -422,7 +428,7 @@ A loading placeholder means the selected document has not arrived yet. A load
 error includes **Retry**. Do not treat a partially loaded plan as the whole record.
 
 A plan file Vibe64 cannot use (one that belongs to another account, lost its
-permissions or no longer matches its saved content) never stops the plan.
+permissions or no longer matches its saved content) never holds the plan up.
 **History** then shows a warning above the list naming each such file and what
 is wrong with it; the archived plan it holds is not listed, and the current plan
 and every other archived plan work as usual. Cleanup keeps everything that
@@ -465,7 +471,7 @@ chat to continue a plan made current. Replacing a current plan with an archive
 ## Auto roles and workflow
 
 For Senior/Junior routing, implementation, review, Deslop, the UI pass, scope deferral and
-Stop and Retry recovery, read [Choose Auto roles and follow the
+Stop, Pause and Resume, read [Choose Auto roles and follow the
 workflow](auto-workflow.md). Plan and Progress remain one paired artifact.
 
 

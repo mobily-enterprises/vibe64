@@ -664,9 +664,13 @@ test("the host's check reaches the rules by session id through the check policy,
   await (await import("../../packages/vibe64-terminals/src/server/assistantWorkPlan.js")).manageWorkPlan(f.context, { operation: "write",
     text: plan.text.replace("- [~] Refuse a blank name", "- [x] Refuse a blank name").replace("- [ ] Show the refusal", "- [x] Show the refusal"),
     expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "junior");
-  await writePlanState(f.context, { state: "building", at: "2026-12-07T09:00:00.000Z" });
+  await writePlanState(f.context, { on: true, phase: "building", at: "2026-12-07T09:00:00.000Z" });
   assert.match((await policy.wholeCheckRefusal("session-1")).refusal.reason, /^A plan's turns never run the whole Verification: run an item's own tests with vibe64-helper plan check --item N\.(?: Only the code before the plan's changes runs whole: .*)?$/u);
-  // A proven plan not running (stopped, say): the whole run may go.
+  // A proven plan whose turns aren't running (waiting for the person, paused, or with no record): the whole run may go.
+  await writePlanState(f.context, { on: true, phase: "building", at: "2026-12-07T09:00:00.000Z", waiting: { kind: "question", why: "the AI asked you something" } });
+  assert.equal(await policy.wholeCheckRefusal("session-1"), null);
+  await writePlanState(f.context, { on: false, phase: "building", at: "2026-12-07T09:00:00.000Z" });
+  assert.equal(await policy.wholeCheckRefusal("session-1"), null);
   await writePlanState(f.context, null);
   assert.equal(await policy.wholeCheckRefusal("session-1"), null);
 });

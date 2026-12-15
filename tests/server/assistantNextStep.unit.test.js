@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
-import { assistantNextStep, typedNextStepAction } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
+import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
+import { CHECK_FAILED_AFTER_FIX, planWaiting } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { turnStopSentence } from "../../packages/vibe64-terminals/src/shared/turnStopText.js";
 
 // A saved request that ended (a request never waits, 10 Dec 2026): it runs or it ended.
@@ -15,6 +16,11 @@ const built = { step: "review", items: 3 };
 const clock = () => "13:32";
 const next = (input) => assistantNextStep({ clock, ...input });
 const checkAction = (fields = {}) => ({ kind: "check", label: "Check delivery", enabled: true, waits: "", progress: "", ...fields });
+// A plan's v2 record (shared/planState.js): on until the person pauses it, its phase, and why it waits, when it does.
+const record = (fields = {}) => ({ schemaVersion: 2, on: true, phase: "building", at: "2026-12-15T09:00:00.000Z", ...fields });
+const waits = (waiting, fields = {}) => record({ waiting: planWaiting(waiting), ...fields });
+const PAUSE = { kind: "pause", label: "Pause", progress: "" };
+const STOP = { kind: "stop", label: "Stop" };
 
 // A request never waits for a Continue (10 Dec 2026): one that ended says what went wrong and the person's next message
 // goes on; its only actions are Implement plan (a plan not yet approved) and Check delivery (a step that may have left).
@@ -83,11 +89,11 @@ test("each request that ended says what happened: interrupted, stopped, unconfir
     ["notice", "Stopped before it finished.", "The connection to the AI was lost. Send a message to go on.", null]);
   assert.equal(ended.details, "", "its error is its reason, not repeated under Details");
   // The person's Stop ended it: nothing waits, so no card of its own (its chat's stop entry says who stopped it); a plan
-  // it carried says so in its own record (planState.js), with Retry.
+  // it carried stays on and waits for them in its own record (planState.js): their next message carries it on.
   assert.equal(next({ request: request("review", "pending", { stopped: true }) }), null);
-  const stoppedPlan = { ...built, planState: { state: "stopped", stopped: { reason: "stop", summary: "you pressed Stop", message: "" } } };
-  const plan = next({ request: request("review", "pending", { stopped: true }), step: stoppedPlan, planContinues: true });
-  assert.deepEqual([plan.state, plan.primary.label], ["stopped", "Retry"]);
+  const stoppedTurn = { ...built, planState: waits({ kind: "ended", why: "you stopped the AI's turn" }) };
+  const plan = next({ request: request("review", "pending", { stopped: true }), step: stoppedTurn, planControls: true });
+  assert.deepEqual([plan.state, plan.headline, plan.primary, plan.secondary?.kind], ["waiting", "Waiting for you: you stopped the AI's turn", null, "pause"]);
   const unconfirmed = next({ request: request("review", "uncertain"), step: built });
   assert.deepEqual([unconfirmed.state, unconfirmed.headline, unconfirmed.primary.label],
     ["unconfirmed", "Did the AI get Review and Deslop?", "Check delivery"]);
@@ -123,7 +129,7 @@ test("decisions come first: questions and Implement plan; a finished plan asks n
   // The headline carries the item count, so the card closed to its one line still says what Implement plan starts.
   assert.deepEqual([ready.state, ready.headline, ready.supporting, ready.primary.label, ready.secondary],
     ["plan-ready", "Plan ready: 3 items", "Implement plan starts Replies join their thread.", "Implement plan", { kind: "view-plan", label: "View plan" }]);
-  // Independent items start together: Implement plan names every ready one. (A plan partly built goes on with Retry.)
+  // Independent items start together: Implement plan names every ready one.
   const together = next({ request: request("planning", "pending", { workPlan: plannedPlan }), mode: "auto",
     step: { ...implementing, built: 0, ready: [{ item: 2, title: "Console message" }, { item: 4, title: "Credit grants" }] } });
   assert.deepEqual([together.headline, together.supporting], ["Plan ready: 3 items", "Implement plan starts Console message and Credit grants."]);
@@ -149,8 +155,8 @@ test("decisions come first: questions and Implement plan; a finished plan asks n
 });
 
 test("with nothing waiting, a plan's line is a fact with no action; a goal waits for Continue; lost progress offers Continue", () => {
-  const building = next({ step: { ...built, planState: { state: "building" } }, planContinues: true });
-  assert.deepEqual([building.state, building.headline, building.primary], ["plan", "Plan: building · Review and Deslop", null]);
+  const building = next({ step: { ...built, planState: record() }, planControls: true });
+  assert.deepEqual([building.state, building.headline, building.primary], ["plan", "Plan: working · Review and Deslop", null]);
   const finished = next({ step: { step: "completed" } });
   assert.deepEqual([finished.state, finished.headline, finished.supporting, finished.primary], ["finished", "Plan done", "", null]);
   const goal = next({ goal: { status: "paused", objective: "Ship the threads report" } });
@@ -173,24 +179,32 @@ test("with nothing waiting, a plan's line is a fact with no action; a goal waits
 });
 
 // 7 Dec 2026: a plan not running with items built (an older editor's half-built plan, or one whose record a failed
-// archive cleared) showed no way on.
-test("a plan not running with items built offers Retry, which goes on with it; one nothing built waits for Implement plan", () => {
+// archive cleared) showed no way on. Since 15 Dec 2026 it goes on with Implement plan, never Retry.
+test("a plan not running with items built and no record offers Implement plan; one nothing built waits for its approval", () => {
   for (const step of [{ ...implementing }, built]) {
-    const ready = next({ step, planContinues: true });
-    assert.deepEqual([ready.state, ready.primary], ["plan", { kind: "retry", label: "Retry", enabled: true, waits: "", progress: "" }], step.step);
-    assert.equal(next({ step, planContinues: false }).primary, null, `${step.step}: not where the chat can't go on with it`);
-    assert.equal(next({ step, planContinues: true, busy: "message" }).primary.enabled, false);
+    const ready = next({ step, planControls: true });
+    assert.deepEqual([ready.state, ready.primary], ["plan", { kind: "implement", label: "Implement plan", enabled: true, waits: "", progress: "" }], step.step);
+    assert.equal(next({ step, planControls: false }).primary, null, `${step.step}: not where the chat can't go on with it`);
+    assert.equal(next({ step, planControls: true, busy: "message" }).primary.enabled, false);
   }
-  assert.equal(next({ step: { ...implementing, built: 0 }, planContinues: true }).primary, null);
+  assert.equal(next({ step: { ...implementing, built: 0 }, planControls: true }).primary, null);
 });
 
-test("what runs is a fact whose only action is Stop, and the precedence keeps one step: decision, request, goal, running, lost, plan", () => {
-  const running = next({ request: { status: "working", stage: "review", planReview: true }, step: { ...built, planState: { state: "building" } }, running: true });
+test("what runs is a fact with Stop, and Pause beside it while a plan works or checks; the precedence keeps one step", () => {
+  const running = next({ request: { status: "working", stage: "review", planReview: true }, step: { ...built, planState: record() }, running: true });
   assert.deepEqual([running.state, running.headline, running.supporting, running.primary, running.secondary],
-    ["running", "Plan: building · Review and Deslop", "", null, { kind: "stop", label: "Stop" }]);
-  assert.equal(next({ request: { status: "working", stage: "implementation" }, step: { ...implementing, planState: { state: "building" } }, running: true }).headline,
-    "Plan: building · 1 of 3 built");
+    ["running", "Plan: working · Review and Deslop", "", null, STOP], "a chat that can't control its plan has Stop alone");
+  assert.equal(next({ request: { status: "working", stage: "implementation" }, step: { ...implementing, planState: record() }, running: true }).headline,
+    "Plan: working · 1 of 3 built");
+  // Pause beside Stop: Stop ends the turn now and leaves the plan on; Pause holds the plan once what runs finishes. It
+  // never waits for that turn.
+  const pausable = next({ request: { status: "working", stage: "implementation" }, step: { ...implementing, planState: record() }, running: true,
+    busy: "turn", planControls: true });
+  assert.deepEqual([pausable.primary, pausable.secondary], [{ kind: "pause", label: "Pause", enabled: true, waits: "", progress: "" }, STOP]);
+  assert.equal(next({ step: { ...implementing, planState: record() }, running: true, planControls: true, pendingAction: "pause" }).primary.progress,
+    "Pausing…");
   assert.equal(next({ running: true }), null, "a plain chat's answer has the message box's own status");
+  assert.equal(next({ step: { ...implementing, built: 0 }, running: true, planControls: true }).primary, null, "no Pause for a plan not started");
   // A turn runs beside a plan nobody has started yet (Senior still writing it, say): the bar never asks to approve it
   // while its ▶ and Stop speak for the running turn (8 Dec 2026, the owner: "it says approve it to start but it has
   // already started").
@@ -198,17 +212,18 @@ test("what runs is a fact whose only action is Stop, and the precedence keeps on
   assert.equal(writing.state, "running");
   assert.doesNotMatch(writing.headline, /approve it to start/u);
   assert.match(writing.headline, /^Plan not started yet: /u);
-  // A plan whose full test suite runs in the background, with no AI turn (a host's check runner, or right after Retry):
-  // the running card with Stop, with and without its part. Stopped and done keep their cards.
-  const checking = (planState) => next({ step: { step: "completed", planState }, planContinues: true });
+  // A plan whose full test suite runs in the background, with no AI turn (a host's check runner): the running card with
+  // Stop and Pause, with and without its part. Waiting, paused and done keep their cards.
+  const checking = (planState) => next({ step: { step: "completed", planState }, planControls: true });
   for (const [planState, headline] of [
-    [{ state: "checking" }, "Plan: waiting on background commands · the full test suite"],
-    [{ state: "checking", part: { index: 2, count: 9, label: "lint" } }, "Plan: waiting on background commands · the full test suite, part 2 of 9 (lint)"]
+    [record({ phase: "checking" }), "Plan: waiting on background commands · the full test suite"],
+    [record({ phase: "checking", part: { index: 2, count: 9, label: "lint" } }), "Plan: waiting on background commands · the full test suite, part 2 of 9 (lint)"]
   ]) {
     const card = checking(planState);
-    assert.deepEqual([card.state, card.icon, card.headline, card.primary, card.secondary], ["running", "$playCircle", headline, null, { kind: "stop", label: "Stop" }]);
+    assert.deepEqual([card.state, card.icon, card.headline, card.primary?.kind, card.secondary], ["running", "$playCircle", headline, "pause", STOP]);
   }
-  assert.equal(checking({ state: "stopped", stopped: { reason: "check-failed", summary: "lint failed", message: "" } }).state, "stopped");
+  assert.equal(checking(waits({ kind: "check-failed" }, { phase: "checking" })).state, "waiting");
+  assert.equal(checking(record({ phase: "checking", on: false })).state, "paused");
   assert.equal(next({ step: { step: "completed" } }).state, "finished");
   // The AI's own turn that runs the suite (no host runner) names it in its words.
   assert.equal(next({ request: request("review", "uncertain", { wholeChecks: { status: "run" } }) }).headline, "Did the AI get the plan's full test suite?");
@@ -216,11 +231,11 @@ test("what runs is a fact whose only action is Stop, and the precedence keeps on
   assert.equal(next({ request: request("review", "pending"), step: implementing, questions: 1 }).state, "needs-you");
   assert.equal(next({ request: request("review", "pending", { error: "The AI ended its turn without reporting. Send a message to go on." }), goal }).state,
     "notice", "a request's error comes before a goal");
-  assert.equal(next({ goal, running: true, observationLost: true, step: built, planContinues: true }).state, "goal");
-  assert.equal(next({ running: true, observationLost: true, step: built, planContinues: true }).state, "running");
-  assert.equal(next({ observationLost: true, step: built, planContinues: true }).state, "lost");
+  assert.equal(next({ goal, running: true, observationLost: true, step: built, planControls: true }).state, "goal");
+  assert.equal(next({ running: true, observationLost: true, step: built, planControls: true }).state, "running");
+  assert.equal(next({ observationLost: true, step: built, planControls: true }).state, "lost");
   // A plan behind its work says so on its next line.
-  const behind = next({ step: built, planContinues: true, freshness: { behind: true, changed: "2 files changed since" } });
+  const behind = next({ step: built, planControls: true, freshness: { behind: true, changed: "2 files changed since" } });
   assert.match(behind.headline, / · 2 files changed since the plan's last update$/u);
 });
 
@@ -243,7 +258,9 @@ test("every card that shows work running has a Stop: the plan's Review and Deslo
     "a review that ended asking the person": next({ request: asked, step: built }),
     "stopped": next({ request: { ...asked, stopped: true, awaitingAnswer: undefined }, step: built }),
     "a step left unsent": next({ request: request("implementation", "pending", { error: "The AI ended its turn without reporting." }), step: implementing }),
-    "a built plan": next({ step: built, planContinues: true }),
+    "a built plan": next({ step: built, planControls: true }),
+    "a waiting plan": next({ step: { ...built, planState: waits({ kind: "question" }) }, planControls: true }),
+    "a paused plan": next({ step: { ...built, planState: record({ on: false }) }, planControls: true }),
     "the plan's step": next({ step: implementing }),
     "lost progress": next({ observationLost: true }),
     "questions with no request waiting": next({ step: implementing, questions: 2 })
@@ -252,140 +269,87 @@ test("every card that shows work running has a Stop: the plan's Review and Deslo
   assert.equal(idle["a review that ended asking the person"].state, "needs-you");
 });
 
-// The owner's simple model (7 Dec 2026): a plan stops with one message, and the person's Fix it or Retry goes on.
-// E68, 8 Dec 2026: the person typed "Fix it" and the AI answered that typing doesn't press it; once, a typed "Fix it"
-// started building the wrong thing. A message that is only a stopped plan's button's words presses that button.
-test("a message that is only a stopped plan's button's words names that button; any other message names none", () => {
-  const failed = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "check-failed", summary: "unit tests failed", message: "" } } },
-    planContinues: true });
-  const paused = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "message", summary: "you sent a message", message: "" } } },
-    planContinues: true });
-  assert.deepEqual(["Fix it", "fix it.", " FIX IT! ", "\"Fix it\"", "Retry", "retry."].map((typed) => typedNextStepAction(typed, failed)),
-    ["fix", "fix", "fix", "fix", "retry", "retry"]);
-  assert.deepEqual(["Resume", "resume.", "Retry", "Fix it"].map((typed) => typedNextStepAction(typed, paused)), ["retry", "retry", "", ""],
-    "only the buttons shown");
-  for (const typed of ["Fix it please", "fix the tests", "Retry it later", "", "Continue"]) assert.equal(typedNextStepAction(typed, failed), "", typed);
-  const held = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "message", summary: "", message: "" } } },
-    planContinues: true, running: true, busy: "turn" });
-  assert.equal(typedNextStepAction("Resume", held), "", "a button that can't be pressed now is a message");
-  assert.equal(typedNextStepAction("Retry", next({ step: built, planContinues: true })), "", "with no stopped plan, a message");
-});
-
-// The owner, 8 Dec 2026: a plan a message paused says so in one line and goes on with Resume, which does what Retry
-// does; while the answer runs Resume is disabled with no line saying so. Nothing else of the card changes.
-test("a plan a message paused is one line with Resume alone, disabled without a line while the answer runs", () => {
-  const paused = { ...built, planState: { state: "stopped", stopped: { reason: "message", summary: "you sent a message",
-    message: "Your message went to the AI at once." } } };
-  const card = next({ step: paused, planContinues: true });
-  assert.deepEqual([card.state, card.headline, card.supporting, card.next],
-    ["stopped", "Plan is paused. A message was received. Press 'Resume'.", "", ""]);
-  assert.deepEqual(card.primary, { kind: "retry", label: "Resume", enabled: true, waits: "", progress: "" });
-  assert.equal(card.secondary, null);
-  assert.deepEqual(card.stopped, { part: "" });
-  const running = next({ step: paused, planContinues: true, running: true, busy: "turn" });
-  assert.deepEqual([running.primary.label, running.primary.enabled, running.primary.waits], ["Resume", false, ""]);
+// A plan is on until the person pauses it (15 Dec 2026). Paused shows its progress and Resume, which only the person
+// presses; Paused hides why it waited, which shows again on Resume. Resume is never held by the turn Pause let finish.
+test("a paused plan is its progress with Resume, never held by a turn, and Stop beside it while that turn runs", () => {
+  const paused = { ...built, planState: waits({ kind: "question" }, { on: false }) };
+  const card = next({ step: paused, planControls: true });
+  assert.deepEqual([card.state, card.icon, card.headline, card.supporting, card.next],
+    ["paused", "$pause", "Paused · 3 of 3 built", "Resume carries the plan on.", ""]);
+  assert.deepEqual([card.primary, card.secondary], [{ kind: "resume", label: "Resume", enabled: true, waits: "", progress: "" }, null]);
+  assert.ok(!("stopped" in card), "no Stopped card any more");
+  const running = next({ step: paused, planControls: true, running: true, busy: "turn" });
+  assert.deepEqual([running.primary.enabled, running.primary.waits, running.secondary], [true, "", STOP]);
+  assert.deepEqual(next({ step: paused, planControls: true, busy: "message" }).primary.waits, "available once your message is sent");
+  assert.equal(next({ step: paused, planControls: true, pendingAction: "resume" }).primary.progress, "Resuming…");
+  // A completed plan paused before its final check passed has no items left to count.
+  assert.equal(next({ step: { step: "completed", planState: record({ phase: "checking", on: false }) }, planControls: true }).headline,
+    "Paused · every item built");
+  // A paused plan's card comes before the AI's questions (which wait in the message box) and a request's error.
+  assert.equal(next({ step: paused, planControls: true, questions: 1 }).state, "paused");
+  assert.equal(next({ step: paused, planControls: true,
+    request: request("implementation", "pending", { planInvolved: true, error: "The AI ended its turn without reporting." }) }).state, "paused");
   assert.equal(next({ step: paused }).primary, null, "where Main chat can't go on with a plan, it only says so");
 });
 
-// The stopped card is its headline and its actions (8 Dec 2026): a failed check's message, first error lines and log
-// stay in the plan's record, for the AI, and never reach the card. A final check's stop, failed or not run, is explained
-// in the AI's report turn's reply, never under its headline (the owner, 9 Dec 2026); every other stop says why under it.
-test("a stopped plan offers Fix it and Retry under its headline, and why it stopped where no AI says it; nothing goes on by itself", () => {
+// The plan waits for the person, still on: "Waiting for you: <why>" (or, for the AI's wait for something outside the
+// chat, "Waiting for: <what>", the owner's choice, 15 Dec 2026), and under it that their next message carries it on.
+// No Retry, no Fix it: the message box carries it on; Pause holds it. A failed check's message, first lines and log stay
+// in the plan's record, for the AI, whose reply says why (the owner, 9 Dec 2026); a wait no AI explains keeps its
+// message in Details.
+test("a waiting plan says why with Pause beside it, its next message carrying it on; no Retry, no Fix it, nothing goes on by itself", () => {
   const message = "The plan's final check stopped at its first failing part: unit tests (npm test) exited 1.";
-  const stopped = { ...built, planState: { state: "stopped", stopped: { reason: "check-failed", summary: "unit tests failed", message,
-    stoppedIn: "checking", part: "unit tests", firstLines: ["✖ rejects a blank name"], checkId: "c-8", log: "vibe64-helper check follow c-8" } } };
-  const card = next({ step: stopped, planContinues: true });
-  assert.deepEqual([card.state, card.headline, card.supporting], ["stopped", "Plan stopped: unit tests failed", ""]);
-  assert.deepEqual(card.primary, { kind: "fix", label: "Fix it", enabled: true, waits: "", progress: "" });
-  assert.deepEqual(card.secondary, { kind: "retry", label: "Retry", enabled: true, waits: "", progress: "" });
-  assert.deepEqual(card.stopped, { part: "unit tests" });
-  assert.doesNotMatch(JSON.stringify(card), /vibe64-helper|rejects a blank name|npm test|c-8/u);
-  // A check that couldn't run: its headline alone. Which check and why are the report turn's to say, in its reply.
-  const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check: its /dev/shm is 64 MB.";
-  const notRun = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "check-not-run", summary: "the final check couldn't run",
-    message: refused, stoppedIn: "checking", checkId: "c-9", log: "vibe64-helper check follow c-9" } } }, planContinues: true });
-  assert.deepEqual([notRun.headline, notRun.supporting, notRun.stopped], ["Plan stopped: the final check couldn't run", "", { part: "" }]);
-  assert.deepEqual([notRun.primary.label, notRun.secondary.label], ["Fix it", "Retry"]);
-  const stalled = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "stalled", summary: "2 turns without progress",
-    message: "Two turns reported no progress: the tests need a database." } } }, planContinues: true });
-  assert.equal(stalled.supporting, "Two turns reported no progress: the tests need a database.");
-  // So does a stop where nothing failed: what stopped it and what Retry does.
-  const interrupted = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "interrupted", summary: "Vibe64 restarted during the final check",
-    message: "The plan's final check stopped when Vibe64 restarted: Retry runs it again.", stoppedIn: "checking" } } }, planContinues: true });
-  assert.equal(interrupted.supporting, "The plan's final check stopped when Vibe64 restarted: Retry runs it again.");
-  // While the answer to the message that stopped it runs, both wait for it: the reason is each action's own (its tooltip
-  // and accessible description), never a line of the card.
-  const held = next({ step: stopped, planContinues: true, running: true, busy: "turn" });
-  assert.deepEqual([held.primary.waits, held.secondary.waits, held.supporting, held.next],
-    ["available when this answer ends", "available when this answer ends", "", ""]);
-  assert.equal(next({ step: stopped, planContinues: true, pendingAction: "retry" }).secondary.progress, "Retrying…");
-  // Where nothing failed for the AI to fix (the person's Stop, a turn that ended), Retry alone.
-  for (const reason of ["stop", "ended", "interrupted"]) {
-    const card = next({ step: { ...built, planState: { state: "stopped", stopped: { reason, summary: reason, message: "" } } }, planContinues: true });
-    assert.deepEqual([card.primary.kind, card.primary.label, card.secondary], ["retry", "Retry", null], reason);
+  const failed = { ...built, planState: waits({ kind: "check-failed", why: CHECK_FAILED_AFTER_FIX, message, part: "unit tests",
+    firstLines: ["✖ rejects a blank name"], checkId: "c-8" }, { phase: "checking", automaticFix: "used" }) };
+  const card = next({ step: failed, planControls: true });
+  assert.deepEqual([card.state, card.icon, card.headline, card.supporting, card.details],
+    ["waiting", "$pending", "Waiting for you: the final check still fails after one fix", "Your next message carries the plan on.", ""]);
+  assert.deepEqual([card.primary, card.secondary], [null, PAUSE]);
+  assert.doesNotMatch(JSON.stringify(card), /vibe64-helper|rejects a blank name|npm test|c-8|Retry|Fix it/u);
+  assert.ok(!("stopped" in card), "no Stopped card any more");
+  // Every wait reads its own line; only those no AI explains keep their message, in Details.
+  for (const [waiting, headline, details] of [
+    [{ kind: "question", message: "Which database?" }, "Waiting for you: the AI asked you something", ""],
+    [{ kind: "ended", why: "you stopped the AI's turn", message: "Stopped at your request." }, "Waiting for you: you stopped the AI's turn",
+      "Stopped at your request."],
+    [{ kind: "stalled", message: "Two turns reported no progress: the tests need a database." }, "Waiting for you: 2 turns without progress",
+      "Two turns reported no progress: the tests need a database."],
+    [{ kind: "interrupted", message: "The AI's turn stopped when Vibe64 restarted." }, "Waiting for you: the AI's turn was interrupted",
+      "The AI's turn stopped when Vibe64 restarted."],
+    [{ kind: "check-not-run", message: "The test machine refused the check." }, "Waiting for you: the final check couldn't run", ""],
+    [{ kind: "check-stopped" }, "Waiting for you: the final check was stopped", ""],
+    [{ kind: "check-stale" }, "Waiting for you: the code changed while the final check ran", ""],
+    [{ kind: "outside", why: "the DNS change to propagate", message: "Waiting for DNS." }, "Waiting for: the DNS change to propagate", ""]
+  ]) {
+    const waiting1 = next({ step: { ...built, planState: waits(waiting) }, planControls: true });
+    assert.deepEqual([waiting1.state, waiting1.headline, waiting1.supporting, waiting1.details, waiting1.primary, waiting1.secondary],
+      ["waiting", headline, "Your next message carries the plan on.", details, null, PAUSE], waiting.kind);
   }
-  // Where the AI needs the person, the card says to reply, then press Retry, with Retry, and no second line (the owner,
-  // 11 Dec 2026, retiring item 33's "Plan waiting" with no Retry): their reply, then Retry, carries the plan on.
-  const question = next({ step: { ...built, planState: { state: "stopped", stopped: { reason: "question",
-    summary: "the AI needs your answer: reply, then press Retry",
-    message: "The AI needs your answer: reply in chat, then press Retry to carry the plan on." } } }, planContinues: true });
-  assert.deepEqual([question.headline, question.supporting], ["Plan stopped: the AI needs your answer: reply, then press Retry", ""]);
-  assert.deepEqual([question.primary.kind, question.primary.label, question.secondary], ["retry", "Retry", null]);
-  // The AI's question waits in the message box, and the stopped plan's card stays the one card (11 Dec 2026, daniela: the
-  // question's card, "your reply goes back to it", hid the plan's Retry until the reply came).
-  for (const asked of [{ questions: 1 }, { request: request("implementation", "accepted", { awaitingAnswer: true }) }]) {
-    const card = next({ step: { ...implementing, planState: { state: "stopped", stopped: { reason: "question",
-      summary: "the AI needs your answer: reply, then press Retry", message: "" } } }, planContinues: true, ...asked });
-    assert.deepEqual([card.state, card.headline, card.primary?.label], ["stopped", "Plan stopped: the AI needs your answer: reply, then press Retry", "Retry"],
-      JSON.stringify(asked));
-  }
-  for (const reason of ["check-not-run", "stalled"]) {
-    const card = next({ step: { ...built, planState: { state: "stopped", stopped: { reason, summary: reason, message: "" } } }, planContinues: true });
-    assert.deepEqual([card.primary.kind, card.secondary.kind], ["fix", "retry"], reason);
-  }
-  // A stopped plan's card comes first, before the AI's questions (which wait in the message box, 11 Dec 2026: only Retry
-  // carries a stopped plan on) and before a request's error.
-  assert.equal(next({ step: stopped, planContinues: true, questions: 1 }).state, "stopped");
-  assert.equal(next({ step: stopped, planContinues: true,
-    request: request("implementation", "pending", { planInvolved: true, error: "The AI ended its turn without reporting." }) }).state, "stopped");
-  // Where Main chat can't go on with a plan (a lesson, a goal), it only says so.
-  const elsewhere = next({ step: stopped });
-  assert.deepEqual([elsewhere.state, elsewhere.primary, elsewhere.secondary], ["stopped", null, null]);
+  assert.equal(next({ step: failed, planControls: true, pendingAction: "pause" }).secondary.progress, "Pausing…");
+  // The waiting card comes before a request's error; where Main chat can't control the plan (a lesson's goal, a team
+  // member's chat), it only says so.
+  assert.equal(next({ step: failed, planControls: true,
+    request: request("implementation", "pending", { planInvolved: true, error: "The AI ended its turn without reporting." }) }).state, "waiting");
+  const elsewhere = next({ step: failed });
+  assert.deepEqual([elsewhere.state, elsewhere.primary, elsewhere.secondary], ["waiting", null, null]);
 });
 
-// 12 Dec 2026: the AI engine stopped a building plan; the person's "Continue!" started a turn that went on with the plan's
-// work, while Retry stayed greyed out ("available when this answer ends") and the bar said the plan was stopped. While a
-// turn runs that can carry the plan (an implementation request that may report its plan finished), Fix it and Retry
-// join it (planActionJoinsTurn); every other running turn holds them, and so does Retry whose next step is the final check.
-test("a stopped plan's Fix it and Retry go while a turn that can carry the plan runs, and wait for any other", () => {
-  const working = (fields = {}) => request("implementation", "accepted", { status: "working", mode: "auto", reviewsPlan: true, ...fields });
-  const stoppedAt = (step, reason) => ({ ...step, planState: { state: "stopped", stopped: { reason, summary: reason, message: "" } } });
-  const free = (kind, label) => ({ kind, label, enabled: true, waits: "", progress: "" });
-  const held = (kind, label) => ({ kind, label, enabled: false, waits: "available when this answer ends", progress: "" });
-  const during = (step, input = {}) => next({ step, planContinues: true, running: true, busy: "turn", request: working(), ...input });
-  // The person's message after the stop: its turn builds, so Retry joins it.
-  for (const step of [implementing, built]) {
-    assert.deepEqual(during(stoppedAt(step, "interrupted")).primary, free("retry", "Retry"), step.step);
-    const failed = during(stoppedAt(step, "check-failed"));
-    assert.deepEqual([failed.primary, failed.secondary], [free("fix", "Fix it"), free("retry", "Retry")], step.step);
+// While the plan is on, the AI's questions are the plan's own wait: the person's reply is its next turn, which answers
+// them first and then carries the plan on. Off (paused or no plan), a question is an ordinary request's.
+test("a question asked while the plan is on reads Waiting for you, and the person's reply carries the plan on", () => {
+  for (const asked of [{ questions: 1 }, { request: request("implementation", "accepted", { awaitingAnswer: true }) }]) {
+    for (const planState of [record(), waits({ kind: "question" })]) {
+      const card = next({ step: { ...implementing, planState }, planControls: true, ...asked });
+      const label = JSON.stringify({ asked, planState });
+      assert.equal(card.state, "needs-you", label);
+      assert.match(card.headline, /^Waiting for you: /u, label);
+      assert.match(card.supporting, /(Answer|Reply) below; your reply carries the plan on\.$/u, label);
+      assert.deepEqual([card.primary, card.secondary], [null, PAUSE], label);
+    }
   }
-  // A Senior chat's request that reviews its plan carries it too; a message's pause goes on with Resume.
-  assert.deepEqual(during(stoppedAt(implementing, "stop"), { request: working({ mode: "senior" }) }).primary, free("retry", "Retry"));
-  assert.deepEqual(during(stoppedAt(implementing, "message")).primary, free("retry", "Resume"));
-  // A completed plan's Retry runs its final check, never beside a turn: it waits; its Fix it reopens the plan and joins.
-  const completed = during(stoppedAt({ step: "completed" }, "check-failed"));
-  assert.deepEqual([completed.primary, completed.secondary], [free("fix", "Fix it"), held("retry", "Retry")]);
-  // A turn that can't carry the plan holds both: a pass, the report turn, a reply that may only answer, a lesson's Senior
-  // turn that doesn't review its plan, a stopped request, one not yet accepted, and no request at all.
-  for (const request of [working({ workflow: false, task: "deslop" }), working({ workflow: false, stage: null, reason: "conversation" }),
-    working({ stage: "planning" }), working({ stage: "review" }), working({ mode: "senior", reviewsPlan: false }), working({ stopped: true }),
-    working({ delivery: "sending" }), null]) {
-    const card = during(stoppedAt(implementing, "check-failed"), { request });
-    assert.deepEqual([card.primary, card.secondary], [held("fix", "Fix it"), held("retry", "Retry")], JSON.stringify(request));
-  }
-  // A message being sent holds them whatever runs.
-  const sending = next({ step: stoppedAt(implementing, "interrupted"), planContinues: true, busy: "message", request: working() });
-  assert.deepEqual(sending.primary, { ...held("retry", "Retry"), waits: "available once your message is sent" });
+  const off = next({ step: implementing, questions: 1, request: request("implementation", "pending") });
+  assert.deepEqual([off.headline, off.supporting], ["Needs you: 1 of 3 built, 0 tested · Replies join their thread",
+    "It asked 1 question. Answer below; your reply goes back to it."]);
 });
 
 // Who or what stopped a request, and when, on the viewer's clock, for everyone who reads the chat: the person who pressed

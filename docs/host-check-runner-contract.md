@@ -137,15 +137,16 @@ runs.
 Runs the project's whole Verification once, as the plan's final check (its
 Checking state): every `- Verify` entry of the Stack, each through its own
 command, in the Stack's order, as one whole run of `vibe64-helper check` does,
-**running every part even after one fails**, so the plan stops once with every
-failure, until the parts that ran have failed 20 tests or more: that many
+**running every part even after one fails**, so the plan waits for the person
+once with every failure, until the parts that ran have failed 20 tests or more: that many
 means something systemic, so no further part starts (`notRun`,
 `stoppedAfterFailures` below). Every part's run gets
 `V64_TEST_MAX_FAILURES=20` in its environment, as it gets
 `V64_TEST_CONCURRENCY`, so a runner that reads it stops itself mid-part; a
 check of named files never gets it. Vibe64 calls it once the plan's
-Review and Deslop has completed the plan, and again only when the person
-chooses Retry, or after an orderly restart (a planned stop or an update) while
+Review and Deslop has completed the plan, and again only after the plan's one
+automatic fix, when the person's next message (or their Resume) carries on a
+plan waiting at its final check, or after an orderly restart (a planned stop or an update) while
 it ran; never after a crash, and never for a part or an item's files after a
 failure: a failed part reruns only what failed within this call (`narrowed`
 below).
@@ -155,11 +156,11 @@ Its `request` holds:
 | Field | Type | Meaning |
 |---|---|---|
 | `session` | object | As above. |
-| `signal` | AbortSignal | Aborts when the plan stops while the check runs (the person pressed Stop; a message never stops a running check). Stop the run and answer a refusal with the parts finished so far (`parts`, below): Vibe64 keeps their passes, so Retry goes on where it stopped. |
+| `signal` | AbortSignal | Aborts when the plan starts waiting for the person while the check runs (the person pressed Stop; a message or Pause never stops a running check). Stop the run and answer a refusal with the parts finished so far (`parts`, below): Vibe64 keeps their passes, so the next run goes on where it stopped. |
 | `onPart` | function, optional | Call it once per part, as the part's check is made, with `{ label, index, count, checkId? }` (`index` 1-based, `count` the declared parts, `checkId` the part's check, which `vibe64-helper check follow <checkId>` follows): the plan's record keeps it with the part's start, which `plan read` gives the AI (no person-facing text shows the id); the plan bar shows "Plan: waiting on background commands · the full test suite, part N of M (label)", and the chat's working line "Still working · waiting on background commands (the full test suite, part N of M)…". |
 | `tree` | string | The session's tree as one id (each checkout's content and installed dependencies, the tree's part of a check's key below), "" when it can't be read. For the host's information: which parts need not run again is `answered`'s. |
-| `onPartEnd` | function, optional | Call it with each part's run as that part ends, before the next one starts: `{ label, command, exit, counts, runId, failedFiles, output? }`, as in `parts` below (it may return a promise; waiting for it is the host's choice). Vibe64 keeps the part's pass at once, so a Retry right after Stop answers the parts finished so far even while the stopped part is still being torn down. A part it was not given is kept from `parts` when the check answers. A failed part's failures are kept too, counting as cut short at the final check's limit (20), so the agent's check of that part asked again runs only what failed. |
-| `answered` | object | The parts that passed on exactly what they check (the project's check records, which Vibe64 keeps from every part that ran to its exit, also before a stop), or whose pass carried over to a tree that changed only in the failed parts' failing test files, by label: each `{ command, counts, exit: 0, runId, failedFiles: [] }`, that pass's run. Answer it in `parts` as the part's run and don't run the part, so Retry or Resume goes on where the check stopped; call `onPart` only for the parts that run. A runner that ignores it runs every part. |
+| `onPartEnd` | function, optional | Call it with each part's run as that part ends, before the next one starts: `{ label, command, exit, counts, runId, failedFiles, output? }`, as in `parts` below (it may return a promise; waiting for it is the host's choice). Vibe64 keeps the part's pass at once, so a run right after Stop (the person's next message) answers the parts finished so far even while the stopped part is still being torn down. A part it was not given is kept from `parts` when the check answers. A failed part's failures are kept too, counting as cut short at the final check's limit (20), so the agent's check of that part asked again runs only what failed. |
+| `answered` | object | The parts that passed on exactly what they check (the project's check records, which Vibe64 keeps from every part that ran to its exit, also before a stop), or whose pass carried over to a tree that changed only in the failed parts' failing test files, by label: each `{ command, counts, exit: 0, runId, failedFiles: [] }`, that pass's run. Answer it in `parts` as the part's run and don't run the part, so the next run (the automatic fix's, the person's next message or their Resume) goes on where the check stopped; call `onPart` only for the parts that run. A runner that ignores it runs every part. |
 | `narrowed` | object | The parts that run only what failed (the final check's rule under [The project's check records](#the-projects-check-records)), by label: each `{ files: string[], line: string }`. `files` are the failing files from the part's last run, relative to the session's source root, as its runner named them (a runner that names failing tests gives their files, each rerun whole). Run such a part as `runNamedFiles` runs a check of named files: its declared Verification command, then `--`, then the files, planned by the host's named-files machinery from the Stack's `## Test files` entry; print `line` first (it says what reruns and why), call `onPart` and `onPartEnd` for it, and answer it under its label in `parts` as usual, with `argv` (string[]) the command it ran when it can. Vibe64 records the part's run as narrowed when the command it ran (its `argv`, else the words after `--` in its `command`) is not the declared one; its pass completes the part's pass. A runner that ignores it runs the part whole, which records as a whole run, as before, so nothing breaks. No command line crosses the contract: Vibe64 sends files, the host plans their run. |
 
 It answers one of:
@@ -175,20 +176,21 @@ It answers one of:
     output, which Vibe64 keeps what failed from, so the agent's whole check of
     that part asked again runs only what failed.
   - `notRun` (string[], optional): the labels of the parts not run because the
-    parts before them failed 20 tests or more between them. Retry runs them: a
-    part not run is never recorded as passed.
+    parts before them failed 20 tests or more between them. The next run (the
+    person's next message carries the plan on) runs them: a part not run is
+    never recorded as passed.
   - `stoppedAfterFailures` (number, optional): the failing tests (20) after
     which the run stopped, when it did; a part whose counts can't be read adds
     none. The plan's message then leads with "Stopped after 20 failing tests:
-    something systemic is likely." and its headline says "stopped after 20
-    failures in" the failing parts.
+    something systemic is likely." and its line says "Waiting for you: the
+    final check stopped after 20 failures".
 - `{ refusal: { reason, fix, part?, runId? }, parts? }`, the check couldn't go
   on (refused, lost, stopped by a time limit or by Stop): `part` the part it was
   in, `runId` the run to follow, and `parts` the parts that ran to their exit
   before it, as above, whose passes Vibe64 keeps.
 
-Vibe64 reads every failing part (or the refusal): the plan stops with one
-message naming each failing part, its command and exit, the files its output
+Vibe64 reads every failing part (or the refusal): the plan waits for the person
+with one message naming each failing part, its command and exit, the files its output
 named and `vibe64-helper check follow <runId>` (the part's `runId`) for its full
 log, with their `firstLines`, and any parts `notRun`. A pass finishes the plan.
 
@@ -198,8 +200,8 @@ Vibe64 passes the runner no time limit; `runWhole` gets an abort `signal`
 (above). The host bounds each run with its own limits, as its `check` does, and
 answers `{ refusal }` when it stops a run (a time limit, the session closing, a
 machine lost). An answer that never comes keeps the plan Checking until the
-person's message, Stop or Retry; a thrown error counts as a refusal (the plan
-stops: the check couldn't run), and an item's check records it on the item.
+person's Stop; a thrown error counts as a refusal (the plan waits for the
+person: the check couldn't run), and an item's check records it on the item.
 
 An item's check is Vibe64's own task, never its caller's: `vibe64-helper plan
 check --item N` waits for it at most 25 minutes, five under an agent command's
@@ -301,11 +303,14 @@ and runs no item check.
   records why on the item: a Stack that can't be read, a run that threw, a
   worktree that couldn't be made.
 - **The plan's final check** maps to no item: its failing parts, or its
-  refusal, stop the whole plan with one message (above), which the plan keeps
-  for the AI; the card shows only its headline. A run that failed then gets one
-  report turn that fixes nothing. Nothing runs again by itself; the person's
-  Fix it (the AI fixes what failed, then the plan's Review and Deslop and the
-  final check run again) or Retry (the final check again) goes on.
+  refusal, leave the whole plan waiting for the person with one message
+  (above), which the plan keeps for the AI; the card shows only its line. A
+  first failure gets the plan's one automatic fix (the AI fixes what failed,
+  then the plan's Review and Deslop and the final check run again); a failure
+  after it, or a check that couldn't run, gets one report turn that fixes
+  nothing. Nothing else runs again by itself: the person's next message carries
+  the plan on (one more fix and check after a failure, the final check again
+  otherwise).
 
 ## The project's check records
 

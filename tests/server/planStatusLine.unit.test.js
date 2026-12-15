@@ -2,15 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BACKGROUND_WORK_SHORT, workPlanBackgroundWork, workPlanFreshness, workPlanItems, workPlanStartNote, workPlanStateWord, workPlanStatusLine,
-  workPlanStep, workPlanStopped
+  workPlanStep, workPlanWaiting
 } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
-import { PLAN_STOP_AFTER_FIX, planStopRecord, planStopWhy, workPlanState } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import {
+  CHECK_FAILED_AFTER_FIX, PLAN_WAITING_WHY, planRunState, planWaiting, planWaitingLine, workPlanState
+} from "../../packages/vibe64-terminals/src/shared/planState.js";
 
 const plan = (items, status = "active") => ({
   status,
   text: `# Contact threads\nStatus: ${status}\n\n${items.join("\n")}\n\n## Technical details\nGroup by contact.\n`
 });
 const work = ["- [x] One thread per contact", "- [ ] Replies join their thread", "- [ ] Old messages move over"];
+// A plan's record (schemaVersion 2, without it, as readPlanState gives it): on, in its phase, with any other fields.
+const record = (fields = {}) => ({ on: true, phase: "building", at: "2026-12-15T09:00:00.000Z", ...fields });
+const working = record();
+const checking = (fields = {}) => record({ phase: "checking", ...fields });
 
 test("a plan's step is read from the plan: its items not built or not proven, its Review and Deslop once every item is proven, or completed", () => {
   // A plan written without Depends on lines keeps its order: each item depends on every earlier one.
@@ -40,7 +46,7 @@ test("only proven items go to Review and Deslop: every item built with one not p
   assert.deepEqual(step, { step: "implementation", items: 2, built: 2, tested: 0, working: [], ready: [], blocked: [], waiting: [],
     unproven: [{ item: 1, title: "One thread per contact" }] });
   // The bar says why it still builds: every item built, not every item proven.
-  assert.equal(workPlanStatusLine({ ...step, planState: { state: "building" } }), "Plan: building · 2 of 2 built, 1 proven");
+  assert.equal(workPlanStatusLine({ ...step, planState: working }), "Plan: working · 2 of 2 built, 1 proven");
   assert.equal(workPlanStatusLine(step), "Plan ready: 2 of 2 built, 1 proven");
   // A plan an earlier editor sent to its Review and Deslop with items only built comes back here: its implementing
   // turn hears which items to prove, how, and why the review waits.
@@ -61,72 +67,81 @@ test("a Checked line by hand says how an item no automated check covers was prov
     [["byHand", "a real phone only: tapped through every screen on one"], ["proven", ""], ["proven", ""]]);
 });
 
-// The owner's simple model (7 Dec 2026): the plan bar says one of four things once the plan runs, read from the
-// plan's state record (step.planState) or, for an earlier editor's request, from what that request says.
-test("the plan bar gives four texts: building, waiting on background commands, done and stopped", () => {
+// The plan bar says one of five things once the plan runs (15 Dec 2026: a plan is on until the person pauses it, and no
+// longer says "stopped" while the work is done), read from the plan's record (step.planState).
+test("the plan bar gives five texts: working, checking, waiting for you, paused and done", () => {
   const implementing = workPlanStep(plan(work));
-  const building = { ...implementing, planState: { state: "building" } };
-  assert.equal(workPlanStatusLine(building), "Plan: building · 1 of 3 built");
+  const building = { ...implementing, planState: working };
+  assert.equal(workPlanStatusLine(building), "Plan: working · 1 of 3 built");
   // Every item built: its Review and Deslop runs, and the bar names it (8 Dec 2026, the owner: "12 of 12 built"
   // should say "Review and Deslop").
-  assert.equal(workPlanStatusLine({ step: "review", items: 3, planState: { state: "building" } }), "Plan: building · Review and Deslop");
+  assert.equal(workPlanStatusLine({ step: "review", items: 3, planState: working }), "Plan: working · Review and Deslop");
   // Its Review and Deslop has completed the plan while its turn still runs (7 Dec 2026: "undefined of undefined built").
-  assert.equal(workPlanStatusLine({ step: "completed", planState: { state: "building" } }), "Plan: building · Review and Deslop");
+  assert.equal(workPlanStatusLine({ step: "completed", planState: working }), "Plan: working · Review and Deslop");
   // Its full test suite runs in the background: the one wording for background work, with the part once one runs.
-  assert.equal(workPlanStatusLine({ step: "completed", planState: { state: "checking" } }), "Plan: waiting on background commands · the full test suite");
-  assert.equal(workPlanStatusLine({ step: "completed", planState: { state: "checking", part: { index: 2, count: 4, label: "unit tests" } } }),
+  assert.equal(workPlanStatusLine({ step: "completed", planState: checking() }), "Plan: waiting on background commands · the full test suite");
+  const part = { index: 2, count: 4, label: "unit tests" };
+  assert.equal(workPlanStatusLine({ step: "completed", planState: checking({ part }) }),
     "Plan: waiting on background commands · the full test suite, part 2 of 4 (unit tests)");
-  // The plan view's chip: the short wording and the part, without its label, so it doesn't wrap.
-  assert.equal(workPlanStateWord({ step: "completed", planState: { state: "checking" } }), "Waiting on background commands");
-  assert.equal(workPlanStateWord({ step: "completed", planState: { state: "checking", part: { index: 2, count: 4, label: "unit tests" } } }),
-    "Waiting on background commands · part 2 of 4");
+  // The plan view's chip: one word each, and the part without its label, so it doesn't wrap.
+  assert.equal(workPlanStateWord({ ...implementing, planState: working }), "Working");
+  assert.equal(workPlanStateWord({ step: "completed", planState: checking() }), "Checking");
+  assert.equal(workPlanStateWord({ step: "completed", planState: checking({ part }) }), "Checking · part 2 of 4");
+  assert.equal(workPlanStateWord({ step: "completed", planState: checking({ waiting: planWaiting({ kind: "check-failed" }) }) }), "Waiting for you");
+  assert.equal(workPlanStateWord({ ...implementing, planState: record({ on: false }) }), "Paused");
+  // Without a record the panel shows the plan's own status (Active, Completed): no word here.
+  assert.equal(workPlanStateWord(implementing), "");
   assert.equal(BACKGROUND_WORK_SHORT, "Waiting on background commands");
   // The detail the chat's working line names: "" when nothing runs in the background.
-  assert.equal(workPlanBackgroundWork({ step: "completed", planState: { state: "checking", part: { index: 2, count: 4, label: "unit tests" } } }),
-    "the full test suite, part 2 of 4");
-  assert.equal(workPlanBackgroundWork({ step: "completed", planState: { state: "checking" } }), "the full test suite");
-  assert.equal(workPlanBackgroundWork({ step: "completed", planState: { state: "building" } }), "");
+  assert.equal(workPlanBackgroundWork({ step: "completed", planState: checking({ part }) }), "the full test suite, part 2 of 4");
+  assert.equal(workPlanBackgroundWork({ step: "completed", planState: checking() }), "the full test suite");
+  assert.equal(workPlanBackgroundWork({ step: "completed", planState: working }), "");
   assert.equal(workPlanBackgroundWork(null), "");
   assert.equal(workPlanStatusLine({ step: "completed" }), "Plan done");
-  const stopped = (fields) => ({ ...implementing, planState: { state: "stopped", stopped: planStopRecord({ message: "", ...fields }) } });
-  // A failed check's line names no part (the owner, 9 Dec 2026: a short plain headline, no internal labels).
-  assert.equal(workPlanStatusLine(stopped({ reason: "check-failed", part: "shop's tests (its connected copy, else at the pin)", stoppedIn: "checking" })),
-    "Plan stopped: the final check failed");
-  assert.equal(workPlanStatusLine(stopped({ reason: "check-failed", part: "unit tests", summary: PLAN_STOP_AFTER_FIX, stoppedIn: "checking" })),
-    "Plan stopped: tests still failing after one fix");
-  assert.equal(workPlanStatusLine(stopped({ reason: "check-not-run" })), "Plan stopped: the final check couldn't run");
-  assert.equal(workPlanStatusLine(stopped({ reason: "message" })), "Plan stopped: you sent a message");
-  assert.equal(workPlanStatusLine(stopped({ reason: "stop" })), "Plan stopped: you pressed Stop");
-  // Where the AI needs the person: their reply, then Retry (11 Dec 2026, retiring item 33's "Plan waiting").
-  assert.equal(workPlanStatusLine(stopped({ reason: "question" })), "Plan stopped: the AI needs your answer: reply, then press Retry");
-  assert.equal(workPlanStatusLine(stopped({ reason: "ended" })), "Plan stopped: the AI ended its turn without finishing");
-  assert.equal(workPlanStatusLine(stopped({ reason: "stalled" })), "Plan stopped: 2 turns without progress");
-  assert.equal(workPlanStatusLine(stopped({ reason: "interrupted", summary: "the connection was lost" })), "Plan stopped: the connection was lost");
+  // Waiting for you: its kind's words, or the wait's own; a failed check's line names no part (the owner, 9 Dec 2026: a
+  // short plain headline, no internal labels).
+  const waits = (fields, phase = "building") => ({ ...implementing, planState: record({ phase, waiting: planWaiting(fields) }) });
+  assert.equal(workPlanStatusLine(waits({ kind: "check-failed", part: "shop's tests (its connected copy, else at the pin)" }, "checking")),
+    "Waiting for you: the final check failed");
+  assert.equal(workPlanStatusLine(waits({ kind: "check-failed", part: "unit tests", why: CHECK_FAILED_AFTER_FIX }, "checking")),
+    "Waiting for you: the final check still fails after one fix");
+  for (const [kind, why] of Object.entries(PLAN_WAITING_WHY)) assert.equal(workPlanStatusLine(waits({ kind })), `Waiting for you: ${why}`, kind);
+  assert.equal(workPlanStatusLine(waits({ kind: "interrupted", why: "the connection was lost" })), "Waiting for you: the connection was lost");
+  // The AI's wait for something outside the chat names it in the AI's words.
+  assert.equal(workPlanStatusLine(waits({ kind: "outside", why: "another session's commit" })), "Waiting for: another session's commit");
+  // Paused: what is built, and never why it waited, which shows again on Resume.
+  assert.equal(workPlanStatusLine({ ...implementing, planState: record({ on: false }) }), "Paused · 1 of 3 built");
+  assert.equal(workPlanStatusLine({ ...implementing, planState: record({ on: false, waiting: planWaiting({ kind: "question" }) }) }),
+    "Paused · 1 of 3 built");
+  // Paused once every item was proven (before its final check passed): no count is left to show.
+  assert.equal(workPlanStatusLine({ step: "completed", planState: checking({ on: false }) }), "Paused · every item built");
+  // A completed plan never reads Done while its record says it waits, or is paused (the whs2 case of 14 Dec 2026).
+  assert.equal(workPlanStatusLine({ step: "completed", planState: checking({ waiting: planWaiting({ kind: "check-failed" }) }) }),
+    "Waiting for you: the final check failed");
   // Behind its work, the count follows; a done plan's line is final.
   assert.equal(workPlanStatusLine(building, { freshness: { behind: true, changed: "2 files changed since" } }),
-    "Plan: building · 1 of 3 built · 2 files changed since the plan's last update");
+    "Plan: working · 1 of 3 built · 2 files changed since the plan's last update");
   assert.equal(workPlanStatusLine(null), "");
 });
 
-// 9 Dec 2026: a plan stopped at a quick check a test machine refused read only "the final check couldn't run". Why it
-// stopped is the stop's own message, for every stop but a final check's (the owner, 9 Dec 2026: its explanation is the
-// AI's, written in its report turn's reply, not under the headline), a question and a message, whose cards say what waits.
-test("a stopped plan's why is its stop's message, except a final check's, a question's and a message's", () => {
-  const stopped = (fields) => ({ step: "completed", planState: { state: "stopped", stopped: planStopRecord(fields) } });
-  const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check.";
-  assert.deepEqual(workPlanStopped(stopped({ reason: "check-not-run", stoppedIn: "checking", message: refused })),
-    { line: "Plan stopped: the final check couldn't run", why: "" });
-  for (const reason of ["stalled", "ended", "interrupted", "stop"]) {
-    assert.equal(workPlanStopped(stopped({ reason, message: `Why: ${reason}.` })).why, `Why: ${reason}.`, reason);
-  }
+// A waiting plan's line is the plan panel's banner; its record keeps the facts the report and fix turns read.
+test("a waiting plan's line says what it waits for, and its record keeps the check's facts, trimmed", () => {
   const failed = "The plan's final check failed in one part: unit tests (npm test) exited 1; its log: vibe64-helper check follow c-1.";
-  for (const reason of ["check-failed", "question", "message"]) {
-    assert.equal(workPlanStopped(stopped({ reason, part: "unit tests", message: failed })).why, "", reason);
-  }
-  assert.equal(workPlanStopped(stopped({ reason: "check-failed", part: "unit tests", message: failed })).line, "Plan stopped: the final check failed");
-  assert.equal(planStopWhy(null), "");
-  assert.equal(workPlanStopped({ step: "completed", planState: { state: "checking" } }), null);
-  assert.equal(workPlanStopped(null), null);
+  const waiting = planWaiting({ kind: "check-failed", part: "unit tests", message: ` ${failed} `,
+    firstLines: [...Array.from({ length: 25 }, (_, index) => `line ${index}`), 7], checkId: "c-1", owed: "report" });
+  assert.deepEqual(Object.keys(waiting), ["kind", "why", "message", "part", "firstLines", "checkId", "log", "owed"]);
+  assert.deepEqual([waiting.why, waiting.message, waiting.firstLines.length, waiting.log],
+    ["the final check failed", failed, 20, "vibe64-helper check follow c-1"]);
+  // What it no longer owes, and a wait with nothing to say, keep no field for it.
+  assert.deepEqual(planWaiting({ kind: "question", owed: "nothing" }), { kind: "question", why: "the AI asked you something", message: "" });
+  assert.deepEqual(workPlanWaiting({ step: "completed", planState: checking({ waiting }) }), { line: "Waiting for you: the final check failed" });
+  assert.deepEqual(workPlanWaiting({ step: "completed", planState: record({ waiting: planWaiting({ kind: "outside", why: "a deploy" }) }) }),
+    { line: "Waiting for: a deploy" });
+  // Paused hides it; a plan that doesn't wait has none.
+  assert.equal(workPlanWaiting({ step: "completed", planState: checking({ on: false, waiting }) }), null);
+  assert.equal(workPlanWaiting({ step: "completed", planState: checking() }), null);
+  assert.equal(workPlanWaiting(null), null);
+  assert.equal(planWaitingLine(null), "Waiting for you: the AI ended its turn without finishing");
 });
 
 test("a plan not running is ready: it waits for Implement plan", () => {
@@ -137,12 +152,21 @@ test("a plan not running is ready: it waits for Implement plan", () => {
 });
 
 // A plan's state is its record's alone (10 Dec 2026: no reading of what an earlier editor's request said): a request,
-// waiting or stopped, says nothing of it.
+// waiting or stopped, says nothing of it. Done needs a completed plan with no record: paused hides waiting, waiting hides
+// the phase (15 Dec 2026).
 test("a plan's state is its record's alone: without one it is ready, and a request changes nothing", () => {
   const step = workPlanStep(plan(work));
+  const waiting = planWaiting({ kind: "stalled" });
   assert.deepEqual(workPlanState(step), { state: "ready" });
-  assert.equal(workPlanState({ ...step, planState: { state: "building" } }).state, "building");
-  assert.equal(workPlanState({ step: "review", items: 3, planState: { state: "checking" } }).state, "checking");
+  assert.deepEqual(workPlanState({ ...step, planState: working }), { state: "working" });
+  assert.deepEqual(workPlanState({ step: "review", items: 3, planState: checking({ part: { index: 1, count: 2, label: "lint" } }) }),
+    { state: "checking", part: { index: 1, count: 2, label: "lint" } });
+  assert.deepEqual(workPlanState({ step: "completed", planState: checking({ waiting }) }), { state: "waiting", waiting });
+  assert.deepEqual(workPlanState({ step: "completed", planState: checking({ on: false, waiting }) }), { state: "paused" });
+  assert.deepEqual(workPlanState({ step: "completed" }), { state: "done" });
+  // Server code that has only the record reads the same precedence.
+  assert.deepEqual([record({ on: false, waiting }), record({ waiting }), checking(), working, null].map(planRunState),
+    ["paused", "waiting", "checking", "working", null]);
   assert.equal(workPlanStatusLine(step, { request: { stage: "implementation", planInvolved: true, status: "complete", stopped: true } }),
     workPlanStatusLine(step));
 });
@@ -174,11 +198,11 @@ test("a plan behind its work never looks current: it says when it was last updat
   assert.equal(workPlanFreshness(null, now), null);
   // The status line, which the person reads first, adds the facts while files changed since; a current plan's line is unchanged.
   const implementing = { step: "implementation", items: 10, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Store threads" }], blocked: [],
-    waiting: [], unproven: [], planState: { state: "building" } };
+    waiting: [], unproven: [], planState: working };
   assert.equal(workPlanStatusLine(implementing, { freshness: workPlanFreshness(current({ changedSince: { files: 12, more: false } }), now) }),
-    "Plan: building · 0 of 10 built · 12 files changed since the plan's last update");
+    "Plan: working · 0 of 10 built · 12 files changed since the plan's last update");
   assert.equal(workPlanStatusLine(implementing, { freshness: workPlanFreshness(current({ changedSince: { files: 0, more: false } }), now) }),
-    "Plan: building · 0 of 10 built");
+    "Plan: working · 0 of 10 built");
   assert.equal(workPlanStatusLine({ step: "completed" }, { freshness: workPlanFreshness(current({ changedSince: { files: 3 } }), now) }),
     "Plan done");
 });
@@ -188,5 +212,5 @@ test("tested counts every built item whose recorded check passed, proven ones in
   const text = "Status: active\n# Plan\n\n- [x] One\n  Depends on: none\n- [~] Two\n  Depends on: none\n- [ ] Three\n  Depends on: none\n";
   const step = workPlanStep({ status: "active", text }, { passed: [1, 2, 3] });
   assert.deepEqual([step.built, step.tested], [2, 2]);
-  assert.equal(workPlanStatusLine({ ...step, planState: { state: "building" } }), "Plan: building · 2 of 3 built");
+  assert.equal(workPlanStatusLine({ ...step, planState: working }), "Plan: working · 2 of 3 built");
 });

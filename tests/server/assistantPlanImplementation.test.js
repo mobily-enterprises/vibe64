@@ -5,8 +5,8 @@ import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/sr
 import { PLAN_ITEMS_TOGETHER, assistantPlanReviewMessage } from "@local/vibe64-runtime/shared/assistantFinishing";
 
 // A plan runs to the end, in order: it stays in Implementation until every item is proven,
-// a plan change saved while it is being implemented lets the implementation go on, and only a question or Stop
-// pauses it.
+// a plan change saved while it is being implemented lets the implementation go on, and a question or Stop leaves it
+// waiting for the person, whose next message carries it on.
 
 const end = (state, result = "completed") => ({ payload: { agentRun: { active: false, state: result, providerTurnId: state.turnId } } });
 async function finish(f, decision, options = {}) {
@@ -71,7 +71,7 @@ test("Junior hands a plan change to Senior while implementing; once Senior saves
   }
 });
 
-test("Retry after Stop resumes the implementation from the plan as it now is", async (t) => {
+test("the person's message after Stop carries the implementation on from the plan as it now is, answered first", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await implement(f);
   // The stopped turn had built the first item: the plan changed since the request started.
@@ -80,13 +80,14 @@ test("Retry after Stop resumes the implementation from the plan as it now is", a
   await f.service.stop("session-1", f.context);
   await f.service.afterTurn("session-1", end(running, "interrupted"), f.context);
   assert.deepEqual([f.state().status, f.state().stopped], ["complete", true]);
-  await f.service.send("session-1", { messageId: "retry-1", message: "Retry the plan.", passAction: "continue", submissionKind: "send" }, f.context);
+  await f.service.send("session-1", { messageId: "next-1", message: "Keep going, but skip the old messages.", submissionKind: "send" }, f.context);
   assert.equal(f.sends.length, 2);
-  assert.deepEqual([f.state().status, f.state().stage], ["working", "implementation"]);
+  assert.deepEqual([f.state().status, f.state().stage, f.state().planInvolved], ["working", "implementation", true]);
   assert.equal(f.state().input.planRevision, (await readWorkPlan(f.context)).revision);
-  // E75, 8 Dec 2026: resumed after a message, the AI took it for the fix of a failed check. A resume at Building
-  // follows a stop that is no failure, and says so.
-  assert.match(f.sends.at(-1).input.message, /The person resumed the plan where it stopped; nothing failed\. Continue implementing the plan/u);
+  // E75, 8 Dec 2026: resumed after a message, the AI took it for the fix of a failed check. The person's words come first,
+  // and nothing says anything failed.
+  assert.match(f.sends.at(-1).input.message, /\[Vibe64: The person's message comes first: answer it or do what it asks, then carry on with the plan\.\]\n\nKeep going, but skip the old messages\.\n\nContinue implementing the plan/u);
+  assert.doesNotMatch(f.sends.at(-1).input.message, /resumed the plan where it stopped/u);
 });
 
 test("the plan stays in Implementation until every item is proven: Junior's handoff with an item not built, or only built, is refused, naming each, and starts no review", async (t) => {
@@ -117,15 +118,15 @@ test("the plan stays in Implementation until every item is proven: Junior's hand
   assert.equal(f.sends[1].input.displayMessage, "Senior reviews and deslops the plan's changes.");
 });
 
-test("a plan an earlier editor sent to its Review and Deslop with items only built goes back to its implementation on Retry, which hears which items to prove and why", async (t) => {
+test("a plan an earlier editor sent to its Review and Deslop with items only built goes back to its implementation on the person's message, which hears which items to prove and why", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await implement(f);
   await writePlan(f, (text) => text.replaceAll("- [ ]", "- [x]").replace("- [x] Old messages", "- [~] Old messages"), "junior");
-  // The review that rule would have started stopped and waits for Retry.
+  // The review that rule would have started waits for the person, who goes on.
   const running = f.state();
   await f.service.stop("session-1", f.context);
   await f.service.afterTurn("session-1", end(running, "interrupted"), f.context);
-  await f.service.send("session-1", { messageId: "retry-1", message: "Retry the plan.", passAction: "continue", submissionKind: "send" }, f.context);
+  await f.service.send("session-1", { messageId: "next-1", message: "Go on.", submissionKind: "send" }, f.context);
   assert.deepEqual([f.state().stage, f.state().planReview], ["implementation", undefined]);
   const message = f.sends.at(-1).input.message;
   assert.match(message, /\[Vibe64: Every item is built, but the plan's Review and Deslop starts only once every item is proven \(- \[x\]\)\. Prove these now: item 3, “Old messages move over”\. /u);

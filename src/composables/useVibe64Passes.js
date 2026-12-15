@@ -75,7 +75,7 @@ const seriesMessage = (titles, runId) => `Run ${titleList(titles)} ${SERIES_WORD
  * suggestion's Later and Dismiss. Nothing here marks a pass done: a pass's last completed run moves only when the pass
  * itself runs, never for a plan's Review and Deslop. Run and a series of ticked passes each send the person's own message,
  * a request of its own that never joins a plan; so does the full test suite's Run, which the server may suggest in place
- * of a pass; a stopped plan's Retry and Fix it act on the plan alone.
+ * of a pass; the plan's Pause and Resume act on the plan alone.
  * Nothing here ever runs a pass by itself.
  * @param {{
  *   session: import("vue").MaybeRefOrGetter<object | null>,
@@ -132,8 +132,8 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
 
   /**
    * Sends one Passes message as the person's own: it shows in the chat, Stop pauses the pass it
-   * runs, and Main chat refuses it while a turn or goal is running, except a stopped plan's Retry or Fix it, which joins
-   * a running turn that can carry the plan on (shared/planState.js, planActionJoinsTurn). starting holds key meanwhile.
+   * runs, and Main chat refuses it while a turn or goal is running, except the plan's Pause and Resume, which act on the
+   * plan whatever runs (the server's controlPlan). starting holds key meanwhile.
    * @param {string} key
    * @param {object} input
    * @param {string} failed what the error says when the server gives no reason
@@ -183,17 +183,20 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   }
 
   /**
-   * A stopped plan's Retry (Resume after a message): the plan goes on with the step it was in (its turn, or its final
-   * check from the part where it stopped); while the AI works, it joins that turn, which then carries the plan on. The person's message says that, never "Retry the plan" (E79, 8 Dec 2026: a
-   * plan whose items were all done and reviewed read as no plan to retry).
+   * The person's Pause (15 Dec 2026): the plan is off. The AI's running turn, or a running final check, finishes, and
+   * nothing of the plan starts after it; the chat's messages are ordinary chat until Resume. It writes no message.
    */
-  function planRetry() {
-    return sendPasses("plan:retry", { message: "Resume the plan where it stopped.", passAction: "continue" }, "The plan did not start again.");
+  function planPause() {
+    return sendPasses("plan:pause", { message: "Pause", planAction: "pause" }, "The plan could not be paused.");
   }
 
-  /** A stopped plan's Fix it: the plan builds again, and the AI is told what stopped it. */
-  function planFix() {
-    return sendPasses("plan:fix", { message: "Fix what stopped the plan.", passAction: "fix" }, "The fix did not start.");
+  /**
+   * The person's Resume: the plan is on again. With nothing of it running it goes on with its next step (its turn, its
+   * Review and Deslop or its final check); a plan that waits for the person shows why again, and their next message
+   * carries it on.
+   */
+  function planResume() {
+    return sendPasses("plan:resume", { message: "Resume", planAction: "resume" }, "The plan could not be resumed.");
   }
 
   /**
@@ -243,8 +246,8 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     run,
     runSeries,
     runFullTestSuite,
-    planRetry,
-    planFix,
+    planPause,
+    planResume,
     snooze: (pass) => changeRecommendation(pass, "snooze"),
     dismiss: (pass) => changeRecommendation(pass, "dismiss"),
     reload: () => resource.reload()

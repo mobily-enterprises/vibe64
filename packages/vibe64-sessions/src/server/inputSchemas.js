@@ -162,9 +162,10 @@ const agentMessageFields = {
   // Run the full test suite (the reminder's Run): one Senior request of its own that runs the project's whole
   // Verification once and reports it; refused while a plan's suite runs or its rules refuse a whole run.
   fullTestSuite: { type: "boolean", required: false },
-  // The plan's Retry (continue) and Fix it (fix) at a stopped plan, Run this pass again (passId) and Restart from the
-  // first pass.
-  passAction: { type: "string", enum: ["continue", "fix", "again", "restart"], required: false },
+  // Run this pass again (passId) and Restart from the first pass.
+  passAction: { type: "string", enum: ["again", "restart"], required: false },
+  // The person's Pause and Resume of the chat's plan (15 Dec 2026): they turn it off and on, and write no message.
+  planAction: { type: "string", enum: ["pause", "resume"], required: false },
   passId: { type: "string", pattern: /^[a-z][a-z0-9-]{0,63}$/u, noTrim: false, required: false },
   message: {
     type: "string",

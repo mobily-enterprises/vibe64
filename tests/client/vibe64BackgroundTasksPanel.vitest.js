@@ -232,15 +232,16 @@ it("puts the icon right after the message box's tests place, before Add to messa
   expect(CHAT.scriptSetup.content).toMatch(/const backgroundTasksPlaced = computed\(\(\) => backgroundItems\.visible \|\| agentActive\.value\);/u);
 });
 
-it("puts the icon right after the plan line's tests place while a next step shows, in its running and stopped rows", async () => {
+it("puts the icon right after the plan line's tests place while a next step shows, whether the plan runs, waits or is paused", async () => {
   const nextStep = findElement(CHAT.template.ast, (node) => node.tag === "Vibe64NextStep");
   const slot = nextStep.children.find((child) => child.tag === "template"
     && child.props.some((prop) => prop.name === "slot" && prop.arg?.content === "background-tasks"));
   expect(slot).toBeTruthy();
   expect(slot.props.find((prop) => prop.name === "if")?.exp?.content).toBe("backgroundTasksPlaced");
   expect(findElement(slot, (node) => node.tag === "Vibe64BackgroundTasksButton")).toBeTruthy();
-  for (const step of [{ state: "running", icon: "$pending", headline: "Plan: running" },
-    { state: "stopped", stopped: true, icon: "$pending", headline: "Plan stopped" }]) {
+  for (const step of [{ state: "running", icon: "$playCircle", headline: "Plan: working · 1 of 3 built" },
+    { state: "waiting", icon: "$pending", headline: "Waiting for you: the AI asked you something" },
+    { state: "paused", icon: "$pause", headline: "Paused · 1 of 3 built" }]) {
     for (const checksHostId of ["plan-checks", ""]) {
       const html = await render(Vibe64NextStep, { step, checksHostId }, { "background-tasks": () => h("i", { "data-test": "icon" }) });
       const icon = html.indexOf('data-test="icon"');

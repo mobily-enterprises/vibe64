@@ -32,6 +32,7 @@ import { commandRunner, git } from "./connectedCopiesTestHelpers.js";
 import { fixture as routingFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { startPlan } from "../fixtures/assistantPlanFlow.js";
 import { manageWorkPlan, readPlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { PLAN_WAITING_WHY, planRunState } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { readSourceState } from "../../packages/vibe64-terminals/src/server/planSourceChanges.js";
 
 const execFileAsync = promisify(execFile);
@@ -492,13 +493,13 @@ test("a person's Save while the session's turn runs, through the real Save, is n
   session.agentRuns = [];
   await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: f.state().turnId } } },
     f.context);
-  // The simple plan machine (7 Dec 2026): the turn that asked stops the plan in Building, needing the person's answer
-  // (11 Dec 2026), and its request ends; nothing else runs, so the Save's commit started no plan check and no Senior's
-  // review.
+  // The simple plan machine (7 Dec 2026): the turn that asked leaves the plan on in Building, waiting for the person's
+  // answer (15 Dec 2026), and its request ends; nothing else runs, so the Save's commit started no plan check and no
+  // Senior's review.
   assert.equal(f.sends.length, 1, "the Save's commit is not the turn's change");
-  const { state, stopped } = await readPlanState(f.context);
-  assert.deepEqual([state, stopped.reason, stopped.stoppedIn, stopped.message], ["stopped", "question", "building",
-    "The AI needs your answer: reply in chat, then press Retry to carry the plan on."]);
+  const record = await readPlanState(f.context);
+  assert.deepEqual([planRunState(record), record.on, record.phase, record.waiting.kind, record.waiting.why],
+    ["waiting", true, "building", "question", PLAN_WAITING_WHY.question]);
 });
 
 // The owner, 13 Dec 2026: a pass is finished when its completed plan is archived, and its work stays a commit of its own

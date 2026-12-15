@@ -123,19 +123,19 @@ test("an item that asks for the whole run, in a plan made before this rule: Seni
 // failing part, fixes nothing, and reports pass or fail.
 test("the AI's final check turn runs it in the session, every entry, reports every failure, fixes nothing, and reports pass or fail", () => {
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /through its own command, in this session, never detached to outlive it\./u);
-  // E80, 8 Dec 2026: stopping at the first failure meant one Fix it round per failing part.
+  // E80, 8 Dec 2026: stopping at the first failure meant one fix round per failing part.
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Run every entry, even after one fails, and report every failure\./u);
   assert.doesNotMatch(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Stop at the first/u);
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Fix nothing and change no file/u);
   // Item 25: environmental only with the evidence CHECK_ENVIRONMENT_FIRST asks for, never as an excuse.
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /never call one pre-existing; call one environmental only as/u);
-  // The owner, 9 Dec 2026: a failure gets one automatic fix, then this check again; a second stops the plan, and this
-  // turn's own reply is the explanation the person reads.
-  assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /A failure gets one automatic fix \(the plan's Fix it\) and this check once more; failing again, it stops the plan for the person\./u);
+  // The owner, 9 Dec 2026: a failure gets one automatic fix, then this check again; a second leaves the plan waiting for
+  // the person (15 Dec 2026: still on), and this turn's own reply is the explanation the person reads.
+  assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /A failure gets one automatic fix and this check once more; failing again, the plan waits for the person, whose next message carries it on\./u);
   const instructions = assistantWholeChecksInstructions();
   assert.match(instructions, /expectedRevision, expectedProgressRevision/u);
   assert.match(instructions, /complete: every entry passed\. wait: an entry failed or couldn't run/u);
-  assert.match(instructions, /for each that failed or couldn't run, in plain words, what failed \(the entry and the test files it named\), why you think so, what was tried, and what the person should do if the plan stops/u);
+  assert.match(instructions, /for each that failed or couldn't run, in plain words, what failed \(the entry and the test files it named\), why you think so, what was tried, and what the person should do if the plan waits for them/u);
 });
 
 // Item 14 (8 Dec 2026): with the chat's "Run full test suite after plan" off, a plan its Review and Deslop completes is
@@ -162,7 +162,7 @@ function planStatesSeen() {
     watch: (f) => { file = path.join(path.dirname(workPlanPath(f.context)), "state.json"); },
     beforeExclusive: () => {
       if (!file) return;
-      try { seen.push(JSON.parse(readFileSync(file, "utf8")).state); } catch { /* no record */ }
+      try { seen.push(JSON.parse(readFileSync(file, "utf8")).phase); } catch { /* no record */ }
     }
   };
 }
@@ -204,8 +204,8 @@ test("with the full test suite off, a finished plan is archived and saved with t
 // 8 Dec 2026 (the owner: the switch let a plan be saved without jskit check ever running, and a fixed sleep reached main):
 // with the full test suite off, a host whose runner has a quick check (such as jskit check, seconds) runs it before Save.
 // It passes: the plan is Done and saved, with no full-suite pass recorded. It fails: the plan's one automatic fix, then the
-// quick check again (the owner, 9 Dec 2026); failing again, the plan stops with what failed, unsaved.
-test("with the full test suite off, the host's quick check runs before Save: a pass saves the plan, a failure stops it unsaved after one fix", async (t) => {
+// quick check again (the owner, 9 Dec 2026); failing again, the plan waits for the person with what failed, unsaved.
+test("with the full test suite off, the host's quick check runs before Save: a pass saves the plan, a failure leaves it waiting unsaved after one fix", async (t) => {
   for (const exit of [0, 1]) {
     const runner = countingRunner();
     runner.quick = 0;
@@ -227,8 +227,8 @@ test("with the full test suite off, the host's quick check runs before Save: a p
       assert.deepEqual(saves, ["complete"]);
       continue;
     }
-    const { state, stopped } = await readPlanState(f.context);
-    assert.deepEqual([state, stopped.reason, stopped.part], ["stopped", "check-failed", "jskit check"]);
+    const { on, waiting, automaticFix } = await readPlanState(f.context);
+    assert.deepEqual([on, waiting.kind, waiting.part, automaticFix], [true, "check-failed", "jskit check", "used"]);
     assert.ok(await readWorkPlan(f.context), "not archived");
     assert.deepEqual(saves, [], "nothing saved");
   }
@@ -252,18 +252,20 @@ test("on a host without a check runner, the full test suite off sends no check t
   assert.equal(await suitePass(f), null);
 });
 
-test("Retry of a stopped final check with the full test suite now off finishes the plan without it, and a later reconcile leaves it complete", async (t) => {
+// 15 Dec 2026: the person's message at a final check that failed again is one more fix, then its Review and Deslop, then
+// the check, as the chat's switch says then: off, the plan is Done without the suite.
+test("the person's message at a check that failed again, with the full test suite now off, fixes it and finishes the plan without the suite; a later reconcile leaves it complete", async (t) => {
   const failed = { command: "npm test", counts: { passed: 0, failed: 1 }, exit: 1, runId: "c-1",
     parts: [{ label: "unit tests", command: "npm test", exit: 1, runId: "c-1", failedFiles: [], firstLines: ["✖ fails"] }] };
   const runner = countingRunner(failed);
   const { f, saves } = await finishedPlan(t, { mode: "auto" }, PLAN, { checkRunner: runner });
   await fixedOnce(f);
-  assert.equal((await readPlanState(f.context)).state, "stopped");
+  assert.equal((await readPlanState(f.context)).waiting.kind, "check-failed");
   assert.equal(runner.whole, 2);
   f.metadata.assistant_routing = JSON.stringify({ ...JSON.parse(f.metadata.assistant_routing), fullTestSuite: false });
-  const answer = await f.service.send("session-1", { messageId: "retry-1", message: "Retry the plan.", submissionKind: "send", passAction: "continue" }, f.context);
-  assert.equal(answer.verification, "skipped");
-  for (let tries = 0; tries < 100 && await readWorkPlan(f.context); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  await f.service.send("session-1", { messageId: "fix-1", message: "The fixture was wrong: fix it.", submissionKind: "send" }, f.context);
+  assert.match(f.sends.at(-1).input.message, /The plan's final check failed: /u, "a fix turn, told what failed");
+  await fixedOnce(f);
   assert.equal(await readWorkPlan(f.context), null, "Done");
   assert.equal(await readPlanState(f.context), null);
   assert.equal(runner.whole, 2, "the suite did not run again");
@@ -271,17 +273,17 @@ test("Retry of a stopped final check with the full test suite now off finishes t
   assert.deepEqual(saves, ["complete"]);
   assert.equal(await suitePass(f), null);
   await f.service.reconcile("session-1", f.context);
-  assert.deepEqual([f.state().messageId, f.state().status, f.state().delivery, f.state().error], ["retry-1", "complete", "accepted", undefined]);
+  assert.deepEqual([f.state().messageId, f.state().status, f.state().error], ["fix-1", "complete", undefined]);
 });
 
-test("Fix it promises the final check again only while the chat's full test suite is on", async (t) => {
+test("the person's fix after a failed check promises the final check again only while the chat's full test suite is on", async (t) => {
   const failed = { command: "npm test", counts: { passed: 0, failed: 1 }, exit: 1, runId: "c-1",
     parts: [{ label: "unit tests", command: "npm test", exit: 1, runId: "c-1", failedFiles: [], firstLines: ["✖ fails"] }] };
   for (const fullTestSuite of [true, false]) {
     const { f } = await finishedPlan(t, { mode: "auto" }, PLAN, { checkRunner: countingRunner(failed) });
     await fixedOnce(f);
     f.metadata.assistant_routing = JSON.stringify({ ...JSON.parse(f.metadata.assistant_routing), fullTestSuite });
-    await f.service.send("session-1", { messageId: "fix-1", message: "Fix what stopped the plan.", submissionKind: "send", passAction: "fix" }, f.context);
+    await f.service.send("session-1", { messageId: "fix-1", message: "Have another look.", submissionKind: "send" }, f.context);
     const sent = f.sends.at(-1).input.message;
     assert.match(sent, /Fix what failed/u);
     if (fullTestSuite) assert.match(sent, /then report the plan finished: its Review and Deslop, then its final check, run again\./u);

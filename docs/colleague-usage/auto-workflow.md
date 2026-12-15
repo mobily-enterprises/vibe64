@@ -29,8 +29,9 @@ implementation without a plan. The router uses your new request, the last three
 visible messages and a short current-plan summary to understand follow-ups.
 
 A request is **Working** or has ended (**Complete**); it never waits. Only a
-plan waits, in its own state: building, checking its work, or stopped with
-**Retry** (and **Fix it** where something failed). The current stage is
+plan has a state of its own: on until you pause it, it is working, checking
+its work or waiting for you (your next message carries it on), or paused until
+**Resume**. The current stage is
 separate: **Planning**, **Implementation** or **Review**.
 Router chooses a role and one of conversation, planning, implementation or review
 only for a new Auto request. It does not decide what happens after each turn.
@@ -87,15 +88,15 @@ outcomes:
   Without a plan, the work ends with that turn: no review, Deslop or UI pass
   runs, and [Automatically save changes](chat-settings.md) saves it (see
   [Follow a plan's steps](plan-steps.md#a-plans-steps)).
-- **Wait** is only for something outside you (another session's commit, a
-  deploy finishing, a test machine, a release, or a pause you asked for), and
+- **Wait** is only for something outside the chat (another session's commit, a
+  deploy finishing, a test machine, a release), and
   for a finished plan that waits for **Implement plan**. It ends the request,
   naming what it waits for in the AI's own words (**Waiting for: …**), and your
-  next message goes on. A plan's turn that waits stops the plan, saying what it
-  waits for, and the next message the session receives (yours, Colleague's or
-  another session's) carries the plan on. Anything the AI needs from you (an
-  answer, an OK, a choice) must be a numbered question, which stops the plan
-  for **Retry**. A
+  next message goes on. A plan's turn that waits leaves the plan waiting,
+  saying what for, and your next message carries the plan on (Colleague's and
+  another session's are answered as requests of their own). Anything the AI
+  needs from you (an answer, an OK, a choice) must be a numbered question, which
+  leaves the plan waiting for you: your reply carries it on. A
   status question or clarification is incorporated into the ongoing work; it
   does not abandon review.
 - **Complete** is available only to Senior. The plan's Review and Deslop is
@@ -118,10 +119,11 @@ implementation in a new turn without you asking (**Plan changed. Implementation
 continues.**). If your request replaces the plan with a new one instead, the
 new plan waits for your go-ahead. Your messages never stop or pause the plan:
 they join the running turn, or the plan's next one. A question for you, or the
-AI saying it waits for you, stops the plan, Senior's while it changes the plan
-included: reply, then press **Retry**. Otherwise only **Stop** stops it, and
-**Retry**, above the message box, resumes it from the plan as it now is,
-including items ticked or changed meanwhile. A turn that builds another
+AI saying it waits for something, leaves the plan waiting for you, Senior's
+while it changes the plan included: your reply carries it on. **Stop** ends the
+AI's turn and the plan waits for you; **Pause**, above the message box, holds
+the plan once the running turn ends, and **Resume** carries it on from the plan
+as it now is, including items ticked or changed meanwhile. A turn that builds another
 item starts a fresh allowance of automatic steps. The next step above the
 message box says where the plan is; see [The next step above the message
 box](plan-steps.md#the-next-step-above-the-message-box).
@@ -148,15 +150,16 @@ reply goes back to it.**, with no button: the request has ended, and reopening
 the session or recovery after a restart sends nothing. Your reply is a new request that Router routes as usual, so answering
 "Yes, fix them" starts implementation, which, for a plan, ends in its Review
 and Deslop. Where the plan's Review and Deslop asked you questions or waited
-for you, the plan stopped: your reply is answered on its own, and **Retry**
-carries the review on with it. At Planning with an active saved plan,
+for you, the plan waits for you: your reply is the review's next turn, which
+answers it first and carries the review on. At Planning with an active saved plan,
 **Implement plan** remains available.
 
 The agent's concrete explanation appears as an ordinary **Status** message in
 chat. It is evidence of the reported work, not independent verification.
 Auto stops after two consecutive turns without reported progress or eight
-automatic steps, saying why: a plan stops (**Retry** carries it on with a fresh
-allowance), and other work ends (your next message goes on). This does not
+automatic steps, saying why: a plan waits for you (your next message carries
+it on with a fresh allowance), and other work ends (your next message goes
+on). This does not
 grant permission to change the product scope.
 
 The steps Vibe64 sends by itself (the next **Continue implementation**, a
@@ -197,9 +200,9 @@ routes afresh as usual (naming **Senior** or **Junior** in it still chooses the
 role). It never joins the stopped turn; sent while that turn is still ending, it
 waits a few seconds for it to end, and if it is still ending after that, the
 message is left unsent for you to send again.
-A late successful result cannot undo Stop. A stopped plan's **Retry** above the
-message box starts a fresh turn at its stage; other work goes on with your next
-message. A failed or interrupted turn, or one ending without a confirmed outcome,
+A late successful result cannot undo Stop. Stop leaves a plan on, waiting for
+you (**Waiting for you: you stopped the AI's turn**): your next message starts
+a fresh turn at its stage; other work goes on with your next message too. A failed or interrupted turn, or one ending without a confirmed outcome,
 ends with a concrete reason that names how it ended (**the AI's turn
 interrupted**, **the AI ended its turn without reporting**, **the AI's report
 named another turn**, **the plan changed after the AI's report**).
@@ -208,7 +211,7 @@ Nothing that stops a step starts it again by itself. A step its AI account
 refuses before anything is sent (the account is signed out in **AI Accounts**,
 say), a step another turn or message came before, or a turn an interruption
 ended (a lost connection, a usage limit, a crash) ends with the reason (a plan
-stops, for **Retry**); your next message goes on, and setting an account or the
+waits for you); your next message goes on, and setting an account or the
 limit resetting starts nothing. A planned restart's notice pauses no step: the next
 step starts in its window as usual, and the AI is told about the restart. After
 an orderly restart the turn that was running carries on by itself, once (see
@@ -225,7 +228,8 @@ in the scrollable chat. Desktop and mobile use the same controls. Colleague can
 explain the retained stage and blocker and offer to stop work or send your requested
 continuation through its existing actions. An explanation or offer alone does not
 authorise another turn. Colleague's watches treat a request that ended asking
-you something, an unconfirmed delivery and a stopped plan as needing attention.
+you something, an unconfirmed delivery and a plan waiting for you as needing
+attention; a paused plan doesn't need you.
 
 A plan's Review and Deslop always runs on Senior, even when both roles use the
 same model; you can't choose another role for it. Junior's implementation turns
@@ -233,8 +237,7 @@ before it end by saying what changed and what was checked, without asking you
 to try or publish the work; see [How each turn ends](chat-settings.md#how-each-turn-ends).
 Once it completes the plan, the plan is archived, **Automatically save changes**
 runs **Save**, and nothing asks you anything more. **Stop**
-during it stops the plan there; **Retry** above the message box starts it
-again. Work without a plan ends after its implementation, with no Senior turn,
+during it leaves the plan waiting there; your next message starts it again. Work without a plan ends after its implementation, with no Senior turn,
 and goes straight to **Save**. Senior, Junior and Custom chats in Main chat
 work the same way: their implementing turn's report that the plan is finished
 starts the plan's Review and Deslop (a Custom chat runs it on its own Custom
@@ -250,14 +253,14 @@ In chat history, select **Workflow details** to expand a saved outcome and its
 reason; select it again to collapse it. Restored outcomes are also collapsed.
 A separate delivery or cleanup error retains its own **Details** and recovery
 actions until resolved. Clicking a workflow action immediately shows **Starting…**,
-**Retrying…**, or **Checking…** on that button while it is submitted. Other
+**Pausing…**, **Resuming…** or **Checking…** on that button while it is
+submitted. Other
 workflow submissions are disabled until it settles. While the assistant answers
 a message, **Implement plan** stays greyed out, its reason in its tooltip
 (**available when this answer ends**, or **… once your message is sent** while
-your message is sent); so do a stopped plan's **Retry** and **Fix it**, except
-while an answer that builds work runs, which they join, the plan building again
-with it ([Plan steps](plan-steps.md#when-the-plan-stops)); **Check delivery**
-stays available.
+your message is sent); the plan's **Pause** and **Resume** never wait for an
+answer ([Plan steps](plan-steps.md#when-the-plan-waits-for-you)); **Check
+delivery** stays available.
 **Check delivery** inspects the saved
 attempt without starting another copy. If a control cannot start or the saved
 plan has changed, Vibe64 says why in a message at the bottom of the screen and
@@ -312,8 +315,8 @@ request and use the ordinary **Send** button (or speak a new request). Sending
 replaces that failed, unsent handoff; it does not complete that work. So does a
 request you send after a step ended: your request replaces the step, and
 nothing starts the step afterwards. The previous coding history, plan and file
-changes remain; a stopped plan's **Retry** above the message box still carries
-the plan on. A handoff with unconfirmed delivery still requires **Check
+changes remain; while the plan is on, your request is the plan's next turn,
+answered first, and carries the plan on. A handoff with unconfirmed delivery still requires **Check
 delivery** first.
 Colleague can explain these choices and offer to help you continue; sending new
 work requires your direct request or accepted offer.

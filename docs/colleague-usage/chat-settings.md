@@ -75,18 +75,20 @@ desktop and mobile.
   implementation. Once it completes the plan, Vibe64 runs the plan's final
   check (the full test suite) once, unless **Run full test suite after plan**
   is off; no other step runs it. If the review
-  can't start then (a goal, a lesson), **Retry** above the message box starts
-  it again. Your messages never stop a plan that is being built: they join the
-  AI's turn, or the plan's next one; when the AI needs your answer, the plan
-  stops: reply, then press **Retry**; when it waits for something outside the
-  chat (**Waiting for: …**), the next message carries the plan on; only **Stop** stops a plan (see [Talking to the
-  AI while a plan is built](plans.md#talking-to-the-ai-while-a-plan-is-built)). Junior and
+  can't start then (a goal, a lesson), the plan waits for you and your next
+  message starts it. A plan is on until you pause it, and your messages never
+  stop it: they join the AI's turn, or the plan's next one; when the AI needs
+  your answer, or waits for something outside the chat (**Waiting for: …**),
+  the plan waits for you and your next message carries it on; **Stop** ends the
+  AI's turn and leaves the plan waiting, and **Pause** holds it until
+  **Resume** (see [Talking to the AI while a plan is
+  built](plans.md#talking-to-the-ai-while-a-plan-is-built)). Junior and
   Custom never complete a plan themselves. Once the final check passes (with the full
   test suite off, the project's quick check instead, such as `jskit check`;
   none for a project without one), Vibe64 archives the plan and **Save** runs
   last; when it fails, the AI fixes it once by itself and the
-  check runs again, and a second failure stops the plan, the AI explaining why
-  in the chat, until you choose **Fix it** or **Retry**. See [A plan's steps](plan-steps.md#a-plans-steps).
+  check runs again, and a second failure leaves the plan waiting for you, the
+  AI explaining why in the chat, until your next message carries it on. See [A plan's steps](plan-steps.md#a-plans-steps).
 - **Once the plan is finished**: nothing more runs and nothing asks you; the
   full test suite already ran once, as the plan's final check, unless the chat
   turned it off. See [The plan's final check](full-test-suite.md).
@@ -97,7 +99,8 @@ Nothing is saved automatically when:
   on once you answer. A waiting chat holds nothing up: you can still start a
   goal, renew the session or change the plan, and your next message replaces
   the waiting request;
-- you press **Stop**, or the plan's Review and Deslop is stopped or needs you;
+- you press **Stop**, or the plan's Review and Deslop is stopped, needs you or
+  is paused;
 - the message only asked a question or changed no files;
 - the turn ends without the agent reporting an outcome: in Senior, Junior and
   Custom it is an ordinary reply.
@@ -123,7 +126,7 @@ is saved: with **Automatically save changes** on, the agent saves each finished
 and checked stage itself, and says, after its reply and never in its place, what
 it saved or that the work will be saved automatically, and never asks you to
 choose **Save**; with it off, it leaves **Save** to you. While the plan is
-Checking or Stopped it promises no automatic save, since none runs then (see
+Checking, Waiting for you or Paused it promises no automatic save, since none runs then (see
 [What the chat shows](#what-the-chat-shows)).
 
 ## The agent saves finished stages
@@ -147,8 +150,8 @@ lesson, the agent's save command refuses and says why, and saving stays your
 choice. While a temporary chat or AI task is working beside Main chat, the
 command also refuses, because Vibe64 can't tell which chat ran it; Main chat's
 agent saves once the other chat has finished. While a plan in the session
-(Main chat's, or an open temporary chat's) is Checking or Stopped it refuses as
-well, because that plan's final check hasn't passed: the agent tells you the
+(Main chat's, or an open temporary chat's) is Checking, Waiting for you or
+Paused it refuses as well, because that plan's final check hasn't passed: the agent tells you the
 work waits for that check to pass, or for you to choose **Save**.
 
 ## What the chat shows
@@ -167,20 +170,21 @@ the Update notice, which repairs it and runs Update, then **Save**. Automatic
 save never runs while the agent is working.
 
 A plan's work is never saved automatically before a check has passed it. While
-the session's plan is **Checking** (its final check is running) or **Stopped**
-(that check failed or couldn't run, or the plan stopped before it), automatic
-save saves nothing, whatever finished, a request of yours without a plan
-included, and starts no Save. The chat notes instead **Automatic save waits:
-the plan's final check is running. Its work is saved once the check passes.**,
-or **Automatic save waits: the plan's final check hasn't passed. Retry the plan
-to check and save its work.** (**Resume the plan** where a message paused
-it). Once the plan goes on and its final check passes, the plan is
-**Done** and automatic save saves the session, everything since included. An
-open temporary chat's plan holds automatic save the same way, since its work is
-in the same session: the notice names the chat, such as **Automatic save waits:
-the plan in the chat "Try the menu" stopped before its final check passed.
-Automatic save runs again once that plan is Done.** (or **is running its final
-check**). Your own **Save** button still saves at any time, unchecked work
+the session's plan is **Checking** (its final check is running), **Waiting for
+you** (that check failed or couldn't run, or the plan waits for you before it)
+or **Paused**, automatic save saves nothing, whatever finished, a request of
+yours without a plan included, and starts no Save. The chat notes instead
+**Automatic save waits: the plan's final check is running. Its work is saved
+once the check passes.**, **Automatic save waits: the plan is waiting for you:
+the final check failed. Your next message carries it on; its work is saved once
+its final check passes.**, or **Automatic save waits: the plan is paused
+before its final check passed. Resume carries it on.** Once the plan goes on
+and its final check passes, the plan is **Done** and automatic save saves the
+session, everything since included. An open temporary chat's plan holds
+automatic save the same way, since its work is in the same session: the notice
+names the chat, such as **Automatic save waits: the plan in the chat "Try the
+menu" is waiting for you. Automatic save runs again once that plan is Done.**
+(or **is paused**, or **is running its final check**). Your own **Save** button still saves at any time, unchecked work
 included: that is your choice.
 
 A stage the agent saves itself adds no automatic-save notice: the session shows **Saving work**
@@ -243,17 +247,17 @@ plan is built and reviewed: the full test suite is off for this chat, so
 Vibe64 runs the project's quick check before saving.** Passed, the plan is
 **Done**: archived and, with **Automatically save changes** on, saved. Failed,
 it gets one automatic fix and runs again; failed again or unable to run, the
-plan stops unsaved, as a failed final check does, with **Fix it** and **Retry**
-and the AI's explanation in the chat (see [The plan's final
+plan waits for you unsaved, as a failed final check does, with the AI's
+explanation in the chat (see [The plan's final
 check](full-test-suite.md)). Where the host has none, the plan is
 **Done** at once and the chat notes **The full test suite is off for this
 chat: the plan is Done without it.** Each item's own tests still run while it
 is built, either way. The AI's plan instructions say the plan is Done once its
 Review and Deslop completes it, rather than promise a final check. Nothing
 records a passing suite, so the [Full test suite
-reminder](passes.md#the-full-test-suite-reminder) still comes due. **Retry** of
-a final check that stopped before you turned it off finishes the plan the same
-way. The plan reads the switch once, as its Review and Deslop completes it.
+reminder](passes.md#the-full-test-suite-reminder) still comes due. A plan
+waiting at its final check when you turned it off finishes the same way once
+your next message (or **Resume**) carries it on. The plan reads the switch once, as its Review and Deslop completes it.
 
 Like the other switches, it is the owner's main chat choice, disabled for a
 team member and during an active goal. Temporary chats, AI tasks, Fix it with

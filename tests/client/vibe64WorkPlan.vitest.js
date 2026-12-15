@@ -56,33 +56,51 @@ it("keeps the document open while live ticks and unticks arrive, and keeps compl
   expect(f.state().label).toBe("View plan and history");
 });
 
+// A plan's v2 record (shared/planState.js): on until the person pauses it, its phase, and why it waits, when it does.
+const record = (fields = {}) => ({ schemaVersion: 2, on: true, phase: "building", at: "2026-12-07T09:12:03.000Z", ...fields });
+
 it("exposes the current plan's step from its summary read, for the chat's status line, as the plan changes", async () => {
-  // The plan's state rides on its step (planState), so the line follows Building, Checking and Stopped.
-  const at = "2026-12-07T09:12:03.000Z";
+  // The plan's record rides on its step (planState), so the line follows Working, Checking, Waiting for you and Paused.
   const implementing = { step: "implementation", items: 1, built: 0, tested: 0, working: [{ item: 1, title: "Prove privacy" }], ready: [], blocked: [], waiting: [],
-    planState: { state: "building", at } };
+    planState: record() };
   const f = mount({ ...active, current: { status: "active", step: implementing } });
   expect(f.exposed().step).toEqual(implementing);
-  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: building · 0 of 1 built");
+  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: working · 0 of 1 built");
+  expect(f.state().planStateWord).toBe("Working");
+  expect(f.state().planChip).toEqual({ color: "warning", icon: undefined });
   mocks.resource.data.value = { ...active, current: { status: "active", step: { ...implementing, built: 1, working: [],
-    planState: { state: "checking", at, part: { index: 2, count: 4, label: "unit tests" } } } } };
+    planState: record({ phase: "checking", part: { index: 2, count: 4, label: "unit tests" } }) } } };
   await nextTick();
   expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: waiting on background commands · the full test suite, part 2 of 4 (unit tests)");
+  expect(f.state().planChip).toEqual({ color: "warning", icon: undefined });
   mocks.resource.data.value = { ...active, current: { status: "active", step: { ...implementing, built: 1, working: [],
-    planState: { state: "stopped", at, stopped: { reason: "check-failed", summary: "unit tests failed", message: "", stoppedIn: "checking" } } } } };
+    planState: record({ phase: "checking", waiting: { kind: "check-failed", why: "the final check failed", message: "" } }) } } };
   await nextTick();
-  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan stopped: unit tests failed");
-  expect(f.state().planStateWord).toBe("Stopped");
-  // E79, 8 Dec 2026: a plan its Review and Deslop completed reads as waiting on background commands while its full test
-  // suite runs, never Completed; the chip leaves the part's label out, so it doesn't wrap.
+  expect(workPlanStatusLine(f.exposed().step)).toBe("Waiting for you: the final check failed");
+  expect(f.state().planStateWord).toBe("Waiting for you");
+  expect(f.state().planChip).toEqual({ color: "info", icon: "$pending" });
+  // Paused hides why it waited (it shows again on Resume): a neutral chip with the pause icon.
+  mocks.resource.data.value = { ...active, current: { status: "active", step: { ...implementing, built: 1, working: [],
+    planState: record({ on: false, waiting: { kind: "question", why: "the AI asked you something", message: "" } }) } } };
+  await nextTick();
+  expect(workPlanStatusLine(f.exposed().step)).toBe("Paused · 1 of 1 built");
+  expect(f.state().planStateWord).toBe("Paused");
+  expect(f.state().planChip).toEqual({ color: undefined, icon: "$pause" });
+  expect(f.state().planWaitingLine).toBe(null);
+  // E79, 8 Dec 2026: a plan its Review and Deslop completed reads as Checking while its full test suite runs, never
+  // Completed; the chip leaves the part's label out, so it doesn't wrap.
   mocks.resource.data.value = { ...active, status: "completed", current: { status: "completed", step: { step: "completed",
-    planState: { state: "checking", at } } } };
+    planState: record({ phase: "checking" }) } } };
   await nextTick();
-  expect(f.state().planStateWord).toBe("Waiting on background commands");
+  expect(f.state().planStateWord).toBe("Checking");
   mocks.resource.data.value = { ...active, status: "completed", current: { status: "completed", step: { step: "completed",
-    planState: { state: "checking", at, part: { index: 2, count: 9, label: "lint" } } } } };
+    planState: record({ phase: "checking", part: { index: 2, count: 9, label: "lint" } }) } } };
   await nextTick();
-  expect(f.state().planStateWord).toBe("Waiting on background commands · part 2 of 9");
+  expect(f.state().planStateWord).toBe("Checking · part 2 of 9");
+  mocks.resource.data.value = { ...active, status: "completed", current: { status: "completed", step: { step: "completed", planState: null } } };
+  await nextTick();
+  // Done: no record; the panel's own chip says Completed.
+  expect(f.state().planStateWord).toBe("");
   mocks.resource.data.value = { available: false, current: null, history: [] };
   await nextTick();
   expect(f.exposed().step).toBe(null);
@@ -90,78 +108,65 @@ it("exposes the current plan's step from its summary read, for the chat's status
 });
 
 // 9 Dec 2026: a plan its Review and Deslop completed, whose final check couldn't run, showed a plain plan button, as if
-// nothing were left. The button stays yellow while that plan's check runs or is stopped, and goes plain once it is Done.
-it("keeps the plan button yellow while a completed plan's final check runs or is stopped", async () => {
-  const at = "2026-12-09T09:12:03.000Z";
+// nothing were left. The button stays yellow while that plan's check runs, waits for the person or is paused, and goes
+// plain once it is Done.
+it("keeps the plan button yellow while a completed plan's final check runs, waits for the person or is paused", async () => {
   const completed = (planState) => ({ ...active, status: "completed", current: { status: "completed", step: { step: "completed", planState } } });
-  const f = mount(completed({ state: "stopped", at, stopped: { reason: "check-not-run", summary: "the final check couldn't run",
-    message: "", stoppedIn: "checking" } }));
+  const f = mount(completed(record({ phase: "checking", waiting: { kind: "check-not-run", why: "the final check couldn't run", message: "" } })));
   expect(f.state().currentActive).toBe(true);
   expect(f.state().label).toBe("View active plan");
   // What its yellow means is in words the person sees, its tooltip, not only its colour and its accessible name.
   expect(f.state().tooltip).toBe("View active plan: it still needs work or you");
-  mocks.resource.data.value = completed({ state: "checking", at });
-  await nextTick();
-  expect(f.state().currentActive).toBe(true);
-  mocks.resource.data.value = completed({ state: "done", at });
+  for (const planState of [record({ phase: "checking" }), record({ on: false })]) {
+    mocks.resource.data.value = completed(planState);
+    await nextTick();
+    expect(f.state().currentActive, JSON.stringify(planState)).toBe(true);
+  }
+  mocks.resource.data.value = completed(null);
   await nextTick();
   expect(f.state().currentActive).toBe(false);
   expect(f.state().label).toBe("View plan and history");
   expect(f.state().tooltip).toBe("View plan and history");
 });
 
-// 9 Dec 2026: the plan panel's Stopped chip said nothing of why the plan stopped. Under it, the stop's line, and why
-// where no AI says it: a final check's stop, failed or not run, is explained in the AI's report turn's reply (the owner,
-// 9 Dec 2026), so its line is the card's short headline.
-it("shows a Stopped plan's line under its chip, and why where no AI says it", async () => {
-  const at = "2026-12-09T09:12:03.000Z";
-  const refused = "The plan's final check couldn't run (jskit check): the test machine refused the check.";
-  const stoppedStep = (stopped) => ({ step: "completed", planState: { state: "stopped", at, stopped } });
-  const f = mount({ ...active, current: { status: "active", step: stoppedStep({ reason: "check-not-run",
-    summary: "the final check couldn't run", message: refused, stoppedIn: "checking" }) } });
-  expect(f.state().planStateWord).toBe("Stopped");
-  expect(f.state().planStopped).toEqual({ line: "Plan stopped: the final check couldn't run", why: "" });
-  // A failed check's line is its short headline; its message (commands, check ids, error lines) stays the AI's.
-  mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "check-failed",
-    summary: "tests still failing after one fix", message: "unit tests (npm test) exited 1; its log: vibe64-helper check follow c-1",
-    stoppedIn: "checking" }) } };
+// 9 Dec 2026: the plan panel's chip said nothing of why the plan stopped. Since 15 Dec 2026 a plan that can't go on by
+// itself waits for the person: under its chip, the waiting line in an information banner, whatever it waits on (a final
+// check's commands, check ids and error lines stay the AI's, whose reply says why), and a paused plan has none.
+it("shows a waiting plan's line under its chip, never the wait's message, and none while paused", async () => {
+  const waitingStep = (waiting, fields = {}) => ({ step: "completed", planState: record({ phase: "checking", waiting, ...fields }) });
+  const f = mount({ ...active, current: { status: "active", step: waitingStep({ kind: "check-not-run", why: "the final check couldn't run",
+    message: "The plan's final check couldn't run (jskit check): the test machine refused the check." }) } });
+  expect(f.state().planStateWord).toBe("Waiting for you");
+  expect(f.state().planWaitingLine).toEqual({ line: "Waiting for you: the final check couldn't run" });
+  mocks.resource.data.value = { ...active, current: { status: "active", step: waitingStep({ kind: "check-failed",
+    why: "the final check still fails after one fix", message: "unit tests (npm test) exited 1; its log: vibe64-helper check follow c-1" }) } };
   await nextTick();
-  expect(f.state().planStopped).toEqual({ line: "Plan stopped: tests still failing after one fix", why: "" });
-  // Its banner is an error, as its chip is; a plan that waits on the person's answer is information, not an error.
-  expect(f.state().planStoppedWaits).toBe(false);
-  mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "question",
-    summary: "the AI needs your answer: reply, then press Retry", message: "", stoppedIn: "building" }) } };
+  expect(f.state().planWaitingLine).toEqual({ line: "Waiting for you: the final check still fails after one fix" });
+  // The AI's wait for something outside the chat says what, in its words.
+  mocks.resource.data.value = { ...active, current: { status: "active", step: waitingStep({ kind: "outside", why: "the DNS change to propagate",
+    message: "" }, { phase: "building" }) } };
   await nextTick();
-  expect(f.state().planStopped.line).toBe("Plan stopped: the AI needs your answer: reply, then press Retry");
-  expect(f.state().planStoppedWaits).toBe(true);
-  // The person's Stop failed nothing: it waits for them, blue with the clock, as the card above the message box shows it.
-  mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "stop", summary: "you pressed Stop",
-    message: "Stopped at your request.", stoppedIn: "building" }) } };
+  expect(f.state().planWaitingLine).toEqual({ line: "Waiting for: the DNS change to propagate" });
+  mocks.resource.data.value = { ...active, current: { status: "active", step: waitingStep({ kind: "stalled", why: "2 turns without progress",
+    message: "Two turns reported no progress." }, { on: false }) } };
   await nextTick();
-  expect(f.state().planStoppedWaits).toBe(true);
-  // A stop no AI explains keeps its why: 2 turns without progress.
-  mocks.resource.data.value = { ...active, current: { status: "active", step: stoppedStep({ reason: "stalled",
-    summary: "2 turns without progress", message: "Two turns reported no progress: the tests need a database." }) } };
+  expect(f.state().planWaitingLine).toBe(null);
+  mocks.resource.data.value = { ...active, current: { status: "active", step: { step: "completed", planState: record({ phase: "checking" }) } } };
   await nextTick();
-  expect(f.state().planStopped).toEqual({ line: "Plan stopped: 2 turns without progress",
-    why: "Two turns reported no progress: the tests need a database." });
-  expect(f.state().planStoppedWaits).toBe(false);
-  mocks.resource.data.value = { ...active, current: { status: "active", step: { step: "completed", planState: { state: "checking", at } } } };
-  await nextTick();
-  expect(f.state().planStopped).toBe(null);
+  expect(f.state().planWaitingLine).toBe(null);
 });
 
 it("exposes how current the plan is from its summary's facts, for the dialog and the status line, as the clock and the plan move", async () => {
   vi.useFakeTimers({ now: Date.parse("2026-11-24T12:00:00Z") });
   try {
     const step = { step: "implementation", items: 1, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Prove privacy" }], blocked: [], waiting: [],
-      planState: { state: "building", at: "2026-11-24T11:00:00Z" } };
+      planState: record({ at: "2026-11-24T11:00:00Z" }) };
     const behind = { status: "active", step, updatedAt: "2026-11-24T11:13:00Z", updatedHow: "updated", changedSince: { files: 12, more: false } };
     const f = mount({ ...active, current: behind });
     expect(f.exposed().freshness).toEqual({ text: "Updated 47 min ago · 12 files changed since", updated: "Updated 47 min ago",
       changed: "12 files changed since", behind: true });
     expect(workPlanStatusLine(f.exposed().step, { freshness: f.exposed().freshness }))
-      .toBe("Plan: building · 0 of 1 built · 12 files changed since the plan's last update");
+      .toBe("Plan: working · 0 of 1 built · 12 files changed since the plan's last update");
     vi.advanceTimersByTime(60_000);
     await nextTick();
     expect(f.exposed().freshness.updated).toBe("Updated 48 min ago");
@@ -171,7 +176,7 @@ it("exposes how current the plan is from its summary's facts, for the dialog and
     await nextTick();
     expect(f.exposed().freshness).toEqual({ text: "Checked just now · no files changed since", updated: "Checked just now",
       changed: "no files changed since", behind: false });
-    expect(workPlanStatusLine(f.exposed().step, { freshness: f.exposed().freshness })).toBe("Plan: building · 0 of 1 built");
+    expect(workPlanStatusLine(f.exposed().step, { freshness: f.exposed().freshness })).toBe("Plan: working · 0 of 1 built");
     // A plan read without the facts (an older server) or not active shows none.
     mocks.resource.data.value = { ...active, current: { status: "active", step } };
     await nextTick();

@@ -26,7 +26,7 @@ async function writePlanHistory(store, sessionId, historyCount) {
   for (let index = 0; index < historyCount; index += 1) {
     await fs.writeFile(path.join(plans, "archive", `${String(index).padStart(64, "0")}.json`), "{}\n");
   }
-  await writePlanState({ runtime: { store }, session: { sessionId } }, { state: "building", at: "2026-12-08T08:00:00.000Z" });
+  await writePlanState({ runtime: { store }, session: { sessionId } }, { on: true, phase: "building", at: "2026-12-08T08:00:00.000Z" });
 }
 
 async function listCounts(t, sessionCount, { historyCount = 1 } = {}) {

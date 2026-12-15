@@ -10,8 +10,8 @@ function conversationObservation({
   messages = [],
   error = "",
   needsUser = false,
-  // What the chat waits for, when it says (a stopped plan's line): the person, with needsUser, or something outside the
-  // chat ("Waiting for: <what>"), which a message carries on; "" when it doesn't.
+  // What the chat's plan waits for, when it says (its Waiting for you line, or "Waiting for: <what>" where its AI waits
+  // for something outside the chat), with needsUser: the person's own next message carries it on; "" when it doesn't.
   waitsFor = "",
   replyDuringWork = false,
   revision = "",

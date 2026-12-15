@@ -41,8 +41,8 @@ shows one green line, for example **Vibe64 was updated at 7:54 PM; this turn
 carried on.** A plan whose final check was running runs its whole check again
 instead. If the resume can't be sent (for example the AI account can't be used
 now), the turn stops, saying why: **Vibe64 could not resume this turn after the
-restart: … Send a message to go on.** (a plan's turn stops its plan, for
-**Retry**). A message you send as Vibe64 comes
+restart: … Send a message to go on.** (a plan's turn leaves its plan waiting
+for you, and your next message carries it on). A message you send as Vibe64 comes
 back, before the turn is resumed, takes the resumed turn's place: the AI answers
 it, and a plan goes on from that turn, with nothing stopped and your message
 never marked failed.
@@ -59,13 +59,13 @@ resumed: sign in to the AI account again in AI Accounts.** after a sign-out;
 entry stays after a reload and every member of the session sees it. The
 request ended: in Main chat the next step above the message box says **Stopped
 before it finished.** with the same reason in one plain sentence, ending **Send
-a message to go on.**, and no button. A plan whose turn was interrupted stops
-instead: its bar reads **Plan stopped:** with the reason, and its message ends
-**Choose Retry to try again.** beside its one **Retry** (see [Auto
+a message to go on.**, and no button. A plan whose turn was interrupted waits
+for you instead, still on: its bar reads **Waiting for you:** with what
+interrupted it, and **Your next message carries the plan on.** (see [Auto
 workflow](auto-workflow.md)).
 
-Going on is always yours: your next message (or a stopped plan's **Retry**)
-goes on, and the AI reads the conversation, the red entry included. Setting an
+Going on is always yours: your next message goes on (a waiting plan's next
+turn answers it first, then carries the plan on), and the AI reads the conversation, the red entry included. Setting an
 AI account in **AI Accounts**, the usage limit resetting, or the connection
 coming back starts nothing by itself. If the AI account still can't be used when
 you send, nothing is sent and the message says why; send it again once the
@@ -78,8 +78,8 @@ says so and **Check delivery** asks again without sending it twice.
 A turn you stopped, or one that had finished, is never resumed. When Vibe64
 cannot settle a chat's turn after a restart at all (for example because the
 person who sent it can no longer use the project), it stops it at once: the
-entry reads **Not resumed:** with the reason, the request ends (a plan's stops,
-for **Retry**), and later restarts leave it alone until someone sends a new
+entry reads **Not resumed:** with the reason, the request ends (a plan's waits
+for you), and later restarts leave it alone until someone sends a new
 message. A Main chat goal
 and an AI task keep their own recovery (see [Coding agent
 goals](coding-agent-goals.md)). In Main chat a Codex turn may also read **Codex
@@ -87,7 +87,8 @@ was interrupted by a Vibe64 restart before it could finish**; the entry after it
 says what Vibe64 did. While a resumed turn runs, Save and Update wait for the AI
 as for any other turn; once a turn has stopped, nothing shows it as still
 working. Colleague can explain an entry and send the next message for you when
-you ask.
+you ask; a message Colleague sends is a request of its own, and never carries a
+waiting plan on: your own message does.
 
 For an operator investigation, each start of Vibe64 checks once for the turns the
 previous server was running and logs it as warnings, which production keeps:

@@ -24,6 +24,7 @@ import { vibe64Error } from "@local/vibe64-core/server/core";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { sessionCheckCopiesPath, sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { MANUAL_PROOF_FORM, workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { planRunState } from "../shared/planState.js";
 import { readItemChecks, readPlanState, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
 import { commitNamed, planStartCommit, planStartCopies, sourceGit } from "./afterPlanBase.js";
 import { createCheckRecords, treeIdentityOf } from "./checkRecords.js";
@@ -522,7 +523,7 @@ async function startingTree(session, treeRoot) {
 async function wholeCheckRefusal(context, { session, treeRoot } = {}) {
   const plan = await readWorkPlan(context).catch(() => null);
   if (plan?.status !== "active") return null;
-  if (workPlanStep(plan)?.step !== "implementation" && (await readPlanState(context).catch(() => null))?.state !== "building") return null;
+  if (workPlanStep(plan)?.step !== "implementation" && planRunState(await readPlanState(context).catch(() => null)) !== "working") return null;
   if (session && treeRoot && await startingTree(session, treeRoot)) return null;
   const start = session ? await planStartCommit(session) : "";
   return "A plan's turns never run the whole Verification: run an item's own tests with vibe64-helper plan check --item N."

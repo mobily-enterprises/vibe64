@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readPlanState, readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
+import { planRunState, planWaitingLine } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { fixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { end, finish, fixedOnce, implement, tickItems, completePlan } from "../fixtures/assistantPlanFlow.js";
@@ -10,9 +10,8 @@ import { end, finish, fixedOnce, implement, tickItems, completePlan } from "../f
 // own). A plan's whole Verification ran for about two hours on the host; every message the person sent meanwhile was
 // refused ("preparing its next step"), and their Continue started a second whole Verification that ran interleaved
 // with the first. Now: one final check at a time; its first failing part (lint here) goes to the plan's one automatic
-// Fix it, told the part's first error lines and log (the owner, 9 Dec 2026); a message while it runs reaches the AI and
-// the check runs on; Continue or Retry while it runs starts nothing; an orderly restart runs it again from the start,
-// once.
+// fix, told the part's first error lines and log (the owner, 9 Dec 2026); a message while it runs reaches the AI and
+// the check runs on; Resume while it runs starts nothing; an orderly restart runs it again from the start, once.
 
 const PARTS = ["lint", "unit tests", "browser tests"];
 const LINT_LINES = ["src/form.js", "  12:7  error  'name' is assigned a value but never used  no-unused-vars"];
@@ -67,8 +66,13 @@ function slowRunner({ stopAnswersLate = false } = {}) {
 const failAtLint = (runId) => ({ command: "npm run lint; npm test; npm run test:e2e", counts: null, exit: 1, runId,
   parts: [{ label: "lint", command: "npm run lint", exit: 1, runId, failedFiles: [], firstLines: LINT_LINES }],
   notRun: ["unit tests", "browser tests"] });
+// What the plan's one automatic fix shows in the chat, as Vibe64's.
+const FIX = "Fix what failed in the plan's final check.";
+const fieldsOf = (record) => ({ on: record?.on, phase: record?.phase, waiting: record?.waiting, automaticFix: record?.automaticFix });
 const message = (messageId, text, extra = {}) => ({ messageId, message: text, submissionKind: "send", ...extra });
 const ROUTER_TAIL = async () => [{ user: { text: "Please propose validation." }, messages: [{ role: "assistant", text: "Add the agreed required-field rule." }] }];
+/** Where the plan's record leaves it: working, checking, waiting or paused (planRunState). */
+const runState = async (f) => planRunState(await readPlanState(f.context));
 /** Waits, briefly, for what the routing does after its lock (the part it records, a run it may start). */
 async function until(condition, what) {
   for (let tries = 0; tries < 500; tries += 1) {
@@ -78,7 +82,7 @@ async function until(condition, what) {
   assert.fail(`timed out waiting for ${what}`);
 }
 
-test("a slow final check that fails at lint: one check at a time, a message is answered beside it, Stop stops it, Continue and Retry start nothing, an orderly restart reruns it once", async (t) => {
+test("a slow final check that fails at lint: one check at a time, a message is answered beside it, Stop stops it, Resume starts nothing, an orderly restart reruns it once", async (t) => {
   const runner = slowRunner();
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
   // A failing assertion leaves no check running behind it.
@@ -93,19 +97,17 @@ test("a slow final check that fails at lint: one check at a time, a message is a
   const first = await runner.started(0);
   await until(async () => (await readPlanState(f.context))?.part, "the part the plan bar names");
   assert.equal(runner.runs.length, 1);
-  assert.deepEqual(await readPlanState(f.context).then(({ state, part }) => ({ state, part })),
-    { state: "checking", part: { index: 1, count: 3, label: "lint" } }, "the plan bar names the part running");
+  assert.deepEqual(await readPlanState(f.context).then(({ phase, part }) => ({ phase, part })),
+    { phase: "checking", part: { index: 1, count: 3, label: "lint" } }, "the plan bar names the part running");
   f.context.runtime.store.readConversationTail = ROUTER_TAIL;
 
-  // 3a. Continue, then Retry, pressed while the check runs: nothing new starts and the running check goes on.
-  for (const [id, text] of [["continue-1", "Continue"], ["retry-1", "Retry the plan."]]) {
-    // Whichever comes first: its answer, or a second check (which starts before the answer, and holds it).
-    const pressed = f.service.send("session-1", message(id, text, { passAction: "continue" }), f.context).catch((error) => error);
-    await Promise.race([pressed, runner.started(1)]);
-    assert.equal(runner.runs.length, 1, `${text} while the check runs starts no second check`);
-    assert.equal(first.request.signal.aborted, false, `${text} leaves the running check running`);
-    assert.equal((await readPlanState(f.context)).state, "checking");
-  }
+  // 3a. Resume pressed while the check runs: nothing new starts and the running check goes on.
+  // Whichever comes first: its answer, or a second check (which starts before the answer, and holds it).
+  const pressed = f.service.send("session-1", message("resume-1", "Resume", { planAction: "resume" }), f.context).catch((error) => error);
+  await Promise.race([pressed, runner.started(1)]);
+  assert.equal(runner.runs.length, 1, "Resume while the check runs starts no second check");
+  assert.equal(first.request.signal.aborted, false, "Resume leaves the running check running");
+  assert.equal(await runState(f), "checking");
   assert.equal(f.sends.length, aiTurns, "nothing went to the AI");
 
   // 3b. A message while the check runs is never refused: the AI answers it, and the check runs on (E81, 8 Dec 2026: a
@@ -114,19 +116,20 @@ test("a slow final check that fails at lint: one check at a time, a message is a
   assert.equal(answer.delivered, true);
   assert.match(f.sends.at(-1).input.message, /Why is this taking so long\?/u);
   assert.equal(first.request.signal.aborted, false, "the running check runs on");
-  assert.equal((await readPlanState(f.context)).state, "checking");
+  assert.equal(await runState(f), "checking");
   await f.service.stop("session-1", f.context);
   assert.equal(first.request.signal.aborted, true, "Stop stops the running check");
   await checking;
   assert.equal(runner.running, 0);
   const afterStop = await readPlanState(f.context);
-  assert.deepEqual([afterStop.state, afterStop.stopped.reason, afterStop.stopped.stoppedIn], ["stopped", "stop", "checking"]);
+  assert.deepEqual([afterStop.on, afterStop.phase, afterStop.waiting?.kind], [true, "checking", "check-stopped"]);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
 
-  // The person's Retry: Checking runs the whole Verification again, from its start.
-  const retrying = f.service.send("session-1", message("retry-2", "Retry the plan.", { passAction: "continue" }), f.context);
+  // The person's next message: answered first, then its turn's end runs the whole Verification again, from its start.
+  await f.service.send("session-1", message("m-2", "Run it again."), f.context);
+  const retrying = f.service.afterTurn("session-1", end(f.state()), f.context);
   const second = await runner.started(1);
-  assert.equal((await readPlanState(f.context)).state, "checking");
+  assert.equal(await runState(f), "checking");
 
   // 5. An orderly restart while it runs: the next editor finds the plan Checking and runs the check again from the
   // start, once. (This editor and its check stop with the restart; the next one has its own runner.)
@@ -136,25 +139,24 @@ test("a slow final check that fails at lint: one check at a time, a message is a
     endOf: async (id) => id === "run-1" ? { cause: "restart", at: "2026-12-07T09:00:00.000Z" } : null } });
   const reconciling = restarted.reconcile("session-1", f.context);
   await next.started(0);
-  assert.equal((await readPlanState(f.context)).state, "checking", "the restart kept the plan Checking");
+  assert.equal(await runState(f), "checking", "the restart kept the plan Checking");
 
-  // 2. Lint, the first part, fails: the plan's one automatic Fix it builds, told lint's failure, its first error lines and
-  // its log, as the person's Fix it is. No other part ran.
+  // 2. Lint, the first part, fails: the plan's one automatic fix builds, told lint's failure, its first error lines and
+  // its log. No other part ran.
   next.answer(0, failAtLint("c-31"));
   await reconciling;
   // Reconcile never waits for the check it started: the check's end, and the fix that follows it, come on their own.
-  await until(() => f.sends.at(-1).input.displayMessage === "Fix what stopped the plan.", "the automatic fix");
-  assert.equal((await readPlanState(f.context)).state, "building");
+  await until(() => f.sends.at(-1).input.displayMessage === FIX, "the automatic fix");
+  assert.deepEqual(fieldsOf(await readPlanState(f.context)), { on: true, phase: "building", waiting: undefined, automaticFix: "used" });
   const fix = f.sends.at(-1).input;
-  assert.equal(fix.displayMessage, "Fix what stopped the plan.");
+  assert.equal(fix.displayMessage, FIX);
   for (const fact of [/failed in one part: lint \(npm run lint\) exited 1/u, /Not run: unit tests, browser tests/u,
     /no-unused-vars/u, /vibe64-helper check follow c-31/u]) {
     assert.match(fix.message, fact);
   }
   assert.deepEqual(next.seen.parts, ["lint"]);
   const { current } = await readWorkPlanPage(f.context, { summary: true });
-  const card = assistantNextStep({ step: current.step, planContinues: true });
-  assert.notEqual(card.state, "stopped", "no stopped plan for the person: the fix builds");
+  assert.equal(current.step.planState.waiting, undefined, "nothing waits for the person: the fix builds");
 
   // Once: another reconcile runs no check, and the check the restart cut short changes nothing when it ends.
   await restarted.reconcile("session-1", f.context);
@@ -162,14 +164,14 @@ test("a slow final check that fails at lint: one check at a time, a message is a
   runner.answer(1, { command: "npm run lint", counts: null, exit: 0, runId: "c-1", parts: [] });
   await retrying.catch(() => null);
   assert.equal(second.request.signal.aborted, false);
-  assert.equal((await readPlanState(f.context)).state, "building");
+  assert.equal(await runState(f), "working");
   assert.equal((await readWorkPlan(f.context)).status, "active", "nothing finished the plan: the fix works on it");
 
   // Never two whole checks at once, in either editor, and only lint ever started.
   assert.deepEqual([runner.seen.maxRunning, next.seen.maxRunning, runner.runs.length, next.runs.length], [1, 1, 2, 1]);
   assert.deepEqual(runner.seen.parts, ["lint", "lint"]);
-  // The person's message, and the one automatic fix.
-  assert.equal(f.sends.length, aiTurns + 2, "only the person's message and the automatic fix went to the AI");
+  // The person's two messages, and the one automatic fix.
+  assert.equal(f.sends.length, aiTurns + 3, "only the person's messages and the automatic fix went to the AI");
 });
 
 /**
@@ -232,7 +234,7 @@ test("an orderly restart after a message during the final check runs the check a
   // The message's answer ends: the chat's request is not at work, only the plan's record says Checking.
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.notEqual(f.state().status, "working");
-  assert.equal((await readPlanState(f.context)).state, "checking");
+  assert.equal(await runState(f), "checking");
   const request = f.state();
 
   // The restart: startup recovery visits the session for its Checking record alone, and its reconcile runs the check
@@ -243,7 +245,7 @@ test("an orderly restart after a message during the final check runs the check a
   const recovering = (await recovery({ "session-1": { f, routing: f.restart({ checkRunner: next, serverRun: nextRun("restart") }) } }, recovered))();
   await until(() => next.runs.length === 1, "the check to run again");
   assert.deepEqual(recovered, ["session-1"], "recovery visited the Checking session");
-  assert.equal((await readPlanState(f.context)).state, "checking");
+  assert.equal(await runState(f), "checking");
   assert.deepEqual(f.state(), request);
 
   // It passes: the plan is Done and archived, and the message's request stays as it was.
@@ -285,24 +287,24 @@ test("an orderly restart during the answer to a message sent while the final che
   await until(() => next.runs.length === 1, "the check to run again");
   assert.equal(f.sends.at(-1).input.displayMessage, "Continue after the interruption.", "the answer resumed first");
   assert.deepEqual([f.state().messageId, f.state().status], ["m-1", "working"]);
-  assert.equal((await readPlanState(f.context)).state, "checking");
+  assert.equal(await runState(f), "checking");
 
-  // Lint fails while the answer runs: the plan stops, its automatic fix owed to the answer's end.
+  // Lint fails while the answer runs: the plan waits, its automatic fix owed to the answer's end.
   const sent = f.sends.length;
   next.answer(0, failAtLint("c-41"));
   await reconciling;
   // Reconcile never waits for the check it started: the check's end comes on its own.
-  await until(async () => (await readPlanState(f.context)).state === "stopped", "the check's end");
-  const { state, stopped } = await readPlanState(f.context);
-  assert.deepEqual([state, stopped?.reason, stopped?.owed], ["stopped", "check-failed", "fix"]);
+  await until(async () => (await readPlanState(f.context)).waiting, "the check's end");
+  const { waiting } = await readPlanState(f.context);
+  assert.deepEqual([waiting?.kind, waiting?.owed], ["check-failed", "fix"]);
   assert.equal(f.sends.length, sent, "nothing starts beside the answer");
   await restarted.afterTurn("session-1", end(f.state()), f.context);
   assert.equal(f.sends.length, sent + 1, "the answer's end starts the fix, once");
-  assert.equal(f.sends.at(-1).input.displayMessage, "Fix what stopped the plan.");
-  assert.equal((await readPlanState(f.context)).state, "building");
+  assert.equal(f.sends.at(-1).input.displayMessage, FIX);
+  assert.deepEqual(fieldsOf(await readPlanState(f.context)), { on: true, phase: "building", waiting: undefined, automaticFix: "used" });
   runner.answer(0, { command: "npm run lint", counts: null, exit: 0, runId: "c-0", parts: [] });
   await checking;
-  assert.equal((await readPlanState(f.context)).state, "building");
+  assert.equal(await runState(f), "working");
 });
 
 // 10 Dec 2026: restart recovery visits the sessions one after another, and a final check run again after a hot patch
@@ -338,7 +340,7 @@ test("restart recovery resumes the next session at once while an earlier session
   assert.deepEqual([next.runs.length, next.running], [1, 1], "the first session's check runs again meanwhile");
   assert.equal((await pass).ok, true, "the pass ends while that check still runs");
   assert.deepEqual(recovered, ["session-1", "session-2"]);
-  assert.equal((await readPlanState(f.context)).state, "checking");
+  assert.equal(await runState(f), "checking");
 
   // The check run again still decides the plan: it passes, and the plan is Done.
   next.answer(0, PASSED);
@@ -362,7 +364,7 @@ test("restart recovery resumes the next session at once while an earlier session
   f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: reviewed.followup?.messageId || reviewed.messageId,
     text: "Execute the plan" }, assistant: { text: "Actual final explanation." }, messages: [{ role: "assistant", text: "Actual final explanation." }] }];
   f.context.session.agentRuns = [{ active: false, state: "completed", providerTurnId: reviewed.turnId }];
-  assert.equal((await readPlanState(f.context)).state, "building");
+  assert.equal(await runState(f), "working");
   // The second session: its Senior chat's turn was running when the editor restarted.
   const other = await fixture(t, { mode: "senior" }, { serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
   await other.service.send("session-1", message("request-2", "Add the agreed required-field rule."), other.context);
@@ -380,7 +382,7 @@ test("restart recovery resumes the next session at once while an earlier session
   assert.deepEqual([next.runs.length, next.running], [1, 1], "the first session's final check runs meanwhile");
   assert.equal((await pass).ok, true, "the pass ends while that check still runs");
   assert.deepEqual(recovered, ["session-1", "session-2"]);
-  assert.equal((await readPlanState(f.context)).state, "checking");
+  assert.equal(await runState(f), "checking");
 
   // The check still decides the plan: it passes, and the plan is Done.
   next.answer(0, PASSED);
@@ -388,12 +390,13 @@ test("restart recovery resumes the next session at once while an earlier session
   assert.equal(await readWorkPlan(f.context), null);
 });
 
-// After a crash the same left-over Checking record stops the plan with a clear reason, and nothing reruns the check by
-// itself: a check that brought the editor down must never rerun itself in a loop. This holds when the restarted editor
-// admits a message before it reconciles the chat (the first recovery try waited for the editor before, say): the
-// request is now this editor's, but the record is older than this editor and the run before it crashed. Left
-// Checking, Stop and Retry could not reach it, and the session would read as busy for good.
-test("after a crash a Checking record older than the editor is stopped, also when the editor answered a message first", async (t) => {
+// After a crash the same left-over Checking record leaves the plan waiting for the person with a clear reason, and
+// nothing reruns the check by itself: a check that brought the editor down must never rerun itself in a loop. This holds
+// when the restarted editor admits a message before it reconciles the chat (the first recovery try waited for the editor
+// before, say): the request is now this editor's, but the record is older than this editor and the run before it
+// crashed. Left Checking, nothing could reach it, and the session would read as busy for good. The message is
+// Colleague's, a request of its own: the person's own would carry the plan on and run the check (15 Dec 2026).
+test("after a crash a Checking record older than the editor leaves the plan waiting, also when the editor answered a message first", async (t) => {
   const runner = slowRunner();
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
   t.after(() => runner.release());
@@ -409,21 +412,22 @@ test("after a crash a Checking record older than the editor is stopped, also whe
   const next = slowRunner();
   t.after(() => next.release());
   const restarted = f.restart({ checkRunner: next, serverRun: nextRun("crash") });
-  const answer = await restarted.send("session-1", message("m-2", "Is it still running?"), f.context);
+  const answer = await restarted.send("session-1", { ...message("m-2", "Is it still running?"),
+    turnMetadata: { source: "orchestrator", orchestrator: { client: "colleague", forPerson: "owner" } } }, f.context);
   assert.equal(answer.delivered, true);
   assert.equal(f.state().serverRunId, "run-2", "the request is this editor's");
   await restarted.afterTurn("session-1", end(f.state()), f.context);
   await restarted.reconcile("session-1", f.context);
-  const { state, stopped } = await readPlanState(f.context);
-  assert.deepEqual([state, stopped?.reason, stopped?.stoppedIn], ["stopped", "interrupted", "checking"]);
-  assert.match(stopped.message, /final check stopped when Vibe64 restarted: Retry runs it again/u);
-  // The card's one line says what stopped: no AI turn was running.
-  assert.equal(stopped.summary, "Vibe64 restarted during the final check");
+  const { on, phase, waiting } = await readPlanState(f.context);
+  assert.deepEqual([on, phase, waiting?.kind], [true, "checking", "interrupted"]);
+  assert.match(waiting.message, /your next message runs it again/u);
+  // The bar's one line says why it waits: no AI turn was running.
+  assert.equal(planWaitingLine(waiting), "Waiting for you: Vibe64 stopped during the final check");
   assert.equal(next.runs.length, 0, "nothing reran the check by itself");
   // The cut-short check's end changes nothing.
   runner.answer(0, { command: "npm run lint", counts: null, exit: 0, runId: "c-0", parts: [] });
   await checking;
-  assert.equal((await readPlanState(f.context)).stopped.reason, "interrupted");
+  assert.equal((await readPlanState(f.context)).waiting.kind, "interrupted");
 });
 
 // A check this editor ran ends, and its end waits for the lock behind a reconcile (a page opening the chat): no check
@@ -453,8 +457,8 @@ test("a reconcile ahead of this editor's check end keeps the plan Checking for t
   assert.equal(await readWorkPlan(f.context), null);
 });
 
-// The plan bar's Stop of a running check with no AI turn (item 7): routing's Stop stops the plan and its check, and
-// says so, so the service's Stop interrupts no turn that doesn't exist and reports success.
+// The plan bar's Stop of a running check with no AI turn (item 7): routing's Stop stops the check, the plan waiting for
+// the person, and says so, so the service's Stop interrupts no turn that doesn't exist and reports success.
 test("Stop of a final check with no AI turn stops it and reports success without interrupting a turn", async (t) => {
   const { stopSessionWork } = await import("../../packages/vibe64-terminals/src/server/serviceAssistant.js");
   const runner = slowRunner();
@@ -465,7 +469,7 @@ test("Stop of a final check with no AI turn stops it and reports success without
   await completePlan(f);
   const checking = finish(f, "complete");
   const first = await runner.started(0);
-  assert.equal((await readPlanState(f.context)).state, "checking");
+  assert.equal(await runState(f), "checking");
   const interrupts = [];
   const stopped = await stopSessionWork({
     assistantContext: { assistantSessionOptions: async () => f.context },
@@ -480,13 +484,13 @@ test("Stop of a final check with no AI turn stops it and reports success without
   assert.deepEqual(interrupts, [], "no turn to interrupt");
   assert.equal(first.request.signal.aborted, true, "the check's runner stopped");
   await checking;
-  const { state, stopped: record } = await readPlanState(f.context);
-  assert.deepEqual([state, record?.reason], ["stopped", "stop"]);
+  const record = await readPlanState(f.context);
+  assert.deepEqual([record.on, record.waiting?.kind], [true, "check-stopped"]);
 });
 
-// Review, 10 Dec 2026: a stopped final check whose runner answered only after Retry began the next one ended the new
-// check with the old one's stop, also once a message had replaced the new check's request (E81).
-test("a stopped final check that answers after Retry began the next one and a message came neither stops nor changes it", async (t) => {
+// Review, 10 Dec 2026: a stopped final check whose runner answered only after the next one began ended the new check
+// with the old one's stop, also once a message had replaced the new check's request (E81).
+test("a stopped final check that answers after the person's message began the next one and a message came neither stops nor changes it", async (t) => {
   const runner = slowRunner({ stopAnswersLate: true });
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
   t.after(() => runner.release());
@@ -498,22 +502,24 @@ test("a stopped final check that answers after Retry began the next one and a me
   f.context.runtime.store.readConversationTail = ROUTER_TAIL;
   await f.service.stop("session-1", f.context);
   assert.equal(first.request.signal.aborted, true, "Stop stops the running check");
-  assert.equal((await readPlanState(f.context)).state, "stopped");
-  // Retry while the stopped check is still being torn down: the next check starts, and a message reaches the AI beside
-  // it, its request the chat's now.
-  await f.service.send("session-1", message("retry-1", "Retry the plan.", { passAction: "continue" }), f.context);
+  assert.equal((await readPlanState(f.context)).waiting?.kind, "check-stopped");
+  // The person's message while the stopped check is still being torn down: answered first, its end starts the next
+  // check, and a message reaches the AI beside it, its request the chat's now.
+  await f.service.send("session-1", message("again-1", "Run it again."), f.context);
+  const rechecking = f.service.afterTurn("session-1", end(f.state()), f.context);
   const second = await runner.started(1);
   assert.equal((await f.service.send("session-1", message("m-1", "Why is this taking so long?"), f.context)).delivered, true);
   // The stopped check's answer arrives now.
   runner.answer(0, { refusal: { reason: "check c-0 was stopped", runId: "c-0" } });
   await checking;
   assert.equal(second.request.signal.aborted, false, "the new check runs on");
-  assert.equal((await readPlanState(f.context)).state, "checking", "the plan is the new check's");
+  assert.equal(await runState(f), "checking", "the plan is the new check's");
   // The new check's own end is the plan's.
   runner.answer(1, failAtLint("c-9"));
-  await until(async () => (await readPlanState(f.context)).state !== "checking", "the new check's end");
+  await until(async () => await runState(f) !== "checking", "the new check's end");
+  await rechecking;
   const ended = await readPlanState(f.context);
-  assert.deepEqual([ended.state, ended.stopped?.reason], ["stopped", "check-failed"]);
+  assert.deepEqual([await runState(f), ended.waiting?.kind, ended.waiting?.owed], ["waiting", "check-failed", "fix"]);
 });
 
 // Routing's Stop beside a message's answer (E81): it says there is no turn left to interrupt only once the message's
@@ -556,7 +562,7 @@ test("Stop of a final check a message's request sits beside says no turn is left
   held.release();
   await held.ended;
   await saving.checking;
-  assert.equal((await readPlanState(saving.f.context)).stopped.reason, "stop");
+  assert.equal((await readPlanState(saving.f.context)).waiting.kind, "check-stopped");
 });
 
 // Items 16, 19 and 28 (8 Dec 2026): the plan's final check records the full test suite's pass, names each part's check
@@ -594,7 +600,7 @@ test("a plan's final check that passes records the full test suite's pass; one t
 
   const failed = await checkedPlan(t, answeringRunner({ ...PASSED_WHOLE, exit: 1, parts: [{ ...PASSED_WHOLE.parts[0], exit: 1 }] }));
   await fixedOnce(failed);
-  assert.equal((await readPlanState(failed.context)).state, "stopped");
+  assert.equal((await readPlanState(failed.context)).waiting.kind, "check-failed");
   assert.equal(await readFullTestSuitePass(failed.context.runtime.stateRoot), null);
 
   // Without a host runner, the AI turn's passing report is the suite's pass too.
@@ -633,14 +639,14 @@ test("each part of the final check names its check as it starts: the plan's reco
   await completePlan(f);
   const checking = finish(f, "complete");
   await until(async () => (await readPlanState(f.context))?.part, "the part the plan names");
-  const { state, part, at } = await readPlanState(f.context);
-  assert.deepEqual({ state, part }, { state: "checking", part: { index: 1, count: 3, label: "lint", checkId: "c-41" } });
+  const { phase, part, at } = await readPlanState(f.context);
+  assert.deepEqual({ phase, part }, { phase: "checking", part: { index: 1, count: 3, label: "lint", checkId: "c-41" } });
   assert.ok(!Number.isNaN(Date.parse(at)), "since when the part runs");
   answer.resolve(PASSED_WHOLE);
   await checking;
 });
 
-test("a final check the host stopped after 20 failing tests says so first, names the parts not run, and its card's short headline says it", async (t) => {
+test("a final check the host stopped after 20 failing tests says so first, names the parts not run, and the bar's short line says it", async (t) => {
   const stoppedRun = { command: "npm run lint; npm test", counts: { passed: 4, failed: 20 }, exit: 1, runId: "c-1 c-2",
     parts: [{ label: "lint", command: "npm run lint", exit: 1, runId: "c-1", failedFiles: [], firstLines: LINT_LINES },
       { label: "unit tests", command: "npm test", exit: 1, runId: "c-2", failedFiles: [] }],
@@ -648,13 +654,11 @@ test("a final check the host stopped after 20 failing tests says so first, names
   const f = await checkedPlan(t, answeringRunner(stoppedRun));
   // Its one automatic fix, then the check again, which the host stops after 20 failures again.
   await fixedOnce(f);
-  const { state, stopped } = await readPlanState(f.context);
-  assert.equal(state, "stopped");
-  assert.ok(stopped.message.startsWith("Stopped after 20 failing tests: something systemic is likely. "), stopped.message);
-  assert.match(stopped.message, /Not run: browser tests\./u);
-  // A short plain headline, no part's label: which parts failed is the AI's to say, in its reply.
-  assert.equal(stopped.summary, "the final check stopped after 20 failures");
-  const { current } = await readWorkPlanPage(f.context, { summary: true });
-  const card = assistantNextStep({ step: current.step, planContinues: true });
-  assert.equal(card.headline, "Plan stopped: the final check stopped after 20 failures");
+  const { waiting } = await readPlanState(f.context);
+  assert.equal(waiting.kind, "check-failed");
+  assert.ok(waiting.message.startsWith("Stopped after 20 failing tests: something systemic is likely. "), waiting.message);
+  assert.match(waiting.message, /Not run: browser tests\./u);
+  // A short plain line, no part's label: which parts failed is the AI's to say, in its reply.
+  assert.equal(waiting.why, "the final check stopped after 20 failures");
+  assert.equal(planWaitingLine(waiting), "Waiting for you: the final check stopped after 20 failures");
 });

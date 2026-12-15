@@ -916,6 +916,8 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       // the moved clock alone its server's ping would be overdue, and the page
       // would drop the connection and show the row that says so above the
       // conversation while it reconnects, at whatever moment the drop came.
+      // The page's own watch closes a connection silent for 50 s by its clock
+      // whatever that allows, so each move is made from a ping (moveClock).
       hintRealtime.allowClockAhead(90_000);
       await page.clock.install();
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
@@ -974,13 +976,18 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
         });
         return { empty, emptyAt };
       };
+      // Moves the page's clock past a hint wait, from a ping, as real time would have brought the server's by then.
+      const moveClock = async (milliseconds: number) => {
+        await hintRealtime.ping();
+        await page.clock.fastForward(milliseconds);
+      };
       // The page never lost its live connection, and never showed it as lost.
       const keptConnection = async () => {
         expect(hintRealtime.state.connectionAttempts, "the page never lost its live connection").toBe(1);
         await expect(page.locator("[data-vibe64-connection-recovery]")).toHaveCount(0);
       };
       return { errors, agentTurn, enableHints, showSuggestions, failHints: () => { failing = true; }, hints, composer, geometry,
-        steadyGeometry, usableAt, emptyAtEachWidth, keptConnection };
+        steadyGeometry, usableAt, emptyAtEachWidth, moveClock, keptConnection };
     }
     hintTest("keeps hint space stable while the hint row loads, shows suggestions and hides them", async ({ page, hintRealtime }) => {
       const { errors, enableHints, showSuggestions, hints, geometry, usableAt, emptyAtEachWidth, keptConnection } =
@@ -1016,7 +1023,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
 
     hintTest("follows the growing composer at each width", async ({ page, hintRealtime }, testInfo) => {
       const { errors, enableHints, showSuggestions, hints, composer, geometry, steadyGeometry, usableAt, emptyAtEachWidth,
-        keptConnection } = await hintSpaceChat(page, hintRealtime);
+        moveClock, keptConnection } = await hintSpaceChat(page, hintRealtime);
       type Geometry = Awaited<ReturnType<typeof geometry>>;
       const { empty, emptyAt } = await emptyAtEachWidth();
       // Each other width's own grown geometry, measured there.
@@ -1032,7 +1039,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       await expect(hints).toHaveClass(/--hidden/);
       await composer.fill(Array.from({ length: 35 }, (_, index) => `Line ${index + 1}: keep this draft visible.`).join("\n"));
       await expect(hints).toHaveClass(/--loading/);
-      await page.clock.fastForward(30_000);
+      await moveClock(30_000);
       await expect(hints).toHaveClass(/--ready/);
       await expect.poll(async () => (await geometry()).composer.height).toBeGreaterThan(empty.composer.height);
       const grown = await geometry();
@@ -1070,7 +1077,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
 
     hintTest("keeps hint space stable when hints fail and while the assistant works", async ({ page, hintRealtime }) => {
       const { errors, agentTurn, enableHints, showSuggestions, failHints, hints, composer, geometry, emptyAtEachWidth,
-        keptConnection } = await hintSpaceChat(page, hintRealtime);
+        moveClock, keptConnection } = await hintSpaceChat(page, hintRealtime);
       type Geometry = Awaited<ReturnType<typeof geometry>>;
       const holdsAtOtherWidths = (expected: Record<string, Geometry>) => atOtherWidths(page, otherWidths, async (other) => {
         await expect.poll(geometry, { message: `the geometry at ${other.name}` }).toEqual(expected[other.name]);
@@ -1087,7 +1094,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       await expect(hints).toHaveClass(/--hidden/);
       await composer.fill(Array.from({ length: 35 }, (_, index) => `Line ${index + 1}: keep this draft visible.`).join("\n"));
       await expect(hints).toHaveClass(/--loading/);
-      await page.clock.fastForward(30_000);
+      await moveClock(30_000);
       await expect(hints).toHaveClass(/--ready/);
       await suggestion.focus();
       await suggestion.press("Escape");
@@ -1098,7 +1105,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       await expect(hints).toHaveClass(/--loading/);
       await expect.poll(geometry).toEqual(empty);
       await holdsAtOtherWidths(emptyAt);
-      await page.clock.fastForward(30_000);
+      await moveClock(30_000);
       await expect(hints).toHaveClass(/--hidden/);
       await expect.poll(geometry).toEqual(empty);
       await holdsAtOtherWidths(emptyAt);
@@ -1113,7 +1120,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
       hintRealtime.state.session.agentSession.turn = { ...agentTurn };
       hintRealtime.publishTurn();
       await expect(hints).toHaveClass(/--loading/);
-      await page.clock.fastForward(30_000);
+      await moveClock(30_000);
       await expect(hints).toHaveClass(/--hidden/);
       await expect.poll(geometry).toEqual(empty);
       await holdsAtOtherWidths(emptyAt);
@@ -2880,18 +2887,17 @@ for (const [width, header] of [320, 360, 390, 540].flatMap(width => [[width, "se
 }
 
 for (const width of [390, 1280]) {
-  // A request never waits for a Continue of its own (4a055bd6f, 10 Dec 2026): the review a request would have waited on
-  // stops the plan's own record instead (assistantRoutingOutcomes.js, startPlanReview), and the plan's Retry starts it.
-  hintTest(`@plan-retry a stopped plan's Retry reaches the plan's own action, and a refused one shows beside it and can be pressed again at ${width}px`, async ({ page, hintRealtime }, testInfo) => {
+  // A plan is on until the person pauses it (15 Dec 2026): there is no Retry. A paused plan's Resume, its one filled
+  // action, reaches the plan's own action; a refused one shows beside it and can be pressed again.
+  hintTest(`@plan-resume a paused plan's Resume reaches the plan's own action, and a refused one shows beside it and can be pressed again at ${width}px`, async ({ page, hintRealtime }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
-    const why = "Every item is proven. Its Review and Deslop doesn't start by itself in this chat: Retry starts it.";
     const refusal = "This conversation is preparing a request. Cancel it or wait before sending another.";
     const sent = hintRealtime.state.messages;
     hintRealtime.state.conversationLog = [{
       turnId: "000001", user: { role: "user", messageId: "plan-request", text: "Implement the plan." },
       assistant: { role: "assistant", text: "Every item is built and proven." }
     }];
-    // The conversation owner refuses the first Retry before sending it, as routing does while a request is prepared,
+    // The conversation owner refuses the first Resume before sending it, as routing does while a request is prepared,
     // and accepts the next.
     hintRealtime.state.deliver = (message) => {
       if (sent.length === 1) throw notSentRefusal(refusal, "vibe64_assistant_routing_request_preparing", message.messageId);
@@ -2899,28 +2905,26 @@ for (const width of [390, 1280]) {
     };
     await mockDirectChat(page);
     await routePlan(page, SESSION_ID, { step: "implementation", items: 6, built: 6, tested: 6, working: [], ready: [], blocked: [], waiting: [],
-      planState: { state: "stopped", at: new Date().toISOString(), stopped: { reason: "ended", stoppedIn: "building",
-        summary: "its Review and Deslop waits for Retry", message: why } } });
+      planState: { schemaVersion: 2, on: false, phase: "building", at: new Date().toISOString() } });
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
-    // The plan's next step above the message box: its headline, why it stopped, and Retry, its one action.
+    // The plan's next step above the message box: Paused, its progress, and Resume, its one action.
     const card = page.getByTestId("vibe64-next-step");
-    await expect(card).toHaveAttribute("data-state", "stopped");
-    await expect(card.getByText("Plan stopped: its Review and Deslop waits for Retry", { exact: true })).toBeVisible();
-    await expect(card.getByTestId("vibe64-plan-stopped-why")).toHaveText(why);
-    const retry = card.getByRole("button", { name: "Retry", exact: true });
-    await expect(retry).toBeVisible();
-    await expect(card.getByRole("button", { name: /^(Continue|Fix it)$/u })).toHaveCount(0);
-    await retry.click();
+    await expect(card).toHaveAttribute("data-state", "paused");
+    await expect(card.getByText("Paused · 6 of 6 built", { exact: true })).toBeVisible();
+    const resume = card.getByRole("button", { name: "Resume", exact: true });
+    await expect(resume).toBeVisible();
+    await expect(card.getByRole("button", { name: /^(Continue|Retry|Pause)$/u })).toHaveCount(0);
+    await resume.click();
     await expect.poll(() => sent.length).toBe(1);
-    expect(sent[0]).toMatchObject({ message: "Resume the plan where it stopped.", passAction: "continue" });
-    // Refused: the reason beside Retry, which can be pressed again.
+    expect(sent[0]).toMatchObject({ message: "Resume", planAction: "resume" });
+    // Refused: the reason beside Resume, which can be pressed again.
     const refused = card.getByRole("alert");
     await expect(refused).toHaveText(refusal);
-    await expect(retry).toBeEnabled();
-    await page.screenshot({ path: testInfo.outputPath(`plan-retry-refused-${width}.png`), animations: "disabled" });
-    await retry.click();
+    await expect(resume).toBeEnabled();
+    await page.screenshot({ path: testInfo.outputPath(`plan-resume-refused-${width}.png`), animations: "disabled" });
+    await resume.click();
     await expect.poll(() => sent.length).toBe(2);
-    expect(sent[1]).toMatchObject({ message: "Resume the plan where it stopped.", passAction: "continue" });
+    expect(sent[1]).toMatchObject({ message: "Resume", planAction: "resume" });
     await expect(refused).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
@@ -3213,13 +3217,13 @@ for (const width of [390, 1280]) {
 }
 
 // 5 Dec 2026, the owner's phone: the next step's card took two thirds of the screen while a plan was stopped. "I had a
-// ticket about having only one line and only read the rest if clicked." Running or waiting, it is one row; a stopped
-// plan is its one message (plan-stopped.spec.ts).
+// ticket about having only one line and only read the rest if clicked." Running, waiting or paused, it is one row
+// (plan-waiting.spec.ts for a plan that waits for the person or is paused).
 for (const viewport of [{ width: 360, phone: true }, { width: 1280, phone: false }]) {
   test.describe(`one-line next step at ${viewport.width}px`, () => {
     test.use({ hasTouch: viewport.phone, isMobile: viewport.phone });
     for (const theme of ["light", "dark"] as const) {
-      test(`@one-continue a running plan is one row with its Stop, in ${theme}`, async ({ page }, info) => {
+      test(`@one-continue a running plan is one row with its Pause and Stop, in ${theme}`, async ({ page }, info) => {
         const errors: string[] = [];
         page.on("pageerror", error => errors.push(error.message));
         await page.addInitScript((value) => window.localStorage.setItem("vibe64.appearance", JSON.stringify(value)), theme);
@@ -3227,9 +3231,8 @@ for (const viewport of [{ width: 360, phone: true }, { width: 1280, phone: false
         try {
           const title = "Threads report: a panel beside the chats with a tab per open app, resizable and remembered";
           await routePlan(page, session.sessionId, { step: "implementation", items: 6, built: 2, tested: 0, working: [], ready: [{ item: 3, title }], blocked: [], waiting: [],
-            planState: { state: "building", at: new Date().toISOString() } });
-          // Running: item 3 being built, with its Stop on the row. A plan an interruption or the person stopped is one
-          // message, not a row: plan-stopped.spec.ts.
+            planState: { schemaVersion: 2, on: true, phase: "building", at: new Date().toISOString() } });
+          // Running: item 3 being built, with its Pause and Stop on the row.
           session.metadata.assistant_routing_request = JSON.stringify({ schemaVersion: 8, messageId: "plan-request", mode: "senior",
             resolvedMode: "senior", status: "working", delivery: "accepted", stage: "implementation", workflow: true, planInvolved: true,
             input: { message: "Implement the plan." }, followup: null, interruptions: [], error: "", turnId: "turn-3" });
@@ -3237,9 +3240,10 @@ for (const viewport of [{ width: 360, phone: true }, { width: 1280, phone: false
           await page.goto(`${server.url}${DEVELOPMENT_PATH}`);
           await expect(page.getByLabel("Message AI assistant")).toBeVisible();
           const card = page.getByTestId("vibe64-next-step");
-          await expect(card.locator(".vibe64-next-step__headline")).toHaveText("Plan: building · 2 of 6 built");
+          await expect(card.locator(".vibe64-next-step__headline")).toHaveText("Plan: working · 2 of 6 built");
           await expectOneRow(card);
           await expect(card.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+          await expect(card.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
           // Every action is a 48dp target on a touch screen: JSKIT's own around each small button.
           if (viewport.phone) {
             for (const button of await card.getByRole("button").all()) expect((await touchTarget(button)).height).toBeGreaterThanOrEqual(48);
@@ -3872,7 +3876,7 @@ for (const width of [390, 1280]) {
       const current = { title: "Contact threads", status: "active", revision: "c".repeat(64), progressRevision: "d".repeat(64),
         step: { step: "implementation", items: 4, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Store contact threads" }], blocked: [],
           waiting: [{ item: 2, title: "List a contact's threads" }, { item: 3, title: "Reply in a thread" }, { item: 4, title: "Move old messages into threads" }],
-          planState: { state: "building", at: new Date(Date.now() - 47 * 60_000).toISOString() } },
+          planState: { schemaVersion: 2, on: true, phase: "building", at: new Date(Date.now() - 47 * 60_000).toISOString() } },
         updatedAt: new Date(Date.now() - 47 * 60_000).toISOString(), updatedHow: "updated", changedSince: { files: 12, more: false } };
       const total = Array.from(text).length + Array.from(progressText).length;
       await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/work-plan`, route => fulfillJson(route, {
@@ -3886,7 +3890,7 @@ for (const width of [390, 1280]) {
       await expect(page.getByText(note, { exact: true })).toHaveCount(1);
       // The chat's next step: where the plan is, and the fact that it is behind.
       await expect(page.getByTestId("vibe64-next-step").locator(".vibe64-next-step__headline"))
-        .toHaveText("Plan: building · 0 of 4 built · 12 files changed since the plan's last update");
+        .toHaveText("Plan: working · 0 of 4 built · 12 files changed since the plan's last update");
       await page.getByRole("button", { name: "View active plan", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Plan and history", exact: true });
       await expect(dialog).toBeVisible();

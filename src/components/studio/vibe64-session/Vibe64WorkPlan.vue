@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, unref, wat
 import { useShellWebErrorRuntime } from "@jskit-ai/shell-web/client/error";
 import { parseLongTextReviewBlocks } from "@jskit-ai/assistant-core/shared/conversation";
 import {
-  parseWorkPlanLines, planStopFailed, workPlanFreshness, workPlanItems, workPlanStateWord, workPlanStopped
+  parseWorkPlanLines, workPlanFreshness, workPlanItems, workPlanStateWord, workPlanWaiting
 } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import { useRealtimeEvent } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
@@ -103,10 +103,13 @@ const canChangePlan = computed(() => !props.busy && !pendingOperation.value && s
 // The current plan's step, read from the plan on each change, for the chat's status line.
 const step = computed(() => overview.value?.current?.step || null);
 // The plan button is yellow while the current plan still needs work or the person: being built, or built with its final
-// check running or stopped (9 Dec 2026: a plan its Review and Deslop completed, whose check couldn't run, showed a plain
-// button, as if nothing were left).
-const currentActive = computed(() => overview.value?.current?.status === "active"
-  || ["checking", "stopped"].includes(step.value?.planState?.state));
+// check running, or waiting for the person, or paused (9 Dec 2026: a plan its Review and Deslop completed, whose check
+// couldn't run, showed a plain button, as if nothing were left).
+const currentActive = computed(() => {
+  const record = step.value?.planState;
+  return overview.value?.current?.status === "active" ||
+    Boolean(record) && (record.phase === "checking" || Boolean(record.waiting) || record.on === false);
+});
 const label = computed(() => currentActive.value ? "View active plan" : "View plan and history");
 // What the button's yellow means, in words a person sees: its Material 3 plain tooltip, on hover and keyboard focus (the
 // owner keeps the yellow on purpose, 9 Dec 2026: "this plan needs work or you"). Screen readers hear it as the button's
@@ -117,16 +120,21 @@ function showPlan(requestedView = "default") {
   view.value = requestedView === "default" ? (overview.value?.current ? "current" : "history") : requestedView;
   open.value = true;
 }
-// The current plan's state in the plan machine's word (Building, Checking, Done or Stopped), never "Completed" while its
+// The current plan's state in a word (Working, Checking, Waiting for you, Paused or Done), never "Completed" while its
 // final check runs; an archived plan keeps Completed or Unfinished.
 const planStateWord = computed(() => (archiveId.value ? "" : workPlanStateWord(step.value)));
-// A Stopped plan's line and why it stopped, under its chip, in full where the card above the message box cuts it (9 Dec
-// 2026); a final check's stop shows its line alone, as the card does: the AI's reply in the chat says why.
-const planStopped = computed(() => (archiveId.value ? null : workPlanStopped(step.value)));
-// Its banner's and chip's tone, as the card above the message box draws it (planStopFailed): a real failure is an error,
-// with the stop icon; a stop that only waits for the person (their Stop, a message, a question, a turn that ended or was
-// interrupted) is information, with the clock.
-const planStoppedWaits = computed(() => Boolean(step.value?.planState?.stopped) && !planStopFailed(step.value.planState.stopped));
+// A waiting plan's line under its chip ("Waiting for you: <why>", or "Waiting for: <what>"): the AI's reply in the chat
+// says more, and the person's next message carries it on.
+const planWaitingLine = computed(() => (archiveId.value ? null : workPlanWaiting(step.value)));
+// The chip's tone and icon by the plan's state, as the card above the message box draws it (15 Dec 2026): Working and
+// Checking are work in progress (warning); Waiting for you is information, with the clock; Paused is neutral, with the
+// pause icon; Done is success. A chip with a part ("Checking · part 2 of 9") is Checking.
+const PLAN_CHIP = Object.freeze({
+  "Waiting for you": { color: "info", icon: "$pending" },
+  Paused: { color: undefined, icon: "$pause" },
+  Done: { color: "success", icon: "$checkCircle" }
+});
+const planChip = computed(() => PLAN_CHIP[planStateWord.value] || { color: "warning", icon: undefined });
 // When the AI last brought the active plan up to date and how many files changed since: the facts that keep a plan
 // behind its work from looking current. The minutes move on with the clock; the count with each change event.
 const now = ref(Date.now());
@@ -372,9 +380,9 @@ watch(() => props.active, (active) => {
           <div class="d-flex align-center flex-wrap ga-3 mb-5" role="status">
             <v-chip
               v-if="planStateWord"
-              :color="planStateWord === 'Done' ? 'success' : planStateWord === 'Stopped' ? (planStoppedWaits ? 'info' : 'error') : 'warning'"
+              :color="planChip.color"
               variant="tonal" size="small"
-              :prepend-icon="planStateWord === 'Done' ? '$checkCircle' : planStateWord === 'Stopped' ? (planStoppedWaits ? '$pending' : '$stopCircle') : undefined"
+              :prepend-icon="planChip.icon"
             >
               <span class="text-high-emphasis">{{ planStateWord }}</span>
             </v-chip>
@@ -394,14 +402,14 @@ watch(() => props.active, (active) => {
               </v-chip>
             </span>
           </div>
-          <!-- Why the plan stopped is a state: a full-width tonal banner with its icon (Material 3), its line as the title and
-               why under it, whole. -->
+          <!-- What the plan waits for is a state: a full-width tonal information banner with its icon (Material 3), its line
+               as the title, whole, and how it goes on under it. -->
           <v-alert
-            v-if="planStopped" :type="planStoppedWaits ? 'info' : 'error'" :icon="planStoppedWaits ? '$pending' : '$stopCircle'"
-            variant="tonal" class="work-plan-stopped mb-5" data-testid="vibe64-plan-stopped-reason"
+            v-if="planWaitingLine" type="info" icon="$pending"
+            variant="tonal" class="work-plan-waiting mb-5" data-testid="vibe64-plan-waiting"
           >
-            <p class="text-title-small mb-1">{{ planStopped.line }}</p>
-            <p v-if="planStopped.why" class="text-body-medium mb-0">{{ planStopped.why }}</p>
+            <p class="text-title-small mb-1">{{ planWaitingLine.line }}</p>
+            <p class="text-body-medium mb-0">Your next message carries the plan on.</p>
           </v-alert>
           <Vibe64DeepRunParts
             v-if="!archiveId && plan.deepRun" :deep-run="plan.deepRun" :can-accept="plan.status === 'active'"
@@ -438,6 +446,6 @@ watch(() => props.active, (active) => {
 .work-plan-archive-copy { min-width: 0; }
 .work-plan-history-title { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .work-plan-file-warning { overflow-wrap: anywhere; }
-.work-plan-stopped { overflow-wrap: anywhere; }
+.work-plan-waiting { overflow-wrap: anywhere; }
 .work-plan-empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; min-height: 12rem; }
 </style>

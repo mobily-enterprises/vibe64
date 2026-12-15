@@ -88,11 +88,11 @@
           v-if="sessionChecks && props.session?.sessionId && !props.sessionSelectionArchived"
           :project-slug="projectSlug"
           :session-id="sessionId"
-          :icon-target="'#' + (nextStep ? planChecksPlace(checksPlanHostId, nextStep) : checksComposerHostId)"
+          :icon-target="'#' + (nextStep ? checksPlanHostId : checksComposerHostId)"
         />
         <Vibe64NextStep
           :step="nextStep"
-          :checks-host-id="sessionChecks ? planChecksPlace(checksPlanHostId, nextStep) : ''"
+          :checks-host-id="sessionChecks ? checksPlanHostId : ''"
           :request="routingRequest"
           :active="props.active && conversationLogVisible"
           :action-error="routingActionError"
@@ -293,7 +293,7 @@
 
 <script setup>
 import { assistantGoalIsActive, assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
-import { assistantNextStep, typedNextStepAction } from "@local/vibe64-terminals/shared/assistantNextStep";
+import { assistantNextStep } from "@local/vibe64-terminals/shared/assistantNextStep";
 import { workPlanBackgroundWork, workPlanStatusLine } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 import { vibe64AssistantSelectionLabel } from "@local/vibe64-runtime/shared";
 import { computed, inject, nextTick, onScopeDispose, ref, useId, watch } from "vue";
@@ -317,7 +317,7 @@ import Vibe64ComposerDelivery from "./Vibe64ComposerDelivery.vue";
 import Vibe64MainChatApprovals from "./Vibe64MainChatApprovals.vue";
 import Vibe64TemporaryAiWorkspace from "@/components/studio/vibe64-session/Vibe64TemporaryAiWorkspace.vue";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
-import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY, planChecksPlace } from "@/lib/vibe64SessionChecks.js";
+import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY } from "@/lib/vibe64SessionChecks.js";
 import { chatTurnsWithPlanState } from "@/lib/vibe64ChatDelivery.js";
 import { useVibe64MainChatPromptHints } from "@/composables/useVibe64MainChatPromptHints.js";
 import { useVibe64Passes } from "@/composables/useVibe64Passes.js";
@@ -414,15 +414,16 @@ const passes = useVibe64Passes({
 });
 const chatGoal = computed(() => readRefOrGetterValue(props.conversationRuntime?.goalState)?.goal || null);
 // The one next step above the message box: what waits or runs, and the one action that continues it (assistantNextStep).
-// It reads the saved request, the open plan's step (with its state) and whether a stopped plan's Fix it and Retry can
-// go now (the owner's Main chat, a lesson's and Fix it with AI's too, with no goal holding it: 7 Dec 2026, a lesson's
-// stopped plan had no way on); the chat's goal; whether a turn runs or its progress was lost; and what holds the chat.
+// It reads the saved request, the open plan's step (with its state) and whether the person may pause, resume or
+// implement the plan now (the owner's Main chat, a lesson's and Fix it with AI's too, with no goal holding it: 7 Dec
+// 2026, a lesson's plan had no way on); the chat's goal; whether a turn runs or its progress was lost; and what holds
+// the chat.
 const nextStep = computed(() => {
   const step = workPlanViewer.value?.step || null;
   return assistantNextStep({
     request: routingRequest.value,
     step,
-    planContinues: passesAvailable.value && !assistantGoalIsActive(chatGoal.value),
+    planControls: passesAvailable.value && !assistantGoalIsActive(chatGoal.value),
     goal: chatGoal.value,
     goalNeedsRole: routingMode.value === "auto",
     running: agentActive.value,
@@ -439,7 +440,7 @@ const nextStep = computed(() => {
 // says so while it runs with no AI turn, in the one wording for background work (useVibe64AutopilotView).
 watch(() => workPlanBackgroundWork(workPlanViewer.value?.step || null), (detail) => { backgroundWork.value = detail; }, { immediate: true });
 onScopeDispose(() => { backgroundWork.value = ""; });
-// The newest Workflow details say where a running or stopped plan is now, in the plan bar's own words.
+// The newest Workflow details say where a running, waiting or paused plan is now, in the plan bar's own words.
 const chatTurnsWithPlan = computed(() => {
   const step = workPlanViewer.value?.step || null;
   return chatTurnsWithPlanState(chatTurns.value, step?.planState ? workPlanStatusLine(step, { request: routingRequest.value }) : "");
@@ -483,12 +484,15 @@ watch([() => routingRequest.value?.messageId, () => routingRequest.value?.stage,
   () => routingRequest.value?.delivery], () => routingFeedback.success());
 /**
  * The next step's action: Implement plan, Check delivery, Continue (the goal's, or "Continue." after lost progress), or
- * a stopped plan's Fix it and Retry. A request never waits for a Continue of its own (10 Dec 2026).
- * @param {"implement" | "check" | "goal" | "lost" | "fix" | "retry"} action
+ * the plan's Pause and Resume. A request never waits for a Continue of its own (10 Dec 2026), and a plan waiting for the
+ * person goes on with their next message (15 Dec 2026).
+ * @param {"implement" | "check" | "goal" | "lost" | "pause" | "resume"} action
  */
 async function sendRoutingAction(action) {
   const request = routingRequest.value;
-  if (routingActionSending.value || !request && !["goal", "lost", "fix", "retry"].includes(action)) return;
+  // Implement plan at a half-built plan with no request of its own reads the plan viewer's revision.
+  const free = ["goal", "lost", "pause", "resume"].includes(action) || action === "implement" && workPlanViewer.value?.revision;
+  if (routingActionSending.value || !request && !free) return;
   routingActionSending.value = action;
   routingFeedback.success();
   try {
@@ -496,10 +500,10 @@ async function sendRoutingAction(action) {
     if (action === "goal") {
       result = await props.conversationRuntime.changeGoal("resume");
       if (result === false) throw new Error(readRefOrGetterValue(props.conversationRuntime.goalState)?.error || "The goal did not continue.");
-    } else if (action === "fix" || action === "retry") {
-      // A stopped plan's own actions: Fix it builds again with what stopped it; Retry goes back to where it stopped.
-      if (!await (action === "fix" ? passes.planFix() : passes.planRetry())) {
-        throw new Error(passes.error.value || "The plan did not start again.");
+    } else if (action === "pause" || action === "resume") {
+      // The plan's own actions, the person's flag: Pause holds it once what runs finishes; Resume turns it back on.
+      if (!await (action === "pause" ? passes.planPause() : passes.planResume())) {
+        throw new Error(passes.error.value || `The plan could not be ${action === "pause" ? "paused" : "resumed"}.`);
       }
     } else if (action === "lost") {
       await continueConversation();
@@ -507,7 +511,7 @@ async function sendRoutingAction(action) {
       // The current plan, as the plan viewer read it, else the one the request worked from: a reply since the plan was
       // made keeps none (7 Dec 2026: Implement plan threw reading a field the simple plan machine removed).
       result = await props.sendAgentMessage({ message: "Implement the saved plan. I authorize implementation within its agreed scope.",
-        planRevision: workPlanViewer.value?.revision || request.workPlan?.revision, submissionKind: "send" });
+        planRevision: workPlanViewer.value?.revision || request?.workPlan?.revision, submissionKind: "send" });
     } else {
       // Check delivery: the AI's receipt decides, so the step is never sent twice.
       result = await props.conversationRuntime.continueWorkflow(request);
@@ -520,10 +524,10 @@ async function sendRoutingAction(action) {
   catch (error) { routingFeedback.error(error, "The workflow action did not start."); return false; }
   finally { routingActionSending.value = ""; }
 }
-/** The next step's other action: Stop, View plan, or a stopped plan's Retry. */
+/** The next step's other action: Stop, View plan, or a waiting plan's Pause. */
 async function pressNextStepSecondary(kind) {
   if (kind === "view-plan") workPlanViewer.value?.showPlan("current");
-  else if (kind === "retry") await sendRoutingAction(kind);
+  else if (kind === "pause") await sendRoutingAction(kind);
   else await stopNextStep();
 }
 const STOP_REFUSED = "It did not stop. Try Stop again.";
@@ -567,20 +571,8 @@ async function sendComposerMessage() {
     return false;
   }
   stopTypingOnSubmit();
-  return submitComposerMessage();
-}
-
-/**
- * The draft sendComposerMessage lets through, once nothing holds delivery (Main's unsent speech, attachments): a
- * message that is only a stopped plan's button's words (Resume, Fix it, Retry) presses that button (E68), its draft
- * cleared only once pressed; any other goes as a message.
- */
-async function submitComposerMessage() {
-  const typed = composerAttachments.value.length ? "" : typedNextStepAction(composerDraft.value, nextStep.value);
-  if (!typed) return submitDraft();
-  const pressed = await sendRoutingAction(typed);
-  if (pressed !== false) composerDraft.value = "";
-  return pressed;
+  // Typed words are always a message (15 Dec 2026): no button is pressed by typing its words.
+  return submitDraft();
 }
 
 async function continueConversation() {

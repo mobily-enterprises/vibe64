@@ -211,8 +211,8 @@ describe("Vibe64 direct session view", () => {
     let finish;
     const props = { sendAgentMessage: vi.fn(() => new Promise(resolve => { finish = resolve; })),
       conversationRuntime: { continueWorkflow: vi.fn(async () => ({ ok: true })) } };
-    // A stopped plan's Fix it and Retry, and the lost-progress Continue, which the chat's next step also reaches.
-    const passes = { planFix: vi.fn(async () => true), planRetry: vi.fn(async () => true), error: vue.ref("") };
+    // The plan's Pause and Resume, and the lost-progress Continue, which the chat's next step also reaches.
+    const passes = { planPause: vi.fn(async () => true), planResume: vi.fn(async () => true), error: vue.ref("") };
     const continueConversation = vi.fn(async () => {});
     // The plan viewer, whose current plan Implement plan names; none open here, so the request's plan is named.
     const workPlanViewer = vue.ref(null);
@@ -249,7 +249,8 @@ describe("Vibe64 direct session view", () => {
     await action("check");
     expect(props.conversationRuntime.continueWorkflow).toHaveBeenCalledTimes(4);
     expect(props.conversationRuntime.continueWorkflow).toHaveBeenLastCalledWith(routingRequest.value);
-    // With no request, Check delivery sends nothing; a goal's Continue, a stopped plan's actions and lost progress need no request.
+    // With no request, Check delivery sends nothing; a goal's Continue, the plan's Pause and Resume and lost progress need
+    // no request.
     routingRequest.value = null;
     expect(await action("check")).toBe(undefined);
     expect(props.conversationRuntime.continueWorkflow).toHaveBeenCalledTimes(4);
@@ -260,16 +261,28 @@ describe("Vibe64 direct session view", () => {
     props.conversationRuntime.changeGoal.mockResolvedValueOnce(false);
     expect(await action("goal")).toBe(false);
     expect(routingActionError.value).toBe("The goal's model is no longer available.");
-    await action("fix");
-    expect(passes.planFix).toHaveBeenCalledExactlyOnceWith();
-    await action("retry");
-    expect(passes.planRetry).toHaveBeenCalledExactlyOnceWith();
-    passes.planRetry.mockResolvedValueOnce(false);
-    expect(await action("retry")).toBe(false);
-    expect(routingActionError.value).toBe("The plan did not start again.");
+    await action("pause");
+    expect(passes.planPause).toHaveBeenCalledExactlyOnceWith();
+    await action("resume");
+    expect(passes.planResume).toHaveBeenCalledExactlyOnceWith();
+    passes.planPause.mockResolvedValueOnce(false);
+    expect(await action("pause")).toBe(false);
+    expect(routingActionError.value).toBe("The plan could not be paused.");
+    passes.planResume.mockResolvedValueOnce(false);
+    passes.error.value = "There's no paused plan to resume.";
+    expect(await action("resume")).toBe(false);
+    expect(routingActionError.value).toBe("There's no paused plan to resume.");
     await action("lost");
     expect(continueConversation).toHaveBeenCalledTimes(1);
     expect(props.sendAgentMessage).toHaveBeenCalledTimes(2);
+    // A half-built plan with no request of its own goes on with Implement plan, naming the plan viewer's revision;
+    // with no plan open, it sends nothing.
+    expect(await action("implement")).toBe(undefined);
+    workPlanViewer.value = { revision: "half-built" };
+    props.sendAgentMessage.mockResolvedValueOnce({ ok: true });
+    await action("implement");
+    expect(props.sendAgentMessage).toHaveBeenLastCalledWith({
+      message: "Implement the saved plan. I authorize implementation within its agreed scope.", planRevision: "half-built", submissionKind: "send" });
     expect(routingActionSending.value).toBe("");
   });
 
@@ -289,7 +302,7 @@ describe("Vibe64 direct session view", () => {
     const composerInput = vue.ref({ attachmentsCanSubmit: () => true });
     const stopTyping = vi.fn();
     const deliver = vi.fn(async () => "accepted");
-    const submit = new Function("conversationView", "composerInput", "stopTypingOnSubmit", "submitComposerMessage", `${owner}\nreturn sendComposerMessage;`)(conversationView, composerInput, stopTyping, deliver);
+    const submit = new Function("conversationView", "composerInput", "stopTypingOnSubmit", "submitDraft", `${owner}\nreturn sendComposerMessage;`)(conversationView, composerInput, stopTyping, deliver);
     expect(await submit()).toBe(false);
     expect(stopTyping).not.toHaveBeenCalled();
     expect(deliver).not.toHaveBeenCalled();

@@ -179,7 +179,7 @@ function createAssistantRouting({
     onTiming,
     resolveSessionStart,
     logger,
-    // The outcomes, made next, own the plan's final check; the person's Retry reaches it when it is sent.
+    // The outcomes, made next, own the plan's final check; the person's message reaches it when it is sent.
     planChecker: {
       begin: (...args) => outcomes.beginPlanCheck(...args),
       start: (...args) => outcomes.startPlanCheck(...args)

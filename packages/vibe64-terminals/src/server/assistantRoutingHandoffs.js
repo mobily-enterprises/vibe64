@@ -6,6 +6,7 @@
 // turn's plan command under the same lock: the person asked in chat to build the plan, so it is Building at once.
 import { read, failure, assistantActHandsOn, assistantPlanHandsOff, takePersonsTurn } from "./assistantRoutingRequests.js";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
+import { planRunState } from "../shared/planState.js";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { PLAN_HANDOFF_OPERATIONS, assistantPlanHandoffNotice } from "./assistantPlanHandoff.js";
 import { assistantActHandoffNotice, assistantActingRole } from "./assistantActHandoff.js";
@@ -13,6 +14,10 @@ import { assistantActHandoffNotice, assistantActingRole } from "./assistantActHa
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
 /** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
+
+// What plan start, as a turn runs it, hears at a plan the person paused (15 Dec 2026).
+const PLAN_PAUSED_REFUSAL = "The person paused this plan: only their Resume turns it back on. Nothing changed: tell them " +
+  "the plan is paused, and do what they asked without working it.";
 
 /**
  * @param {object} dependencies
@@ -106,9 +111,10 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
   /**
    * `vibe64-helper plan start`: the person asked in chat to build the plan (not with Implement plan), so the running
    * turn starts it before its work and the plan is Building, as Implement plan makes it, instead of only once the turn
-   * ends (11 Dec 2026: whs2's bar said "Plan not started yet" for the whole turn that built Plan B). A plan already
-   * running stays as it is; a stopped plan starts again only by the person's Retry or Fix it; a turn that may only
-   * answer or only plan hands the build on with plan act instead.
+   * ends (11 Dec 2026: whs2's bar said "Plan not started yet" for the whole turn that built Plan B). It turns the plan on
+   * only when it has no record yet: a plan already running (or waiting for the person) stays as it is, and a plan the
+   * person paused is refused, since only their Resume turns it back on (15 Dec 2026); a turn that may only answer or only
+   * plan hands the build on with plan act instead.
    */
   async function startPlan(sessionId, input, options) {
     return exclusiveAfterWrites(sessionId, options, async context => {
@@ -129,14 +135,16 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
       const plan = await readWorkPlan(context);
       if (plan?.status !== "active") throw failure("There is no active plan to start: nothing changed.", "vibe64_assistant_plan_start_no_plan");
       const current = await readPlanState(context).catch(() => null);
-      if (current?.state === "stopped") {
-        throw failure("The plan stopped: only the person's Retry or Fix it starts it again. Tell them which, and why it " +
-          "stopped; nothing changed.", "vibe64_assistant_plan_start_stopped");
+      if (planRunState(current) === "paused") throw failure(PLAN_PAUSED_REFUSAL, "vibe64_assistant_plan_start_paused");
+      // Building, the chat's request is the plan's (worksPlan): Stop, a turn that ends unfinished and Pause act on the
+      // plan the same way, however it started. It stays the plan's once the person pauses it, so its report still goes
+      // through and its end starts nothing.
+      if (!current) await records.recordPlanState(context, { on: true, phase: "building" });
+      if (!state.planInvolved) {
+        state.planInvolved = true;
+        await records.save(context, state);
       }
-      // Building, the chat's request is the plan's (worksPlan): Stop, a turn that ends unfinished and Retry act on the
-      // plan the same way, however it started.
-      if (!current) await records.recordPlanState(context, { state: "building" });
-      return { ok: true, state: current?.state || "building", started: !current };
+      return { ok: true, state: current?.phase || "building", started: !current };
     });
   }
 

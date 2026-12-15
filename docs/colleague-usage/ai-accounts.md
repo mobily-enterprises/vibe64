@@ -21,8 +21,8 @@ Auto shows a request working or finished, with a separate Planning,
 Implementation or Review stage. The plan's Review and Deslop continues an unfinished review or saves necessary in-scope
 rework for the implementation, then reviews the plan again once it is finished. Passes, such as the
 [UI pass](ui-pass.md), run only when you start them from [Passes](passes.md), and [Chat settings](chat-settings.md) chooses
-whether finished work is saved, in every chat mode. A request never waits: once it stops, your next message goes on (a
-stopped plan has **Retry** above the message box), and **Check delivery** checks an uncertain message. Stop remains respected.
+whether finished work is saved, in every chat mode. A request never waits: once it stops, your next message goes on (it
+also carries on a plan that waits for you), and **Check delivery** checks an uncertain message. Stop remains respected.
 See [plans and workflow recovery](plans.md) for the full steps.
 
 Open **Account settings → AI Accounts** from the account menu. No project or
@@ -218,7 +218,7 @@ connected account. After a sign-out, a running chat's next request ends at once
 with "Claude isn't connected. Sign in to Claude, then send your message again."
 Nothing hangs; sign in again and resend. A turn the change stopped while it ran
 ends, saying what stopped it and when; once an account you can use is set, send
-a message (a stopped plan's **Retry**) to go on (see
+a message to go on, a waiting plan's included (see
 [Coding agent recovery](coding-agent-recovery.md)). A goal is the exception:
 Vibe64 continues it by itself once an account you can use is set.
 Switching, signing in to or disconnecting Codex finishes at once and never stops

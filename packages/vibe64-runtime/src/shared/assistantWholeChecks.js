@@ -4,10 +4,11 @@
  * code. No implementing turn runs them, and neither does the Review and Deslop: Vibe64 runs them itself (the
  * terminals' assistantRoutingPlanChecks.js), on the host's check runner where the host has one. Without one, one AI
  * turn runs them (`wholeChecks: { status: "run" }` on the request) and reports pass or fail, the same Checking state:
- * it runs them, fixes nothing and reports; a failure gets one automatic Fix it and the check again, and a second
- * failure stops the plan, the turn's reply its explanation, until the person's Fix it or Retry goes on. A
- * request an earlier release left asking the person (`wholeChecks.status` "asked", "declined" or "offered") is read as
- * an ordinary finished request: nothing shows or answers that question any more.
+ * it runs them, fixes nothing and reports; a failure gets one automatic fix and the check again, and a second
+ * failure leaves the plan on, waiting for the person, the turn's reply its explanation, until the person's next
+ * message carries it on (one more fix and check). A request an earlier release left asking the person
+ * (`wholeChecks.status` "asked", "declined" or "offered") is read as an ordinary finished request: nothing shows or
+ * answers that question any more.
  */
 
 // What the AI's plan texts say in place of the final check when the chat's "Run full test suite after plan" switch is
@@ -32,7 +33,7 @@ const WHOLE_CHECKS_LABEL = "The plan's final check";
 const ASSISTANT_PLAN_CHECK_MESSAGE = "The plan is built and reviewed: run its final check now, once (this host has no check runner).";
 
 /**
- * How every AI turn that deals with failing checks (the report turn, Fix it, Run the full test suite and the AI-run final
+ * How every AI turn that deals with failing checks (the report turn, the fix turn, Run the full test suite and the AI-run final
  * check) treats a failure: the environment it ran in first, then the code; environmental only with that evidence.
  */
 const CHECK_ENVIRONMENT_FIRST = "Before treating a failing check as a defect in the code, check the environment it ran in: " +
@@ -58,7 +59,7 @@ const ASSISTANT_FULL_TEST_SUITE_MESSAGE = "Run the project's full test suite onc
 const ASSISTANT_WHOLE_CHECKS_INSTRUCTION = [
   "Run each entry of the project's Verification once, in the order its Stack declares them (the checks it declares there, such as one whole run of the test suite), each through its own command, in this session, never detached to outlive it.",
   "Run every entry, even after one fails, and report every failure.",
-  "Fix nothing and change no file: this is the plan's final check. A failure gets one automatic fix (the plan's Fix it) and this check once more; failing again, it stops the plan for the person.",
+  "Fix nothing and change no file: this is the plan's final check. A failure gets one automatic fix and this check once more; failing again, the plan waits for the person, whose next message carries it on.",
   "Explain every failure plainly; never call one pre-existing; call one environmental only as the next rule says: a missing tool or an environment's refusal is what failed, reported with what is missing.",
   CHECK_ENVIRONMENT_FIRST,
   "Do not commit, push or deploy."
@@ -70,7 +71,7 @@ function assistantWholeChecksInstructions() {
     "Use vibe64-helper plan read to obtain workflow.messageId, workflow.turnId, workflow.stage and the plan's revisions, then report one outcome before your final response through vibe64-helper plan outcome with JSON on stdin: {messageId, turnId, stage, decision, explanation, progress, expectedRevision, expectedProgressRevision}.",
     "complete: every entry passed. wait: an entry failed or couldn't run; the explanation names it, its command and its first error lines, and waitsFor, one line, what the plan now waits for (a fix of that entry, say). Any other report counts as a failure.",
     "Your final reply records the result: each entry you ran, with its command, whether it passed and its counts, and for the one that failed its first error lines.",
-    "It also explains, for each that failed or couldn't run, in plain words, what failed (the entry and the test files it named), why you think so, what was tried, and what the person should do if the plan stops."
+    "It also explains, for each that failed or couldn't run, in plain words, what failed (the entry and the test files it named), why you think so, what was tried, and what the person should do if the plan waits for them."
   ].join(" ");
 }
 

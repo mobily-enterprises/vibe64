@@ -25,6 +25,7 @@ import { createSecureRequestTools } from "../../packages/vibe64-terminals/src/se
 import { nestedActionExecutor } from "../../packages/vibe64-terminals/src/server/secureRequests/SecureRequestsFeature.js";
 import { registerMcpOAuthRoutes } from "../../packages/vibe64-colleague/src/server/mcp/mcpOAuth.js";
 import { mainConversationRequestContext } from "../../packages/vibe64-sessions/src/server/mainConversationAuthority.js";
+import { CHECK_FAILED_AFTER_FIX, PLAN_WAITING_WHY } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import {
   ACTION_AGENT_REQUEST_ANSWER,
   ACTION_AGENT_REQUEST_READ,
@@ -87,9 +88,8 @@ function publishSession(sessionId) {
 
 const optionalText = { type: "string", noTrim: false, required: false };
 const SESSION_INPUT = createSchema({
-  sessionId: optionalText, messageId: optionalText, message: optionalText, submissionKind: optionalText, limit: optionalText, reason: optionalText,
-  // A stopped plan's Retry (continue) or Fix it (fix), as the real send's input (inputSchemas.js) takes it.
-  passAction: optionalText, projectSlug: optionalText, destinationReview: { type: "object", additionalProperties: true, required: false }
+  sessionId: optionalText, messageId: optionalText, message: optionalText, limit: optionalText, reason: optionalText,
+  projectSlug: optionalText, destinationReview: { type: "object", additionalProperties: true, required: false }
 });
 const DESTINATION = Object.freeze({ mode: "github", repository: "example/shop", branch: "main" });
 
@@ -114,7 +114,9 @@ function standInActions() {
     })),
     scoped("vibe64.sessions.inspect", (input, context) => {
       const value = session(input, context);
-      return { ok: true, status: "open", planChecking: value.planChecking === true, ...(value.planStopped ? { planStopped: value.planStopped } : {}),
+      // The plan as sessions.inspect gives it (sessionCatalogue.js): why it waits for the person, and whether it is paused.
+      return { ok: true, status: "open", planChecking: value.planChecking === true,
+        ...(value.planWaiting ? { planWaiting: value.planWaiting } : {}), ...(value.planPaused ? { planPaused: true } : {}),
         ...(value.route ? { metadata: { assistant_routing_request: JSON.stringify(value.route) } } : {}),
         agentSession: { turn: { id: `run-${value.turns.length}`, active: value.active, state: value.active ? "inProgress" : "completed" } } };
     }),
@@ -135,21 +137,11 @@ function standInActions() {
     }),
     scoped("vibe64.sessions.agent-message.send", async (input, context) => {
       const value = session(input, context);
-      // As the router admits it (assistantRoutingAdmission.js): a "send" while a turn runs is refused, and a message
-      // without a kind joins the running turn. A stopped plan's Retry or Fix it joins the running turn too, the plan
-      // building again; a plan that builds refuses them.
-      if (input.passAction && value.planBuilding) {
-        throw new AppError(409, "The plan is building: Retry goes on once it stops.", { code: "vibe64_assistant_routing_plan_running" });
-      }
-      if (value.active && input.submissionKind === "send" && !input.passAction) {
-        throw new AppError(409, "The assistant started another turn. Review it before sending.", { code: "vibe64_assistant_routing_turn_started" });
-      }
-      if (input.passAction) value.planBuilding = true;
+      // As the router admits it (assistantRoutingAdmission.js): a message without a kind joins the running turn.
       // As the Main chat send does, its own steps act through the context the send carries (mainConversationRequestContext).
       await actions.execute({ actionId: "vibe64.sessions.inspect", input: { sessionId: input.sessionId },
         context: { ...mainConversationRequestContext(context), projectSlug: context.projectSlug } });
-      sent.push({ sessionId: input.sessionId, message: input.message, orchestrator: context.orchestrator, user: context.testUser.username,
-        ...(input.passAction ? { passAction: input.passAction, submissionKind: input.submissionKind } : {}) });
+      sent.push({ sessionId: input.sessionId, message: input.message, orchestrator: context.orchestrator, user: context.testUser.username });
       if (value.active) {
         value.turns.at(-1).messages.push({ id: input.messageId, role: "user", text: input.message });
         return { ok: true, messageId: input.messageId, delivered: true };
@@ -353,9 +345,11 @@ test("an MCP client signs in by OAuth, lists sessions, sends a message and gets 
   t.after(() => client.close());
 
   const tools = (await client.listTools()).tools.map(tool => tool.name);
-  for (const name of ["list_projects", "list_sessions", "read_chat", "send_message", "answer_question", "stop_turn", "retry_plan", "watch", "wait_for_events"]) {
+  for (const name of ["list_projects", "list_sessions", "read_chat", "send_message", "answer_question", "stop_turn", "watch", "wait_for_events"]) {
     assert.ok(tools.includes(name), name);
   }
+  // A plan has no Retry or Fix it (15 Dec 2026), and Colleague neither pauses nor resumes it.
+  assert.equal(tools.some(name => /retry|fix|pause|resume/u.test(name)), false);
   assert.deepEqual((await call(client, "list_projects")).value.projects, [{ slug: "shop", name: "shop" }]);
   const sessions = (await call(client, "list_sessions", { projectSlug: "shop" })).value.sessions;
   assert.deepEqual(sessions.map(item => [item.sessionId, item.name, item.saved]), [["s1", "Session s1", false]]);
@@ -735,60 +729,61 @@ test("a session whose plan's full test suite runs is in the background state, ke
   assert.match(description, /background \(waiting on background commands, such as the plan's full test suite\)/u);
 });
 
-// 9 Dec 2026: a session whose plan stopped at its final check, waiting for Retry or Fix it, was listed "finished" with no
-// needsUser, as its request had ended. A Stopped plan waits for the person, with the stop's line as what it waits for,
-// and why where no AI says it: a final check's stop is explained in the AI's report turn's reply, in the chat.
-test("a session whose plan is Stopped is waiting for the person, with why it stopped, in list_sessions and read_chat", { timeout: 30000 }, async t => {
-  projectAccess.stops = new Set(["ada"]);
-  const refused = chat("stops-not-run", "stops");
+// 9 Dec 2026: a session whose plan stopped at its final check was listed "finished" with no needsUser, as its request had
+// ended. Since 15 Dec 2026 the plan stays on and waits for the person instead: the session waits for the person, with the
+// plan's waiting line, whatever it waits for, even while an AI turn of the person's runs beside it.
+test("a session whose plan waits for the person is waiting for them, with its waiting line, in list_sessions and read_chat", { timeout: 30000 }, async t => {
+  projectAccess.waiting = new Set(["ada"]);
+  const refused = chat("waiting-not-run", "waiting");
   refused.route = { schemaVersion: 8, status: "complete", delivery: "accepted", stage: "implementation" };
-  refused.planStopped = { reason: "check-not-run", summary: "the final check couldn't run",
-    message: "The plan's final check couldn't run (jskit check): the test machine refused the check." };
-  const failed = chat("stops-failed", "stops");
-  failed.planStopped = { reason: "check-failed", summary: "unit tests failed", message: "unit tests (npm test) exited 1" };
-  const stalled = chat("stops-stalled", "stops");
-  stalled.planStopped = { reason: "stalled", summary: "2 turns without progress", message: "Two turns reported no progress: the tests need a database." };
-  // An AI turn answering the person's message runs beside the stopped plan: the session is working.
-  const answering = chat("stops-answering", "stops");
-  answering.planStopped = stalled.planStopped;
+  refused.planWaiting = { kind: "check-not-run", why: PLAN_WAITING_WHY["check-not-run"] };
+  const failed = chat("waiting-failed", "waiting");
+  failed.planWaiting = { kind: "check-failed", why: CHECK_FAILED_AFTER_FIX };
+  const stalled = chat("waiting-stalled", "waiting");
+  stalled.planWaiting = { kind: "stalled", why: PLAN_WAITING_WHY.stalled };
+  // An AI turn answering the person's message runs beside the waiting plan: the session is working.
+  const answering = chat("waiting-answering", "waiting");
+  answering.planWaiting = stalled.planWaiting;
   answering.active = true;
-  chat("stops-done", "stops");
+  chat("waiting-done", "waiting");
   t.after(() => {
-    delete projectAccess.stops;
-    for (const [sessionId, value] of chats) if (value.projectSlug === "stops") chats.delete(sessionId);
+    delete projectAccess.waiting;
+    for (const [sessionId, value] of chats) if (value.projectSlug === "waiting") chats.delete(sessionId);
   });
-  const { client } = await signIn("Stop watcher", "ada");
+  const { client } = await signIn("Wait watcher", "ada");
   t.after(() => client.close());
-  const listed = (await call(client, "list_sessions", { projectSlug: "stops" })).value.sessions;
+  const listed = (await call(client, "list_sessions", { projectSlug: "waiting" })).value.sessions;
   assert.deepEqual(listed.map(item => [item.sessionId, item.state, item.needsUser, item.waitsFor]), [
-    ["stops-not-run", "waiting-for-person", true, "Plan stopped: the final check couldn't run"],
-    ["stops-failed", "waiting-for-person", true, "Plan stopped: unit tests failed"],
-    ["stops-stalled", "waiting-for-person", true, "Plan stopped: 2 turns without progress. Two turns reported no progress: the tests need a database."],
-    ["stops-answering", "working", true, "Plan stopped: 2 turns without progress. Two turns reported no progress: the tests need a database."],
-    ["stops-done", "finished", undefined, undefined]
+    ["waiting-not-run", "waiting-for-person", true, "Waiting for you: the final check couldn't run"],
+    ["waiting-failed", "waiting-for-person", true, "Waiting for you: the final check still fails after one fix"],
+    ["waiting-stalled", "waiting-for-person", true, "Waiting for you: 2 turns without progress"],
+    ["waiting-answering", "working", true, "Waiting for you: 2 turns without progress"],
+    ["waiting-done", "finished", undefined, undefined]
   ]);
-  const read = (await call(client, "read_chat", { projectSlug: "stops", sessionId: "stops-not-run" })).value;
-  assert.deepEqual([read.working, read.needsUser, read.waitsFor], [false, true, listed[0].waitsFor]);
-  const done = (await call(client, "read_chat", { projectSlug: "stops", sessionId: "stops-done" })).value;
+  const read = (await call(client, "read_chat", { projectSlug: "waiting", sessionId: "waiting-not-run" })).value;
+  assert.deepEqual([read.working, read.needsUser, read.waitsFor, read.paused], [false, true, listed[0].waitsFor, undefined]);
+  const done = (await call(client, "read_chat", { projectSlug: "waiting", sessionId: "waiting-done" })).value;
   assert.deepEqual([done.needsUser, done.waitsFor], [undefined, undefined]);
-  const description = (await client.listTools()).tools.find(tool => tool.name === "list_sessions").description;
-  assert.match(description, /waitsFor/u);
+  const tools = (await client.listTools()).tools;
+  const description = tools.find(tool => tool.name === "list_sessions").description;
+  assert.match(description, /the person's own next message carries on, never yours/u);
+  assert.doesNotMatch(tools.map(tool => tool.description).join(" "), /Retry|Fix it|stopped plan/u);
 });
 
-// 14 Dec 2026: a session whose plan's AI waited on another session's commit was listed waiting-for-person, needsUser, with
-// "the AI needs your answer", and no question pending. A plan waiting for something outside the chat says what, in the
-// AI's words, and doesn't need the person: the session is idle until the next message it receives carries the plan on.
-test("a session whose plan waits for something outside the chat is idle, with what it waits for, and doesn't need the person", { timeout: 30000 }, async t => {
+// 14 Dec 2026: a session whose plan's AI waited on another session's commit was listed with "the AI needs your answer".
+// It waits for something outside the chat, in the AI's words ("Waiting for: <what>"), and, since 15 Dec 2026, for the
+// person's next message to carry it on. A paused plan waits for nobody: it is paused until the person's Resume.
+test("a plan waiting for something outside the chat says what and waits for the person; a paused plan is paused", { timeout: 30000 }, async t => {
   projectAccess.waits = new Set(["ada"]);
   const committed = chat("waits-commit", "waits");
   committed.route = { schemaVersion: 8, status: "complete", delivery: "accepted", stage: "implementation" };
-  committed.planStopped = { reason: "wait", summary: "the shop session to commit its recordings",
-    message: "Nothing is needed from the person: items 6 and 12 wait on the shop session." };
-  const deployed = chat("waits-deploy", "waits");
-  deployed.planStopped = { reason: "wait", summary: "the staging deploy to finish", message: "Item 2 is checked once it is deployed." };
+  committed.planWaiting = { kind: "outside", why: "the shop session to commit its recordings" };
   const asked = chat("waits-question", "waits");
-  asked.planStopped = { reason: "question", summary: "the AI needs your answer: reply, then press Retry",
-    message: "The AI needs your answer: reply in chat, then press Retry to carry the plan on." };
+  asked.planWaiting = { kind: "question", why: PLAN_WAITING_WHY.question };
+  // Paused while it waited: Paused hides why it waits, which shows again on Resume.
+  const paused = chat("waits-paused", "waits");
+  paused.planWaiting = asked.planWaiting;
+  paused.planPaused = true;
   t.after(() => {
     delete projectAccess.waits;
     for (const [sessionId, value] of chats) if (value.projectSlug === "waits") chats.delete(sessionId);
@@ -796,64 +791,17 @@ test("a session whose plan waits for something outside the chat is idle, with wh
   const { client } = await signIn("Wait watcher", "ada");
   t.after(() => client.close());
   const listed = (await call(client, "list_sessions", { projectSlug: "waits" })).value.sessions;
-  assert.deepEqual(listed.map(item => [item.sessionId, item.state, item.needsUser, item.waitsFor]), [
-    ["waits-commit", "idle", undefined, "Waiting for: the shop session to commit its recordings"],
-    ["waits-deploy", "idle", undefined, "Waiting for: the staging deploy to finish"],
-    ["waits-question", "waiting-for-person", true, "Plan stopped: the AI needs your answer: reply, then press Retry"]
+  assert.deepEqual(listed.map(item => [item.sessionId, item.state, item.needsUser, item.waitsFor, item.paused]), [
+    ["waits-commit", "waiting-for-person", true, "Waiting for: the shop session to commit its recordings", undefined],
+    ["waits-question", "waiting-for-person", true, "Waiting for you: the AI asked you something", undefined],
+    ["waits-paused", "paused", undefined, undefined, true]
   ]);
   const read = (await call(client, "read_chat", { projectSlug: "waits", sessionId: "waits-commit" })).value;
-  assert.deepEqual([read.working, read.needsUser, read.waitsFor], [false, undefined, listed[0].waitsFor]);
+  assert.deepEqual([read.working, read.needsUser, read.waitsFor], [false, true, listed[0].waitsFor]);
+  const pausedRead = (await call(client, "read_chat", { projectSlug: "waits", sessionId: "waits-paused" })).value;
+  assert.deepEqual([pausedRead.needsUser, pausedRead.waitsFor, pausedRead.paused], [undefined, undefined, true]);
   const description = (await client.listTools()).tools.find(tool => tool.name === "list_sessions").description;
-  assert.match(description, /idle \(its plan waits for something outside the chat, which waitsFor names/u);
-});
-
-test("a stopped plan's Retry and Fix it are pressed as their buttons press them, and the router's refusal says why", { timeout: 30000 }, async t => {
-  projectAccess.retries = new Set(["ada"]);
-  const failed = chat("retries-failed", "retries");
-  failed.planStopped = { reason: "check-failed", summary: "unit tests failed", message: "unit tests (npm test) exited 1" };
-  const stalled = chat("retries-stalled", "retries");
-  stalled.planStopped = { reason: "stalled", summary: "2 turns without progress", message: "the tests need a database" };
-  // The person's message after the plan stopped: its turn runs.
-  const answering = chat("retries-answering", "retries");
-  answering.planStopped = failed.planStopped;
-  answering.active = true;
-  answering.turns.push({ turnId: "turn-1", messages: [{ id: "continue-1", role: "user", text: "Continue!" }] });
-  t.after(() => {
-    delete projectAccess.retries;
-    for (const [sessionId, value] of chats) if (value.projectSlug === "retries") chats.delete(sessionId);
-  });
-  const { client } = await signIn("Retry presser", "ada");
-  t.after(() => client.close());
-
-  assert.equal((await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-failed" })).value.ok, true);
-  assert.deepEqual(sent.at(-1), { sessionId: "retries-failed", message: "Resume the plan where it stopped.", user: "ada",
-    orchestrator: { client: "Retry presser", forPerson: "Ada" }, passAction: "continue", submissionKind: "send" });
-  // Retry started the plan's turn: a second press while the plan builds is refused, as the router refuses it.
-  assert.match((await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-failed" })).value,
-    /The plan is building: Retry goes on once it stops\./u);
-  assert.equal((await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-stalled", action: "fix" })).value.ok, true);
-  assert.deepEqual(sent.at(-1), { sessionId: "retries-stalled", message: "Fix what stopped the plan.", user: "ada",
-    orchestrator: { client: "Retry presser", forPerson: "Ada" }, passAction: "fix", submissionKind: "send" });
-
-  // A stopped plan whose chat's AI works (the person's message after the stop): Retry joins that turn, as the button does,
-  // and starts no turn of its own.
-  const joined = await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-answering" });
-  assert.equal(joined.value.ok, true);
-  assert.deepEqual(sent.at(-1), { sessionId: "retries-answering", message: "Resume the plan where it stopped.", user: "ada",
-    orchestrator: { client: "Retry presser", forPerson: "Ada" }, passAction: "continue", submissionKind: "send" });
-  assert.deepEqual(answering.turns.map(({ messages }) => messages.map(({ text }) => text)), [["Continue!", "Resume the plan where it stopped."]]);
-  const description = (await client.listTools()).tools.find(tool => tool.name === "retry_plan").description;
-  assert.match(description, /While the chat's AI works on a turn that builds work, it joins that turn/u);
-  assert.doesNotMatch(description, /AI is working, refuses it/u);
-
-  const before = sent.length;
-  const unknown = await call(client, "retry_plan", { projectSlug: "retries", sessionId: "retries-failed", action: "restart" });
-  assert.equal(unknown.isError, true);
-  const elsewhere = await call(client, "retry_plan", { projectSlug: "other", sessionId: "retries-failed" });
-  assert.equal(elsewhere.isError, true);
-  assert.equal(sent.length, before, "a refused press sends nothing");
-  // The turns the presses started end before the chats go.
-  for (const value of [failed, stalled]) while (value.active) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.match(description, /paused \(the person paused its plan; only their Resume turns it back on\)/u);
 });
 
 test("refusals: no token, excluded actions, a secret argument, another project, a removed person and revoked access", { timeout: 30000 }, async t => {

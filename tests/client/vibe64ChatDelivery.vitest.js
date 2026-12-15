@@ -164,8 +164,9 @@ it("collapses saved and projected workflow explanations without changing history
   expect(html).toContain("Recovery failed."); expect(html).not.toContain("<details");
 });
 
-// The simple plan machine (7 Dec 2026): the newest Workflow details say where the plan is now (Building, waiting on
-// background commands with the part running, or Stopped), in the plan bar's own words, without changing the saved history.
+// The simple plan machine (7 Dec 2026): the newest Workflow details say where the plan is now (Working, waiting on
+// background commands with the part running, Waiting for you or Paused), in the plan bar's own words, without changing
+// the saved history.
 it("shows the plan's state in the newest Workflow details, and the part a Checking plan runs", async () => {
   const outcome = (decision) => ({ turnId: `assistant-routing-outcome:request:turn:${decision}`,
     system: { role: "system", messageId: `assistant-routing-outcome:request:turn:${decision}`, text: "Work goes on." } });

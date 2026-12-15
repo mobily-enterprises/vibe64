@@ -319,7 +319,8 @@ for (const mode of ["senior", "junior"]) {
     }
     assert.equal(f.sends.length, mode === "junior" ? 2 : 1);
     // Senior's planning ends at its wait: its reply says what it needs, and the person's next message goes on. The plan's
-    // Review and Deslop that waits stops the plan, its request ended (shared/planState.js), and the plan's Retry goes on.
+    // Review and Deslop that waits leaves the plan on, waiting for the person, its request ended (shared/planState.js),
+    // and the person's next message carries it on.
     assert.equal(f.state().status, "complete");
     assert.equal(f.state().error, undefined, "a wait is no error");
   });
