@@ -67,28 +67,32 @@ state, no Retry and no Fix it.
 
 ### The two decision points
 
-Only two places read the flag:
+The flag decides at two points (the automatic fix, its report turn and what a
+check still owes the person follow the same gate):
 
 1. **A person's message arrives.** While the plan is on, the person's own
-   message is the plan's next turn: a running plan turn takes it as steering;
-   between turns, or when the plan waits, it carries the plan on, and that turn
-   answers the message first ("The person's message comes first: answer it or
+   message is the plan's next turn: a running plan turn takes it as steering,
+   and between two of its turns it joins the next one; when nothing of the plan
+   runs, or the plan waits, it carries the plan on, and that turn answers the
+   message first ("The person's message comes first: answer it or
    do what it asks, then carry on with the plan."), then goes on with the
    plan's next step (its implementation, its Review and Deslop, or its final
    check, which runs once the answering turn ends). Why the plan waited goes.
    While the plan is off, the message is an ordinary request, told the plan is
    paused, which may neither tick the plan nor report it finished.
-   Colleague's messages and another session's are always requests of their
-   own: they never carry a waiting plan on, and never pause or resume it.
+   Colleague's messages and another session's never carry a waiting plan on,
+   and never pause or resume it: there they are requests of their own.
 2. **A turn ends** reporting `continue`, `handoff` or a review's completion.
    While the plan is on, Vibe64 goes on (the next turn, the Review and Deslop,
    the final check); while it is off, the request ends and nothing starts.
 
 **Pause** interrupts nothing: a running turn, or a running final check,
 finishes and records its result (a check that passes while paused is still
-Done), and nothing starts after it. **Resume** turns the plan on; with nothing
+Done; one that fails waits, with no automatic fix or report turn), and nothing
+starts after it. **Resume** turns the plan on; with nothing
 of the plan running it starts the plan's next step at once, otherwise that
-running turn's end goes on. **Stop** ends the AI's turn now and aborts a
+running turn's end goes on. A plan that was waiting when it was paused shows
+its wait again on Resume, and the person's next message carries it on. **Stop** ends the AI's turn now and aborts a
 running final check; the plan stays on and waits for the person ("you stopped
 the AI's turn", "the final check was stopped").
 
@@ -101,7 +105,9 @@ environment first. That turn never waits: with nothing to change it says why
 and reports the plan finished, and the Review and Deslop and the check run
 again. A second failure leaves the plan waiting for the person ("the final
 check still fails after one fix"), still on, and their next message is one more
-fix and check, their words first. A paused plan gets no automatic fix, and a
+fix and check, their words first; that message gives the plan its one automatic
+fix back, so a failure after it gets the automatic fix again before the plan
+waits once more. A paused plan gets no automatic fix, and a
 Custom chat's one model only reads a plan.
 
 When a host's check runner leaves the plan waiting, Vibe64 gives the AI one
@@ -124,9 +130,10 @@ message, or Resume. A plan's own pass archives it and saves its work.
 ### Restarts and crashes
 
 Only an orderly restart (a planned stop or an update) resumes what ran: a
-Building turn resumes once, a Checking run runs the whole check again. A crash
-during the check, or a Checking record no check runs or resumes after a
-restart, leaves the plan waiting ("Vibe64 stopped during the final check"),
+Building turn resumes once, a Checking run runs the check again (parts that
+passed on the same code keep their pass). A crash during the check, or a
+Checking record that nothing runs after a crash (or on a host with no check
+runner), leaves the plan waiting ("Vibe64 stopped during the final check"),
 never rerun by itself, so a check that crashed the editor never reruns in a
 loop.
 
@@ -164,6 +171,9 @@ typing their words, Retry joining a running turn, Colleague's Retry tool and
 every "Retry the plan" text.
 
 The Program (`genesis/program/conversation/direct-chat.md`) describes the
-machine; `packages/vibe64-terminals/src/shared/planState.js`,
-`src/server/assistantRoutingRecords.js`, `src/server/assistantRoutingAdmission.js`
-and `src/server/assistantRoutingPlanChecks.js` hold it.
+machine; in `packages/vibe64-terminals/src/`, `shared/planState.js` (the record
+and its view), `server/assistantRoutingRecords.js` (its writes),
+`server/assistantRoutingAdmission.js` (decision point 1, Pause and Resume),
+`server/assistantRoutingOutcomes.js` (decision point 2) and
+`server/assistantRoutingPlanChecks.js` (the final check and its one automatic
+fix) hold it, and `server/planOnFlagUpgrade.js` is the upgrade.

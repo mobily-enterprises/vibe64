@@ -3225,7 +3225,10 @@ keeps where it was:
 
 - Building or Checking: `{ on: true, phase }`, with the check's part.
 - Stopped by the person's Stop, or by their message (`reason` `stop` or
-  `message`): Paused, `{ on: false, phase: stoppedIn }`.
+  `message`): Paused, `{ on: false, phase: stoppedIn }`. Stopped in its final
+  check, it also gets `waiting: { kind: "check-stopped" }`, as Stop leaves a
+  running check now: no check runs, and Paused Checking without `waiting` is a
+  check still running (`planChecking`), which would read Checking for good.
 - Stopped by the AI's wait for something outside the chat (`wait`): on, waiting
   for it in the AI's words, `waiting: { kind: "outside", why: summary, message }`.
 - Any other stop (`question`, `ended`, `stalled`, `interrupted`,
@@ -3240,12 +3243,19 @@ keeps where it was:
   `{ on: true, phase: "checking", waiting: { kind: "check-failed", why } }`
   with the message, command, exit and check id the previous release showed.
 
+A stop's message keeps its words, except how to go on: the previous release's
+Retry wording ("Choose Retry to try again.", ": Retry runs it again.", "then
+choose Retry.", its question and Review and Deslop messages) becomes this
+release's ("Send a message to go on.", ": your next message runs it again."),
+since the person reads it under the plan's line and the AI in its turn.
 The texts are frozen in the owner as this release's `shared/planState.js`
 gives them. A version 2 record is left byte for byte, so a retry changes
-nothing. A record it can't read (not JSON, not an object, over 1 MiB, an
-unknown schema version, state or stop reason, a stop without its phase, a wait
-without what it waits for), and a `verification.json` that isn't version 1,
-stop the upgrade before anything is written, naming the file. Without the
+nothing. A record it can't read (not a regular file, not JSON, not an object,
+over 1 MiB, an unknown schema version, state or stop reason, a version 2 record
+without its flag or phase, a stop without its phase, a wait without what it
+waits for), a `verification.json` that isn't version 1, and a symbolic link
+among a project's sessions or a session's chats, or a `plans` that isn't a
+folder, stop the upgrade before anything is written, naming the path. Without the
 upgrade, this release reads a version 1 record as no running plan; there is no
 lazy backfill. An archived session is left as it is: its plan never runs
 again, and nothing reads its record.

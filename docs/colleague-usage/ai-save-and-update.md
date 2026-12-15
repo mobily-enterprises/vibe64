@@ -126,7 +126,8 @@ decides this from the session's own record of which chats are working, never
 from what the command says: while a temporary chat or AI task works beside Main
 chat, it refuses because it can't tell which chat ran it, and Main chat's AI
 saves once the other has finished. While a plan in the session (Main chat's,
-or an open temporary chat's) is Checking or Stopped it refuses as well, as
+or an open temporary chat's) is Checking, Waiting for you or Paused it refuses
+as well, as
 automatic save waits then: a plan's work is saved only once its final check has
 passed, so the AI tells you the work waits for that check to pass, or for you
 to choose **Save**.

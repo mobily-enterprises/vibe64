@@ -61,9 +61,13 @@ function createConversationApplication(conversation, { identity, viewer, summary
     useRealtimeEvent({ enabled: active, event, matches: () => true, onEvent: refreshGoal });
   }
 
-  function prepareMessage(payload, { messageId, submissionKind = steerable.value ? "steer" : "send" } = {}) {
+  // What anything the person sends needs: the conversation still there, and their access to its AI.
+  function assertCanSend() {
     if (!available.value) throw new Error("This conversation is no longer available.");
     if (!access.canUseChat.value) throw new Error(access.restrictionMessage.value || "AI access is not ready.");
+  }
+  function prepareMessage(payload, { messageId, submissionKind = steerable.value ? "steer" : "send" } = {}) {
+    assertCanSend();
     const queuedStartup = conversation.queueWhileSending.value && conversation.delivery.state.sending &&
       turn.value.state === "starting" && turn.value.status !== "observation_lost" && mounted.agentConnectionStatus.value === "connected";
     if (turn.value.active && conversation.steerable.value && !steerable.value && !queuedStartup) {
@@ -90,8 +94,7 @@ function createConversationApplication(conversation, { identity, viewer, summary
    * @param {{ messageId?: string }} options
    */
   async function controlPlan(payload, { messageId = crypto.randomUUID() } = {}) {
-    if (!available.value) throw new Error("This conversation is no longer available.");
-    if (!access.canUseChat.value) throw new Error(access.restrictionMessage.value || "AI access is not ready.");
+    assertCanSend();
     try {
       const result = await sendControl({ messageId, text: String(payload.message || ""), data: { planAction: payload.planAction } });
       if (result?.ok === false) throw vibe64ApiError(result, "The plan did not change.");

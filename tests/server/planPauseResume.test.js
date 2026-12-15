@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
+import { fixture, planCommands, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { readPlanState, readWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { completePlan, end, finish, planWith, request, startPlan, tickItems } from "../fixtures/assistantPlanFlow.js";
 
@@ -83,6 +83,113 @@ test("a message while paused is ordinary chat: its turn hears so, can't report t
   });
   await assert.rejects(startPlan(f), { code: "vibe64_assistant_plan_start_paused" });
   assert.deepEqual(await record(f), { on: false, phase: "building" });
+  // Its own report, without the plan's revisions, goes through: the request ends and the plan stays paused.
+  await finish(f, "handoff", { involved: false });
+  assert.equal(f.state().status, "complete");
+  assert.deepEqual([await record(f), f.sends.length], [{ on: false, phase: "building" }, 2]);
+});
+
+test("Resume while a turn that isn't the plan's runs is refused, unsent; once it ends, Resume starts the plan's next step", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+  await implementOpen(f);
+  await control(f, "pause");
+  await finish(f, "continue");
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", { messageId: "chat-1", message: "What is left to do?", submissionKind: "send" }, f.context);
+  const chat = f.state();
+  const idle = f.agent.sessionState;
+  f.agent.sessionState = async () => ({ turn: { active: true, id: chat.turnId } });
+  await assert.rejects(control(f, "resume"), (error) => {
+    assert.deepEqual([error.code, error.delivery], ["vibe64_assistant_routing_plan_resume_turn_active", "not-sent"]);
+    assert.equal(error.message, "The AI's turn is still running: choose Resume once it ends.");
+    return true;
+  });
+  assert.deepEqual(await record(f), { on: false, phase: "building" }, "the plan stays paused");
+  f.agent.sessionState = idle;
+  await f.service.afterTurn("session-1", end(chat), f.context);
+  assert.deepEqual([f.sends.length, await record(f)], [2, { on: false, phase: "building" }], "its end starts nothing");
+  await control(f, "resume");
+  assert.deepEqual([f.sends.length, f.state().stage, f.state().planInvolved], [3, "implementation", true]);
+  assert.deepEqual(await record(f), { on: true, phase: "building" });
+});
+
+test("only Main chat with no goal holding it pauses or resumes its plan, as its card offers: nothing goes to the AI", async (t) => {
+  // A goal holds a Senior chat: the plan's Resume would have gone to the AI as the words "Resume".
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+  await implementOpen(f);
+  await control(f, "pause");
+  await finish(f, "continue");
+  f.metadata.assistant_routing = JSON.stringify({ ...JSON.parse(f.metadata.assistant_routing), mode: "senior" });
+  f.agent.readGoal = async () => ({ status: "available", goal: { status: "active" } });
+  for (const planAction of ["resume", "pause"]) {
+    await assert.rejects(control(f, planAction), (error) => {
+      assert.deepEqual([error.code, error.delivery], ["vibe64_assistant_routing_plan_action_goal", "not-sent"]);
+      assert.equal(error.message, "A goal holds this chat: finish or cancel it, then pause or resume its plan.");
+      return true;
+    });
+  }
+  assert.deepEqual([f.sends.length, await record(f)], [1, { on: false, phase: "building" }]);
+  // A temporary chat has no Pause or Resume: Auto and Main chat's plan steps are Main chat's.
+  const g = await fixture(t, { mode: "senior" }, { readyPlan: false, allowAuto: false });
+  await publishPlanFixture(g.context, OPEN_PLAN);
+  for (const [planAction, on] of [["resume", false], ["pause", true]]) {
+    await writePlanState(g.context, { on, phase: "building", at: new Date().toISOString() });
+    await assert.rejects(control(g, planAction), (error) => {
+      assert.deepEqual([error.code, error.delivery], ["vibe64_assistant_routing_plan_action_main_chat_only", "not-sent"]);
+      assert.equal(error.message, "Only Main chat pauses or resumes a plan.");
+      return true;
+    });
+    assert.deepEqual([g.sends.length, await record(g)], [0, { on, phase: "building" }]);
+  }
+});
+
+test("Pause during Senior's change to the building plan lets its report through, and no implementation starts after it", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+  await implementOpen(f);
+  const { plan, revisions } = await planCommands(f);
+  // Junior is asked for a change of scope while it builds: it hands the change to Senior, whose turn runs as Pause comes.
+  await plan({ operation: "handoff" });
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual([f.state().stage, f.state().resumeImplementation, f.sends.length], ["planning", true, 2]);
+  await control(f, "pause");
+  const read = await plan({ operation: "read" });
+  await plan({ operation: "write", ...await revisions(), text: read.text.replace("- [ ] Store threads in the database",
+    "- [ ] Store threads in the database\n- [ ] Index threads by contact") });
+  await reportOutcome(f, "handoff", { involved: true, explanation: "Added the index item." });
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(f.sends.length, 2, "no implementation while paused");
+  assert.equal(f.state().status, "complete");
+  assert.deepEqual(await record(f), { on: false, phase: "building" });
+  await control(f, "resume");
+  assert.deepEqual([f.sends.length, f.state().stage, f.sends[2].selection.modelId], [3, "implementation", f.assignments.junior.modelId]);
+});
+
+test("paused during its final check, the plan refuses a second whole run beside it; Resume answers while the check runs", async (t) => {
+  const runner = heldRunner();
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner });
+  await publishPlanFixture(f.context, planWith());
+  await f.service.send("session-1", request, f.context);
+  await startPlan(f);
+  await finish(f, "handoff");
+  await tickItems(f);
+  await completePlan(f);
+  const ending = finish(f, "complete");
+  await runner.started;
+  await control(f, "pause");
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await assert.rejects(f.service.send("session-1", { messageId: "suite-1", message: "Run the full test suite", fullTestSuite: true,
+    submissionKind: "send" }, f.context), (error) => {
+    assert.deepEqual([error.code, error.delivery], ["vibe64_assistant_routing_plan_running", "not-sent"]);
+    return true;
+  });
+  // Resume while the check runs only turns the plan on, and answers at once.
+  const resumed = await control(f, "resume");
+  assert.deepEqual([resumed.ok, resumed.planAction], [true, "resume"]);
+  assert.deepEqual(await record(f), { on: true, phase: "checking" });
+  runner.answer({ command: "npm test", counts: { passed: 1, failed: 0 }, exit: 0, runId: "c-1" });
+  await ending;
+  assert.equal(await readWorkPlan(f.context), null, "its pass makes the plan Done");
+  assert.equal(runner.calls.whole, 1, "one whole run");
 });
 
 test("Resume with nothing running starts the plan's implementation; Resume while a turn of the plan runs only turns it on", async (t) => {

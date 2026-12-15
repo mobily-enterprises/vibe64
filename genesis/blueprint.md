@@ -542,7 +542,7 @@ final check again (the owner, 9 Dec 2026: "AI fixes it, re-checks once, AND if
 it STILL fails, Stop, but always explained clearly why something isn't quite
 right and what the user should do -- written in the ai message, not in a ...
 banner"). Nothing else reruns by itself (the owner, 7 Dec 2026: "A failure in
-the tests should stop things, with the correct message"; docs/design/simple-plan-machine.md).
+the tests should stop things, with the correct message").
 When it fails again, or couldn't run, the plan waits for the person with one
 message it keeps for the AI (the failing parts, their first error lines and
 where each full log is); the card shows only a short plain line, such as
@@ -563,12 +563,14 @@ for something outside the chat, the final check failed after its one fix or
 couldn't run), the bar says "Waiting for you: <why>" (or "Waiting for: <what>",
 in the AI's words, for something outside the chat), the plan is still on, and
 the person's next message carries it on: after a failed check it is one more
-fix and check, their words first. The card is one compact row, so it never
+fix and check, their words first, and a failure after it gets its one automatic
+fix again. The card is one compact row, so it never
 pushes the message box out of view, with Pause beside it. Pause lets the
 current turn, or the running check, finish and record its result, and starts
 nothing after it; while paused the bar reads "Paused · 2 of 6 built", messages
 are ordinary chat that can't tick the plan or report it finished, and Resume
-carries the plan on. Stop ends the AI's turn at once and leaves the plan on,
+carries the plan on (a plan that was waiting for the person shows why again,
+and their next message carries it on). Stop ends the AI's turn at once and leaves the plan on,
 waiting for the person. Only the person's own messages carry a plan on: a
 message from another session (such as "please update") or from Colleague is
 answered as a request of its own, and never carries on, pauses or resumes the

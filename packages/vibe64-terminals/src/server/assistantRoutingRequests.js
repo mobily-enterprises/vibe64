@@ -165,11 +165,13 @@ const usesWorkPlan = state => state.planInvolved === true;
 /**
  * Whether the chat's request works the chat's plan now, as the plan's own record says (plans/state.json), never the
  * request's fields alone (11 Dec 2026: Stop left a plan the AI had started Building with nothing running, the request's
- * fields saying it wasn't the plan's). Building and on, the chat's one request is the plan's, however the plan started:
+ * fields saying it wasn't the plan's). Building and on, the chat's one request of the person's own (never another
+ * session's or Colleague's, the owner, 15 Dec 2026) is the plan's, however the plan started:
  * the person's message joins it, and a turn that ends unfinished, asks or waits leaves the plan waiting for the person,
  * whose next message carries it on. Paused (15 Dec 2026), only the request that was the plan's as the person paused it
- * (`planInvolved`) still is, so its turn ends as the plan's and starts nothing: a message while paused is a request of
- * its own. A plan waiting for the person has no request working it. Checking, the request that runs the check is (an AI
+ * (`planInvolved`, or Senior's change to the building plan, whose implementation then goes on: `resumeImplementation`)
+ * still is, so its turn ends as the plan's and starts nothing: a message while paused is a request of its own. A plan
+ * waiting for the person has no request working it. Checking, the request that runs the check is (an AI
  * turn's, or the one the host's check started under); a message beside the host's check is a request of its own, and
  * Stop stops the check (records.checkRunning).
  * @param {object} context the chat's context: its plan is the chat's
@@ -180,7 +182,9 @@ async function worksPlan(context, request) {
   const record = await readPlanState(context).catch(() => null);
   if (!record || record.waiting) return false;
   if (record.phase === "checking") return assistantRunsWholeChecks(request) || request.planVerification?.status === "running";
-  return record.on || request.planInvolved === true;
+  const plans = request.planInvolved === true || request.resumeImplementation === true;
+  // A request that isn't the person's own (another session's, Colleague's) is its own, never the plan's by the flag.
+  return plans || record.on && !fromAnotherSession(request.input) && !fromColleague(request.input);
 }
 /**
  * Whether the request was a step of a plan: its Review and Deslop, Senior's review of it, an implementation from it, or

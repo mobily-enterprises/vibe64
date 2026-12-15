@@ -1,12 +1,12 @@
 // A plan's record, kept simple (the owner, 7 Dec 2026: "We need to keep the state machine SIMPLE. Really, really
-// SIMPLE."), and since 15 Dec 2026 on until the person pauses it. The record beside the plan (the server's
-// assistantWorkPlan.js, plans/state.json, schemaVersion 2) holds one on/off flag that only the person sets (Implement
-// plan and Resume turn it on, Pause turns it off), the plan's phase (Building: its items, then its Review and Deslop;
-// Checking: the project's whole Verification, once), and, only when the plan can't go on by itself, why it waits for
-// the person (`waiting`: a question, a turn that ended or was interrupted, a final check that failed again after its one
-// automatic fix, the AI's wait for something outside the chat). The person's next message carries a waiting plan on.
-// There is no Stopped state: the view reads Working, Checking, Waiting for you, Paused or Done (workPlanState). No
-// record is a plan not running: Plan ready, or Done once it is archived.
+// SIMPLE."): a plan is on until the person pauses it. The record beside the plan (the server's assistantWorkPlan.js,
+// plans/state.json, schemaVersion 2) holds one on/off flag that only the person sets (Implement plan and Resume turn it
+// on, Pause turns it off), the plan's phase (Building: its items, then its Review and Deslop; Checking: the project's
+// whole Verification, once), and, only when the plan can't go on by itself, why it waits (`waiting`: a question, a turn
+// that ended or was interrupted, a final check that failed again after its one automatic fix, the AI's wait for
+// something outside the chat). The person's next message carries a waiting plan on. The view reads Working, Checking,
+// Waiting for you, Paused or Done (workPlanState). No record is a plan not running: Plan ready, or Done once it is
+// archived.
 
 /** The phases a plan's record holds. */
 const PLAN_STATES = Object.freeze(["building", "checking"]);
@@ -90,7 +90,4 @@ function workPlanState(step) {
   return { state };
 }
 
-export {
-  CHECK_FAILED_AFTER_FIX, PLAN_STATES, PLAN_WAITING_WHY, checkLog, planRunState, planWaiting,
-  planWaitingLine, workPlanState
-};
+export { CHECK_FAILED_AFTER_FIX, PLAN_STATES, PLAN_WAITING_WHY, planRunState, planWaiting, planWaitingLine, workPlanState };

@@ -41,13 +41,6 @@ const runFacts = (run) => ({
 const AUTOMATIC_FIX_NOTICE = "The plan's final check failed: Vibe64 has the AI fix it once, then runs the check again.";
 
 /**
- * A stop as this module still describes it (checkStop's `{ reason, message, summary?, ... }`) as the plan's `waiting`
- * (planWaiting, 15 Dec 2026): its reason is the kind and its summary the why; where it stopped is the record's phase.
- * @param {{ reason: string, summary?: string }} stop
- */
-const waitingOf = ({ reason, summary, ...facts }) => planWaiting({ ...facts, kind: reason, why: summary });
-
-/**
  * Whether the plan's record is in its final check and not waiting for the person, paused or not: a check that ends
  * while the person paused the plan still records its result (15 Dec 2026).
  * @param {{ phase?: string, waiting?: object } | null} record the plan's record
@@ -62,31 +55,32 @@ const joined = (labels) => (labels.length < 2 ? labels.join("") : `${labels.slic
  * no parts), each with its command and exit, the files its output named and the run to follow for its full log, their
  * first error lines (each part's under its label when several failed), and any parts a host never ran; or, for a
  * refusal, why it couldn't run. Null when it passed. A host that stopped the run once its parts' failures reached its
- * limit (`stoppedAfterFailures`, the owner's 20, 8 Dec 2026) says so first, and the card's short headline says it too.
+ * limit (`stoppedAfterFailures`, the owner's 20, 8 Dec 2026) says so first, and the bar's short line says it too. The
+ * fields are the plan's `waiting`'s (planWaiting), its kind's own words where it names no `why`.
  * @param {{ refusal?: { reason: string, part?: string, runId?: string }, command?: string, exit?: number, runId?: string,
  *   parts?: object[], notRun?: string[], stoppedAfterFailures?: number }} answer
- * @returns {{ reason: string, message: string, summary?: string, part?: string, firstLines?: string[], checkId?: string } | null}
+ * @returns {{ kind: string, message: string, why?: string, part?: string, firstLines?: string[], checkId?: string } | null}
  */
 function checkStop(answer) {
   // A check stopped from outside while the plan was Checking (the AI's `check stop` at the person's word; the person's
   // own Stop leaves the plan waiting first): nothing failed, and the person's next message runs it again (11 Dec 2026,
   // public's "general", told the check "couldn't run" and asked the AI why).
   if (answer?.refusal?.reason === "stopped") {
-    return { reason: "check-stopped", message: "The plan's final check was stopped before it finished: your next message runs it again." };
+    return { kind: "check-stopped", message: "The plan's final check was stopped before it finished: your next message runs it again." };
   }
   if (answer?.refusal) {
     const { reason, part = "", runId = "" } = answer.refusal;
-    return { reason: "check-not-run", part, checkId: runId, message: `The plan's final check couldn't run${part ? ` (${part})` : ""}: ${reason}.` };
+    return { kind: "check-not-run", part, checkId: runId, message: `The plan's final check couldn't run${part ? ` (${part})` : ""}: ${reason}.` };
   }
   if (answer?.exit === 0) return null;
   const failing = (Array.isArray(answer?.parts) ? answer.parts : []).filter((entry) => entry.exit !== 0);
   const notRun = Array.isArray(answer?.notRun) && answer.notRun.length ? ` Not run: ${answer.notRun.join(", ")}.` : "";
   const limit = Number.isSafeInteger(answer?.stoppedAfterFailures) && answer.stoppedAfterFailures > 0 ? answer.stoppedAfterFailures : 0;
   const lead = limit ? `Stopped after ${limit} failing tests: something systemic is likely. ` : "";
-  const summary = limit ? { summary: `the final check stopped after ${limit} failures` } : {};
+  const why = limit ? { why: `the final check stopped after ${limit} failures` } : {};
   if (failing.length === 0) {
     const message = `${lead}The plan's final check failed: ${answer?.command || "its Verification"} exited ${answer?.exit ?? "without an exit status"}.${notRun}`;
-    return { reason: "check-failed", message, ...summary, firstLines: [], checkId: String(answer?.runId || "").split(" ").at(-1) || "" };
+    return { kind: "check-failed", message, ...why, firstLines: [], checkId: String(answer?.runId || "").split(" ").at(-1) || "" };
   }
   const each = failing.map((part) => `${part.label} (${part.command}) exited ${part.exit}`
     + (part.failedFiles?.length ? `, its output naming ${part.failedFiles.join(", ")}` : "")
@@ -94,9 +88,9 @@ function checkStop(answer) {
   const lines = (part) => (Array.isArray(part.firstLines) ? part.firstLines : []);
   const part = joined(failing.map((entry) => entry.label));
   return {
-    reason: "check-failed",
+    kind: "check-failed",
     message: `${lead}The plan's final check failed in ${failing.length === 1 ? "one part" : `${failing.length} parts`}: ${each.join(". ")}.${notRun}`,
-    ...summary,
+    ...why,
     part,
     firstLines: failing.length === 1 ? lines(failing[0]) : failing.flatMap((part) => [`${part.label}:`, ...lines(part)]),
     checkId: failing[0].runId || ""
@@ -110,15 +104,15 @@ function checkStop(answer) {
  * why (the environment or the code, CHECK_ENVIRONMENT_FIRST), what was tried (the automatic fix, `fixed`) and what the
  * person should do; for a check that couldn't run, which check, why and what to do. Never the commands, check ids or
  * log lines, unless asked.
- * @param {{ kind: string, message: string, firstLines?: string[], log?: string }} stopped why the plan waits (its `waiting`)
+ * @param {{ kind: string, message: string, firstLines?: string[], log?: string }} waiting why the plan waits (its `waiting`)
  * @param {boolean} fixed the plan's automatic fix ran before this failure (`automaticFix: "used"`)
  * @returns {{ displayMessage: string, message: string }}
  */
-function reportWords(stopped, fixed) {
-  const lines = stopped.firstLines?.length ? `\n\nIts first error lines:\n${stopped.firstLines.join("\n")}` : "";
-  const log = stopped.log ? `\n\nThe full log: ${stopped.log}` : "";
+function reportWords(waiting, fixed) {
+  const lines = waiting.firstLines?.length ? `\n\nIts first error lines:\n${waiting.firstLines.join("\n")}` : "";
+  const log = waiting.log ? `\n\nThe full log: ${waiting.log}` : "";
   const quiet = "Do not quote commands, check ids or log lines unless they ask.";
-  if (stopped.kind === "check-not-run") {
+  if (waiting.kind === "check-not-run") {
     return {
       displayMessage: "Why couldn't the final check run?",
       message: "The plan's final check couldn't run, so the plan waits for the person: nothing in the code failed, and " +
@@ -126,7 +120,7 @@ function reportWords(stopped, fixed) {
         "the test machine and its log, the services and the environment it needs. Then tell the person, in plain words, in " +
         "your reply: which check couldn't run and why, and what they should do: tell me when it's sorted: your next message " +
         "carries the plan on and runs the check again; or what only they can do. " +
-        `${quiet}\n\nWhy it couldn't run: ${stopped.message}${log}`
+        `${quiet}\n\nWhy it couldn't run: ${waiting.message}${log}`
     };
   }
   const tried = fixed ? "Vibe64 already had the AI fix it once and ran the check again, which failed again"
@@ -139,7 +133,7 @@ function reportWords(stopped, fixed) {
       `or the code, and the evidence), what was tried (${tried}), and what they should do next: once an environmental cause ` +
       "is fixed, tell me when it's sorted: your next message carries the plan on and runs the check again; a decision only " +
       `they can make; or a fix outside the code. ${quiet}` +
-      `\n\nThe failure: ${stopped.message}${lines}${log}`
+      `\n\nThe failure: ${waiting.message}${lines}${log}`
   };
 }
 
@@ -352,8 +346,8 @@ function createAssistantRoutingPlanChecks({
       const own = state?.messageId === pending.messageId && state.planVerification?.status === "running" && !state.stopped;
       const request = own ? state : pending.request;
       try {
-        // A pass on a tree a message's answer has changed since counts for the tree it ran on only: Resume runs what
-        // the new tree needs.
+        // A pass on a tree a message's answer has changed since counts for the tree it ran on only: the person's
+        // next message runs it on the new tree.
         const changed = !own && !checkStop(answer) && tree && await treeIdentity(pending.session).catch(() => "") !== tree;
         if (changed) {
           // Never rerun by itself: the person's next message runs it on the new code.
@@ -487,7 +481,7 @@ function createAssistantRoutingPlanChecks({
       plan = await readWorkPlan(context);
     }
     if (!plan) return waitWithRequest(context, state, failed);
-    await records.recordPlanState(context, { on: true, phase: "building", automaticFix: "used" }, { partOnly: false });
+    await records.recordPhase(context, "building", { automaticFix: "used" });
     await records.writeNotice(context, noticeOf, { messageId: `assistant-plan-check-fixing:${noticeKey(noticeOf)}`, text: AUTOMATIC_FIX_NOTICE });
     endWithPlan(state);
     for (const field of ["planVerification", "wholeChecks", "checkAfterAnswer"]) delete state[field];
@@ -527,7 +521,7 @@ function createAssistantRoutingPlanChecks({
    * @param {"fix" | "report"} explains
    * @param {{ fixed: boolean, failed: ReturnType<typeof planWaiting>, noticeOf: object }} how
    */
-  async function explainStop(context, current, explains, { fixed, failed, noticeOf }) {
+  async function explainFailure(context, current, explains, { fixed, failed, noticeOf }) {
     if (!current) return;
     if (explains === "fix") return fixOnce(context, current, failed, noticeOf);
     return reportFailure(context, current, fixed);
@@ -552,7 +546,7 @@ function createAssistantRoutingPlanChecks({
     const { at: _at, ...record } = planState;
     await records.recordPlanState(context, { ...record, waiting }, { partOnly: false });
     if (when === "never" || !current || current.stopped) return;
-    await explainStop(context, current, owed, { fixed: planState.automaticFix === "used", failed: waiting, noticeOf: current });
+    await explainFailure(context, current, owed, { fixed: planState.automaticFix === "used", failed: waiting, noticeOf: current });
   }
 
   /**
@@ -565,10 +559,12 @@ function createAssistantRoutingPlanChecks({
    * turn, whose reply explains it, a message's request the check ran beside (E81) included; the AI's own check turn is
    * its own report. While the person's own turn runs, the fix or report is owed, and that turn's end starts it
    * (owedAtTurnEnd).
+   * @param {ReturnType<typeof checkStop>} failure why the check leaves the plan waiting (planWaiting's fields), or null:
+   *   it passed
    * @returns {Promise<object | null>} what afterCheck does after the lock: saveFinished's input, or null
    */
-  async function checkEnded(context, state, stop, run = null, { saves = true, suitePassed = Boolean(run) } = {}) {
-    if (stop) {
+  async function checkEnded(context, state, failure, run = null, { saves = true, suitePassed = Boolean(run) } = {}) {
+    if (failure) {
       const planState = await readPlanState(context).catch(() => null);
       const fixed = planState?.automaticFix === "used";
       // A check whose request a message replaced (`saves` false) is the plan's alone: every request of the chat's is
@@ -578,10 +574,11 @@ function createAssistantRoutingPlanChecks({
       // host's run that leaves the plan waiting gets the report turn; the AI's own check turn is its own report. A
       // stopped check has nothing to explain: its message says so, and the person's next message runs it again. A check
       // that ends while the person paused the plan records its result and starts nothing after it (15 Dec 2026).
-      const explains = planState?.on === false ? "" : stop.reason === "check-failed" && !fixed && !["custom", "fix"].includes(state.mode) ? "fix"
-        : run && stop.reason !== "check-stopped" ? "report" : "";
-      const afterFix = stop.reason === "check-failed" && fixed ? { summary: CHECK_FAILED_AFTER_FIX } : {};
-      const failed = waitingOf({ ...afterFix, ...stop });
+      const explains = planState?.on === false ? "" : failure.kind === "check-failed" && !fixed && !["custom", "fix"].includes(state.mode) ? "fix"
+        : run && failure.kind !== "check-stopped" ? "report" : "";
+      // The host's own short line (stopped after its failure limit) stays; otherwise one after the fix says so.
+      const afterFix = failure.kind === "check-failed" && fixed ? { why: CHECK_FAILED_AFTER_FIX } : {};
+      const failed = planWaiting({ ...afterFix, ...failure });
       // The fix now goes on the chat's request as it is: the check's own, or the answered message's that replaced it.
       const current = saves ? state : await read(context.runtime.store, context.session.sessionId);
       if (explains === "fix" && when === "now" && current) {
@@ -589,10 +586,10 @@ function createAssistantRoutingPlanChecks({
         return null;
       }
       const owed = when === "after-answer" && explains ? { owed: explains } : {};
-      const waiting = waitingOf({ ...afterFix, ...stop, ...owed });
+      const waiting = planWaiting({ ...afterFix, ...failure, ...owed });
       if (saves) await waitWithRequest(context, state, waiting);
       else await records.waitForPerson(context, waiting);
-      if (when === "now" && explains) await explainStop(context, current, explains, { fixed, failed, noticeOf: state });
+      if (when === "now" && explains) await explainFailure(context, current, explains, { fixed, failed, noticeOf: state });
       return null;
     }
     const plan = await readWorkPlan(context);
@@ -632,14 +629,14 @@ function createAssistantRoutingPlanChecks({
    * @param {boolean} fixed the plan's automatic fix ran before this failure
    */
   async function reportFailure(context, state, fixed) {
-    const stopped = (await readPlanState(context))?.waiting;
-    if (!stopped) return;
+    const waiting = (await readPlanState(context))?.waiting;
+    if (!waiting) return;
     // What the request still kept of its own step (an answered message's outcome, say) ends with it.
     endWithPlan(state);
     Object.assign(state, { planInvolved: false, planReview: false, workflow: false, review: false, reason: "conversation", resolvedMode: "senior" });
     delete state.wholeChecks;
     await records.prepareFollowup(context, state, null);
-    state.followup = { ...state.followup, ...reportWords(stopped, fixed) };
+    state.followup = { ...state.followup, ...reportWords(waiting, fixed) };
     state.status = "working";
     await records.save(context, state);
     try {
@@ -666,9 +663,9 @@ function createAssistantRoutingPlanChecks({
    */
   function checkTurnEnded(context, state, outcome) {
     if (outcome?.decision === "complete") return checkEnded(context, state, null, null, { suitePassed: true });
-    const stop = outcome ? { reason: "check-failed", message: outcome.explanation }
-      : { reason: "check-not-run", message: "The AI's turn that ran the plan's final check ended without reporting how it went." };
-    return checkEnded(context, state, stop);
+    const failure = outcome ? { kind: "check-failed", message: outcome.explanation }
+      : { kind: "check-not-run", message: "The AI's turn that ran the plan's final check ended without reporting how it went." };
+    return checkEnded(context, state, failure);
   }
 
   return Object.freeze({
@@ -684,4 +681,4 @@ function createAssistantRoutingPlanChecks({
   });
 }
 
-export { AUTOMATIC_FIX_NOTICE, checkStop, createAssistantRoutingPlanChecks, reportWords, runFacts };
+export { AUTOMATIC_FIX_NOTICE, checkStop, checkingNow, createAssistantRoutingPlanChecks, reportWords };

@@ -97,6 +97,11 @@ test("the plan bar gives five texts: working, checking, waiting for you, paused 
   assert.equal(workPlanBackgroundWork({ step: "completed", planState: checking() }), "the full test suite");
   assert.equal(workPlanBackgroundWork({ step: "completed", planState: working }), "");
   assert.equal(workPlanBackgroundWork(null), "");
+  // Paused during its final check, the check still runs to its end (Pause interrupts nothing), so the working line keeps
+  // naming it; once it waits for the person, nothing runs.
+  assert.equal(workPlanBackgroundWork({ step: "completed", planState: checking({ on: false, part }) }), "the full test suite, part 2 of 4");
+  assert.equal(workPlanBackgroundWork({ step: "completed", planState: checking({ on: false, waiting: planWaiting({ kind: "check-failed" }) }) }), "");
+  assert.equal(workPlanBackgroundWork({ step: "completed", planState: checking({ waiting: planWaiting({ kind: "check-failed" }) }) }), "");
   assert.equal(workPlanStatusLine({ step: "completed" }), "Plan done");
   // Waiting for you: its kind's words, or the wait's own; a failed check's line names no part (the owner, 9 Dec 2026: a
   // short plain headline, no internal labels).

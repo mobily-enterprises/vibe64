@@ -20,6 +20,19 @@ const WAITING_WHY = Object.freeze({
 });
 const CHECK_FAILED_AFTER_FIX = "the final check still fails after one fix";
 const PLAN_STOP_AFTER_FIX = "tests still failing after one fix";
+// What the person's Stop leaves of a running final check now (assistantRoutingCancellation.js): no check runs, so the
+// plan waits with its check stopped. Paused in Checking with no `waiting` is a check still running (planChecking).
+const CHECK_STOPPED_MESSAGE = "The plan's final check was stopped at your request: your next message runs it again.";
+// How to go on, as the release before wrote it into a stop's message (its turnInterruptions.js interruptionStop and
+// notResumed with Retry, NEEDS_ANSWER, checkStop, reconcile and startPlanReview), and as this release says it.
+const RETRY_WORDS = Object.freeze([
+  ["The AI needs your answer: reply in chat, then press Retry to carry the plan on.",
+    "The AI needs your answer: your reply in chat carries the plan on."],
+  ["doesn't start by itself in this chat: Retry starts it.", "doesn't start by itself in this chat: your next message starts it."],
+  [": Retry runs it again.", ": your next message runs it again."],
+  ["Choose Retry to try again.", "Send a message to go on."],
+  ["choose Retry.", "send a message."]
+]);
 const PHASES = Object.freeze(["building", "checking"]);
 // A plan's record is small: assistantWorkPlan.js reads at most 1 MiB of it.
 const RECORD_LIMIT = 1024 * 1024;
@@ -37,6 +50,9 @@ const currentRecord = (record) => record.schemaVersion === 2 && typeof record.on
   (record.waiting === undefined || typeof record.waiting?.kind === "string") &&
   (record.automaticFix === undefined || record.automaticFix === "used");
 
+/** A stop's message with the release before's Retry words (RETRY_WORDS) as this release says them. */
+const currentWords = (message) => RETRY_WORDS.reduce((text, [before, now]) => text.replaceAll(before, now), String(message || "").trim());
+
 /**
  * A waiting plan's facts, as shared/planState.js's planWaiting keeps them: its message, and for a final check its part,
  * its first 20 error lines, its check's id and log, and what it still owes the person.
@@ -45,7 +61,7 @@ function waitingFacts(stopped) {
   const lines = Array.isArray(stopped.firstLines) ? stopped.firstLines.filter((line) => typeof line === "string").slice(0, 20) : [];
   const checkId = typeof stopped.checkId === "string" ? stopped.checkId : "";
   return {
-    message: String(stopped.message || "").trim(),
+    message: currentWords(stopped.message),
     ...(stopped.part ? { part: stopped.part } : {}),
     ...(lines.length ? { firstLines: lines } : {}),
     ...(checkId ? { checkId, log: typeof stopped.log === "string" && stopped.log ? stopped.log : `vibe64-helper check follow ${checkId}` } : {}),
@@ -55,9 +71,10 @@ function waitingFacts(stopped) {
 
 /**
  * A schemaVersion 1 record (`{ state, at, part?, stopped? }`) as the schemaVersion 2 one, the plan kept as it was:
- * Building or Checking stays on; the person's Stop, or their message that stopped it, becomes Paused; the AI's wait for
- * something outside the chat waits for it in the AI's words; any other stop waits for the person, with its reason's new
- * words and its facts, and a stop after the one automatic fix records that fix as used.
+ * Building or Checking stays on; the person's Stop, or their message that stopped it, becomes Paused (in its final
+ * check, with that check stopped, since none runs); the AI's wait for something outside the chat waits for it in the
+ * AI's words; any other stop waits for the person, with its reason's new words and its facts, and a stop after the one
+ * automatic fix records that fix as used.
  * @param {object} saved the record as read
  * @param {string} filePath where it is, for the refusal
  */
@@ -70,7 +87,10 @@ function recordV2(saved, filePath) {
   const stopped = saved.stopped;
   if (!isRecord(stopped) || !PHASES.includes(stopped.stoppedIn)) throw unreadable(filePath, "no stop it can read");
   const phase = stopped.stoppedIn;
-  if (stopped.reason === "stop" || stopped.reason === "message") return { on: false, phase, ...at };
+  if (stopped.reason === "stop" || stopped.reason === "message") {
+    if (phase === "building") return { on: false, phase, ...at };
+    return { on: false, phase, ...at, waiting: { kind: "check-stopped", why: WAITING_WHY["check-stopped"], message: CHECK_STOPPED_MESSAGE } };
+  }
   if (stopped.reason === "wait") {
     const why = String(stopped.summary || "").trim();
     if (!why) throw unreadable(filePath, "a wait without what it waits for");

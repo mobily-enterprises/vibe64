@@ -48,8 +48,9 @@ const PLAN_PAUSED_NOTE = "This chat's plan is paused by the person: answer or do
 // What both hear of saves: automatic save waits until the plan's final check passes (automaticSaveWait.js).
 const PLAN_SAVE_WAITS = "Nothing is saved automatically until the plan's final check passes, and vibe64-helper session save " +
   "refuses: never say this work will be saved automatically.";
-// What a message that isn't the person's own (Colleague's) hears while the plan waits for the person: only the person's
-// own next message carries it on (the owner, 15 Dec 2026), so this one is a request of its own.
+// What a message that doesn't carry the plan on hears while the plan waits for the person (Colleague's, or the person's
+// own that runs a pass or a goal's turn): only the person's own next message carries it on (the owner, 15 Dec 2026), so
+// this one is a request of its own.
 const PLAN_WAITING_NOTE = "This chat's plan is waiting for the person, and only their own next message carries it on: " +
   "answer the message below as a request of its own, without working the plan, ticking it or reporting it finished.";
 // What a turn that starts while the plan's final check runs on the host hears before its message: the check goes on, and
@@ -254,8 +255,8 @@ function createAssistantRoutingDelivery({
     // receives, as a commit range in the message is Deslop's. A run sent by
     // name, as Run in Passes sends Genesis's own request, goes verbatim.
     let request = state.task === "ui-pass" && !state.input.genesisTask ? uiPassRequest(input.message) : input.message;
-    // The plan's Review and Deslop that the person's message or Resume starts, which adds no words of its own: its request, with
-    // Genesis's requests last. One a message carries on, after the AI's wait (admission joins it), leads with that message.
+    // The plan's Review and Deslop that the person's message or Resume starts, which adds no words of its own: its request,
+    // with Genesis's requests last. One the person's message carries on (admission joins it) leads with that message.
     if (planReview && !followup) {
       request = [state.steering?.length ? input.message : "", await records.planReviewMessage(context)].filter(Boolean).join("\n\n");
     }

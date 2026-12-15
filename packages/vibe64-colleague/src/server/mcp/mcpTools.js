@@ -326,20 +326,21 @@ function createMcpTools({
         "Resume turns it back on), finished, failed, idle); needsUser when the chat waits for the person: a question, or a plan waiting " +
         "for them, whose waitsFor is its line (\"Waiting for you: <why>\", or \"Waiting for: <what>\" when its AI waits for something " +
         "outside the chat) and which the person's own next message carries on, never yours), whether its work is saved, and whether it " +
-        "is behind main.",
+        `is behind main. It reads the first ${MAX_LIST_SESSIONS} sessions; moreSessions counts the ones it left out.`,
       inputSchema: object({ projectSlug: PROJECT }, ["projectSlug"]),
       annotations: { readOnlyHint: true },
       async run(call, args) {
         const projectSlug = text(args, "projectSlug");
         const listed = await run(call, ACTIONS.SESSIONS_LIST, {}, { projectSlug });
-        const sessions = (listed.sessions || []).slice(0, MAX_LIST_SESSIONS);
+        const all = listed.sessions || [];
+        const sessions = all.slice(0, MAX_LIST_SESSIONS);
         // A few sessions at a time: each reading inspects its chat and its work (Git) under the person's access.
         const states = [];
         for (let index = 0; index < sessions.length; index += SESSION_READS_AT_ONCE) {
           const batch = sessions.slice(index, index + SESSION_READS_AT_ONCE);
           states.push(...await Promise.all(batch.map(session => sessionState(call, projectSlug, session))));
         }
-        return { projectSlug, sessions: states };
+        return { projectSlug, sessions: states, ...(all.length > sessions.length ? { moreSessions: all.length - sessions.length } : {}) };
       }
     },
     {
@@ -406,7 +407,8 @@ function createMcpTools({
       name: "answer_question",
       title: "Answer a question",
       description: "Answer the questions a session's chat waits on, as its question panel does: each by its number with one " +
-        "of its options (or your own words), plus optional context. read_chat lists them.",
+        "of its options (or your own words), plus optional context. read_chat lists them. Like send_message, it is a request " +
+        "of its own: a plan waiting for the person stays waiting, since only their own answer carries it on.",
       inputSchema: object({
         projectSlug: PROJECT,
         sessionId: SESSION,

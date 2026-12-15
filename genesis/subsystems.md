@@ -904,7 +904,11 @@ the shared rules in Session runtime's `assistantRouting.js` and
 outcomes, the plan's simple state (`shared/planState.js`: on until the person pauses it,
 Building with its Review and Deslop last, then Checking, then Done; waiting for
 the person, still on, where it can't go on by itself, until their next message;
-Paused until their Resume), the
+Paused until their Resume: one record beside the plan, `plans/state.json`, with
+the person's flag, its phase, why it waits and its one automatic fix, which the
+state upgrade `20261215-plan-on-flag`, `planOnFlagUpgrade.js`, moved every
+earlier record to), the person's Pause and Resume (`controlPlan` in
+`assistantRoutingAdmission.js`), the
 plan's finish (`assistantRoutingPlanFinish.js`: archive, automatic save) and its
 final check after the Review and Deslop (`assistantRoutingPlanChecks.js`; skipped, the plan Done at once, when the
 chat's "Run full test suite after plan" is off; after a failed check, one automatic fix, then one report-only turn). Owns when the project's full

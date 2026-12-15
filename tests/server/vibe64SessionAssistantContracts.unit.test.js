@@ -54,6 +54,19 @@ test("Colleague's selection tool takes no after-plan passes and says a plan's Re
   assert.match(description, /Other passes run only when the person starts them/u);
 });
 
+// 15 Dec 2026: a plan is on until the person pauses it. Colleague reads a paused plan as paused (planPaused), waiting for
+// nobody even with why it waited kept for its Resume; on, the same plan waits for the person, with its line.
+test("the session tools tell Colleague a paused plan, which waits for nobody, and a waiting one, which needs the person", async () => {
+  const planWaiting = { kind: "question", why: "the AI asked you something" };
+  const paused = { ok: true, sessionId: "s1", status: "active", planChecking: false, planWaiting, planPaused: true };
+  const on = { ...paused, planPaused: undefined };
+  const shown = tools.session.transformResult({ ...paused, sessions: [paused, on] }, { input: {} });
+  assert.deepEqual([shown.planPaused, shown.needsUserInput, shown.waitsFor], [true, undefined, undefined]);
+  assert.deepEqual(shown.sessions.map((session) => [session.planPaused, session.needsUserInput, session.waitsFor]),
+    [[true, undefined, undefined], [undefined, true, "Waiting for you: the AI asked you something"]]);
+  assert.deepEqual((await tools.session.output.schema.create(shown)).errors, {});
+});
+
 test("projections copy only declared values of the declared type", () => {
   const output = tools.repositoryHistory.transformResult({ ok: true, code: 7, hasMore: "yes", nextCursor: "c" });
   assert.deepEqual(output, { ok: true, nextCursor: "c" });

@@ -283,8 +283,13 @@ test("a paused plan is its progress with Resume, never held by a turn, and Stop 
   assert.deepEqual(next({ step: paused, planControls: true, busy: "message" }).primary.waits, "available once your message is sent");
   assert.equal(next({ step: paused, planControls: true, pendingAction: "resume" }).primary.progress, "Resuming…");
   // A completed plan paused before its final check passed has no items left to count.
-  assert.equal(next({ step: { step: "completed", planState: record({ phase: "checking", on: false }) }, planControls: true }).headline,
-    "Paused · every item built");
+  const pausedChecking = next({ step: { step: "completed", planState: record({ phase: "checking", on: false }) }, planControls: true });
+  assert.equal(pausedChecking.headline, "Paused · every item built");
+  // Paused during its final check, which still runs to its end with no AI turn: its Stop stays beside Resume, as the
+  // running card's was, until the check records its result.
+  assert.deepEqual([pausedChecking.primary?.kind, pausedChecking.secondary], ["resume", STOP]);
+  assert.equal(next({ step: { step: "completed", planState: waits({ kind: "check-failed" }, { phase: "checking", on: false }) },
+    planControls: true }).secondary, null, "a check that ended has nothing to stop");
   // A paused plan's card comes before the AI's questions (which wait in the message box) and a request's error.
   assert.equal(next({ step: paused, planControls: true, questions: 1 }).state, "paused");
   assert.equal(next({ step: paused, planControls: true,

@@ -413,13 +413,14 @@ const PLAN_SUITE = "the full test suite";
 
 /**
  * What a plan waits on in the background, as the chat's working line names it: "the full test suite, part 2 of 9" (its
- * part once the host runs one), or "" when its full test suite isn't running.
+ * part once the host runs one), or "" when its full test suite isn't running. It runs while the record is in its final
+ * check and waits for no one, paused or not: Pause lets a running check finish (the server's planChecking reads it so).
  * @param {object | null} step the plan's step, with its planState
  */
 function workPlanBackgroundWork(step) {
-  const current = step?.planState ? workPlanState(step) : null;
-  if (current?.state !== "checking") return "";
-  return current.part ? `${PLAN_SUITE}, part ${current.part.index} of ${current.part.count}` : PLAN_SUITE;
+  const record = step?.planState;
+  if (record?.phase !== "checking" || record.waiting) return "";
+  return record.part ? `${PLAN_SUITE}, part ${record.part.index} of ${record.part.count}` : PLAN_SUITE;
 }
 
 // The plan's states in a word each, as the plan panel shows the current plan.

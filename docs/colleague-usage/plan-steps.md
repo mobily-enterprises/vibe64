@@ -87,7 +87,9 @@ list of passes, and no pass runs after it: run passes from
   check, finishes and records its result, and nothing of the plan starts after
   it. While it is paused your messages are ordinary chat: the AI answers them
   without working the plan. **Resume** turns it back on and goes on with its
-  next step (its next turn, its Review and Deslop, or its final check).
+  next step (its next turn, its Review and Deslop, or its final check); a plan
+  that was waiting for you when you paused it shows **Waiting for you** again,
+  and your next message carries it on.
 
 While the plan is Checking, Waiting for you or Paused, nothing saves its work
 by itself (see [What the chat shows](chat-settings.md#what-the-chat-shows)).
@@ -173,7 +175,9 @@ the plan's next step:
   and where the full log is) and to look at the environment the checks ran in
   before the code, so failures the machine caused don't send it chasing bugs
   in the app. With nothing to change, it says why and reports the plan
-  finished, so the Review and Deslop and the final check run again;
+  finished, so the Review and Deslop and the final check run again. Your
+  message also gives the plan back its one automatic fix: if the check fails
+  again, the AI fixes it once by itself before the plan waits for you;
 - at a final check that couldn't run, was stopped or ran on changed code, or
   a plan its Review and Deslop already completed: your message is answered,
   and the whole Verification runs again once that answer ends;
@@ -191,7 +195,8 @@ screen. **Pause** interrupts nothing: the turn or check that runs finishes, and
 nothing of the plan starts after it. **Resume** with nothing running goes on
 with the plan's next step at once, shown in the chat as **Resume**; while a
 turn of the plan or its check still runs, it only turns the plan back on, and
-that turn's end goes on. **Stop** ends the AI's turn now, and stops a running
+that turn's end goes on; and a plan that was waiting for you shows its wait
+again, for your next message to carry on. **Stop** ends the AI's turn now, and stops a running
 final check; the plan stays on and waits for you (**Waiting for you: you
 stopped the AI's turn**, or **the final check was stopped**).
 

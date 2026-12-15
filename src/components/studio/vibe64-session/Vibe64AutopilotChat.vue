@@ -571,7 +571,6 @@ async function sendComposerMessage() {
     return false;
   }
   stopTypingOnSubmit();
-  // Typed words are always a message (15 Dec 2026): no button is pressed by typing its words.
   return submitDraft();
 }
 

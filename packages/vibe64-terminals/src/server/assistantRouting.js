@@ -179,7 +179,7 @@ function createAssistantRouting({
     onTiming,
     resolveSessionStart,
     logger,
-    // The outcomes, made next, own the plan's final check; the person's message reaches it when it is sent.
+    // The outcomes, made next, own the plan's final check, which the person's Resume starts at a plan paused before it.
     planChecker: {
       begin: (...args) => outcomes.beginPlanCheck(...args),
       start: (...args) => outcomes.startPlanCheck(...args)

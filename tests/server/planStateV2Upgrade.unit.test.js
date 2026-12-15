@@ -6,9 +6,9 @@ import path from "node:path";
 import test from "node:test";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import planOnFlag from "../../packages/vibe64-core/src/server/stateUpgrades/20261215-plan-on-flag.js";
-import { readPlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { planChecking, readPlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { __testables, upgradePlanOnFlag } from "../../packages/vibe64-terminals/src/server/planOnFlagUpgrade.js";
-import { CHECK_FAILED_AFTER_FIX, PLAN_WAITING_WHY } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { CHECK_FAILED_AFTER_FIX, PLAN_WAITING_WHY, planRunState } from "../../packages/vibe64-terminals/src/shared/planState.js";
 
 // 20261215-plan-on-flag: a plan is on until the person pauses it. Every plan record a release before it saved
 // (schemaVersion 1, with a Stopped state) keeps the plan as it was in schemaVersion 2: a Stopped plan waits for the
@@ -29,8 +29,41 @@ test("building and checking stay on, in their phase, with the check's part", () 
 test("the person's Stop, or the message that stopped the plan, becomes Paused in the phase it stopped in", () => {
   assert.deepEqual(convert(stoppedIn("building", { reason: "stop", summary: "you pressed Stop", message: "Stopped at your request." })),
     { on: false, phase: "building", at: AT });
-  assert.deepEqual(convert(stoppedIn("checking", { reason: "message", summary: "you sent a message", message: "You sent a message." })),
-    { on: false, phase: "checking", at: AT });
+  // Stopped in its final check, no check runs: Paused with the check stopped, as Stop leaves a running check now. Paused
+  // Checking with no `waiting` is a check still running (planChecking), which would keep the session Checking for good.
+  const checkStopped = { kind: "check-stopped", why: PLAN_WAITING_WHY["check-stopped"],
+    message: "The plan's final check was stopped at your request: your next message runs it again." };
+  for (const [reason, message] of [["message", "You sent a message while the plan was running: Retry goes on with it."],
+    ["stop", "Stopped at your request: Retry goes on with the plan."]]) {
+    assert.deepEqual(convert(stoppedIn("checking", { reason, summary: "you sent a message", message })),
+      { on: false, phase: "checking", at: AT, waiting: checkStopped }, reason);
+  }
+});
+
+// The release before wrote how to go on into a stop's message ("Choose Retry to try again."), which the person reads under
+// the plan's line and the AI reads in its turn: each becomes the words that carry the plan on now, never Retry.
+test("the release before's Retry words in a stop's message become what carries the plan on now", () => {
+  for (const [reason, phase, message, now] of [
+    ["interrupted", "building", "The AI engine stopped. Choose Retry to try again.", "The AI engine stopped. Send a message to go on."],
+    ["interrupted", "building", "Codex is signed out. Sign in to it again in AI Accounts, then choose Retry.",
+      "Codex is signed out. Sign in to it again in AI Accounts, then send a message."],
+    ["interrupted", "building", "Codex reached its usage limit. Once the limit resets, choose Retry.",
+      "Codex reached its usage limit. Once the limit resets, send a message."],
+    ["interrupted", "building", "Vibe64 could not resume this turn after the restart: busy. Choose Retry to try again.",
+      "Vibe64 could not resume this turn after the restart: busy. Send a message to go on."],
+    ["interrupted", "checking", "The editor stopped unexpectedly while the plan's final check ran: Retry runs it again.",
+      "The editor stopped unexpectedly while the plan's final check ran: your next message runs it again."],
+    ["check-stopped", "checking", "The plan's final check was stopped before it finished: Retry runs it again.",
+      "The plan's final check was stopped before it finished: your next message runs it again."],
+    ["ended", "building", "Every item is proven. Its Review and Deslop doesn't start by itself in this chat: Retry starts it.",
+      "Every item is proven. Its Review and Deslop doesn't start by itself in this chat: your next message starts it."],
+    ["question", "building", "The AI needs your answer: reply in chat, then press Retry to carry the plan on.",
+      "The AI needs your answer: your reply in chat carries the plan on."]
+  ]) {
+    const { waiting } = convert(stoppedIn(phase, { reason, message }));
+    assert.equal(waiting.message, now, message);
+    assert.doesNotMatch(waiting.message, /Retry/u, message);
+  }
 });
 
 test("the AI's wait for something outside the chat waits for it, in the AI's words", () => {
@@ -108,6 +141,9 @@ test("the numbered upgrade refuses without its owner, checks without writing, co
   await put(path.join(helperPlans, "state.json"), json(stoppedIn("building", { reason: "question", message: "Which table?" })));
   // A Checking plan in a closing session, and a v2 record beside an earlier editor's passed Verification.
   await put(path.join(closingSessionsRoot, "closing-one/plans/state.json"), json(v1({ state: "checking", part: "lint" })));
+  // A plan the person stopped during its final check: Paused, and no check runs.
+  await put(path.join(activeSessionsRoot, "stopped-check/plans/state.json"),
+    json(stoppedIn("checking", { reason: "stop", summary: "you pressed Stop", message: "Stopped at your request." })));
   const current = json({ schemaVersion: 2, on: true, phase: "building", at: AT });
   await put(path.join(activeSessionsRoot, "current/plans/state.json"), current);
   await put(path.join(activeSessionsRoot, "current/plans/verification.json"), json({ schemaVersion: 1, status: "passed" }));
@@ -130,6 +166,9 @@ test("the numbered upgrade refuses without its owner, checks without writing, co
     waiting: { kind: "question", why: PLAN_WAITING_WHY.question, message: "Which table?" } });
   assert.deepEqual(JSON.parse(await readFile(path.join(closingSessionsRoot, "closing-one/plans/state.json"), "utf8")),
     { schemaVersion: 2, on: true, phase: "checking", at: AT, part: "lint" });
+  const stoppedCheck = { runtime: { store }, session: { sessionId: "stopped-check" } };
+  assert.deepEqual([planRunState(await readPlanState(stoppedCheck)), await planChecking(stoppedCheck)], ["paused", false],
+    "a plan stopped in its final check reads Paused, its check not running");
   assert.equal(await readFile(path.join(activeSessionsRoot, "current/plans/state.json"), "utf8"), current, "a v2 record is left byte for byte");
   await assert.rejects(readFile(path.join(activeSessionsRoot, "current/plans/verification.json")), { code: "ENOENT" });
   await assert.rejects(readFile(path.join(activeSessionsRoot, "verified/plans/verification.json")), { code: "ENOENT" });

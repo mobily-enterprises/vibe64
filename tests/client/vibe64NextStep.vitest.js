@@ -538,6 +538,8 @@ it("offers Pause beside a working or checking plan's Stop, as a text button, and
     expect(buttons[1].attributes, name).not.toMatch(/v-btn--variant-flat/u);
     const pausing = await renderStep(assistantNextStep({ ...input, planControls: true, pendingAction: "pause", mode: "auto" }));
     expect(pausing, name).toContain("Pausing…");
+    // Stop stays where it was while Pause is sent: the row neither loses it nor shifts under the person's finger.
+    expect(buttonsOf(row(pausing)).map(({ label }) => label)[0], name).toBe("Stop");
   }
   // A plain chat's answer, or a plan not started, has Stop alone; so has a chat that can't control its plan.
   expect(assistantNextStep({ request: running, step: { ...working, planState: null, built: 0 }, running: true, planControls: true }).primary).toBe(null);

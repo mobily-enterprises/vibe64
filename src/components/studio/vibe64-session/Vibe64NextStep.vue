@@ -117,8 +117,8 @@ import { turnStopSentence } from "@local/vibe64-terminals/shared/turnStopText";
 // its actions, the next step the one filled button. More opens the rest: its supporting line, what comes next, why an
 // action waits, its Details and, on a phone or in a chat column too narrow for them, the secondary actions the row has
 // no room for (Stop and Pause stay on it). It closes again whenever the step changes; an action's error stays in view
-// as one cut line. A plan waiting for the person, or paused, is this same one-row card (15 Dec 2026: no Stopped card,
-// no Retry or Fix it): its line, Pause or Resume, and behind More how it goes on.
+// as one cut line. A plan waiting for the person, or paused, is this same one-row card: its line, Pause or Resume, and
+// behind More how it goes on.
 const props = defineProps({
   // assistantNextStep's step, null when nothing waits or runs.
   step: { type: Object, default: null },
@@ -172,10 +172,11 @@ const ROW_ROOM_PX = 448;
 const compact = computed(() => phone.value || cardWidth.value > 0 && cardWidth.value < ROW_ROOM_PX);
 const moreId = `vibe64-next-step-more-${useId()}`;
 const open = ref(false);
-// No secondary action is offered while the primary is submitted. Stop and Pause stay one tap away on the row; any other
-// (View plan), and Report a problem, move behind More when the row has no room for them.
+// No secondary action is offered while the primary is submitted, but Stop beside a Pause being sent, which stays where
+// it was. Stop and Pause stay one tap away on the row; any other (View plan), and Report a problem, move behind More when
+// the row has no room for them.
 const pinned = computed(() => ["stop", "pause"].includes(props.step?.secondary?.kind));
-const offersSecondary = computed(() => Boolean(props.step?.secondary) && !pending.value);
+const offersSecondary = computed(() => Boolean(props.step?.secondary) && (!pending.value || primaryQuiet.value));
 const rowSecondary = computed(() => offersSecondary.value && (pinned.value || !compact.value));
 const movedSecondary = computed(() => offersSecondary.value && !pinned.value && compact.value);
 const reportOnRow = computed(() => reportable.value && !compact.value);

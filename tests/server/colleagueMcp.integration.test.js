@@ -729,6 +729,27 @@ test("a session whose plan's full test suite runs is in the background state, ke
   assert.match(description, /background \(waiting on background commands, such as the plan's full test suite\)/u);
 });
 
+// list_sessions reads the first 30 sessions' chats and work; a project with more says how many it left out, so the
+// client never takes the first 30 for every session (a waiting plan among the rest would go unseen).
+test("list_sessions names how many sessions it left out past its first 30", { timeout: 30000 }, async t => {
+  projectAccess.many = new Set(["ada"]);
+  for (let index = 0; index < 32; index += 1) chat(`many-${String(index).padStart(2, "0")}`, "many");
+  chat("few-one", "few");
+  projectAccess.few = new Set(["ada"]);
+  t.after(() => {
+    delete projectAccess.many;
+    delete projectAccess.few;
+    for (const [sessionId, value] of chats) if (["many", "few"].includes(value.projectSlug)) chats.delete(sessionId);
+  });
+  const { client } = await signIn("Many watcher", "ada");
+  t.after(() => client.close());
+  const many = (await call(client, "list_sessions", { projectSlug: "many" })).value;
+  assert.deepEqual([many.sessions.length, many.moreSessions], [30, 2]);
+  assert.equal((await call(client, "list_sessions", { projectSlug: "few" })).value.moreSessions, undefined);
+  const description = (await client.listTools()).tools.find(tool => tool.name === "list_sessions").description;
+  assert.match(description, /moreSessions/u);
+});
+
 // 9 Dec 2026: a session whose plan stopped at its final check was listed "finished" with no needsUser, as its request had
 // ended. Since 15 Dec 2026 the plan stays on and waits for the person instead: the session waits for the person, with the
 // plan's waiting line, whatever it waits for, even while an AI turn of the person's runs beside it.
@@ -768,6 +789,10 @@ test("a session whose plan waits for the person is waiting for them, with its wa
   const description = tools.find(tool => tool.name === "list_sessions").description;
   assert.match(description, /the person's own next message carries on, never yours/u);
   assert.doesNotMatch(tools.map(tool => tool.description).join(" "), /Retry|Fix it|stopped plan/u);
+  // Colleague's answer to the plan's question is a message of its own too: only the person's own answer carries it on.
+  for (const name of ["send_message", "answer_question"]) {
+    assert.match(tools.find(tool => tool.name === name).description, /a plan waiting for the person stays waiting/u, name);
+  }
 });
 
 // 14 Dec 2026: a session whose plan's AI waited on another session's commit was listed with "the AI needs your answer".

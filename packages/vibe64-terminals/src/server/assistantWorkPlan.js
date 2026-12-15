@@ -153,8 +153,8 @@ function writeItemCheck(context, record) {
 // The plan's record (shared/planState.js), schemaVersion 2 since 15 Dec 2026: the person's on/off flag, where the plan
 // is (Building or Checking), and, when it can't go on by itself, why it waits for the person; none while the plan is
 // not running. A plan replaced or archived drops it. Earlier records (schemaVersion 1, with a Stopped state, and an
-// older editor's verification.json) are converted by their state upgrade before this release reads plans, so a record
-// in any other shape is unreadable here, never guessed.
+// older editor's verification.json) are converted by their state upgrade (20261215-plan-on-flag) before this release
+// reads plans; a record in any other shape reads as no running plan here.
 function planStatePath(context) {
   return path.join(planDirectory(context), "state.json");
 }

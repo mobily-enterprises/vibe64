@@ -17,7 +17,7 @@ import { createAssistantRoutingHandoffs } from "./assistantRoutingHandoffs.js";
 import { createAssistantRoutingInterruptions } from "./assistantRoutingInterruptions.js";
 import { NO_CHECK_RUNNER } from "./planItemChecks.js";
 import { restartResumes } from "./turnInterruptions.js";
-import { createAssistantRoutingPlanChecks } from "./assistantRoutingPlanChecks.js";
+import { checkingNow, createAssistantRoutingPlanChecks } from "./assistantRoutingPlanChecks.js";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 
@@ -170,7 +170,7 @@ function refusePlanningOutcome(state, input) {
  * Why a turn ended without a report Vibe64 can act on, in its own words (10 Dec 2026: four causes read alike as "ended
  * without reporting how far it got", and neither the person nor the AI could tell which): the turn didn't complete, it
  * reported nothing, its report named another turn, or the plan or its Progress changed after the report.
- * @returns {{ summary: string, message: string }} the stop's short words and its message
+ * @returns {{ summary: string, message: string }} the wait's short words (its `why`) and its message
  */
 function endedWithoutReport(state, run, outcome, plan) {
   const turn = `The ${state.stage} turn`;
@@ -194,10 +194,13 @@ const waitingReport = (waiting, at) => `This chat's plan is waiting for the pers
   `since ${at}` : ""}): only their own next message carries it on. Report this request's outcome without the plan's ` +
   "revisions, and never say the plan's next step runs.";
 
-/** Whether the plan's state record says Checking and was written before `since` (an ISO time; "" is never). */
+/**
+ * Whether the plan's record says its final check runs (checkingNow: paused or not, as Pause lets a running check finish)
+ * and was written before `since` (an ISO time; "" is never).
+ */
 async function checkingBefore(context, since) {
   const planState = await readPlanState(context);
-  return planRunState(planState) === "checking" && (planState.at || "") < (since || "");
+  return checkingNow(planState) && (planState.at || "") < (since || "");
 }
 
 /**
@@ -221,10 +224,11 @@ async function refuseHeldReport(context, state, input, resumes) {
 }
 
 /**
- * The plan's turn that ran as the person paused it ends its request, and nothing starts after it (decision point 2):
- * the plan keeps its phase, and Resume carries it on.
+ * Ends the request that worked the plan, and nothing starts after it: the person paused the plan as its turn ran
+ * (decision point 2: the plan keeps its phase, and Resume carries it on), or their Stop already left it waiting
+ * (assistantRoutingCancellation.js).
  */
-async function endPaused(records, context, state) {
+async function endPlanRequest(records, context, state) {
   endWithPlan(state);
   await records.save(context, state);
 }
@@ -238,7 +242,7 @@ async function endPaused(records, context, state) {
 async function checkAfterAnswer({ planChecks, records }, context, state, run, paused) {
   delete state.checkAfterAnswer;
   if (paused) {
-    await endPaused(records, context, state);
+    await endPlanRequest(records, context, state);
     return null;
   }
   if (run.state !== "completed") {
@@ -268,7 +272,7 @@ async function finalReplyConfirmed(store, sessionId, state) {
 /**
  * What a plan's turn that ended without a report after the person's message (its report made stale by their steer, or
  * the person's own turn the request took, takePersonsTurn) counts as: continue, at the plan as it is, so its step goes
- * on (item 31: only Stop stops a plan). It reported nothing, so it moves no count of turns without progress.
+ * on (item 31: a message never stops a plan). It reported nothing, so it moves no count of turns without progress.
  * @param {object} state the saved routing request
  * @param {{ revision?: string, progressRevision?: string } | null} plan the plan as the turn ended
  */
@@ -347,13 +351,13 @@ function createAssistantRoutingOutcomes({
     await records.save(context, state);
   }
 
-  // What follows a turn an interruption ended: its red entry, then its resume after an orderly restart, or its stop
-  // with the reason (assistantRoutingInterruptions.js).
+  // What follows a turn an interruption ended: its red entry, then its resume after an orderly restart, or its end with
+  // the reason, a plan waiting for the person (assistantRoutingInterruptions.js).
   const interruptions = createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger });
   const { interruptionOf, afterInterruption, resumeUnsent, stopUnrecovered } = interruptions;
   // A turn's request handed on to the turn that may do it (assistantRoutingHandoffs.js).
   const handoffs = createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAfterWrites, settleRefusedStep, serverRun });
-  // The plan's final check, Checking, and the stop that ends a plan's request (assistantRoutingPlanChecks.js).
+  // The plan's final check, Checking, and the wait for the person that ends a plan's request (assistantRoutingPlanChecks.js).
   const planChecks = createAssistantRoutingPlanChecks({
     records,
     delivery,
@@ -511,12 +515,13 @@ function createAssistantRoutingOutcomes({
   /**
    * A plan an earlier editor sent to its check before its Review and Deslop completed it (stage implementation, the
    * plan still active): the plan is Building again and that review runs (startPlanReview), so the check that follows
-   * proves the reviewed code; the earlier check's fields go with it.
+   * proves the reviewed code; the earlier check's fields go with it. A paused plan starts no review: Resume does.
    */
   async function reviewFirst(context, state, plan) {
     delete state.planVerification;
     delete state.wholeChecks;
     await records.recordPhase(context, "building");
+    if ((await readPlanState(context).catch(() => null))?.on === false) return endPlanRequest(records, context, state);
     await startPlanReview(context, state, plan);
   }
 
@@ -541,7 +546,7 @@ function createAssistantRoutingOutcomes({
     // Whether the request held messages that joined the plan and no turn received yet: only then does anything answer
     // them after the lock (answerJoined), so an ordinary turn's end takes the routing lock once.
     let joined = false;
-    // The turn's own request settles first; then a final check's stop that this turn ran beside starts what it owes.
+    // The turn's own request settles first; then a final check that failed beside this turn starts what it owes.
     const endTurn = async context => {
       const key = records.keyFor(sessionId, context);
       if (admission.isClosing() || routingState.running.has(key)) return;
@@ -580,8 +585,8 @@ function createAssistantRoutingOutcomes({
       if (interruption && await afterInterruption(sessionId, context, state, interruption)) return;
       // Whether this request works the chat's plan, as the plan's state says (worksPlan): read once, as the turn ended.
       const works = await worksPlan(context, state);
-      // Decision point 2 (15 Dec 2026): Vibe64 goes on with a plan only while the person has it on (endPaused); why the
-      // plan waits (a question, an unfinished turn) is still recorded.
+      // Decision point 2 (15 Dec 2026): Vibe64 goes on with a plan only while the person has it on (endPlanRequest); why
+      // the plan waits (a question, an unfinished turn) is still recorded.
       const paused = works && (await readPlanState(context).catch(() => null))?.on === false;
       if (!state.workflow && state.stage !== "planning" && !works) {
         state.status = "complete";
@@ -635,7 +640,7 @@ function createAssistantRoutingOutcomes({
       // and the whole review ran again before the final check.
       if (assistantRunsPlanReview(state) && !state.stopped && run.state === "completed" && plan?.status === "completed" &&
           await finalReplyConfirmed(context.runtime.store, sessionId, state)) {
-        if (paused) await endPaused(records, context, state);
+        if (paused) await endPlanRequest(records, context, state);
         else checking = await planChecks.beginPlanCheck(context, state);
         return;
       }
@@ -650,7 +655,7 @@ function createAssistantRoutingOutcomes({
         const ended = state.stopped ? null : endedWithoutReport(state, run, outcome, plan);
         if (works) {
           if (ended) await planChecks.waitWithRequest(context, state, planWaiting({ kind: "ended", why: ended.summary, message: ended.message }));
-          else await endPaused(records, context, state);
+          else await endPlanRequest(records, context, state);
           return;
         }
         state.status = "complete";
@@ -704,7 +709,7 @@ function createAssistantRoutingOutcomes({
         return;
       }
       // Everything after this goes on with the plan (its Review and Deslop, its next turn): never while it is paused.
-      if (paused) return endPaused(records, context, state);
+      if (paused) return endPlanRequest(records, context, state);
       // A plan its implementing turn reported finished goes to its Review and Deslop (recordOutcome refused the report
       // while an item was open or not yet proven), Building's last step, a fix after a failed final check included: the final check
       // follows the review, so it proves the reviewed code.

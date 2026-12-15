@@ -123,8 +123,8 @@ AI saying it waits for something, leaves the plan waiting for you, Senior's
 while it changes the plan included: your reply carries it on. **Stop** ends the
 AI's turn and the plan waits for you; **Pause**, above the message box, holds
 the plan once the running turn ends, and **Resume** carries it on from the plan
-as it now is, including items ticked or changed meanwhile. A turn that builds another
-item starts a fresh allowance of automatic steps. The next step above the
+as it now is, including items ticked or changed meanwhile (a plan that was
+waiting for you shows its wait again, for your next message). The next step above the
 message box says where the plan is; see [The next step above the message
 box](plan-steps.md#the-next-step-above-the-message-box).
 
@@ -156,10 +156,10 @@ answers it first and carries the review on. At Planning with an active saved pla
 
 The agent's concrete explanation appears as an ordinary **Status** message in
 chat. It is evidence of the reported work, not independent verification.
-Auto stops after two consecutive turns without reported progress or eight
-automatic steps, saying why: a plan waits for you (your next message carries
-it on with a fresh allowance), and other work ends (your next message goes
-on). This does not
+Auto stops after two consecutive turns without reported progress, saying why:
+a plan waits for you (your next message carries it on, and the count starts
+again), and other work ends (your next message goes on); no limit counts
+automatic steps. This does not
 grant permission to change the product scope.
 
 The steps Vibe64 sends by itself (the next **Continue implementation**, a

@@ -124,8 +124,9 @@ source is, never queued for a separate test machine: it takes seconds, and the
 chat's switch tells the person it runs there. Its `request` is `runWhole`'s,
 and it answers as `runWhole` does (one part, by the check's label), or
 `{ none: true }` for a project that has no quick check: the plan is then Done
-without one. Its failure stops the
-plan as a failed final check does, for example `jskit check` in a source with
+without one. Its failure is a failed
+final check's (the plan's one automatic fix, then the plan waits for the
+person), for example `jskit check` in a source with
 JSKIT installed. Its part may carry `argv` (string[]), the command it ran:
 Vibe64 keeps its pass under it, so the next quick check on exactly the same
 inputs is answered without running (without `argv`, Vibe64 reads it from
@@ -145,8 +146,9 @@ means something systemic, so no further part starts (`notRun`,
 `V64_TEST_CONCURRENCY`, so a runner that reads it stops itself mid-part; a
 check of named files never gets it. Vibe64 calls it once the plan's
 Review and Deslop has completed the plan, and again only after the plan's one
-automatic fix, when the person's next message (or their Resume) carries on a
-plan waiting at its final check, or after an orderly restart (a planned stop or an update) while
+automatic fix, when the person's next message carries on a plan waiting at its
+final check, when their Resume goes on with a paused plan whose next step is
+its final check, or after an orderly restart (a planned stop or an update) while
 it ran; never after a crash, and never for a part or an item's files after a
 failure: a failed part reruns only what failed within this call (`narrowed`
 below).
@@ -424,8 +426,9 @@ Call it before running a whole Verification (`vibe64-helper check -- <command>`
 with no files), with `treeRoot`, the checkout the check runs from.
 
 - Answers `{ refusal: { reason, fix } }` while the session's plan is in
-  Implementation (an item not built or not proven yet), or Building once every item is proven
-  (its Review and Deslop, or a fix after a failed final check). The host prints
+  Implementation (an item not built or not proven yet), or, once every item is
+  proven, while it works (its Review and Deslop, or a fix after a failed final
+  check; not while it waits for the person or is paused). The host prints
   both and runs nothing (exit 2, as for its other refusals). `reason`, in
   both: "A plan's turns never run the whole Verification: run an item's own
   tests with vibe64-helper plan check --item N.", followed, where the plan

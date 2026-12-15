@@ -41,13 +41,13 @@ const notResumed = (error) => `Vibe64 could not resume this turn after the resta
  */
 function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger }) {
   /**
-   * The plan side of a stop: a request that works the plan (worksPlan) leaves the plan waiting for the person, still on
-   * (records.waitForPerson, shared/planState.js: "the AI's turn was interrupted", or what interrupted it), and ends, with
-   * nothing prepared, in the phase it was in. Returns whether it did; a request not on a running plan is stopped as a
-   * chat request.
-   * @param {{ summary: string, message: string }} stop
+   * The plan side of a turn that can't go on: a request that works the plan (worksPlan) leaves the plan waiting for the
+   * person, still on (records.waitForPerson, shared/planState.js: "the AI's turn was interrupted", or what interrupted
+   * it), and ends, with nothing prepared, in the phase it was in. Returns whether it did; a request not on a running plan
+   * ends as a chat request.
+   * @param {{ summary: string, message: string }} ended the wait's short words (its `why`) and its message
    */
-  async function stopPlanOf(context, state, { summary, message }) {
+  async function planWaits(context, state, { summary, message }) {
     const waiting = planWaiting({ kind: "interrupted", why: summary, message });
     if (!await worksPlan(context, state) || !await records.waitForPerson(context, waiting)) return false;
     endWithPlan(state);
@@ -94,12 +94,12 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
   /**
    * Ends the request's interrupted turn with its reason: its red entry says what ended it and that it was not resumed,
    * and its error says the same in one plain message; the person's next message goes on. A request that works the plan
-   * leaves the plan waiting for that message instead (stopPlanOf). Nothing is scheduled.
+   * leaves the plan waiting for that message instead (planWaits). Nothing is scheduled.
    */
   async function stopTurn(sessionId, context, state, interruption) {
     const { outcome, error, summary } = interruptionStop(interruption);
     state.interruptions = recordInterruption(state.interruptions, interruption, false).history;
-    if (!await stopPlanOf(context, state, { summary, message: error })) {
+    if (!await planWaits(context, state, { summary, message: error })) {
       state.status = "complete";
       state.error = error;
     }
@@ -135,7 +135,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
       const entry = state.interruptions.at(-1);
       if (entry) entry.resumedAt = null;
       const summary = "the turn could not be resumed after the restart";
-      if (CONVERSATION_BUSY.includes(error.code) || !await stopPlanOf(context, state, { summary, message: notResumed(error.message) })) {
+      if (CONVERSATION_BUSY.includes(error.code) || !await planWaits(context, state, { summary, message: notResumed(error.message) })) {
         state.status = "complete";
         state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
         state.error = notResumed(error.message);
@@ -234,7 +234,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
   /**
    * Stops a turn restart recovery could not settle: its request ends with why (what was left being sent keeps its
    * delivery, so an uncertain one is checked, never sent twice), and a request that carries the plan leaves the plan
-   * waiting for the person instead (stopPlanOf).
+   * waiting for the person instead (planWaits).
    */
   async function stopRequest(sessionId, context, state, error) {
     const ended = await serverRun.endOf(state.serverRunId || "");
@@ -243,7 +243,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
       ...(ended || { cause: INTERRUPTION_CAUSE.RESTART, at: new Date().toISOString() })
     };
     const summary = "the turn could not be resumed after the restart";
-    if (!await stopPlanOf(context, state, { summary, message: notResumed(error) })) {
+    if (!await planWaits(context, state, { summary, message: notResumed(error) })) {
       if (["routing", "sending"].includes(state.delivery)) {
         state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
       }

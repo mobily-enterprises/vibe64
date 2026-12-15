@@ -430,6 +430,44 @@ test("after a crash a Checking record older than the editor leaves the plan wait
   assert.equal((await readPlanState(f.context)).waiting.kind, "interrupted");
 });
 
+// The same left-over Checking record, from a plan the person paused while its check ran: Pause lets a running check
+// finish (15 Dec 2026), so the record still says it runs. Read as Paused rather than Checking, the restarted editor
+// neither ran the check again nor let the plan wait, and the session read as Checking for good, with nothing running.
+test("a paused plan's Checking record older than the editor: an orderly restart runs its check again, a crash leaves it waiting, still paused", async (t) => {
+  for (const cause of ["restart", "crash"]) {
+    const runner = slowRunner();
+    const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
+    t.after(() => runner.release());
+    await implement(f);
+    await tickItems(f);
+    await completePlan(f);
+    const checking = finish(f, "complete");
+    await runner.started(0);
+    await f.service.send("session-1", message(`pause-${cause}`, "Pause", { planAction: "pause" }), f.context);
+    f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+    await f.service.send("session-1", message("m-1", "Why is this taking so long?"), f.context);
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
+    assert.deepEqual(fieldsOf(await readPlanState(f.context)), { on: false, phase: "checking", waiting: undefined, automaticFix: undefined }, cause);
+
+    const next = slowRunner();
+    t.after(() => next.release());
+    await f.restart({ checkRunner: next, serverRun: nextRun(cause) }).reconcile("session-1", f.context);
+    if (cause === "restart") {
+      // The check the restart cut short runs again, still paused, and its pass is recorded: the plan is Done.
+      await until(() => next.runs.length === 1, `${cause}: the check to run again`);
+      next.answer(0, PASSED);
+      await until(async () => await readPlanState(f.context) === null, `${cause}: the check's end`);
+      assert.equal(await readWorkPlan(f.context), null, `${cause}: Done`);
+    } else {
+      const { on, phase, waiting } = await readPlanState(f.context);
+      assert.deepEqual([on, phase, waiting?.kind, waiting?.why], [false, "checking", "interrupted", "Vibe64 stopped during the final check"], cause);
+      assert.equal(next.runs.length, 0, "nothing reran the check by itself");
+    }
+    runner.answer(0, { command: "npm run lint", counts: null, exit: 0, runId: "c-0", parts: [] });
+    await checking;
+  }
+});
+
 // A check this editor ran ends, and its end waits for the lock behind a reconcile (a page opening the chat): no check
 // runs any more and the request is a message's (E81), but the Checking record is this editor's, so the reconcile keeps
 // it and the check's own end makes the plan Done.

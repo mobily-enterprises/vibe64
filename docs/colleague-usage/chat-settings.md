@@ -257,7 +257,7 @@ Review and Deslop completes it, rather than promise a final check. Nothing
 records a passing suite, so the [Full test suite
 reminder](passes.md#the-full-test-suite-reminder) still comes due. A plan
 waiting at its final check when you turned it off finishes the same way once
-your next message (or **Resume**) carries it on. The plan reads the switch once, as its Review and Deslop completes it.
+your next message carries it on. The plan reads the switch once, as its Review and Deslop completes it.
 
 Like the other switches, it is the owner's main chat choice, disabled for a
 team member and during an active goal. Temporary chats, AI tasks, Fix it with

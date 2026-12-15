@@ -100,12 +100,12 @@ function createAssistantRoutingRecords({
     if (!partOnly) await publish(context.session.sessionId, { reason: PLAN_STATE_CHANGED });
   }
   /**
-   * Vibe64 moves the plan to `phase` (its Review and Deslop again, its final check, a check's part): the person's flag
-   * stays as it is, so nothing Vibe64 does turns a paused plan back on (15 Dec 2026; a plan with no record yet is on),
-   * and its one automatic fix stays recorded. Why it waited goes: the plan goes on.
+   * Vibe64 moves the plan to `phase` (its Review and Deslop again, its final check, a check's part, its automatic fix):
+   * the person's flag stays as it is, so nothing Vibe64 does turns a paused plan back on (15 Dec 2026; a plan with no
+   * record yet is on), and its one automatic fix stays recorded. Why it waited goes: the plan goes on.
    * @param {object} context
    * @param {"building" | "checking"} phase
-   * @param {{ part?: object }} [fields] the running check's part
+   * @param {{ part?: object, automaticFix?: "used" }} [fields] the running check's part, or the automatic fix it starts
    */
   async function recordPhase(context, phase, fields = {}) {
     const current = await readPlanState(context).catch(() => null);
@@ -148,16 +148,6 @@ function createAssistantRoutingRecords({
     const current = await readPlanState(context).catch(() => null);
     if (!current) return false;
     await changePlanRecord(context, current, (record) => ({ ...record, on: Boolean(on) }));
-    return true;
-  }
-  /**
-   * Clears why the plan waits, when the person's message carries it on.
-   * @returns {Promise<boolean>} whether it was waiting
-   */
-  async function clearWaiting(context) {
-    const current = await readPlanState(context).catch(() => null);
-    if (!current?.waiting) return false;
-    await changePlanRecord(context, current, ({ waiting: _waiting, ...record }) => record);
     return true;
   }
   /** Whether this server runs the session's final check now. */
@@ -344,7 +334,6 @@ function createAssistantRoutingRecords({
     waitForPerson,
     // readable-check: allow setter-seam - not a slot: setPlanOn writes the person's on/off flag to the plan's record; it fills no slot.
     setPlanOn,
-    clearWaiting,
     startCheck,
     checkRunning,
     currentGoal,

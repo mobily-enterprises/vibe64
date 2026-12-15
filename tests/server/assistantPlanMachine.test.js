@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { __testables, manageWorkPlan, readPlanState, readWorkPlan, readWorkPlanPage, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
@@ -622,6 +622,30 @@ test("a message while the plan checks goes to the AI and the check runs on: its 
   assert.notEqual(f.state().status, "complete", "the plan's end never ends the message's request");
 });
 
+// E81: a pass counts for the tree it ran on. Where the message's answer changed the code meanwhile, the plan waits for
+// the person, still on, never Done for code the check didn't see and never run again by itself: the person's next
+// message runs it on the new code.
+test("a check that passed while a message's answer changed the code leaves the plan waiting, never Done", async (t) => {
+  const runner = hostRunner(PASSED);
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, source: true });
+  await implement(f);
+  await tickItems(f);
+  await completePlan(f);
+  const gate = runner.hold();
+  const ending = finish(f, "complete");
+  await gate.started;
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", message("m-2", "Also rename the Save button"), f.context);
+  await writeFile(path.join(f.source.source, "renamed.txt"), "Save is now Keep\n");
+  gate.answer(PASSED);
+  await ending;
+  const { on, phase, waiting } = await readPlanState(f.context);
+  assert.deepEqual([on, phase, waiting.kind, waiting.why], [true, "checking", "check-stale", "the code changed while the final check ran"]);
+  assert.match(waiting.message, /The code changed while the plan's final check ran: your next message runs it on the new code\./u);
+  assert.equal((await readWorkPlan(f.context)).status, "completed", "not archived: no Done for code the check didn't see");
+  assert.equal(runner.calls.whole, 1, "never run again by itself");
+});
+
 test("a check a message ran beside that fails leaves the plan waiting with its failure; Stop during a check stops it, the plan waiting", async (t) => {
   const runner = hostRunner(FAILED);
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner });
@@ -867,6 +891,34 @@ test("a Colleague message never carries a waiting plan on: it is a request of it
   assert.deepEqual([await runState(f.context), f.state().planInvolved], ["working", true]);
 });
 
+test("Colleague's message between a building plan's turns never joins the plan: refused, unsent, the plan's next turn as it was", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await implement(f);
+  const sent = f.sends.length;
+  await assert.rejects(f.service.send("session-1", colleagueMessage("c-1", "What does item 1 change?"), f.context), (error) => {
+    assert.deepEqual([error.code, error.delivery], ["vibe64_assistant_routing_colleague_message_plan_between_turns", "not-sent"]);
+    assert.match(error.message, /^This chat's plan is between two of its turns, so Colleague's message can't start a turn now\./u);
+    return true;
+  });
+  assert.deepEqual([f.sends.length, f.state().messageId, f.state().steering], [sent, "request-1", []], "nothing joined the plan");
+  // The plan's next turn carries no Colleague message.
+  await finish(f, "continue");
+  assert.doesNotMatch(f.sends.at(-1).input.message, /What does item 1 change\?/u);
+});
+
+test("Colleague's request while the plan is on with nothing running is its own: its end neither carries the plan on nor makes it wait", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
+  await writePlanState(f.context, { on: true, phase: "building", at: new Date().toISOString() });
+  f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+  await f.service.send("session-1", colleagueMessage("c-1", "What does item 1 change?"), f.context);
+  assert.deepEqual([f.sends.length, f.state().planInvolved], [1, false]);
+  assert.doesNotMatch(f.sends[0].input.message, /The person's message comes first/u);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(f.sends.length, 1, "nothing of the plan starts after it");
+  assert.deepEqual(fields(await readPlanState(f.context), ["on", "phase", "waiting"]), { on: true, phase: "building", waiting: undefined });
+});
+
 // A plan whose AI waits for something outside the chat (another session's commit, a deploy, a test machine, a release,
 // a person outside the chat) says what, in the AI's own words from its wait report ("Waiting for: <what>"), never "the AI
 // needs your answer" when nothing was asked (14 Dec 2026: "nobody is asking questions?"). Only the person's own next
@@ -1058,6 +1110,18 @@ test("an earlier editor's Verification of a plan its Review and Deslop never com
   assert.equal((await readWorkPlan(g.context))?.status, "active", "the plan is not archived");
   assert.deepEqual([g.state().stage, g.state().planReview, g.state().wholeChecks], ["review", true, undefined]);
   assert.equal(g.sends.at(-1).input.displayMessage, "Senior reviews and deslops the plan's changes.");
+
+  // Paused as that check ran, the plan starts no review: it waits for the person's Resume, Building again.
+  const h = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: null });
+  await publishPlanFixture(h.context, planWith());
+  await h.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: (await readWorkPlan(h.context)).revision }), h.context);
+  h.metadata.assistant_routing_request = JSON.stringify({ ...h.state(), wholeChecks: { status: "run" } });
+  await writePlanState(h.context, { on: false, phase: "checking", at: "2026-12-07T09:00:00.000Z" });
+  const sent = h.sends.length;
+  await finish(h, "complete", { explanation: "lint and unit tests passed." });
+  assert.equal(h.sends.length, sent, "no review turn while paused");
+  assert.equal((await readWorkPlan(h.context))?.status, "active", "the plan is not archived");
+  assert.equal(await runState(h.context), "paused");
 });
 
 // Item 32: a message while Senior changes the plan being built joins Senior's next turn too; the plan builds on.

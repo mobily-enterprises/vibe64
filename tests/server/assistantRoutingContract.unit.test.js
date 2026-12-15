@@ -109,7 +109,7 @@ test("both copies of the outcome contract keep wait's waitsFor and say the perso
   for (const mode of ["auto", "senior"]) {
     const contract = assistantWorkflowInstructions({ mode, stage: "implementation" });
     assert.match(contract, /gives waitsFor, one line in your own words naming what it waits for, which the person reads as "Waiting for: <waitsFor>"/u, mode);
-    assert.match(contract, /a plan that waits shows Waiting for you, still on, and the person's next message carries it on\./u, mode);
+    assert.match(contract, /a plan that waits stays on, and the person's next message carries it on\./u, mode);
   }
 });
 

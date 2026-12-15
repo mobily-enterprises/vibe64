@@ -32,7 +32,8 @@ async function readWatchedConversation(actions, watch, context) {
     error = result.error || "";
     messages = result.messages || [];
     route = assistantRoutingRequestForDisplay(result.routingMetadata);
-    // A temporary chat waits for the person as Main chat's request does (it has no plan of its own).
+    // A temporary chat waits for the person as Main chat's request does; the read gives no plan record, so a plan of its
+    // own that waits or is paused isn't seen here.
     waits = sessionWaitsForPerson({ metadata: result.routingMetadata || {} });
   } else {
     const session = await execute("vibe64.sessions.inspect", { sessionId: watch.sessionId });

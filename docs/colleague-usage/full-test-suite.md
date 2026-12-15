@@ -40,7 +40,7 @@ check again, then waits for you unsaved, as a failed suite does. Without one, th
 once and the chat notes **The full test suite is off for this chat: the plan
 is Done without it.** Each item's own tests still run while it is built.
 A plan waiting at its final check, with the switch now off, finishes the same
-way once your next message (or **Resume**) carries it on.
+way once your next message carries it on.
 
 ## Why no other step runs it
 
@@ -118,7 +118,9 @@ is the runner's ordinary command.
     message runs it again.
   - When you press **Pause** while it runs, the check still runs to its end and
     records its result: passed, the plan is Done; failed, it waits for you, with
-    no automatic fix, and **Resume** carries it on.
+    no automatic fix and no AI turn explaining it. It reads **Paused** until
+    you press **Resume**, which shows the wait again (such as **Waiting for you: the
+    final check failed**); your next message then carries the plan on.
 - **Where the host runs no checks**, one AI turn on Senior (**Run the plan's
   final check.**, labelled **The plan's final check**) runs each entry of the
   project's Verification once, in order, every entry even after one fails,
@@ -187,8 +189,10 @@ database is back up**, a question): the AI answers it first, then:
   the project's Verification is split into parts, which is your decision. It
   checks the environment first, fixes what failed, and reports the plan
   finished; its Review and Deslop and then the final check run again (only the
-  Review and Deslop, with **Run full test suite after plan** off). If that
-  check fails again, the plan waits for you again;
+  Review and Deslop, with **Run full test suite after plan** off). Your
+  message gives the plan back its one automatic fix: if that check fails, the
+  AI fixes it once by itself and the check runs again, and a failure after that
+  leaves the plan waiting for you again;
 - after a check that couldn't run, was stopped, or ran while the code changed:
   the final check runs again as it is once the AI's answer ends; parts that
   already passed on the same code aren't run again, and a failed part reruns

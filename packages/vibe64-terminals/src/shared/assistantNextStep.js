@@ -1,6 +1,8 @@
 import { assistantRoutingRequestCanBeReplaced, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
-import { workPlanCurrent, workPlanStatusLine, workPlanTitles, workPlanWaitingWork, workPlanWork } from "./assistantWorkPlan.js";
+import {
+  workPlanBackgroundWork, workPlanCurrent, workPlanStatusLine, workPlanTitles, workPlanWaitingWork, workPlanWork
+} from "./assistantWorkPlan.js";
 import { planWaitingLine, workPlanState } from "./planState.js";
 
 // When an action held by other work becomes available: during the assistant's turn, while the person's message is
@@ -115,8 +117,7 @@ const behindLine = (freshness) => freshness?.behind ? freshness.changed.replace(
  * (Check delivery); a request's error, which only says what went wrong (a request never waits: the person's next message
  * goes on, 10 Dec 2026); a goal waiting for Continue; what runs, with Stop, and Pause beside it while a plan works or
  * checks; the progress Vibe64 lost track of; the plan's line. Continue carries on a goal (`goal`) or a turn whose
- * progress was lost (`lost`, which sends "Continue."). Since 15 Dec 2026 a plan is on until the person pauses it: there
- * is no Stopped card, no Retry and no Fix it (shared/planState.js).
+ * progress was lost (`lost`, which sends "Continue."). A plan is on until the person pauses it (shared/planState.js).
  * @param {object} input
  * @param {object | null} [input.request] the saved routing request
  * @param {object | null} [input.step] the open plan's step (workPlanStep)
@@ -196,16 +197,17 @@ function assistantNextStep({
     const viewPlan = { kind: "view-plan", label: "View plan" };
     return { ...card("plan-ready", "$checklist", `Plan ready${at}`, starts, own.action, viewPlan), next: "" };
   }
-  // The person paused the plan: its progress and Resume, never held by a turn (the one Pause let finish keeps its Stop
-  // beside it). Paused hides why it waited; Resume shows it again. Where Main chat can't go on with a plan (a goal holds
-  // it, or a team member's chat) it only says so.
+  // The person paused the plan: its progress and Resume, never held by a turn. The turn or final check Pause let finish
+  // keeps its Stop beside it until it ends (workPlanBackgroundWork: a check runs with no turn). Paused hides why it
+  // waited; Resume shows it again. Where Main chat can't go on with a plan (a goal holds it, or a team member's chat) it
+  // only says so.
   if (planNow?.state === "paused") {
     // A completed plan has no items left to count: it was paused before its final check passed.
     const progress = step.step === "completed" ? "Paused · every item built" : workPlanStatusLine(step, { request, freshness });
     return {
       ...facts("paused", "$pause", progress, PLAN_PAUSED_GOES_ON),
       primary: planControls ? hold("resume", "Resume", { ...options, holds: busy !== "turn" }) : null,
-      secondary: running ? STOP : null
+      secondary: running || workPlanBackgroundWork(step) ? STOP : null
     };
   }
   // The plan waits for the person (shared/planState.js), still on: its line, in short plain words ("Waiting for you:
