@@ -1,11 +1,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
+
+import { startCrashWatch } from "@local/vibe64-core/server/crashWatch";
 
 import { portBelowEphemeralRange } from "../fixtures/portBelowEphemeralRange.js";
 import { expectReadableButton } from "./support/readable-button";
@@ -16,10 +18,15 @@ import { suppressAiOnboarding } from "./support/suppressAiOnboarding";
 // started again, as a supervisor restarts it, and the banner is seen after a reload, on other pages, with a count
 // after a second crash, on the Crashes page with its stack and Copy for a bug report, gone after Acknowledge (who
 // and when on disk), and back after the next crash. A member's smaller line comes from the summary a member gets.
+// The two crashes before Acknowledge are real crashes and restarts. The one after it is what a crashing server's crash
+// watch records (crashWatch.js, the very record() its uncaught error runs), on a stand-in process beside the running
+// server: what it proves is that the banner reads a crash after an acknowledgement, and a third real crash would only
+// pay another full server start (about 5 s on a loaded test machine) for the path the first two already proved.
 
 const APP_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const CRASH_SERVER = path.join(APP_ROOT, "tests/e2e/support/start-crash-test-server.mjs");
 const SUMMARY_PATH = "/api/studio/health/crashes/summary";
+const SILENT = { info() {}, warn() {}, error() {}, debug() {} };
 
 /** The crash test server, started again on the same port and state after each crash. */
 function crashTestServer(root: string, port: number) {
@@ -48,6 +55,13 @@ function crashTestServer(root: string, port: number) {
       await writeFile(path.join(root, "crash-now"), "");
       const [code] = (await exited) as [number | null];
       return code;
+    },
+    /** Records a crash as a crashing server's crash watch does, without ending the running server. */
+    recordCrash() {
+      const standIn = new EventEmitter();
+      startCrashWatch({ systemRoot: path.join(root, "state"), version: "vibe64@test", logger: SILENT, processRef: standIn });
+      const reset = Object.assign(new Error("read ECONNRESET"), { errno: -104, code: "ECONNRESET", syscall: "read" });
+      standIn.emit("uncaughtExceptionMonitor", reset, "uncaughtException");
     },
     async stop() {
       if (child && child.exitCode === null && child.signalCode === null) {
@@ -148,8 +162,7 @@ test("a crash shows the red banner on every page until the owner acknowledges it
       expect(Number.isFinite(Date.parse(record.acknowledged.at))).toBe(true);
     }
 
-    expect(await server.crash()).toBe(1);
-    await server.start();
+    server.recordCrash();
     await reloadAndReadCrashes(page);
     await expect(banner).toContainText(new RegExp(`Vibe64 crashed at ${WHEN}: read ECONNRESET\\.`, "u"));
     await expect(records).toHaveCount(3);

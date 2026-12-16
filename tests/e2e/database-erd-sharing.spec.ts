@@ -2052,11 +2052,14 @@ test("@overview-escape Escape closes table details from the sidebar, cards and e
     const cameraBefore = await camera.getAttribute("style");
     const explore = page.getByRole("button", { name: "Explore Bookings", exact: true });
     const details = page.getByRole("region", { name: "ERD for Bookings" });
+    // The card and the canvas come first, while the diagram shows the whole actor as it first opened. Locating a
+    // table from the sidebar zooms onto it and saves that camera for the next opening, unless Escape closes the
+    // diagram before the zoom ends, so after one the Bookings card may be out of view, to the left.
     const targets = [
-      details.getByRole("button", { name: "invoice_groups table", exact: false }),
-      details.locator(".database-table-list__column").first(),
       details.locator('[data-id="public.bookings"] header'),
-      details.locator(".vue-flow__pane")
+      details.locator(".vue-flow__pane"),
+      details.getByRole("button", { name: "invoice_groups table", exact: false }),
+      details.locator(".database-table-list__column").first()
     ];
     for (const target of targets) {
       await explore.click();
