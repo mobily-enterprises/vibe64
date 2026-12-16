@@ -31,7 +31,7 @@ import { throwIfUpdateCancelled, updateSessionWork as updateManagedSessionWork }
 import { carryPlanMarkOverUpdate } from "./planSourceChanges.js";
 import { recoverSessionWorkUpdate as recoverManagedSessionWorkUpdate } from "./sessionWorkUpdateRecovery.js";
 import {
-  captureSessionWorkSaveCheckpointTree,
+  captureSessionWorkSaveWork,
   inspectSessionWork as inspectManagedSessionWork,
   prepareSessionPullRequestBranch,
   prepareSessionWorkSaveMessage as prepareManagedSessionWorkSaveMessage,
@@ -115,14 +115,16 @@ function cacheMaintenanceLog(logger, operationId, sessionId) {
 }
 
 /**
- * The checkpoint tree Save would commit in the session's own repository, captured as Save captures it.
+ * The session's own work Save would commit in its repository (the checkpoint's `sessionWork`), captured as Save
+ * captures it.
  * @param {{ commandOptions: object, runCommand: Function }} execution the session's Git execution
  * @param {object} projectRecord
  * @param {object} session
  */
-function ownSaveTree(execution, projectRecord, session) {
-  return captureSessionWorkSaveCheckpointTree({
+function ownSaveWork(execution, projectRecord, session) {
+  return captureSessionWorkSaveWork({
     commandOptions: execution.commandOptions,
+    derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
     project: projectRecord,
     runCommand: execution.runCommand,
     session
@@ -130,7 +132,7 @@ function ownSaveTree(execution, projectRecord, session) {
 }
 
 /**
- * The checkpoint tree Save would commit now in each of a session's repositories: its own (`OWN_REPOSITORY_TREE`) and
+ * The session's work Save would commit now in each of its repositories (`ownSaveWork`): its own (`OWN_REPOSITORY_TREE`) and
  * each connected copy, by its name, each through its own Git execution, as Save captures them.
  * @param {object} input
  * @param {CodexGitCommandService} input.codexGitCommand
@@ -143,7 +145,7 @@ function ownSaveTree(execution, projectRecord, session) {
  * @returns {Promise<Record<string, string>>}
  */
 async function sessionSaveTrees({ codexGitCommand, env, execution, projectRecord, runtime, session, vibe64User }) {
-  const trees = { [OWN_REPOSITORY_TREE]: await ownSaveTree(execution, projectRecord, session) };
+  const trees = { [OWN_REPOSITORY_TREE]: await ownSaveWork(execution, projectRecord, session) };
   const { executionFor } = connectedCopyOperations({ codexGitCommand, env, runtime, session }, {
     reason: "session-save-message",
     runtime,
@@ -151,13 +153,13 @@ async function sessionSaveTrees({ codexGitCommand, env, execution, projectRecord
   });
   for (const copy of sessionConnectedCopies(session)) {
     const work = connectedCopyWork(session, projectRecord, copy);
-    trees[copy.name] = await ownSaveTree(await executionFor(copy), work.project, work.session);
+    trees[copy.name] = await ownSaveWork(await executionFor(copy), work.project, work.session);
   }
   return trees;
 }
 
 /**
- * `vibe64-helper session save-message`: records the commit message for the session's next Save with the tree Save
+ * `vibe64-helper session save-message`: records the commit message for the session's next Save with the work Save
  * would commit now in its own repository and in each connected copy (`sessionSaveTrees`), captured only once the
  * message is checked: a refused one captures nothing.
  * @param {object} dependencies
@@ -208,7 +210,7 @@ async function finishPlanPass({ project, sessionWorkExecution }, context, archiv
         });
         const projectRecord = await project.readCurrentProject();
         // The message the session's AI recorded for the work, while it describes it, says what the pass's commit holds.
-        const story = await recordedPassSaveMessage(runtime.store, session.sessionId, () => ownSaveTree(execution, projectRecord, session));
+        const story = await recordedPassSaveMessage(runtime.store, session.sessionId, () => ownSaveWork(execution, projectRecord, session));
         const recorded = await runSessionWorkOperation({
           commandOptions: execution.commandOptions,
           context: repositoryContext(session, projectRecord),
@@ -327,7 +329,7 @@ function createServiceSessionWork({
       vibe64User: input.vibe64User || null
     });
     // Save records the copies' pins in its own source before its own commit, so its own work is compared before then.
-    if (copies.length) await story.compare(OWN_REPOSITORY_TREE, () => ownSaveTree(execution, projectRecord, session));
+    if (copies.length) await story.compare(OWN_REPOSITORY_TREE, () => ownSaveWork(execution, projectRecord, session));
     const release = await connectedRelease.planConnectedSave({
       copies,
       execution: operations,
@@ -355,7 +357,7 @@ function createServiceSessionWork({
       derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
       ...operations,
       nameSave: async (prepared, copy) => {
-        await story.compare(copy.name, () => prepared.checkpoint.checkpointTree);
+        await story.compare(copy.name, () => prepared.checkpoint.sessionWork);
         return story.message ||
           (await nameSave(prepared, { agentContext, operationId: input.operationId, sessionId: normalizedSessionId })).subject;
       },
@@ -382,7 +384,7 @@ function createServiceSessionWork({
         runCommand: execution.runCommand,
         session
       });
-      if (!copies.length) await story.compare(OWN_REPOSITORY_TREE, () => saveMessageInput.checkpoint.checkpointTree);
+      if (!copies.length) await story.compare(OWN_REPOSITORY_TREE, () => saveMessageInput.checkpoint.sessionWork);
       const commitMessage = story.message;
       await onProgress({
         checkpointCommit: saveMessageInput.checkpoint.checkpointCommit,

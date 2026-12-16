@@ -13,7 +13,8 @@ import { doNothing } from "@local/vibe64-core/shared/doNothing";
 const MAX_COMMIT_SUBJECT_LENGTH = 72;
 // Room for a fix's symptom word for word, its cause and its class: what else could fail the same way, and what was checked.
 const MAX_COMMIT_BODY_LENGTH = 6000;
-// The session metadata value holding the commit message its AI recorded for the next Save, with the work's trees.
+// The session metadata value holding the commit message its AI recorded for the next Save, with each repository's
+// work (`trees`, by its earlier name: the checkpoint's `sessionWork`, what the session changes from its saved version).
 const SESSION_SAVE_MESSAGE_METADATA = "session_save_message";
 // The session's own repository among the trees a message was recorded on; each connected copy is there by its name.
 const OWN_REPOSITORY_TREE = "";
@@ -188,7 +189,7 @@ function savedRecord(stored) {
 
 /**
  * Records the commit message for the session's next Save (`vibe64-helper session save-message`), checked by
- * `sessionSaveStory` before anything is captured, with the checkpoint tree Save would commit in each repository
+ * `sessionSaveStory` before anything is captured, with the session's work Save would commit in each repository
  * now: the session's own (`OWN_REPOSITORY_TREE`) and each connected copy's, by its name. Resolves to the message.
  * @param {{ writeMetadataValue: Function }} store the session's store
  * @param {string} sessionId
@@ -214,10 +215,11 @@ async function recordedSessionSaveMessage(store, sessionId) {
 /**
  * The message one Save commits: the one a caller in this process gives, else the one the session's AI recorded since
  * the last Save, while it still describes the work, else "" (the Helper names each commit). A recorded message
- * describes only the work it was recorded on: every repository Save commits is compared (`compare`) with the tree it
- * had then, and once one differs, or the record has no trees or other repositories, the message is not used and
- * `older` says so. `spend` passes Save's result through once it saved, marked `recordedMessageOlder` then, deleting
- * the record unless the AI recorded a newer one while Save ran.
+ * describes only the work it was recorded on: every repository Save commits is compared (`compare`) with the work it
+ * had then, which an Update bringing in other sessions' work leaves as it was, and once one differs, or the record has
+ * no trees or other repositories, the message is not used and `older` says so. `spend` passes Save's result through
+ * once it saved, marked `recordedMessageOlder` then, deleting the record unless the AI recorded a newer one while Save
+ * ran.
  * @param {{ readMetadataValue: Function, deleteMetadataValue: Function }} store the session's store
  * @param {string} sessionId
  * @param {string} callerMessage
@@ -231,7 +233,7 @@ async function sessionSaveMessage(store, sessionId, callerMessage, repositories)
   let older = Boolean(stored) && !sameRepositories;
   return {
     /**
-     * Compares one repository's tree, as Save commits it, with the one the message was recorded on.
+     * Compares one repository's work, as Save commits it, with the one the message was recorded on.
      * @param {string} repository
      * @param {() => Promise<string> | string} tree read only while the message could still be used
      */
@@ -260,7 +262,7 @@ async function sessionSaveMessage(store, sessionId, callerMessage, repositories)
  * Save names the work after it afresh. Null when none is recorded or it describes other work.
  * @param {{ readMetadataValue: Function, deleteMetadataValue: Function }} store the session's store
  * @param {string} sessionId
- * @param {() => Promise<string>} ownTree the tree Save would commit now in the session's own repository
+ * @param {() => Promise<string>} ownTree the work Save would commit now in the session's own repository
  * @returns {Promise<{ message: string, spend: () => Promise<void> } | null>}
  */
 async function recordedPassSaveMessage(store, sessionId, ownTree) {

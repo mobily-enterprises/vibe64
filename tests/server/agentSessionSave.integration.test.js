@@ -452,6 +452,26 @@ test("a Save of work changed after the AI recorded its message does not use it, 
   assert.equal(unrecorded.recordedMessageOlder, true);
 });
 
+// Issue #322, 16 Dec 2026: a Save behind main updates first, and Update brings other sessions' work into the session's
+// tree. The session's own work is what it was, so the message recorded on it is still its commit's message.
+test("a recorded message survives an Update that brings in other sessions' work, and describes the Save after it", async (t) => {
+  const p = await twoSessions(t);
+  const { alpha, beta } = p.sessions;
+  const story = "Reviews read public/ and online/, never the composed app";
+  await writeFile(path.join(alpha.sourcePath, "shared.txt"), "the work the message describes\n");
+  const recorded = await p.helpers.alpha(["save-message"], story);
+  assert.equal(recorded.code, 0, recorded.stderr);
+  await writeFile(path.join(beta.sourcePath, "beta-notes.txt"), "beta's own work\n");
+  assert.equal((await bounded(p.work.saveToCurrentDestination("beta", { vibe64User: PERSON }), "beta's Save")).ok, true);
+  const updated = await p.helpers.alpha(["update", "--json"]);
+  assert.equal(updated.code, 0, updated.stderr || updated.stdout);
+
+  const saved = await bounded(p.work.saveToCurrentDestination("alpha", { vibe64User: PERSON }), "alpha's Save after its Update");
+  assert.equal(saved.ok, true, saved.error);
+  assert.equal(await p.canonicalMessage("main"), story);
+  assert.notEqual(saved.recordedMessageOlder, true);
+});
+
 test("while automatic save is off the command saves nothing, through the real Save", async (t) => {
   const p = await twoSessions(t);
   const { alpha } = p.sessions;

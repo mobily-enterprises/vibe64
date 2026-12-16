@@ -40,6 +40,19 @@ const WAITS_FOR_MAX = 300;
 const WAIT_UNNAMED = "A wait names what it waits for: give waitsFor, one line of at most 300 characters in your own words (another " +
   "session's commit, a deploy finishing, a test machine, a release, a person outside this chat), which the person reads as " +
   "\"Waiting for: <waitsFor>\". Ask the person a decision as numbered questions in your final reply. Only a wait takes waitsFor.";
+// Why a plan that waited outside the chat waits for the person once the AI reported something other than a wait since.
+const OUTSIDE_WAIT_LEFT = "the AI went on from what it waited for";
+/**
+ * What a plan that waits for something outside the chat, in the AI's words, waits for once a request beside it (another
+ * session's or Colleague's message) reports again: the AI's latest word on that wait (16 Dec 2026: "Waiting for: session
+ * …'s move of public into public/ to save" stayed for hours after that save, while the turn its message started applied
+ * the work and reported it finished). A wait names what it waits for now; any other report went on from it. Only the
+ * person's own message carries the plan on, as before.
+ * @param {{ decision: string, explanation: string, waitsFor?: string }} outcome the request's reported outcome
+ */
+const outsideWaitAfter = (outcome) => outcome.decision === "wait"
+  ? planWaiting({ kind: "outside", why: outcome.waitsFor, message: outcome.explanation })
+  : planWaiting({ kind: "ended", why: OUTSIDE_WAIT_LEFT, message: outcome.explanation });
 // A failed final check's one automatic fix never waits: the check runs again once it is through, and a second failure
 // leaves the plan waiting for the person (the owner, 9 Dec 2026). 14 Dec 2026: a fix turn that found nothing to change
 // waited for "the final check to run again on the test machine", which nothing ran, and the plan sat waiting.
@@ -664,6 +677,8 @@ function createAssistantRoutingOutcomes({
         await records.save(context, state);
         return;
       }
+      // A report beside a plan that waits outside the chat is the AI's latest word on that wait (outsideWaitAfter).
+      if (!works) await records.replaceOutsideWait(context, outsideWaitAfter(outcome));
       if (outcome.decision === "complete") {
         if (!await finalReplyConfirmed(context.runtime.store, sessionId, state)) {
           state.status = "complete";

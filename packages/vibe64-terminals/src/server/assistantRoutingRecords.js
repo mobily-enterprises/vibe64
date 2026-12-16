@@ -140,6 +140,19 @@ function createAssistantRoutingRecords({
     return true;
   }
   /**
+   * The plan's wait for something outside the chat (`outside`, the AI's own words) becomes `waiting`: the AI's later
+   * report in the chat is its latest word on that wait. Any other wait is the person's, and stays as it is.
+   * @param {object} context under the session's lock
+   * @param {{ kind: string, why: string, message?: string }} waiting the plan's `waiting` now (planWaiting)
+   * @returns {Promise<boolean>} whether the plan waited outside the chat, now replaced
+   */
+  async function replaceOutsideWait(context, waiting) {
+    const current = await readPlanState(context).catch(() => null);
+    if (current?.waiting?.kind !== "outside") return false;
+    await changePlanRecord(context, current, (record) => ({ ...record, waiting }));
+    return true;
+  }
+  /**
    * Sets the person's flag on the plan's record: on (Resume) or off (Pause). Nothing else changes; a plan not running
    * stays as it is.
    * @returns {Promise<boolean>} whether a record was there to change
@@ -332,6 +345,7 @@ function createAssistantRoutingRecords({
     recordPlanState,
     recordPhase,
     waitForPerson,
+    replaceOutsideWait,
     // readable-check: allow setter-seam - not a slot: setPlanOn writes the person's on/off flag to the plan's record; it fills no slot.
     setPlanOn,
     startCheck,

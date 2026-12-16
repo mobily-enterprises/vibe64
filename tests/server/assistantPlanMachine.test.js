@@ -965,6 +965,43 @@ test("a plan whose AI waits for something outside the chat says what, in the AI'
   }
 });
 
+// 16 Dec 2026: "Waiting for: session …'s move of public into public/ to save" stayed on a session for hours after that
+// save, while the turn of the message that said so applied the work and reported it finished. The AI's later report in
+// the chat, from a request beside the waiting plan, is its latest word on that wait; the plan still waits for the
+// person's own message.
+test("a plan waiting outside the chat waits for what the AI last said: a later wait renames it, any other report ends it", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
+  await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
+  const { revision } = await readWorkPlan(f.context);
+  await f.service.send("session-1", message("request-1", "Implement the saved plan.", { planRevision: revision }), f.context);
+  await finish(f, "wait", { explanation: "Item 1 needs the shop session's recordings.", waitsFor: "the shop session to commit its recordings" });
+  assert.equal((await waitingOf(f.context)).kind, "outside");
+  // Router gives Colleague's messages to Senior, who may report the work complete.
+  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"implementation"}' });
+  /** Colleague's message, whose turn reports `decision` and ends. */
+  const reported = async (messageId, decision, extra) => {
+    f.context.runtime.store.readConversationTail = ROUTER_TAIL;
+    await f.service.send("session-1", colleagueMessage(messageId, "The shop session committed its recordings."), f.context);
+    await reportOutcome(f, decision, extra);
+    f.context.runtime.store.readConversationTail = async () => [{ user: { messageId, text: "The shop session committed." },
+      assistant: { text: "Done." }, messages: [{ role: "assistant", text: "Done." }] }];
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
+    return waitingOf(f.context);
+  };
+  const renamed = await reported("c-1", "wait", { explanation: "Recordings applied; item 1 needs the deploy.", waitsFor: "the staging deploy to finish" });
+  assert.deepEqual(fields(renamed, ["kind", "why", "message"]),
+    { kind: "outside", why: "the staging deploy to finish", message: "Recordings applied; item 1 needs the deploy." });
+  const left = await reported("c-2", "complete", { explanation: "The deploy finished: item 1 is applied and proven." });
+  assert.deepEqual(fields(left, ["kind", "message"]), { kind: "ended", message: "The deploy finished: item 1 is applied and proven." });
+  assert.deepEqual(sessionWaitsForPerson({ status: "active", planWaiting: left }),
+    { needsPerson: true, waitsFor: "Waiting for you: the AI went on from what it waited for" });
+  assert.equal((await readPlanState(f.context)).on, true, "the plan still waits for the person's own message");
+  // Any other wait is the person's: a report beside it leaves it as it is.
+  const before = await readPlanState(f.context);
+  await reported("c-3", "wait", { waitsFor: "the release" });
+  assert.deepEqual(await readPlanState(f.context), before);
+});
+
 test("where the AI that needs the person had completed the plan, the reply is answered first, then the final check runs", async (t) => {
   const runner = hostRunner(PASSED);
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner });

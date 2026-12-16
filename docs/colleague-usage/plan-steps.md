@@ -82,7 +82,10 @@ list of passes, and no pass runs after it: run passes from
   the chat (another session's commit, a deploy finishing, a test machine, a
   release) shows **Waiting for: …** in the AI's words, and your next message
   carries it on too. Only your own messages carry a plan on: Colleague's and
-  another session's are answered as requests of their own.
+  another session's are answered as requests of their own. When the AI reports
+  again on such a request, the line follows its latest word: a new wait shows
+  what it waits for now, and any other report reads **Waiting for you: the AI
+  went on from what it waited for**, its report in **Details**.
 - **Paused**: you pressed **Pause**. The AI's running turn, or a running final
   check, finishes and records its result, and nothing of the plan starts after
   it. While it is paused your messages are ordinary chat: the AI answers them
