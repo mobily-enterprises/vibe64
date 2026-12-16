@@ -112,6 +112,19 @@ it("the page shows the card while it waits, then its outcome, and a refusal in i
   expect(state.loadError).toBe("This request is for another person: only the person it asks can open or answer it.");
 });
 
+// A save's confirmation (MCP save_session) shows on the same page, where a line about secrets made no sense: the line
+// fits the request's kind.
+it("the page's line fits the request: the secret line only for a secret, a plain confirm line for a save", async () => {
+  const replies = [{ ok: true, request: secretRequest() }, { ok: true, request: saveRequest() }];
+  const send = async () => replies.shift();
+  const state = mount(SecureRequestScreen, { requestId: "req-1", send });
+  await settle();
+  expect(state.introduction).toBe("Answer it here: a secret goes straight to where it is kept, never to any AI.");
+  await state.load();
+  expect(state.introduction).toBe("Confirm it here: the AI is told only whether you confirmed.");
+  expect(state.introduction).not.toMatch(/secret/u);
+});
+
 it("Colleague's chat shows its cards above the message box", () => {
   const chat = readFileSync(new URL("../../packages/vibe64-colleague/src/client/Vibe64Colleague.vue", import.meta.url), "utf8");
   // Read only while Colleague shows, not on every page the person opens.

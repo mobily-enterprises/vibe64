@@ -21,6 +21,12 @@ const STATE_TEXT = Object.freeze({
   expired: "Expired."
 });
 const ended = computed(() => secureRequest.value && secureRequest.value.state !== "pending");
+// The page's one line fits what it asks: a secret goes to its destination, a confirmation (a save) is only answered.
+const introduction = computed(() => {
+  if (secureRequest.value?.kind === "secret") return "Answer it here: a secret goes straight to where it is kept, never to any AI.";
+  if (secureRequest.value?.kind === "confirmation") return "Confirm it here: the AI is told only whether you confirmed.";
+  return "";
+});
 
 async function load() {
   loading.value = true;
@@ -47,7 +53,7 @@ watch(() => props.requestId, load, { immediate: true });
 
 <template>
   <section class="vibe64-secure-request-screen" data-testid="vibe64-secure-request-screen">
-    <p class="text-body-medium mb-4">Answer it here: a secret goes straight to where it is kept, never to any AI.</p>
+    <p v-if="introduction" class="text-body-medium mb-4">{{ introduction }}</p>
     <v-skeleton-loader v-if="loading && !secureRequest" aria-label="Reading the request" type="list-item-three-line" />
     <v-alert v-else-if="loadError" border="start" type="error" variant="tonal">{{ loadError }}</v-alert>
     <template v-else-if="secureRequest">
