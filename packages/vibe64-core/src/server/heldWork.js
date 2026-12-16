@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { doNothing } from "../shared/doNothing.js";
 import { logOperationalEvent } from "./logging.js";
+import { errorFirstLines } from "./projectDeletion.js";
 
 // A request answers with its work's own result when that comes within this long, and otherwise that the work is
 // held while it goes on. A proxy in front of a hosted editor ends a request after about a minute: on 24 Nov 2026 a
@@ -153,7 +154,11 @@ function createHeldWork({
           held: entry.heldAnswer,
           stages: entry.stages,
           stageMs: stageDurations(entry.stages),
-          outcome: outcome.error ? "failed" : "finished"
+          outcome: outcome.error ? "failed" : "finished",
+          // Why it failed, in the message's first lines: never the error's whole output or result.
+          ...(outcome.error
+            ? { error: { code: outcome.error?.code || null, message: errorFirstLines(outcome.error) } }
+            : {})
         }, "Held work timing, from its arrival.");
         const forget = setTimeout(() => {
           if (entries.get(key) === entry) entries.delete(key);

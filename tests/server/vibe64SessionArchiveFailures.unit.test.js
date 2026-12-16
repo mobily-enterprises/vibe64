@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
@@ -98,3 +98,113 @@ for (const { name, refuses, message } of [
     });
   });
 }
+
+// A session archive write is stopped only when it hangs, never for its size or a fixed minute (15 Dec 2026: a 9.6 GB
+// project's deletion was cut off after a fixed two minutes of tar on every try). The watcher's clock is the test's:
+// nothing here sleeps, and every wait is bounded by the test's own ticks.
+
+/** Timers the test drives: `tick(ms)` moves the clock and runs the archive watcher once. */
+function fakeArchiveTimers() {
+  let now = 0;
+  let watcher = null;
+  return {
+    timers: {
+      now: () => now,
+      setInterval: (callback) => { watcher = callback; return 1; },
+      clearInterval: () => { watcher = null; }
+    },
+    async tick(ms) {
+      now += ms;
+      await watcher?.();
+    }
+  };
+}
+
+// A provider that holds the session archive write (tar -czf) until the test releases it or its signal aborts; released,
+// it runs the real tar. `held` answers the held request once the write has begun.
+function installHeldArchiveWrite() {
+  let markHeld;
+  let release;
+  const held = new Promise((resolve) => { markHeld = resolve; });
+  const released = new Promise((resolve) => { release = resolve; });
+  const uninstall = installVibe64ManagedExecutionProvider({
+    async runCommand(request, context) {
+      if (request.command !== "tar" || request.args[0] !== "-czf") return context.runLocal();
+      await writeFile(request.args[1], "started");
+      markHeld(request);
+      const aborted = new Promise((resolve) => request.signal?.addEventListener("abort", resolve, { once: true }));
+      await Promise.race([released, aborted]);
+      if (request.signal?.aborted) {
+        return { code: "vibe64_command_cancelled", ok: false, output: "Command cancelled.", stderr: "", stdout: "" };
+      }
+      return context.runLocal();
+    },
+    async stopExecution() { return { ok: true, scopeEmpty: true }; }
+  });
+  return { held, release, uninstall };
+}
+
+/** Publishes `sessionId`'s archive while the write is held; `drive(request)` runs once it is, then the write is released. */
+async function publishWhileHeld(store, sessionId, drive) {
+  const write = installHeldArchiveWrite();
+  try {
+    const publishing = store.publishSessionArchive(sessionId);
+    publishing.catch(() => {});
+    const request = await Promise.race([write.held, publishing.then(() => null, () => null)]);
+    assert.ok(request, "the archive write began");
+    try {
+      await drive(request);
+    } finally {
+      write.release();
+    }
+    return { publishing, request };
+  } finally {
+    write.uninstall();
+  }
+}
+
+test("a session archive write whose archive stops growing is stopped as stalled", async () => {
+  await withTemporaryRoot(async (root) => {
+    const clock = fakeArchiveTimers();
+    const store = createVibe64SessionStore({
+      archiveTimers: clock.timers,
+      projectContextRoot: root,
+      projectRuntimeRoot: path.join(root, "state")
+    });
+    await store.createSession({ sessionId: "session-a", runtimeKind: "genesis" });
+    await store.writeStatus("session-a", "archived");
+    const { publishing, request } = await publishWhileHeld(store, "session-a", async () => {
+      // Six minutes without growth, past the five a hang takes.
+      for (let tick = 0; tick < 72; tick += 1) await clock.tick(5_000);
+    });
+    await assert.rejects(publishing, (error) => {
+      assert.equal(error.code, "vibe64_archive_stalled");
+      return true;
+    });
+    assert.equal(request.signal?.aborted, true, "the stalled tar was stopped");
+  });
+});
+
+test("a session archive write that keeps growing runs past the old minute and is published", async () => {
+  await withTemporaryRoot(async (root) => {
+    const clock = fakeArchiveTimers();
+    const store = createVibe64SessionStore({
+      archiveTimers: clock.timers,
+      projectContextRoot: root,
+      projectRuntimeRoot: path.join(root, "state")
+    });
+    await store.createSession({ sessionId: "session-a", runtimeKind: "genesis" });
+    await store.writeStatus("session-a", "archived");
+    const { publishing, request } = await publishWhileHeld(store, "session-a", async (held) => {
+      // Two growing minutes, twice the old fixed limit.
+      for (let tick = 0; tick < 24; tick += 1) {
+        await appendFile(held.args[1], "x");
+        await clock.tick(5_000);
+      }
+    });
+    await publishing;
+    assert.ok(request.timeout >= 10 * 60_000, `the write's overall bound is no fixed minute: ${request.timeout} ms`);
+    assert.equal(request.signal?.aborted, false, "a growing write is never stopped");
+    assert.equal(await store.withArchivedSession("session-a", () => "opened"), "opened");
+  });
+});

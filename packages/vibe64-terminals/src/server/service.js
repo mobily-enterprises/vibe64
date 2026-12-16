@@ -555,7 +555,8 @@ function createService({
     sessionAttachments,
     workspaceSetup,
     planEnded: assistantRouting.planEnded,
-    finishPlanPass: (context, archivedPlan) => sessionWork.finishArchivedPlan(context, archivedPlan)
+    finishPlanPass: (context, archivedPlan) => sessionWork.finishArchivedPlan(context, archivedPlan),
+    settleGoal: goals.applyAgentGoalReadResult
   });
   const sessionWork = createServiceSessionWork({
     state,

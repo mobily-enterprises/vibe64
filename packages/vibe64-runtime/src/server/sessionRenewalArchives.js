@@ -30,6 +30,7 @@ import {
 } from "./sessionStoreLayout.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { archiveBytes } from "@local/vibe64-execution/server/archiveProgress";
 
 // A session's state is the session's to change while its renewal archive copies it: every folder is opened as itself
 // through the folder holding it, never through a link or a folder swapped for one (filesBeneath, links: "none"), and
@@ -325,8 +326,11 @@ function createSessionRenewalArchives({
         normalizedSourceSessionId
       ], {
         allowedRoots: [buildRoot],
+        bytes: await archiveBytes(snapshotRoot),
         cwd: state.normalizedProjectContextRoot,
-        execution: ARCHIVE_EXECUTIONS.write
+        execution: ARCHIVE_EXECUTIONS.write,
+        timers: state.archiveTimers,
+        watch: stagedArchivePath
       });
       if (!tarResult.ok) {
         throw archiveCommandError(

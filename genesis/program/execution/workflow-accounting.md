@@ -10,6 +10,8 @@ can measure their simultaneous memory use and retain a trustworthy final peak.
 - `packages/vibe64-execution/src/server/conversationExecution.js`
 - `packages/vibe64-execution/src/server/engines/stdioBridge.js`
 - `packages/vibe64-execution/src/server/request.js`
+- `packages/vibe64-execution/src/server/archiveProgress.js`
+- `tests/server/archiveProgress.unit.test.js`
 - `packages/vibe64-execution/src/server/engines/capture.js`
 - `packages/vibe64-execution/src/server/engines/captureProcess.js`
 - `packages/vibe64-execution/src/server/engines/commandSpawner.js`
@@ -1036,6 +1038,22 @@ cancelled or finished, `timedOut` and the signal are kept, and on Linux up to te
 remaining processes are named in the error and in `remainingProcesses`. A member
 the server may not signal, such as a sudo helper's root-owned child, is one such
 remainder.
+
+An archive command is stopped only when it hangs, never for its size
+(`archiveProgress.js`, `@local/vibe64-execution/server/archiveProgress`; 15 Dec
+2026: a 9.6 GB project's deletion was cut off after a fixed two minutes of tar
+on every try). `runWhileGrowing(run, {watch})` runs a pack with an
+`AbortSignal` and aborts it once the archive it writes (`watch`) has not grown
+for 5 minutes, looked at every 5 s; it then refuses with
+`vibe64_archive_stalled`. Every archive command also keeps an overall bound,
+`archiveLimitMs(bytes)`: 10 minutes plus one second per MiB it handles, which
+only catches a run that never ends. `archiveBytes(root, {exclude})` measures what
+a pack will write (regular files and links' own sizes, leaving out tar's
+exclude patterns); a list, check or extract is bounded by the archive's own
+size. Project deletion's tar create, list and validation, session archive
+writes, reads and repacks, the untracked-files snapshot before a session is
+archived, and Online's managed database dump check all use it; no archive
+command keeps a fixed limit.
 
 Execution metadata carries only a validated workflow UUID. It cannot select a
 systemd unit, host path or resource policy. The execution provider verifies

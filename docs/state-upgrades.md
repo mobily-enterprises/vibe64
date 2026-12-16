@@ -68,9 +68,12 @@ upgrade's apply copies into its backups (every file it changes, before and
 after; an archive a standalone check does not repack counts as big as the one
 it replaces), and the most any one of them stages again in the temporary folder
 when it prepares again in its apply, against the free space each filesystem
-has. Each tar run on a session archive gets a minute and a second more for each
-MiB of the archive (`sessionArchiveTimeoutMs`), so an upgrade that extracts,
-checks and repacks every archive is not stopped part way by a big one. A host that puts a release back after a failed
+has. No tar run on a session archive has a fixed time limit, so an upgrade
+that extracts, checks and repacks every archive is not stopped part way by a
+big one: a repack runs while the archive it writes keeps growing, and one that
+reads or checks an archive is bounded by its size (execution's
+`archiveProgress.js`: stopped after 5 minutes without growth, within 10 minutes
+plus a second per MiB). A host that puts a release back after a failed
 start also reads its own forward-only mark, which the host's start writes before
 the apply. Each upgrade's apply must
 therefore resume from wherever an apply stopped: write each step so a rerun

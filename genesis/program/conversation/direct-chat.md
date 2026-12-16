@@ -1698,6 +1698,19 @@ read without clearing the saved goal pin; raw reads retain their original status
 Status reads cannot reactivate a completed pin or attach another objective's
 status to it while a new goal awaits acknowledgement. Accepted Set/Resume owns
 replacing or reactivating that pin, including when the assistant changes.
+A pin (`assistant_routing_goal`) ends when a read shows its native goal is
+over: no native goal makes it `complete`; a native goal with another objective
+replaced it, `cancelled`, unless a Set still waits for its pin (an active goal
+intent with `pending`); an engine with no goals (`unsupported`) can never
+finish it, `cancelled`. A failed read leaves it as it is. `pinnedGoalStatus`
+(`serviceGoals.js`) is that rule, and `applyAgentGoalReadResult` writes it and
+publishes `assistant-routing-changed`. Zap and native replacement
+(`serviceAgentConversations.js`) settle the pin from their own goal read first
+and refuse "Finish the routed goal first." only for a pin still live after it;
+a read that failed refuses "The goal couldn't be read: …". Before 16 Dec 2026
+a pin whose native goal was replaced stayed active, so Zap refused while the
+chat showed no goal (support case #89). Tests: `routedGoalPin.unit.test.js`,
+`vibe64TerminalSessionWorkAdmission.unit.test.js`.
 The Main browser facade now routes canonical goal reads and updates through
 internal terminal actions and this same service policy. Those actions use the
 shared goal input validator and resolve the actor and project afresh; callers

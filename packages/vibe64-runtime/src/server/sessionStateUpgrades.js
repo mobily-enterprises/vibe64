@@ -31,6 +31,7 @@ import {
 } from "./sessionStoreLayout.js";
 import { LEGACY_TRANSCRIPT_FILE, legacyTranscriptJson, parseLegacyTranscript } from "./sessionTranscriptLog.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { archiveBytes } from "@local/vibe64-execution/server/archiveProgress";
 
 /** @typedef {import("./types.js").SessionStoreState} SessionStoreState */
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
@@ -401,10 +402,11 @@ function createSessionStateUpgrades({
           const replacementPath = path.join(temporaryRoot, `${randomUUID()}.tar.gz`);
           const result = await runCommand("tar", ["-czf", replacementPath, "-C", path.dirname(sessionPaths.sessionRoot), "."], {
             allowedRoots: [temporaryRoot],
+            bytes: await archiveBytes(path.dirname(sessionPaths.sessionRoot)),
             cwd: state.normalizedProjectContextRoot,
             execution: ARCHIVE_EXECUTIONS.write,
-            // The archive it rebuilds, as big as the new one within what the upgrade changes.
-            sizedBy: filePath
+            timers: state.archiveTimers,
+            watch: replacementPath
           });
           if (!result.ok) throw new Error(`Cannot stage upgraded archive for ${sessionId}.`);
           await archiveRecords.validateSessionArchive(replacementPath);

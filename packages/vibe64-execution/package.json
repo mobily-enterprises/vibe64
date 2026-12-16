@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/server/index.js",
     "./server": "./src/server/index.js",
+    "./server/archiveProgress": "./src/server/archiveProgress.js",
     "./server/capture": "./src/server/engines/capture.js",
     "./server/commandSpawner": "./src/server/engines/commandSpawner.js",
     "./server/credentialHomes": "./src/server/credentialHomes.js",

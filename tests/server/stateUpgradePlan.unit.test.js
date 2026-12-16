@@ -4,7 +4,7 @@
 // pending, reads the same at either size.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -13,7 +13,8 @@ import { createStateUpgradePlan, publishStateUpgradeFiles } from "@local/vibe64-
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { upgradeChatHistoryRevisions, upgradeChatHistorySegments, upgradeChatTranscriptLogs } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
 import { upgradeAgentRunHistory } from "@local/vibe64-runtime/server/agentRunHistoryUpgrade";
-import { SESSION_ARCHIVE_TIMEOUT_MS, sessionArchiveTimeoutMs } from "@local/vibe64-runtime/server/sessionRecordRules";
+import { installVibe64ManagedExecutionProvider } from "@local/vibe64-execution/server";
+import { archiveLimitMs } from "@local/vibe64-execution/server/archiveProgress";
 
 const chatUpgradeId = "20261124-chat-transcript-log";
 const movedNote = '{"version":2,"movedTo":"transcript.jsonl"}\n';
@@ -271,14 +272,34 @@ test("a chat still in the per-turn layout once its upgrade is recorded is refuse
     "nothing changed");
 });
 
-// An upgrade extracts, checks and repacks every archive, however big: a fixed minute would stop a big one part way,
-// in an apply that prepares again after its first change as in its check. Each tar run on an archive gets a minute and
-// a second for each MiB of it, still ending a hang.
-test("each tar run on a session archive gets a minute and a second for each MiB of the archive", () => {
-  assert.equal(SESSION_ARCHIVE_TIMEOUT_MS, 60_000);
-  assert.equal(sessionArchiveTimeoutMs(0), 60_000);
-  assert.equal(sessionArchiveTimeoutMs(1), 61_000);
-  assert.equal(sessionArchiveTimeoutMs(600 * 1024 * 1024), 660_000);
+// An upgrade extracts, checks and repacks every archive, however big: a fixed limit would stop a big one part way, in
+// an apply that prepares again after its first change as in its check. Archives are stopped only when they hang, never
+// for their size: each tar run reading an archive is bounded by archiveLimitMs of it (ten minutes and a second for each
+// MiB), which only catches a run that never ends; a write runs while its archive grows.
+test("each tar run reading a session archive is bounded by archiveLimitMs of the archive", async t => {
+  const root = await ownTemporaryFolder(t);
+  const store = createVibe64SessionStore({ projectContextRoot: root, projectRuntimeRoot: path.join(root, "state") });
+  await store.createSession({ sessionId: "session-a", runtimeKind: "genesis" });
+  await store.writeStatus("session-a", "archived");
+  await store.publishSessionArchive("session-a");
+  const archive = path.join(store.paths().archivedSessionsRoot, "session-a.tar.gz");
+  const reads = [];
+  const uninstall = installVibe64ManagedExecutionProvider({
+    async runCommand(request, context) {
+      if (request.command === "tar" && ["-tzf", "-xzf"].includes(request.args[0])) reads.push(request);
+      return context.runLocal();
+    },
+    async stopExecution() { return { ok: true, scopeEmpty: true }; }
+  });
+  try {
+    assert.equal(await store.withArchivedSession("session-a", () => "opened"), "opened");
+  } finally {
+    uninstall();
+  }
+  assert.ok(reads.some((request) => request.args[0] === "-xzf"), "the archive is extracted");
+  const bound = archiveLimitMs((await lstat(archive)).size);
+  assert.ok(bound >= 10 * 60_000);
+  for (const request of reads) assert.equal(request.timeout, bound, `${request.args[0]} ${request.args[1]}`);
 });
 
 test("a standalone check reads and refuses every archived chat as an apply does, without repacking an archive", async t => {

@@ -6,11 +6,12 @@ import path from "node:path";
 import { writeFileAtomic, writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { pathInsideOrEqual } from "@local/vibe64-core/server/core";
 import { runVibe64Command } from "@local/vibe64-execution/server";
+import { archiveBytes, archiveLimitMs, runWhileGrowing } from "@local/vibe64-execution/server/archiveProgress";
 
 // A project archive bundle on disk: its tar archives and their listing
 // evidence, its manifest, resource evidence and lifecycle record, and the
-// file checks every bundle read repeats.
-const ARCHIVE_TIMEOUT_MS = 120_000;
+// file checks every bundle read repeats. An archive command is stopped only when it hangs, never for its size
+// (archiveProgress.js).
 
 const COMMAND_BUFFER_BYTES = 50 * 1024 * 1024;
 
@@ -42,6 +43,7 @@ const PROJECT_STATE_ARCHIVE = "runtime-state.tgz";
  * @param {typeof runVibe64Command} [request.runCommand]
  * @param {string} [request.sourceName]
  * @param {string} [request.sourceParent]
+ * @param {Parameters<typeof runWhileGrowing>[1]["timers"]} [request.timers]
  */
 async function createTarArchive({
   // readable-check: allow dependency-default - input validation: an archive request without exclusions keeps every file
@@ -50,8 +52,13 @@ async function createTarArchive({
   disposablePaths = [],
   runCommand = runVibe64Command,
   sourceName = "",
-  sourceParent = ""
+  sourceParent = "",
+  timers = { now: Date.now, setInterval, clearInterval }
 } = {}) {
+  // What tar packs, with what it leaves out, sets the run's overall bound; the pack itself runs while it grows.
+  const bytes = await archiveBytes(path.join(sourceParent, sourceName), {
+    exclude: [...disposablePaths, ...excludePatterns.map((pattern) => insideSource(sourceName, pattern))]
+  });
   // tar writes the archive into the writer's temporary file, and an empty one is never published. A retry removes
   // what an interrupted run's write left in the bundle's folder (removeStale).
   await writeFileAtomic(archivePath, async (temporaryPath) => {
@@ -67,7 +74,7 @@ async function createTarArchive({
       sourceParent,
       sourceName
     ];
-    const result = await runCommand({
+    const result = await runWhileGrowing((signal) => runCommand({
       actor: "daemon",
       allowedRoots: [
         sourceParent,
@@ -80,8 +87,9 @@ async function createTarArchive({
       maxBuffer: COMMAND_BUFFER_BYTES,
       mode: "capture",
       purpose: "source",
-      timeout: ARCHIVE_TIMEOUT_MS
-    });
+      signal,
+      timeout: archiveLimitMs(bytes)
+    }), { timers, watch: temporaryPath });
     if (result?.ok !== true) {
       const error = new Error(`Project archive could not be created: ${commandOutput(result) || "tar failed."}`);
       error.code = "vibe64_project_archive_failed";
@@ -107,6 +115,8 @@ async function tarListingEvidence({
   expectedPrefix = "",
   runCommand = runVibe64Command
 } = {}) {
+  // A missing archive is tar's own refusal below.
+  const size = await lstat(archivePath).then((info) => info.size, () => 0);
   const result = await runCommand({
     actor: "daemon",
     allowedRoots: [path.dirname(archivePath)],
@@ -117,7 +127,7 @@ async function tarListingEvidence({
     maxBuffer: COMMAND_BUFFER_BYTES,
     mode: "capture",
     purpose: "health",
-    timeout: ARCHIVE_TIMEOUT_MS
+    timeout: archiveLimitMs(size)
   });
   if (result?.ok !== true) {
     const error = new Error(`Project archive validation failed: ${commandOutput(result) || "tar failed."}`);
@@ -433,6 +443,11 @@ function sha256Text(value = "") {
  * Each disposable path is relative to the archived root (already carrying any
  * session-source prefix); tar leaves out that path and its contents.
  */
+/** A tar exclude pattern of the packed folder `sourceName`, relative to that folder. */
+function insideSource(sourceName = "", pattern = "") {
+  return pattern.startsWith(`${sourceName}/`) ? pattern.slice(sourceName.length + 1) : pattern;
+}
+
 function tarExcludeArgs(slug = "", disposablePaths = []) {
   return disposablePaths.flatMap((entry) => ["--exclude", `${slug}/${entry}`, "--exclude", `${slug}/${entry}/*`]);
 }

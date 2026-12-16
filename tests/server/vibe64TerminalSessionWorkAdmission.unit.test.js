@@ -41,6 +41,8 @@ import {
 import {
   createService as createTerminalService
 } from "../../packages/vibe64-terminals/src/server/service.js";
+import { createServiceAgentConversations } from "../../packages/vibe64-terminals/src/server/serviceAgentConversations.js";
+import { createServiceGoals } from "../../packages/vibe64-terminals/src/server/serviceGoals.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
 import {
   addGenesisStack,
@@ -435,6 +437,101 @@ test("zap keeps the replacement's refusals and requires an operation id", async 
     /idle, open session/);
   assert.equal(f.session.metadata.agent_identity_conversation_id, "pre-existing-thread");
   assert.equal(f.session.metadata.assistant_changeover, undefined);
+});
+
+// Support case #89 (16 Dec 2026): a Junior goal's pin, left active after its native goal was replaced and finished.
+const STALE_GOAL_PIN = Object.freeze({
+  objective: "Smash all pending items!",
+  status: "active",
+  workflowEngineId: "claude",
+  mode: "junior",
+  selection: { engineId: "claude", agentId: "claude", modelProviderId: "anthropic", modelId: "haiku", variantId: "" }
+});
+const ENDED_GOAL_INTENT = JSON.stringify({ version: 1, id: "intent-89", active: false });
+
+test("zap settles a routed goal pin its native goal no longer holds, then goes on", async (t) => {
+  const lock = agentWriteLockHarness();
+  const selection = { engineId: "opencode", agentId: "build", modelProviderId: "deepseek", modelId: "deepseek-chat",
+    variantId: "", catalogRevision: `sha256:${"a".repeat(64)}` };
+  // #89's pin, its Junior goal on this session's OpenCode model: the goal read selects the pin's AI.
+  const pin = { ...STALE_GOAL_PIN, workflowEngineId: "opencode", selection };
+  const f = await terminalServiceFixture(t, lock, { assistantSelection: selection,
+    opencodeTerminalController: { createServerProcess() { throw new Error("Zap must not start inference."); } } });
+  const remove = f.runtime.store.deleteMetadataValue;
+  f.runtime.store.deleteMetadataValue = async (id, key) => { await remove(id, key); delete f.session.metadata[key]; };
+  f.service.configureAssistantRuntime({ readAssistantAccess: async () => ({ available: true, ownerOnly: false }) });
+  for (const [key, value] of Object.entries({ opencode_conversation_id: "ses_predecessor", agent_identity_provider: "opencode",
+    agent_identity_conversation_id: "ses_predecessor", agent_identity_workdir: f.session.metadata.source_path,
+    assistant_routing_goal: JSON.stringify(pin), assistant_goal_intent: ENDED_GOAL_INTENT })) {
+    await f.runtime.store.writeMetadataValue("session-1", key, value);
+  }
+  // The pin's AI (the goal read's engine) has no goals, so nothing can finish the pin: Zap ends it and replaces the
+  // conversation.
+  const zapped = await f.service.zapAgentConversation("session-1", { operationId: "zap-89" }, { runtime: f.runtime });
+  assert.equal(zapped.zapped, true);
+  assert.equal(zapped.replacement.status, "ready");
+  assert.deepEqual(JSON.parse(f.session.metadata.assistant_routing_goal), { ...pin, status: "cancelled" });
+  assert.equal(lock.held, false);
+});
+
+test("replacing the conversation settles the routed goal pin from the native goal's read before its refusals", async () => {
+  const metadata = {};
+  const session = { sessionId: "session-1", status: "active", metadata };
+  const context = {
+    session,
+    runtime: {
+      store: {
+        async writeMetadataValue(_sessionId, name, value) { metadata[name] = value; },
+        async listSessionConversations() { return []; }
+      }
+    }
+  };
+  const assistantContext = { assistantSessionOptions: async () => ({ ...context, session: { ...session, metadata: { ...metadata } } }) };
+  const goals = createServiceGoals({
+    state: { lifecycle: {}, trackShutdownWork() {} },
+    logger: silentLogger,
+    assistantContext,
+    publishAgentSessionChanged: async () => {}
+  });
+  let nativeGoal;
+  const conversations = createServiceAgentConversations({
+    sessionAccess: { runMainAgentWrite: (_sessionId, _options, operation) => operation(context) },
+    assistantContext,
+    publishAgentSessionChanged: async () => {},
+    sessionAgent: {
+      async requireAssistantAccess() {},
+      async readGoal() { return nativeGoal; },
+      // Past the goal checks: the native work check comes next.
+      async sessionState() { throw new Error("Reached the native work check."); }
+    },
+    workspaceSetup: { isRunning: () => false },
+    settleGoal: goals.applyAgentGoalReadResult
+  });
+  const replace = () => conversations.replaceAgentConversation("session-1", { operationId: "replace" });
+  const replaced = { status: "available", goal: { objective: "Complete your assigned items and report back.", status: "complete" } };
+  const reset = (intent) => {
+    metadata.assistant_routing_goal = JSON.stringify(STALE_GOAL_PIN);
+    metadata.assistant_goal_intent = intent;
+  };
+
+  // #89: the native goal was replaced by another, finished one; the pin is cancelled and the replacement goes on.
+  reset(ENDED_GOAL_INTENT);
+  nativeGoal = replaced;
+  await assert.rejects(replace(), /Reached the native work check/u);
+  assert.equal(JSON.parse(metadata.assistant_routing_goal).status, "cancelled");
+  // A Set still waiting for its pin keeps it, and the routed goal refuses.
+  reset(JSON.stringify({ version: 1, id: "intent-set", active: true, pending: { action: "set" } }));
+  await assert.rejects(replace(), /Finish the routed goal first\./u);
+  assert.equal(JSON.parse(metadata.assistant_routing_goal).status, "active");
+  // The live pinned goal still refuses.
+  reset(ENDED_GOAL_INTENT);
+  nativeGoal = { status: "available", goal: { objective: STALE_GOAL_PIN.objective, status: "active" } };
+  await assert.rejects(replace(), /Finish the native goal before replacing its conversation\./u);
+  assert.equal(JSON.parse(metadata.assistant_routing_goal).status, "active");
+  // A goal that couldn't be read says so, and leaves the pin.
+  nativeGoal = { status: "unavailable", goal: null, error: "The AI's connection is closed." };
+  await assert.rejects(replace(), /The goal couldn't be read: The AI's connection is closed\./u);
+  assert.equal(JSON.parse(metadata.assistant_routing_goal).status, "active");
 });
 
 test("native retirement refuses a current open binding and requires the preservation callback", async (t) => {

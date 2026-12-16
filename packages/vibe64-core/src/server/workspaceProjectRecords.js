@@ -409,13 +409,20 @@ function createWorkspaceProjectRecords({
   }
 
   async function beginWorkspaceProjectDeletion(input = {}) {
-    return updateWorkspaceProjectState(input, (metadata) => ({
-      ...metadata,
-      deletion: metadata.deletion || normalizeProjectDeletion({
-        startedAt: input.startedAt || new Date().toISOString(),
-        steps: {}
-      })
-    }), {
+    return updateWorkspaceProjectState(input, (metadata) => {
+      if (!metadata.deletion) {
+        return {
+          ...metadata,
+          deletion: normalizeProjectDeletion({
+            startedAt: input.startedAt || new Date().toISOString(),
+            steps: {}
+          })
+        };
+      }
+      // A Retry: the deletion runs again, so the last failure no longer applies.
+      const { failure: _failure, ...deletion } = metadata.deletion;
+      return { ...metadata, deletion: normalizeProjectDeletion(deletion) };
+    }, {
       allowDeleting: true
     });
   }
@@ -435,6 +442,23 @@ function createWorkspaceProjectRecords({
           ...metadata.deletion?.steps,
           [step]: input.completedAt || new Date().toISOString()
         }
+      })
+    }), {
+      allowDeleting: true
+    });
+  }
+
+  /**
+   * Keeps why a deletion stopped on its record (`deletion.failure`), until a Retry
+   * begins it again.
+   * @param {{ slug: string, failure: { code: string, message: string, at: string } }} input
+   */
+  async function recordWorkspaceProjectDeletionFailure(input = {}) {
+    return updateWorkspaceProjectState(input, (metadata) => ({
+      ...metadata,
+      deletion: normalizeProjectDeletion({
+        ...metadata.deletion,
+        failure: input.failure
       })
     }), {
       allowDeleting: true
@@ -468,6 +492,7 @@ function createWorkspaceProjectRecords({
     readWorkspaceProjectState,
     beginWorkspaceProjectDeletion,
     completeWorkspaceProjectDeletionStep,
+    recordWorkspaceProjectDeletionFailure,
     discardWorkspaceProjectRecord
   });
 }

@@ -14,6 +14,8 @@ const sessionMutationContext = new AsyncLocalStorage();
  * scope, its roots, clock and renewal step hooks, its lock options, and the
  * mutation context that nested session mutations of this process share.
  * @param {object} options
+ * @param {{ now: () => number, setInterval: typeof setInterval, clearInterval: typeof clearInterval } | null} [options.archiveTimers]
+ *   the timers that watch an archive being written (runWhileGrowing); the system's unless a test drives them
  * @param {() => Date | string | number} [options.clock]
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} [options.logger]
  * @param {object | null} [options.learningScope] the admitted learning session scope
@@ -25,6 +27,7 @@ const sessionMutationContext = new AsyncLocalStorage();
  * @param {string} [options.sessionLockProcessPlatform]
  */
 function createSessionStoreState({
+  archiveTimers = null,
   clock = systemClock,
   logger = silentLogger,
   learningScope = null,
@@ -51,6 +54,7 @@ function createSessionStoreState({
 
   return Object.freeze({
     admittedLearningScope,
+    archiveTimers,
     logger,
     normalizedProjectContextRoot,
     normalizedStateRoot,

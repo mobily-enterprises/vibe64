@@ -1,6 +1,60 @@
 import { vibe64Error as projectDeletionError } from "./core.js";
 
 const PROJECT_DELETION_STEP_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
+const PROJECT_DELETION_FAILURE_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u;
+const PROJECT_DELETION_FAILURE_MESSAGE_MAX = 500;
+
+/**
+ * The first three non-empty lines of an error's message, cut to 500 characters:
+ * enough to say why work failed without carrying a whole command's output.
+ * @param {unknown} error
+ * @returns {string}
+ */
+function errorFirstLines(error) {
+  return String(error?.message || "")
+    .split(/\r?\n/u)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .join("\n")
+    .slice(0, PROJECT_DELETION_FAILURE_MESSAGE_MAX);
+}
+
+/**
+ * Why a deletion stopped, as its record keeps it. Never carries error.result.
+ * @param {unknown} error
+ * @param {string} at ISO time of the failure
+ */
+function deletionFailure(error, at) {
+  return {
+    code: String(error?.code || "") || "vibe64_project_delete_failed",
+    message: errorFirstLines(error),
+    at
+  };
+}
+
+/**
+ * `failure` is optional and only explains a stopped deletion, so an invalid one
+ * is dropped rather than refused. Older releases drop it when they rewrite the
+ * record, losing only the reason, so it needs no state upgrade.
+ */
+function normalizeProjectDeletionFailure(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const code = String(value.code || "").trim();
+  const message = typeof value.message === "string" ? value.message : "";
+  const at = String(value.at || "").trim();
+  if (
+    !PROJECT_DELETION_FAILURE_CODE_PATTERN.test(code) ||
+    message.length > PROJECT_DELETION_FAILURE_MESSAGE_MAX ||
+    !at ||
+    !Number.isFinite(Date.parse(at))
+  ) {
+    return null;
+  }
+  return { code, message, at: new Date(at).toISOString() };
+}
 
 function normalizeProjectDeletion(value = null) {
   if (!value) {
@@ -40,12 +94,16 @@ function normalizeProjectDeletion(value = null) {
     }
     steps[step] = new Date(completedAt).toISOString();
   }
+  const failure = normalizeProjectDeletionFailure(value.failure);
   return {
     startedAt: new Date(startedAt).toISOString(),
-    steps
+    steps,
+    ...(failure ? { failure } : {})
   };
 }
 
 export {
+  deletionFailure,
+  errorFirstLines,
   normalizeProjectDeletion
 };

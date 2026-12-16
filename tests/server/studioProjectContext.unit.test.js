@@ -40,6 +40,10 @@ import {
 import {
   createService as createProjectService
 } from "../../packages/vibe64-project/src/server/service.js";
+import {
+  deletionFailure,
+  normalizeProjectDeletion
+} from "../../packages/vibe64-core/src/server/projectDeletion.js";
 import { projectServiceCollaborators } from "./vibe64TestHelpers.js";
 
 const execFileAsync = promisify(execFile);
@@ -1639,6 +1643,40 @@ test("Project metadata and deletion updates preserve immutable training provenan
       code: "vibe64_project_training_immutable"
     });
     assert.deepEqual(await readFile(ordinaryPath), ordinaryBefore);
+  });
+});
+
+test("A failed project deletion keeps its reason on the record until a Retry begins it again", async () => {
+  await withTemporaryRoot(async (root) => {
+    const context = createStudioProjectContext({ explicitProjectsRoot: path.join(root, "projects"), env: {}, home: root });
+    await context.createWorkspaceProjectRecord({ slug: "doomed" });
+    await context.beginWorkspaceProjectDeletion({ slug: "doomed", startedAt: "2030-01-01T00:00:00.000Z" });
+    const error = Object.assign(new Error(`Archive refused.\n\nDisk full.\nthird\nfourth\n${"x".repeat(900)}`), {
+      code: "vibe64_project_archive_refused",
+      result: { output: "never kept" }
+    });
+    const failure = deletionFailure(error, "2030-01-01T00:01:00.000Z");
+    assert.deepEqual(failure, {
+      code: "vibe64_project_archive_refused",
+      message: "Archive refused.\nDisk full.\nthird",
+      at: "2030-01-01T00:01:00.000Z"
+    });
+    assert.equal(deletionFailure(new Error("x".repeat(900)), failure.at).message.length, 500);
+    assert.equal(deletionFailure(new Error("Plain."), failure.at).code, "vibe64_project_delete_failed");
+
+    await context.recordWorkspaceProjectDeletionFailure({ slug: "doomed", failure });
+    const failed = (await context.readWorkspaceProjectState({ slug: "doomed" })).metadata.deletion;
+    assert.deepEqual(failed, { startedAt: "2030-01-01T00:00:00.000Z", steps: {}, failure });
+    assert.deepEqual(normalizeProjectDeletion(failed), failed, "normalizing keeps the failure");
+    for (const invalid of [{ ...failure, message: "m".repeat(501) }, { ...failure, at: "never" }, { ...failure, code: "" }, "broken"]) {
+      assert.equal("failure" in normalizeProjectDeletion({ ...failed, failure: invalid }), false, "an invalid failure is dropped");
+    }
+
+    await context.beginWorkspaceProjectDeletion({ slug: "doomed", startedAt: "2031-01-01T00:00:00.000Z" });
+    assert.deepEqual((await context.readWorkspaceProjectState({ slug: "doomed" })).metadata.deletion, {
+      startedAt: "2030-01-01T00:00:00.000Z",
+      steps: {}
+    }, "a Retry keeps the deletion's start and clears its failure");
   });
 });
 

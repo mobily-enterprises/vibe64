@@ -19,6 +19,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 
 import { saveEnvUserValues } from "@local/vibe64-core/server/envUserValues";
+import { archiveBytes, archiveLimitMs } from "@local/vibe64-execution/server/archiveProgress";
 import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
 import { prepareSessionTempFolder } from "@local/vibe64-runtime/server/sessionTempFolder";
 import { createProjectArchiveService } from "../../packages/vibe64-project/src/server/projectArchive.js";
@@ -228,6 +229,12 @@ test("project deletion resumes after namespace removal failure without repeating
     assert.ok(interrupted.metadata.deletion.steps["bundle-validated"]);
     assert.ok(interrupted.metadata.deletion.steps["resources-removed"]);
     assert.equal(interrupted.metadata.deletion.steps["source-removed"], undefined);
+    // The failure's reason stays with the project, for the Projects page's Retry deletion.
+    assert.deepEqual(interrupted.metadata.deletion.failure, {
+      code: "namespace_busy",
+      message: "namespace busy",
+      at: "2026-06-19T09:00:00.000Z"
+    });
     await assert.rejects(
       () => projectContext.readWorkspaceProject({
         slug: "retry-project"
@@ -852,5 +859,87 @@ test("a finished archive left where it was built, or whose finish stopped after 
       (error) => error.code === "vibe64_project_archive_private_conflict" && error.message.includes(name));
     assert.equal(await readFile(path.join(built, "source.tgz"), "utf8"), "another archive");
     assert.equal(await inode(building), original);
+  });
+});
+
+// Timers the test drives: the archive's watch is called on each tick the test makes, at a clock the test moves.
+function drivenTimers() {
+  let now = 0;
+  const watches = new Set();
+  return {
+    now: () => now,
+    timers: {
+      clearInterval: (watch) => watches.delete(watch),
+      now: () => now,
+      setInterval: (watch) => watches.add(watch) && watch
+    },
+    async tick(ms = 5_000) {
+      now += ms;
+      for (const watch of [...watches]) await watch();
+    }
+  };
+}
+
+test("a project bigger than the old two minutes allows is archived", async () => {
+  await withArchiveTest(async ({ projectContext }) => {
+    await projectContext.createWorkspaceProjectRecord({ slug: "large" });
+    const projectRoot = path.join(projectContext.projectsRoot, "large");
+    // What tar packs is measured, leaving out what it leaves out (the setup cache).
+    await writeFile(path.join(projectRoot, "kept.bin"), Buffer.alloc(2.5 * 1024 * 1024, 1));
+    await mkdir(path.join(projectRoot, "setup-cache"), { recursive: true });
+    await writeFile(path.join(projectRoot, "setup-cache", "left-out.bin"), Buffer.alloc(3 * 1024 * 1024, 1));
+    const measured = await archiveBytes(projectRoot, { exclude: ["setup-cache"] });
+    const clock = drivenTimers();
+    let createRequest = null;
+    const service = createProjectArchiveService({
+      closeProjectRuntime: async () => ({ ok: true }),
+      projectContext,
+      // The pack takes three fake minutes, its archive growing on each tick, then real tar writes it.
+      runCommand: async (input) => {
+        if (namespaceArchiveRun(input, projectContext.projectsRoot)) {
+          createRequest = input;
+          const target = input.args[input.args.indexOf("-czf") + 1];
+          for (let tick = 0; tick < 36; tick += 1) {
+            await appendFile(target, "growing");
+            await clock.tick();
+          }
+        }
+        return runVibe64Command(input);
+      },
+      timers: clock.timers
+    });
+    const completed = await service.archiveProject({ slug: "large" });
+    assert.equal(completed.ok, true);
+    assert.equal(clock.now(), 180_000);
+    assert.equal(createRequest.timeout, archiveLimitMs(measured));
+    assert.ok(createRequest.timeout > 120_000);
+    assert.ok(createRequest.signal instanceof AbortSignal, "the pack can be stopped");
+    assert.equal(createRequest.signal.aborted, false);
+  });
+});
+
+test("a stalled pack is stopped and the deletion fails at source-archived", async () => {
+  await withArchiveTest(async ({ projectContext }) => {
+    await projectContext.createWorkspaceProjectRecord({ slug: "stalled" });
+    const clock = drivenTimers();
+    let stoppedAt = null;
+    const service = createProjectArchiveService({
+      closeProjectRuntime: async () => ({ ok: true }),
+      projectContext,
+      // The pack writes once, then never again: it ends when stopped, or after 400 fake seconds when nothing stops it.
+      runCommand: async (input) => {
+        if (!namespaceArchiveRun(input, projectContext.projectsRoot)) return runVibe64Command(input);
+        await appendFile(input.args[input.args.indexOf("-czf") + 1], "started");
+        for (let tick = 0; tick < 80 && !input.signal?.aborted; tick += 1) await clock.tick();
+        if (input.signal?.aborted) stoppedAt = clock.now();
+        return { ok: false, stderr: input.signal?.aborted ? "tar was stopped" : "tar never stopped" };
+      },
+      timers: clock.timers
+    });
+    await assert.rejects(service.archiveProject({ slug: "stalled" }), { code: "vibe64_archive_stalled" });
+    assert.ok(stoppedAt >= 300_000 && stoppedAt <= 310_000, `stopped after five minutes without growth: ${stoppedAt}`);
+    const { metadata } = await projectContext.readWorkspaceProjectState({ slug: "stalled" });
+    assert.ok(metadata.deletion.steps["runtime-closed"]);
+    assert.equal(metadata.deletion.steps["source-archived"], undefined);
   });
 });

@@ -180,6 +180,30 @@ test("a held answer going out inside a stage is no stage of its own in the timin
   }
 });
 
+test("a failed work's timing names its error's code and first lines, and a finished work's names no error", async () => {
+  const { logged, logger } = recordingLogger();
+  const work = createHeldWork({ component: "test.failed", logger, answerMs: 20 });
+  try {
+    const failure = Object.assign(new Error("Archive refused.\n\n  Disk full.\nline three\nline four"), {
+      code: "archive_refused",
+      result: { output: "secret output" }
+    });
+    await assert.rejects(work.run("fails", async () => { throw failure; }), { code: "archive_refused" });
+    await assert.rejects(work.run("uncoded", async () => { throw new Error("Plain."); }), { message: "Plain." });
+    await work.run("works", async () => ({ ok: true }));
+    const timings = logged.filter(entry => entry.event === "test.failed.timing");
+    const timingOf = outcome => timings.filter(entry => entry.outcome === outcome);
+    assert.deepEqual(timingOf("failed").map(entry => entry.error), [
+      { code: "archive_refused", message: "Archive refused.\nDisk full.\nline three" },
+      { code: null, message: "Plain." }
+    ]);
+    assert.equal(timingOf("finished").length, 1);
+    assert.equal("error" in timingOf("finished")[0], false);
+  } finally {
+    await work.close();
+  }
+});
+
 test("closing held work aborts each running work's signal and waits for it to end", async () => {
   const work = createHeldWork({ component: "test.close", answerMs: 20 });
   let aborted = false;

@@ -20,6 +20,7 @@ import {
 } from "./sessionStoreLayout.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { archiveBytes } from "@local/vibe64-execution/server/archiveProgress";
 
 /** @typedef {import("./types.js").SessionStoreState} SessionStoreState */
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
@@ -321,8 +322,11 @@ function createSessionArchiveAccess({
     await writeFileAtomic(session.archivePath, async (candidatePath) => {
       const result = await runCommand("tar", ["-czf", candidatePath, "-C", path.dirname(session.sessionRoot), session.sessionId], {
         allowedRoots: [path.dirname(session.sessionRoot), path.dirname(session.archivePath)],
+        bytes: await archiveBytes(session.sessionRoot),
         cwd: state.normalizedProjectContextRoot,
-        execution: ARCHIVE_EXECUTIONS.write
+        execution: ARCHIVE_EXECUTIONS.write,
+        timers: state.archiveTimers,
+        watch: candidatePath
       });
       if (!result.ok) {
         throw archiveCommandError(

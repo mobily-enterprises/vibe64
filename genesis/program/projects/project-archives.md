@@ -37,6 +37,21 @@ first removes each active session's temporary folder (its AI's TMPDIR, outside
 the namespace, with the private values its secret questions hold), as archiving
 one session does; nothing in it is archived.
 
+A deletion that fails keeps why on its marker, `deletion.failure` (`{code,
+message, at}`: the error's code, the first three lines of its message, at most
+500 characters, never its output; `deletionFailure` in core's
+`projectDeletion.js`, written by `recordWorkspaceProjectDeletionFailure`), and
+the held work's timing line names a failed outcome's `error {code, message}`. A
+Retry, which runs the same archive again, clears it when it begins
+(`beginWorkspaceProjectDeletion`). Older releases drop the field when they
+rewrite the record, losing only the reason, so it needs no state upgrade. Tar
+creates, lists and validates each archive with no fixed time limit: a pack runs
+while its archive keeps growing and is stopped only once it has not grown for
+5 minutes (`vibe64_archive_stalled`), within an overall bound that grows with
+the bytes it handles (execution's `archiveProgress.js`). Until 15 Dec 2026 each
+tar run had a fixed 120 s, and a 9.6 GB project's deletion was cut off there on
+every try.
+
 The bundle is `<archiveRoot>/<slug>/<UTC>-<slug>/` (default archive root
 `<systemRoot>/project-archives`), private to the daemon (0700, files 0600). A
 catalogue project's bundle is built there, where the commands that write and list

@@ -1100,8 +1100,11 @@ per repository, `session-checkpoints-<session name>-<session id>.bundle` (a
 connected copy's adds `-<copy name>`), holding only what the session's
 `base_commit` history lacks (`git bundle create <checkpoint refs> --not <base>`),
 so its time and size follow the checkpoints' own objects, not the repository's
-history; the same 60 s `SNAPSHOT_TIMEOUT_MS` bounds all of its commands
-together. Before source removal it proves the bundle: a temporary bare repository
+history; the 60 s `SNAPSHOT_TIMEOUT_MS` that bounds the recovery snapshot's
+Git commands bounds all of its commands together. The snapshot's tar of
+untracked files has no fixed limit (15 Dec 2026): it runs while its archive
+keeps growing, within a bound set by the files' size (execution's
+`archiveProgress.js`). Before source removal it proves the bundle: a temporary bare repository
 under the session's `recovery/` artifacts borrows the worktree's objects through
 Git alternates, with the base commit as its one ref, fetches every checkpoint
 ref from the bundle and compares each name and commit in one Git read; then,

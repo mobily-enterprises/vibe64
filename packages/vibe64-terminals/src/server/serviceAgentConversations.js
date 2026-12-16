@@ -66,6 +66,8 @@ function ephemeralInput(input = {}) {
  * @param {(context: object, archivedPlan: object) => Promise<{ commit: string | null, error?: string } | null>}
  *   dependencies.finishPlanPass Declares finished the pass a completed plan the person archives ran, if it ran one
  *   (serviceSessionWork.js's finishArchivedPlan).
+ * @param {(sessionId: string, context: object, result: object) => Promise<object>} dependencies.settleGoal Brings the
+ *   session's routed goal pin to what a read of its native goal says (serviceGoals.js's applyAgentGoalReadResult).
  */
 function createServiceAgentConversations({
   deepRunHomes = { claudeConfigRoot: () => "", codexHome: "" },
@@ -78,7 +80,8 @@ function createServiceAgentConversations({
   sessionAttachments,
   workspaceSetup,
   planEnded,
-  finishPlanPass
+  finishPlanPass,
+  settleGoal
 }) {
   function changeSessionWorkPlan(sessionId, operation, input) {
     const restoring = operation === "restore";
@@ -240,11 +243,14 @@ function createServiceAgentConversations({
     if (saved?.replacement?.status !== "preparing") {
       requireCompletedConversationRewind(context.session);
       const goal = await sessionAgent.readGoal(sessionId, context);
-      if (!["available", "unsupported"].includes(goal?.status) ||
-          goal?.goal && !["complete", "completed", "cancelled"].includes(goal.goal.status)) {
+      if (!["available", "unsupported"].includes(goal?.status)) fail(`The goal couldn't be read: ${goal?.error || goal?.status}`);
+      if (goal.goal && !["complete", "completed", "cancelled"].includes(goal.goal.status)) {
         fail("Finish the native goal before replacing its conversation.");
       }
-      const pinnedGoal = assistantRoutingGoalFromMetadata(context.session.metadata);
+      // The pin follows the native goal first, so one that ended or was replaced does not refuse (support case #89).
+      await settleGoal(sessionId, context, goal);
+      const settled = await assistantContext.assistantSessionOptions(sessionId, { ...context, session: undefined });
+      const pinnedGoal = assistantRoutingGoalFromMetadata(settled.session.metadata);
       if (pinnedGoal && !["complete", "completed", "cancelled"].includes(pinnedGoal.status)) fail("Finish the routed goal first.");
       const native = await sessionAgent.sessionState(sessionId, context);
       if (native?.ok === false || native?.turn?.active || native?.terminal?.status === "running") {

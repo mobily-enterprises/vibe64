@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { lstat, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { pathExists, vibe64Error } from "@local/vibe64-core/server/core";
@@ -128,18 +128,23 @@ async function writeDirtyRecoveryArtifacts({
   const listPath = path.join(artifactsRoot, artifacts.untrackedList);
   const tarPath = path.join(artifactsRoot, artifacts.untracked);
   await writeFileBeneath(artifactsRoot, artifacts.untrackedList, `${untrackedPaths.join("\0")}\0`, { ...RECOVERY_FILES, durable: false });
-  const tarResult = await runCommand("tar", [
-    "--null",
-    "-czf",
-    tarPath,
-    "-T",
-    listPath
-  ], {
-    allowedRoots: [artifactsRoot],
-    cwd: worktreePath,
-    timeout: SNAPSHOT_TIMEOUT_MS
-  });
-  await rmBeneath(artifactsRoot, artifacts.untrackedList, { ...RECOVERY_FILES, force: true });
+  let tarResult;
+  try {
+    tarResult = await runCommand("tar", [
+      "--null",
+      "-czf",
+      tarPath,
+      "-T",
+      listPath
+    ], {
+      allowedRoots: [artifactsRoot],
+      bytes: await untrackedBytes(worktreePath, untrackedPaths),
+      cwd: worktreePath,
+      watch: tarPath
+    });
+  } finally {
+    await rmBeneath(artifactsRoot, artifacts.untrackedList, { ...RECOVERY_FILES, force: true });
+  }
   if (!tarResult.ok) {
     throw vibe64Error(
       `Cannot snapshot untracked session files before archive: ${tarResult.output}`,
@@ -153,6 +158,19 @@ async function writeDirtyRecoveryArtifacts({
     untrackedArtifact: artifacts.untracked,
     untrackedCount: untrackedPaths.length
   };
+}
+
+/** The bytes of the untracked files the snapshot packs, each counted as itself (a link is never followed). */
+async function untrackedBytes(worktreePath, relativePaths) {
+  let total = 0;
+  for (const relativePath of relativePaths) {
+    const info = await lstat(path.join(worktreePath, relativePath)).catch((error) => {
+      if (error?.code === "ENOENT") return null;
+      throw error;
+    });
+    total += info?.size ?? 0;
+  }
+  return total;
 }
 
 async function writeBranchRecoveryBundle({

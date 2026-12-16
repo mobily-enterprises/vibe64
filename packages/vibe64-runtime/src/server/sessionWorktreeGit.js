@@ -23,13 +23,16 @@ const RECOVERY_PATCH_ARTIFACT = `${RECOVERY_ARTIFACT_ROOT}/worktree.patch`;
 const RECOVERY_UNTRACKED_ARTIFACT = `${RECOVERY_ARTIFACT_ROOT}/untracked-files.tar.gz`;
 const RECOVERY_UNTRACKED_LIST_ARTIFACT = `${RECOVERY_ARTIFACT_ROOT}/untracked-files.list`;
 
+/** A worktree command; one writing an archive names it as `watch`, with the `bytes` it packs (runSourceCommand). */
 async function runCommand(command, args = [], options = {}) {
   const {
     allowedRoots = [],
+    bytes = 0,
     cwd = "",
     maxBuffer = COMMAND_BUFFER_BYTES,
     runtimes = [],
-    timeout = GIT_TIMEOUT_MS
+    timeout = GIT_TIMEOUT_MS,
+    watch = ""
   } = options;
   return runSourceCommand(command, args, {
     allowedRoots,
@@ -37,7 +40,7 @@ async function runCommand(command, args = [], options = {}) {
     gitSafeDirectories: command === "git" ? [cwd] : [],
     maxBuffer,
     runtimes,
-    timeout
+    ...(watch ? { bytes, watch } : { timeout })
   });
 }
 

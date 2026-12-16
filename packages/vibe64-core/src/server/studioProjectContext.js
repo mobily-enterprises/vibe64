@@ -275,6 +275,7 @@ function createStudioProjectContext({
     assertWorkspaceProjectAvailable: workspaceRecords.assertWorkspaceProjectAvailable,
     beginWorkspaceProjectDeletion: workspaceRecords.beginWorkspaceProjectDeletion,
     completeWorkspaceProjectDeletionStep: workspaceRecords.completeWorkspaceProjectDeletionStep,
+    recordWorkspaceProjectDeletionFailure: workspaceRecords.recordWorkspaceProjectDeletionFailure,
     createWorkspaceProject,
     createWorkspaceProjectRecord: workspaceRecords.createWorkspaceProjectRecord,
     discardWorkspaceProjectRecord: workspaceRecords.discardWorkspaceProjectRecord,

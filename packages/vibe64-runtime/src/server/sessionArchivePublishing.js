@@ -21,6 +21,7 @@ import {
 import { enqueueSessionMutation } from "./sessionStoreLocks.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { archiveBytes } from "@local/vibe64-execution/server/archiveProgress";
 
 /** @typedef {import("./types.js").SessionStoreState} SessionStoreState */
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
@@ -262,8 +263,13 @@ function createSessionArchivePublishing({
           rootPaths.closingSessionsRoot,
           stagedRoot
         ],
+        bytes: await archiveBytes(path.join(rootPaths.closingSessionsRoot, sessionPaths.sessionId), {
+          exclude: ["drop-zone", "usage-recordings", "architecture-cache"]
+        }),
         cwd: state.normalizedProjectContextRoot,
-        execution: ARCHIVE_EXECUTIONS.write
+        execution: ARCHIVE_EXECUTIONS.write,
+        timers: state.archiveTimers,
+        watch: stagedArchivePath
       });
       if (!tarResult.ok) {
         throw archiveCommandError(

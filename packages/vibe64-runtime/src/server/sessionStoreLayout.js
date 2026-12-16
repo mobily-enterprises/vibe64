@@ -22,12 +22,11 @@ import {
   assertValidVibe64SessionId,
   COMMAND_BUFFER_BYTES,
   CONVERSATION_TURN_ID_PATTERN,
-  SESSION_ARCHIVE_TIMEOUT_MS,
-  sessionArchiveTimeoutMs,
   SESSION_LABEL_MAX_LENGTH
 } from "./sessionRecordRules.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { archiveLimitMs } from "@local/vibe64-execution/server/archiveProgress";
 
 // Where a session store keeps its files and the helpers that read them:
 // session and archive paths, directory listings, parsed-file caches, manifest
@@ -79,25 +78,30 @@ function createParsedFileCache(limit) {
 }
 
 /**
- * A tar run on session archives. sizedBy names the archive it reads or rebuilds, whose size sets its time limit
- * (sessionArchiveTimeoutMs); without it, or an explicit timeout, it gets SESSION_ARCHIVE_TIMEOUT_MS.
+ * A tar run on session archives, stopped only when it hangs, never for its size. One that writes an archive names it
+ * as `watch`, with the `bytes` it packs, and runs while that archive grows (runSourceCommand, on `timers` if given);
+ * one that reads or checks an archive names it as `sizedBy`, whose size sets its overall bound (archiveLimitMs).
  */
 async function runCommand(command, args = [], options = {}) {
   const {
     allowedRoots = [],
+    bytes = 0,
     cwd = "",
     execution,
     maxBuffer = COMMAND_BUFFER_BYTES,
-    sizedBy = ""
+    sizedBy = "",
+    timers,
+    watch = ""
   } = options;
-  const timeout = options.timeout ??
-    (sizedBy ? sessionArchiveTimeoutMs(Number((await lstat(sizedBy)).size)) : SESSION_ARCHIVE_TIMEOUT_MS);
+  if (!watch && !sizedBy) {
+    throw new TypeError("A session archive command names the archive it writes (watch) or reads (sizedBy).");
+  }
   return runSourceCommand(command, args, {
     allowedRoots,
     cwd: cwd || process.cwd(),
     execution,
     maxBuffer,
-    timeout
+    ...(watch ? { bytes, timers, watch } : { timeout: archiveLimitMs(Number((await lstat(sizedBy)).size)) })
   });
 }
 

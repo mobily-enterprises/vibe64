@@ -14,6 +14,7 @@ import {
   resolveProjectContextRoot
 } from "@local/vibe64-core/server/studioProjectContext";
 import { pathExists, pathInsideOrEqual } from "@local/vibe64-core/server/core";
+import { deletionFailure } from "@local/vibe64-core/server/projectDeletion";
 // Practice project slugs (the learning space). Outside its practice scope such
 // a slug resolves to catalogue paths while its record is shared, so the
 // archiver refuses it before writing any deletion marker.
@@ -100,6 +101,8 @@ async function assumeArchiveHeadroom() {}
  * @param {StudioProjectContext} dependencies.projectContext
  * @param {typeof rm} [dependencies.removePath]
  * @param {typeof runVibe64Command} [dependencies.runCommand]
+ * @param {{ now: () => number, setInterval: typeof setInterval, clearInterval: typeof clearInterval }} [dependencies.timers]
+ *   what watches a pack's archive grow (runWhileGrowing); real timers unless a test drives them
  */
 function createProjectArchiveService({
   assertArchiveHeadroom = assumeArchiveHeadroom,
@@ -108,7 +111,8 @@ function createProjectArchiveService({
   hostResources = NO_HOST_RESOURCES,
   projectContext,
   removePath = rm,
-  runCommand = runVibe64Command
+  runCommand = runVibe64Command,
+  timers = { now: Date.now, setInterval, clearInterval }
 }) {
   const resources = { ...NO_HOST_RESOURCES, ...hostResources };
   const systemRoot = path.resolve(projectContext.systemRoot);
@@ -321,172 +325,183 @@ function createProjectArchiveService({
         startedAt: metadata.deletion?.startedAt || clock().toISOString(),
         slug
       });
-      const activeDeletion = started.metadata.deletion;
-      const bundlePath = path.join(
-        archiveRoot,
-        slug,
-        `${utcTimestamp(activeDeletion.startedAt)}-${slug}`
-      );
-      // A catalogue project's finished bundle is kept here, in the editor's private state, and assembled in its building
-      // area, where its private part waits while it is built.
-      const privateBundlePath = archiveRoot === defaultArchiveRoot
-        ? path.join(keptArchiveRoot, slug, path.basename(bundlePath))
-        : "";
-      const buildingBundlePath = privateBundlePath ? path.join(finishingArchiveRoot, slug, path.basename(bundlePath)) : "";
-      const namespaceArchivePath = path.join(bundlePath, PROJECT_NAMESPACE_ARCHIVE);
-      const stateArchivePath = path.join(bundlePath, PROJECT_STATE_ARCHIVE);
-      await mkdir(bundlePath, {
-        mode: 0o700,
-        recursive: true
-      });
-      await chmod(bundlePath, 0o700);
-      const lifecycle = await readArchiveLifecycle(bundlePath, {
-        createdAt: activeDeletion.startedAt,
-        slug
-      });
-      let lifecycleChanged = false;
-      for (const [step, value] of Object.entries(activeDeletion.steps || {})) {
-        if (value && lifecycle.steps[step] !== true) {
-          lifecycle.steps[step] = true;
-          lifecycleChanged = true;
-        }
-      }
-      if (lifecycleChanged) {
-        lifecycle.updatedAt = clock().toISOString();
-        await writeArchiveLifecycle(bundlePath, lifecycle);
-      }
-      const completed = (step) => Boolean(
-        activeDeletion.steps?.[step] || lifecycle.steps?.[step]
-      );
-      const markComplete = async (step) => {
-        const updated = await projectContext.completeWorkspaceProjectDeletionStep({
+      // A deletion that fails keeps its reason with the project (deletion.failure), which the Projects page shows
+      // next to Retry deletion; a Retry clears it (beginWorkspaceProjectDeletion).
+      try {
+        const activeDeletion = started.metadata.deletion;
+        const bundlePath = path.join(
+          archiveRoot,
           slug,
-          step
+          `${utcTimestamp(activeDeletion.startedAt)}-${slug}`
+        );
+        // A catalogue project's finished bundle is kept here, in the editor's private state, and assembled in its building
+        // area, where its private part waits while it is built.
+        const privateBundlePath = archiveRoot === defaultArchiveRoot
+          ? path.join(keptArchiveRoot, slug, path.basename(bundlePath))
+          : "";
+        const buildingBundlePath = privateBundlePath ? path.join(finishingArchiveRoot, slug, path.basename(bundlePath)) : "";
+        const namespaceArchivePath = path.join(bundlePath, PROJECT_NAMESPACE_ARCHIVE);
+        const stateArchivePath = path.join(bundlePath, PROJECT_STATE_ARCHIVE);
+        await mkdir(bundlePath, {
+          mode: 0o700,
+          recursive: true
         });
-        activeDeletion.steps = updated.metadata.deletion.steps;
-        lifecycle.steps[step] = true;
-        lifecycle.updatedAt = clock().toISOString();
-        await writeArchiveLifecycle(bundlePath, lifecycle);
-      };
-      const resourceContext = { bundlePath, metadata, projectContextRoot, projectRuntimeRoot, slug };
-      // Evidence this run already produced, so one uninterrupted run lists and
-      // hashes each archive once when it is created and once when validated.
-      let namespaceEvidence = null;
-      let stateEvidence = null;
-      let validatedManifest = null;
-
-      if (!completed("runtime-closed")) {
-        const closed = await closeProjectRuntime({
-          reason: "project-delete",
-          slug
-        });
-        if (closed?.ok === false) {
-          const error = new Error("Project runtime could not be closed before archival.");
-          error.code = "vibe64_project_runtime_close_failed";
-          error.result = closed;
-          throw error;
-        }
-        await markComplete("runtime-closed");
-      }
-
-      if (!completed("source-archived")) {
-        await assertProjectDirectoryUsable(projectContextRoot);
-        await createTarArchive({
-          archivePath: namespaceArchivePath,
-          disposablePaths: PROJECT_NAMESPACE_DISPOSABLE_PATHS,
-          runCommand: runArchiveCommand,
-          sourceName: slug,
-          sourceParent: path.dirname(projectContextRoot)
-        });
-        namespaceEvidence = await validateTarArchive({
-          archivePath: namespaceArchivePath,
-          expectedPrefix: `${slug}/`,
-          runCommand: runArchiveCommand
-        });
-        await markComplete("source-archived");
-      }
-
-      if (!completed("state-archived")) {
-        await createTarArchive({
-          archivePath: stateArchivePath,
-          // Drop Zones and usage recordings belong to their session only;
-          // architecture caches are rebuilt by the next inspection.
-          excludePatterns: ["active", "closing"].flatMap((state) => ["drop-zone", "usage-recordings", "architecture-cache"]
-            .map((name) => `${path.basename(projectRuntimeRoot)}/sessions/${state}/*/${name}`)),
-          runCommand: runArchiveCommand,
-          sourceName: path.basename(projectRuntimeRoot),
-          sourceParent: path.dirname(projectRuntimeRoot)
-        });
-        stateEvidence = await validateTarArchive({
-          archivePath: stateArchivePath,
-          expectedPrefix: `${path.basename(projectRuntimeRoot)}/`,
-          runCommand: runArchiveCommand
-        });
-        // What no command run in a unit reads, the project's private state, the editor copies itself.
-        if (buildingBundlePath) await keepPrivateProjectState({ buildingBundlePath, projectRuntimeRoot });
-        await markComplete("state-archived");
-      }
-
-      if (!completed("resources-archived")) {
-        const evidence = await resourceEvidenceForArtifacts({
-          artifacts: await resources.archive(resourceContext),
-          artifactKinds: resources.artifactKinds,
-          bundlePath,
-          runCommand: runArchiveCommand
-        });
-        await writeJsonAtomic(path.join(bundlePath, PROJECT_RESOURCE_EVIDENCE), {
-          artifacts: evidence,
-          kind: PROJECT_RESOURCE_EVIDENCE_KIND,
-          schemaVersion: PROJECT_ARCHIVE_SCHEMA_VERSION,
-          slug
-        });
-        await markComplete("resources-archived");
-      }
-
-      if (!completed("bundle-validated")) {
-        const manifest = await createBundleManifest({
-          bundlePath,
+        await chmod(bundlePath, 0o700);
+        const lifecycle = await readArchiveLifecycle(bundlePath, {
           createdAt: activeDeletion.startedAt,
-          runCommand: runArchiveCommand,
-          slug,
-          namespaceArchivePath,
-          namespaceEvidence,
-          stateArchivePath,
-          stateEvidence
+          slug
         });
-        await writeJsonAtomic(path.join(bundlePath, PROJECT_ARCHIVE_MANIFEST), manifest);
-        validatedManifest = await validateBundleManifest({
+        let lifecycleChanged = false;
+        for (const [step, value] of Object.entries(activeDeletion.steps || {})) {
+          if (value && lifecycle.steps[step] !== true) {
+            lifecycle.steps[step] = true;
+            lifecycleChanged = true;
+          }
+        }
+        if (lifecycleChanged) {
+          lifecycle.updatedAt = clock().toISOString();
+          await writeArchiveLifecycle(bundlePath, lifecycle);
+        }
+        const completed = (step) => Boolean(
+          activeDeletion.steps?.[step] || lifecycle.steps?.[step]
+        );
+        const markComplete = async (step) => {
+          const updated = await projectContext.completeWorkspaceProjectDeletionStep({
+            slug,
+            step
+          });
+          activeDeletion.steps = updated.metadata.deletion.steps;
+          lifecycle.steps[step] = true;
+          lifecycle.updatedAt = clock().toISOString();
+          await writeArchiveLifecycle(bundlePath, lifecycle);
+        };
+        const resourceContext = { bundlePath, metadata, projectContextRoot, projectRuntimeRoot, slug };
+        // Evidence this run already produced, so one uninterrupted run lists and
+        // hashes each archive once when it is created and once when validated.
+        let namespaceEvidence = null;
+        let stateEvidence = null;
+        let validatedManifest = null;
+
+        if (!completed("runtime-closed")) {
+          const closed = await closeProjectRuntime({
+            reason: "project-delete",
+            slug
+          });
+          if (closed?.ok === false) {
+            const error = new Error("Project runtime could not be closed before archival.");
+            error.code = "vibe64_project_runtime_close_failed";
+            error.result = closed;
+            throw error;
+          }
+          await markComplete("runtime-closed");
+        }
+
+        if (!completed("source-archived")) {
+          await assertProjectDirectoryUsable(projectContextRoot);
+          await createTarArchive({
+            archivePath: namespaceArchivePath,
+            disposablePaths: PROJECT_NAMESPACE_DISPOSABLE_PATHS,
+            runCommand: runArchiveCommand,
+            sourceName: slug,
+            sourceParent: path.dirname(projectContextRoot),
+            timers
+          });
+          namespaceEvidence = await validateTarArchive({
+            archivePath: namespaceArchivePath,
+            expectedPrefix: `${slug}/`,
+            runCommand: runArchiveCommand
+          });
+          await markComplete("source-archived");
+        }
+
+        if (!completed("state-archived")) {
+          await createTarArchive({
+            archivePath: stateArchivePath,
+            // Drop Zones and usage recordings belong to their session only;
+            // architecture caches are rebuilt by the next inspection.
+            excludePatterns: ["active", "closing"].flatMap((state) => ["drop-zone", "usage-recordings", "architecture-cache"]
+              .map((name) => `${path.basename(projectRuntimeRoot)}/sessions/${state}/*/${name}`)),
+            runCommand: runArchiveCommand,
+            sourceName: path.basename(projectRuntimeRoot),
+            sourceParent: path.dirname(projectRuntimeRoot),
+            timers
+          });
+          stateEvidence = await validateTarArchive({
+            archivePath: stateArchivePath,
+            expectedPrefix: `${path.basename(projectRuntimeRoot)}/`,
+            runCommand: runArchiveCommand
+          });
+          // What no command run in a unit reads, the project's private state, the editor copies itself.
+          if (buildingBundlePath) await keepPrivateProjectState({ buildingBundlePath, projectRuntimeRoot });
+          await markComplete("state-archived");
+        }
+
+        if (!completed("resources-archived")) {
+          const evidence = await resourceEvidenceForArtifacts({
+            artifacts: await resources.archive(resourceContext),
+            artifactKinds: resources.artifactKinds,
+            bundlePath,
+            runCommand: runArchiveCommand
+          });
+          await writeJsonAtomic(path.join(bundlePath, PROJECT_RESOURCE_EVIDENCE), {
+            artifacts: evidence,
+            kind: PROJECT_RESOURCE_EVIDENCE_KIND,
+            schemaVersion: PROJECT_ARCHIVE_SCHEMA_VERSION,
+            slug
+          });
+          await markComplete("resources-archived");
+        }
+
+        if (!completed("bundle-validated")) {
+          const manifest = await createBundleManifest({
+            bundlePath,
+            createdAt: activeDeletion.startedAt,
+            runCommand: runArchiveCommand,
+            slug,
+            namespaceArchivePath,
+            namespaceEvidence,
+            stateArchivePath,
+            stateEvidence
+          });
+          await writeJsonAtomic(path.join(bundlePath, PROJECT_ARCHIVE_MANIFEST), manifest);
+          validatedManifest = await validateBundleManifest({
+            artifactKinds: resources.artifactKinds,
+            bundlePath,
+            runCommand: runArchiveCommand,
+            slug
+          });
+          await markComplete("bundle-validated");
+        }
+
+        // A resumed run validates the bundle an earlier run completed.
+        const manifest = validatedManifest ?? await validateBundleManifest({
           artifactKinds: resources.artifactKinds,
           bundlePath,
           runCommand: runArchiveCommand,
           slug
         });
-        await markComplete("bundle-validated");
+
+        if (!completed("resources-removed")) {
+          await resources.remove({ ...resourceContext, manifest });
+          await markComplete("resources-removed");
+        }
+
+        await removeProjectNamespaceAndState({ completed, markComplete, namespace, projectRuntimeRoot, slug, metadata });
+        lifecycle.steps["state-removed"] = true;
+        lifecycle.updatedAt = clock().toISOString();
+        await writeArchiveLifecycle(bundlePath, lifecycle);
+        if (privateBundlePath) await finishBundleIntoPrivateState({ bundlePath, buildingBundlePath, privateBundlePath });
+        return archiveResult({
+          bundlePath: privateBundlePath || bundlePath,
+          manifest,
+          slug
+        });
+      } catch (error) {
+        await projectContext.recordWorkspaceProjectDeletionFailure({ slug, failure: deletionFailure(error, clock().toISOString()) })
+          // The deletion's own error is what the caller hears; a reason that can't be stored doesn't replace it.
+          .catch(() => {});
+        throw error;
       }
-
-      // A resumed run validates the bundle an earlier run completed.
-      const manifest = validatedManifest ?? await validateBundleManifest({
-        artifactKinds: resources.artifactKinds,
-        bundlePath,
-        runCommand: runArchiveCommand,
-        slug
-      });
-
-      if (!completed("resources-removed")) {
-        await resources.remove({ ...resourceContext, manifest });
-        await markComplete("resources-removed");
-      }
-
-      await removeProjectNamespaceAndState({ completed, markComplete, namespace, projectRuntimeRoot, slug, metadata });
-      lifecycle.steps["state-removed"] = true;
-      lifecycle.updatedAt = clock().toISOString();
-      await writeArchiveLifecycle(bundlePath, lifecycle);
-      if (privateBundlePath) await finishBundleIntoPrivateState({ bundlePath, buildingBundlePath, privateBundlePath });
-      return archiveResult({
-        bundlePath: privateBundlePath || bundlePath,
-        manifest,
-        slug
-      });
     }));
   }
 
