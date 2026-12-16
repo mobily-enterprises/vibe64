@@ -12,13 +12,16 @@ import { codexAuthMarkerPath } from "@local/vibe64-core/server/codexAuthState";
 
 import { readCodexSelectedAccountAccess } from "@local/vibe64-runtime/server/codexAppServerAgent";
 
-import { assistantRoutingStatusLabel, assistantModePrompt, assistantGoalObjective, assistantRoutingPreferences } from "@local/vibe64-runtime/shared/assistantRouting";
+import { assistantRoutingStatusLabel, assistantModePrompt, assistantGoalObjective, assistantRoutingPreferences,
+  assistantRoutingRequestIsUnresolved } from "@local/vibe64-runtime/shared/assistantRouting";
 import { createCodexSessionAgentProvider } from "../fixtures/codexProviderAdapter.js";
 import { createWritesWhileAssistantWorks } from "../../packages/vibe64-terminals/src/server/writesWhileAssistantWorks.js";
 import { fixture, planDocument, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { deepPassRuns } from "../fixtures/genesisPasses.js";
 import { eventually } from "./eventually.js";
 import { recordCodexSignInKind } from "../../packages/vibe64-core/src/server/codexAuthState.js";
+import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
+import { VIBE64_CODEX_ATTACHMENTS_ROOT_ENV, withUploadedAgentAttachment } from "../../packages/vibe64-terminals/src/server/codexAttachments.js";
 
 const request = { messageId: "request-1", message: "Yes, implement it.", submissionKind: "send" };
 // Automatic save on: nothing runs after a turn that completes no plan, and no pass ever runs by itself.
@@ -2156,4 +2159,30 @@ test("Cancel of an older message never stops the newer turn", async t => {
   assert.equal(f.interrupts.length, 0);
   assert.equal(f.state().messageId, newer.messageId);
   assert.notEqual(f.state().stopped, true);
+});
+
+// 16 Dec 2026: a held message's Retry, after its first attempt went uncertain, found its four screenshots gone. The
+// refusal came while its input was prepared, before anything reached the AI, yet the request stayed "sending" and
+// held its chat: Zap refused "Finish pending routing and helper cleanup first." until a restart.
+test("a retry whose attachment is gone ends failed with the refusal, never holding its chat", async t => {
+  const f = await fixture(t, { mode: "senior" });
+  f.failAdmission();
+  await assert.rejects(f.service.send("session-1", request, f.context), /Lost admission response/);
+  assert.equal(f.state().delivery, "uncertain");
+  f.failAdmission(false);
+  f.agent.inspectMessageAdmission = async () => ({ admission: "not-admitted" });
+  const env = { [VIBE64_CODEX_ATTACHMENTS_ROOT_ENV]: path.join(f.root, "attachments") };
+  // A project's request context names the project the attachment belongs to, as the server's requests do.
+  const missing = await runWithProjectRequestContext({ slug: "fixture" }, () => withUploadedAgentAttachment(f.root, "session-1",
+    "11111111-1111-4111-8111-111111111111", async () => assert.fail("the attachment is gone"), { env })).catch((error) => error);
+  assert.equal(missing.code, "vibe64_agent_attachment_missing");
+  await assert.rejects(f.service.send("session-1", request, { ...f.context,
+    onPromptSending: async () => { throw missing; } }), { code: "vibe64_agent_attachment_missing", delivery: "not-sent" });
+  const saved = f.state();
+  assert.equal(saved.delivery, "failed");
+  assert.equal(saved.status, "complete");
+  assert.equal(saved.error, missing.message);
+  assert.equal(Object.hasOwn(saved, "attemptedMessageId"), false);
+  assert.equal(assistantRoutingRequestIsUnresolved(saved, f.assignments.senior), false);
+  assert.equal(f.sends.length, 1, "only the first, uncertain attempt was dispatched");
 });

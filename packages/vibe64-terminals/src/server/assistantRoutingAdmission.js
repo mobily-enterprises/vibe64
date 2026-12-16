@@ -73,6 +73,17 @@ async function explicitPass(input, task, context, listPasses) {
 
 /** A refusal before the message reached the AI: the chat shows it as not sent, with Edit and Cancel. */
 const notSent = (message, code) => Object.assign(failure(message, code), { delivery: "not-sent" });
+/**
+ * A delivery that threw a refusal proving its message never reached the AI (a missing attachment, found while its
+ * input was prepared) ends its request unsent, as a rejected prompt does: failed with Retry, never uncertain, so it
+ * holds neither its chat nor Zap (16 Dec 2026).
+ */
+const provedNotSent = (error) => error?.delivery === "not-sent" || error?.details?.delivery?.status === "not-sent";
+function settleNotSent(state) {
+  delete state.attemptedMessageId;
+  state.delivery = state.followup ? "pending" : "failed";
+  state.status = "complete";
+}
 // How a refusal names the plan's running full test suite, in the one wording for background work.
 const PLAN_SUITE_RUNNING = "The plan is waiting on background commands (its full test suite)";
 
@@ -649,6 +660,7 @@ function createAssistantRoutingAdmission({
         try {
           direct = await delivery.deliver(sessionId, context, state);
         } catch (error) {
+          if (provedNotSent(error)) settleNotSent(state);
           state.error = error.message;
           await records.save(context, state);
           throw error;
@@ -1006,6 +1018,7 @@ function createAssistantRoutingAdmission({
           }
           return !latest.helper && !latest.attemptedMessageId;
         }
+        if (provedNotSent(error)) delete state.attemptedMessageId;
         state.delivery = state.attemptedMessageId ? "uncertain" : "failed";
         state.status = "complete";
         state.error = error.message;

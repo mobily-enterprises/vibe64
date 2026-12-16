@@ -108,7 +108,7 @@ test("terminal and output HTTP operations share validated actions and fresh auth
     const app = testRouteApp();
     registerRoutes(app.http, { localhostCheckBypassed: true, fastify: { get() {} }, projectContext, routeRelativePath: "vibe64", routeSurface: "app", terminals, uploads: { readSingleMultipartFile() {} } });
     assert.deepEqual(actions.listDefinitions().map(({ id }) => id).sort(), [
-      "agent-attachment.delete", "agent-attachment.read", "agent-attachment.upload", "agent-goal.canonical.read",
+      "agent-attachment.delete", "agent-attachment.read", "agent-attachment.renew", "agent-attachment.upload", "agent-goal.canonical.read",
       "agent-goal.canonical.update", "agent-goal.read", "agent-goal.update", "agent-plan-usage.read",
       "agent-session.prepare", "agent-terminal.close", "agent-terminal.control.check-text",
       "agent-terminal.control.key", "agent-terminal.control.snapshot", "agent-terminal.control.text", "agent-terminal.read",

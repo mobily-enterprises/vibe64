@@ -176,6 +176,15 @@ function serviceProviderUsage({ state, codexProviderConnections, logger, fetchPr
 }
 
 /**
+ * The assistant attachment operations: upload, read, delete and renew an unsent upload.
+ * @param {import("./serviceSessionWork.js").ServiceAgentConversations} agentConversations
+ */
+function agentAttachmentSurface(agentConversations) {
+  const { uploadAgentAttachment, readAgentAttachment, deleteAgentAttachment, renewAgentAttachments } = agentConversations;
+  return { uploadAgentAttachment, readAgentAttachment, deleteAgentAttachment, renewAgentAttachments };
+}
+
+/**
  * @param {object} dependencies
  * @param {ActionCatalogue} dependencies.actions
  * @param {object} [dependencies.codexTerminalController] a host's Codex terminal settings
@@ -792,9 +801,7 @@ function createService({
     subscribeAgentTerminal: terminals.subscribeAgentTerminal,
     subscribeGlobalCodexTerminal: terminals.subscribeGlobalCodexTerminal,
     subscribeOutputTargetTerminal: terminals.subscribeOutputTargetTerminal,
-    uploadAgentAttachment: agentConversations.uploadAgentAttachment,
-    readAgentAttachment: agentConversations.readAgentAttachment,
-    deleteAgentAttachment: agentConversations.deleteAgentAttachment,
+    ...agentAttachmentSurface(agentConversations),
     waitForEphemeralAgentConversationTurn: agentConversations.waitForEphemeralAgentConversationTurn,
     writeAgentTerminal: terminals.writeAgentTerminal,
     writeGlobalCodexTerminal: terminals.writeGlobalCodexTerminal,

@@ -16,6 +16,11 @@ import { registerRoutes } from "../../packages/vibe64-sessions/src/server/regist
 import { mainConversationId } from "../../packages/vibe64-sessions/src/shared/conversationIdentity.js";
 import { createSessionsService } from "./vibe64SessionsTestHelpers.js";
 import { findRegisteredRoute, testRouteApp, withRouteProject } from "./vibe64RouteTestHelpers.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
+import { VIBE64_CODEX_ATTACHMENTS_ROOT_ENV, withUploadedAgentAttachment } from "../../packages/vibe64-terminals/src/server/codexAttachments.js";
 
 const owner = { username: "owner", role: "owner" };
 const SESSION_ID = "session-1";
@@ -397,6 +402,38 @@ test("held messages deliver each message once, answer a quick delivery with its 
     assert.deepEqual(written.filter(([, sessionId, messageId]) => sessionId === "s1" && messageId === "m1"),
       [["hold", "s1", "m1"], ["settle", "s1", "m1", "accepted"]]);
     assert.equal(written.some(([, , messageId]) => messageId === "quick" || messageId === "refused"), false);
+  } finally {
+    release.resolve();
+    await held.close();
+  }
+});
+
+// 16 Dec 2026: a held message whose four screenshots were gone was refused while its input was prepared, before
+// anything reached the AI, yet its delivery check said "unknown" instead of offering Retry.
+test("a held message whose attachment is gone reports it not sent, saying to attach it again", async (t) => {
+  const { createHeldMessages } = await import("../../packages/vibe64-sessions/src/server/heldMessages.js");
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-held-missing-attachment-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const env = { [VIBE64_CODEX_ATTACHMENTS_ROOT_ENV]: path.join(root, "attachments") };
+  const records = { async hold() {}, async settle() {}, async read() { return null; } };
+  const held = createHeldMessages({ records, answerMs: 20, outcomeMs: 60_000 });
+  const release = Promise.withResolvers();
+  try {
+    const queued = await held.send("s1", "m1", async ({ stage }) => {
+      stage("workspace-preparation");
+      await release.promise;
+      return runWithProjectRequestContext({ slug: "fixture" }, () => withUploadedAgentAttachment(root, "s1",
+        "11111111-1111-4111-8111-111111111111", async () => assert.fail("the attachment is gone"), { env }));
+    });
+    assert.equal(queued.status, "queued");
+    release.resolve();
+    const receipt = await eventually(() => {
+      const value = held.inspect("s1", "m1");
+      return value?.status === "pending" ? null : value;
+    }, "the held delivery did not settle");
+    assert.equal(receipt.status, "not-sent");
+    assert.equal(receipt.code, "vibe64_agent_attachment_missing");
+    assert.match(receipt.error, /Remove the missing screenshot.*attach .* again.*Retry/su);
   } finally {
     release.resolve();
     await held.close();

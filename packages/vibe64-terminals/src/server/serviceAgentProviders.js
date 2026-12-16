@@ -181,7 +181,7 @@ function createServiceAgentProviders({
     runNativeDetachedConversation,
     trackShutdownWork: state.trackShutdownWork
   });
-  const sessionAttachments = createSessionAttachments({ project, env });
+  const sessionAttachments = createSessionAttachments({ project, env, logger });
   const claudeProvider = createClaudeConversationHost({
     env,
     project,

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile, utimes, mkdir, rm, symlink } from "node:fs/promises";
+import { readFile, stat, writeFile, utimes, mkdir, rm, symlink } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
@@ -18,7 +18,13 @@ import { configureStudioProjectContext } from "@local/vibe64-core/server/studioP
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
 
-async function fixture(root) {
+function recordingLogger() {
+  const lines = [];
+  const record = (level) => (fields, message) => lines.push({ level, fields, message });
+  return { lines, logger: { debug: record("debug"), info: record("info"), warn: record("warn"), error: record("error") } };
+}
+
+async function fixture(root, { logger } = {}) {
   const store = createVibe64SessionStore({ projectContextRoot: root, projectRuntimeRoot: projectRuntimeRoot(root) });
   for (const sessionId of ["one", "two"]) {
     await store.createSession({ runtimeKind: "genesis", sessionId, metadata: sourceMetadata(root, sessionId) });
@@ -26,7 +32,7 @@ async function fixture(root) {
   const runtime = { store, getSession: (id) => store.readSession(id), getSessionWithoutSource(sessionId) { return this.getSession(sessionId); } };
   const env = { VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(root, "uploads") };
   const project = { createRuntime: async () => runtime, createRuntimeWithoutSource(options) { return this.createRuntime(options); } };
-  const attachments = createSessionAttachments({ env, project });
+  const attachments = createSessionAttachments({ env, project, logger });
   return { attachments, env, project, runtime, store };
 }
 
@@ -224,6 +230,10 @@ test("temporary conversation sends resolve shared uploads without retaining them
       } }]
     });
     const uploaded = await upload(attachments);
+    // A temporary conversation's draft upload is stored with the session's, so a renewal finds it.
+    assert.deepEqual(await attachments.renewAttachments({ sessionId: "one" }, { attachmentIds: [uploaded.attachmentId] }), {
+      ok: true, renewed: [uploaded.attachmentId], missing: []
+    });
     await manager.startConversationTurn("one", {
       message: "Inspect", attachmentIds: [uploaded.attachmentId]
     }, { runtime });
@@ -259,5 +269,56 @@ test("shared admission rejects excess files and closing sessions before upload",
     await assert.rejects(attachments.prepareMessage({ sessionId: "one" }, { message: "Inspect", attachmentIds: Array.from({ length: 11 }, (_, i) => String(i)) }), /at most 10/u);
     await store.writeStatus("one", VIBE64_SESSION_STATUS.ARCHIVED);
     await assert.rejects(attachments.uploadAttachment({ sessionId: "one" }, { fileName: "closed.png", stream: Readable.from(["data"]) }), /closing/u);
+  });
+});
+
+test("uploads log one stored line, and one refused line with the refusal's code, never the file name", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { lines, logger } = recordingLogger();
+    const { attachments, store } = await fixture(root, { logger });
+    const uploaded = await upload(attachments, "private-name.png");
+    const empty = await attachments.uploadAttachment({ sessionId: "one" }, {
+      fileName: "private-empty.png", contentType: "image/png", stream: Readable.from([])
+    });
+    assert.equal(empty.ok, false);
+    await store.writeStatus("one", VIBE64_SESSION_STATUS.ARCHIVED);
+    await assert.rejects(attachments.uploadAttachment({ sessionId: "one" }, { fileName: "closed.png", stream: Readable.from(["data"]) }), /closing/u);
+    assert.deepEqual(lines.map(({ level, fields }) => ({ level, fields: { ...fields, component: undefined } })), [
+      { level: "info", fields: {
+        event: "vibe64.agent-attachment.stored", sessionId: "one", attachmentId: uploaded.attachmentId,
+        bytes: 16, mediaType: "text/html", extension: ".png", component: undefined
+      } },
+      { level: "info", fields: {
+        event: "vibe64.agent-attachment.refused", sessionId: "one", code: empty.code, status: empty.statusCode,
+        component: undefined
+      } },
+      { level: "info", fields: {
+        event: "vibe64.agent-attachment.refused", sessionId: "one", code: "vibe64_agent_attachment_session_unavailable",
+        status: 409, component: undefined
+      } }
+    ]);
+    assert.doesNotMatch(JSON.stringify(lines), /private-/u);
+  });
+});
+
+test("renewing uploads answers which are still present and which are gone, and refuses bad ids", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { lines, logger } = recordingLogger();
+    const { attachments } = await fixture(root, { logger });
+    const uploaded = await upload(attachments);
+    const gone = "8f0c3a52-6c1e-4f3b-9a51-2d7e9b6c4a10";
+    const old = new Date(Date.now() - 20 * 60 * 1000);
+    await utimes(uploaded.path, old, old);
+    assert.deepEqual(await attachments.renewAttachments({ sessionId: "one" }, { attachmentIds: [uploaded.attachmentId, gone] }), {
+      ok: true, renewed: [uploaded.attachmentId], missing: [gone]
+    });
+    assert.ok((await stat(uploaded.path)).mtimeMs > old.getTime() + 10 * 60 * 1000);
+    const missingLine = lines.find(({ fields }) => fields.event === "vibe64.agent-attachment.missing");
+    assert.deepEqual({ ...missingLine.fields, component: undefined }, {
+      event: "vibe64.agent-attachment.missing", sessionId: "one", attachmentIds: [gone], component: undefined
+    });
+    for (const attachmentIds of [undefined, [], "x", ["../../etc/passwd"], [42], Array.from({ length: 33 }, () => gone)]) {
+      await assert.rejects(attachments.renewAttachments({ sessionId: "one" }, { attachmentIds }), { status: 400 });
+    }
   });
 });

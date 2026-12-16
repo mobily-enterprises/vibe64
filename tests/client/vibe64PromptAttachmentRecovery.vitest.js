@@ -1,9 +1,9 @@
 import { createRenderer, h, nextTick, ref, ssrContextKey } from "vue";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ upload: vi.fn(), remove: vi.fn(), error: vi.fn() }));
+const mocks = vi.hoisted(() => ({ upload: vi.fn(), remove: vi.fn(), renew: vi.fn(), error: vi.fn() }));
 vi.mock("@/composables/useVibe64AttachmentCommands.js", () => ({
-  useVibe64AttachmentCommands: () => ({ uploadAttachment: mocks.upload, deleteAttachment: mocks.remove })
+  useVibe64AttachmentCommands: () => ({ uploadAttachment: mocks.upload, deleteAttachment: mocks.remove, renewAttachments: mocks.renew })
 }));
 vi.mock("@jskit-ai/http-web/client/composables/useUiFeedback", () => ({
   useUiFeedback: () => ({ error: mocks.error })
@@ -29,9 +29,10 @@ function mount(saved = [savedFile], attachmentsOwnedByConversation = false) {
 beforeEach(() => {
   mocks.upload.mockReset().mockResolvedValue({ ok: true, attachmentId: "new", fileName: "notes.txt", size: 8 });
   mocks.remove.mockReset().mockResolvedValue({ ok: true });
+  mocks.renew.mockReset().mockImplementation(async (_sessionId, attachmentIds) => ({ ok: true, renewed: attachmentIds, missing: [] }));
   mocks.error.mockReset();
 });
-afterEach(() => { app?.unmount(); app = null; });
+afterEach(() => { app?.unmount(); app = null; vi.useRealTimers(); });
 
 it("shows saved uploads immediately and retains both receipts when another file is uploaded", async () => {
   const { child, files, draft } = mount();
@@ -114,4 +115,34 @@ it("removes a temporary draft reference while leaving its conversation-owned fil
   expect(files.value).toEqual([]);
   expect(child.value.queueItems).toEqual([]);
   expect(mocks.remove).not.toHaveBeenCalled();
+});
+
+it("marks a restored draft file the server no longer has, so Send cannot carry it as ready", async () => {
+  mocks.renew.mockResolvedValue({ ok: true, renewed: [], missing: ["saved"] });
+  const { child } = mount();
+  await vi.waitFor(() => expect(child.value.queueItems[0].phase).toBe("failed"));
+  expect(mocks.renew).toHaveBeenCalledWith("session-1", ["saved"]);
+  expect(child.value.queueItems[0].error).toBe("This screenshot is no longer available: remove it and attach it again.");
+  expect(child.value.attachmentsCanSubmit()).toBe(false);
+  expect(child.value.attachmentState.canSubmit).toBe(false);
+  child.value.$.setupState.removeUploadedAttachment(child.value.queueItems[0]);
+  await nextTick();
+  expect(child.value.attachmentsCanSubmit()).toBe(true);
+});
+
+it("renews a held upload every ten minutes and stops once none are held", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const { child } = mount([]);
+  await child.value.attachFiles([{ name: "notes.txt", size: 8 }]);
+  await nextTick();
+  expect(mocks.renew).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(10 * 60_000);
+  expect(mocks.renew).toHaveBeenCalledTimes(1);
+  expect(mocks.renew).toHaveBeenLastCalledWith("session-1", ["new"]);
+  vi.advanceTimersByTime(10 * 60_000);
+  expect(mocks.renew).toHaveBeenCalledTimes(2);
+  child.value.$.setupState.removeUploadedAttachment(child.value.queueItems[0]);
+  await nextTick();
+  vi.advanceTimersByTime(30 * 60_000);
+  expect(mocks.renew).toHaveBeenCalledTimes(2);
 });

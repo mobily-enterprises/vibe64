@@ -569,6 +569,15 @@ function createServiceAgentConversations({
     ), { operation: "upload-agent-attachment", waitMs: ATTACHMENT_UPLOAD_LOCK_WAIT_MS });
   }
 
+  /**
+   * Renews unsent uploads still in the composer, so they outlive the upload expiry: { ok, renewed, missing }. Each
+   * upload is renewed under its own lock (renewCodexAttachments), never the session's write lock, so a renewal never
+   * waits on a turn.
+   */
+  function renewAgentAttachments(sessionId, input = {}) {
+    return sessionAttachments.renewAttachments({ sessionId }, input);
+  }
+
   function readAgentAttachment(sessionId, attachmentId) {
     return sessionAttachments.readAttachment({ sessionId }, attachmentId);
   }
@@ -597,6 +606,7 @@ function createServiceAgentConversations({
     listAgentConversationStorage,
     readAgentAttachment,
     readEphemeralAgentConversation,
+    renewAgentAttachments,
     readSessionWorkPlan,
     replaceAgentConversation,
     resolveEphemeralAgentExecutionProfile,

@@ -34,6 +34,7 @@ import {
   terminalControlActionInputValidator,
   agentAttachmentActionInputValidator,
   agentAttachmentDeleteActionInputValidator,
+  agentAttachmentRenewActionInputValidator,
   openOutputTargetActionInputValidator,
   outputTargetActionInputValidator,
   previewIdentityActionInputValidator,
@@ -91,6 +92,7 @@ const ACTION_OPEN_OUTPUT_TARGET = "vibe64.terminals.output-target.open";
 const ACTION_SELECT_PREVIEW_IDENTITY = "vibe64.terminals.preview-identity.select";
 const ACTION_UPLOAD_AGENT_ATTACHMENT = "vibe64.terminals.agent-attachment.upload";
 const ACTION_DELETE_AGENT_ATTACHMENT = "vibe64.terminals.agent-attachment.delete";
+const ACTION_RENEW_AGENT_ATTACHMENTS = "vibe64.terminals.agent-attachment.renew";
 const ACTION_LIST_TEMPORARY_CONVERSATIONS = "vibe64.terminals.temporary-conversation.list";
 const ACTION_UPDATE_TEMPORARY_CONVERSATION = "vibe64.terminals.temporary-conversation.update";
 const ACTION_CREATE_TEMPORARY_CONVERSATION = "vibe64.terminals.temporary-conversation.create";
@@ -481,6 +483,13 @@ function createTerminalActions({ terminals }) {
       execute: (input) => terminals.deleteAgentAttachment(input.sessionId, input)
     }),
     Object.freeze({
+      ...VIBE64_COMMAND,
+      id: ACTION_RENEW_AGENT_ATTACHMENTS,
+      input: agentAttachmentRenewActionInputValidator,
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
+      execute: (input) => terminals.renewAgentAttachments(input.sessionId, input)
+    }),
+    Object.freeze({
       ...VIBE64_QUERY,
       id: ACTION_LIST_TEMPORARY_CONVERSATIONS,
       input: temporaryConversationListInputValidator,
@@ -605,6 +614,7 @@ export {
   ACTION_CREATE_TEMPORARY_CONVERSATION,
   ACTION_DELETE_AGENT_ATTACHMENT,
   ACTION_DELETE_TEMPORARY_CONVERSATION,
+  ACTION_RENEW_AGENT_ATTACHMENTS,
   ACTION_GENERATE_SESSION_PROMPT_HINTS,
   ACTION_LIST_TEMPORARY_CONVERSATIONS,
   ACTION_OPEN_OUTPUT_TARGET,

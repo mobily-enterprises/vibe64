@@ -82,6 +82,24 @@ function useVibe64AttachmentCommands() {
     surfaceId: VIBE64_SURFACE_ID,
     writeMethod: "DELETE"
   });
+  const renewAttachmentsCommand = useCommand({
+    access: "never",
+    apiSuffix: VIBE64_SESSIONS_API_SUFFIX,
+    buildCommandOptions: (_payload, { context }) => ({
+      method: "POST",
+      path: `${vibe64AgentAttachmentPath(sessionsApiPath.value, context.sessionId)}/renew`
+    }),
+    buildRawPayload: (_model, { context }) => ({ attachmentIds: context.attachmentIds }),
+    fallbackRunError: "Assistant attachments could not be renewed.",
+    messages: {
+      error: "Assistant attachments could not be renewed."
+    },
+    ownershipFilter: ROUTE_VISIBILITY_PUBLIC,
+    placementSource: "vibe64.agent-attachment.renew",
+    suppressSuccessMessage: true,
+    surfaceId: VIBE64_SURFACE_ID,
+    writeMethod: "POST"
+  });
 
   async function deleteAttachment(sessionId = "", attachmentId = "") {
     const normalizedSessionId = normalizeText(sessionId);
@@ -94,6 +112,18 @@ function useVibe64AttachmentCommands() {
     }
     return await deleteAttachmentCommand.run({
       attachmentId: normalizedAttachmentId,
+      sessionId: normalizedSessionId
+    });
+  }
+
+  /** Keeps a draft's unsent uploads past their expiry; answers which ones the server no longer has. */
+  async function renewAttachments(sessionId = "", attachmentIds = []) {
+    const normalizedSessionId = normalizeText(sessionId);
+    if (!normalizedSessionId) {
+      return missingSessionResponse();
+    }
+    return await renewAttachmentsCommand.run({
+      attachmentIds: attachmentIds.map((attachmentId) => String(attachmentId || "").trim()).filter(Boolean),
       sessionId: normalizedSessionId
     });
   }
@@ -129,7 +159,7 @@ function useVibe64AttachmentCommands() {
     }
   }
 
-  return { deleteAttachment, uploadAttachment };
+  return { deleteAttachment, renewAttachments, uploadAttachment };
 }
 
 export {

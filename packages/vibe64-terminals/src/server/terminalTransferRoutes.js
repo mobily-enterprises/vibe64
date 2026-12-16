@@ -10,6 +10,7 @@ import {
   ACTION_DELETE_AGENT_ATTACHMENT,
   ACTION_READ_AGENT_ATTACHMENT,
   ACTION_READ_OUTPUT_RESULT,
+  ACTION_RENEW_AGENT_ATTACHMENTS,
   ACTION_UPLOAD_AGENT_ATTACHMENT
 } from "./terminalActions.js";
 
@@ -233,6 +234,17 @@ function registerTerminalTransferRoutes(routes) {
       }
       throw error;
     }
+  });
+
+  // Renews unsent uploads (a draft's, in Main chat or a temporary conversation) so they outlive the upload expiry.
+  // Body { attachmentIds: string[] } (1 to 32 attachment ids); answer { ok: true, renewed, missing }.
+  routes.actionRoute("POST", "/sessions/:sessionId/agent-attachments/renew", {
+    actionId: ACTION_RENEW_AGENT_ATTACHMENTS,
+    buildInput: (request) => ({
+      attachmentIds: request.body?.attachmentIds,
+      sessionId: request.params.sessionId
+    }),
+    summary: "Renew unsent assistant attachments so they outlive the upload expiry."
   });
 
   routes.serviceRoute("GET", "/sessions/:sessionId/agent-attachments/:attachmentId", {

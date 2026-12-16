@@ -1,8 +1,12 @@
-import { computed } from "vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
 import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
 import { useVibe64AttachmentCommands } from "@/composables/useVibe64AttachmentCommands.js";
 import { useAgentAttachments } from "@/composables/useAgentAttachments.js";
 import { labelComposerAttachments, updateComposerAttachmentReferences } from "@/lib/vibe64PromptAttachments.js";
+
+// The server deletes an unsent upload half an hour after its upload, or its last renewal, and at restart.
+const ATTACHMENT_RENEW_INTERVAL_MS = 10 * 60_000;
+const MISSING_ATTACHMENT_MESSAGE = "This screenshot is no longer available: remove it and attach it again.";
 
 /**
  * A prompt's attachments: the saved draft's files and new uploads in one
@@ -57,19 +61,57 @@ function useVibe64PromptAttachments(props, emit, { queueResizeTextarea, textarea
     .filter((saved) => !attachments.attachments.value.some((file) => file.attachmentId === saved.attachmentId)));
   const uploadedAttachments = computed(() => labelComposerAttachments([...restoredAttachments.value, ...attachments.attachments.value]));
   const attachmentUploading = attachments.uploading;
+  // Held uploads the server answered missing: failed rows, which keep Send closed until they are removed.
+  const missingIds = ref(new Set());
+  const heldIds = computed(() => uploadedAttachments.value.map((file) => file.attachmentId));
+  const holdsMissing = computed(() => heldIds.value.some((attachmentId) => missingIds.value.has(attachmentId)));
   const queueItems = computed(() => [
     ...restoredAttachments.value.map((file) => ({ ...file, phase: "ready", receipt: file })),
     ...attachments.queueItems.value
-  ].map((row) => ({ ...row, receipt: uploadedAttachments.value.find((file) => file.attachmentId === row.attachmentId) || row.receipt })));
+  ].map((row) => ({
+    ...row,
+    ...(missingIds.value.has(row.attachmentId) ? { error: MISSING_ATTACHMENT_MESSAGE, failureStage: "renew", phase: "failed" } : {}),
+    receipt: uploadedAttachments.value.find((file) => file.attachmentId === row.attachmentId) || row.receipt
+  })));
   const availableSlots = computed(() => Math.max(0, attachments.maxItems - queueItems.value.filter((row) => row.phase !== "cancelled").length));
   const attachmentState = computed(() => Object.freeze({
     atCapacity: availableSlots.value === 0,
     canAddFiles: attachments.canAddFiles.value && availableSlots.value > 0,
-    canSubmit: attachments.canSubmit.value,
+    canSubmit: attachmentsCanSubmit(),
     count: queueItems.value.length,
-    hasUnresolved: attachments.hasUnresolved.value,
+    hasUnresolved: attachments.hasUnresolved.value || holdsMissing.value,
     uploading: attachmentUploading.value
   }));
+
+  async function renewHeldAttachments() {
+    const attachmentIds = heldIds.value.filter((attachmentId) => !missingIds.value.has(attachmentId));
+    if (!attachmentIds.length) return;
+    let result;
+    try {
+      result = await attachmentCommands.renewAttachments(props.sessionId, attachmentIds);
+    } catch {
+      return; // The next renewal tries again, well before the server's expiry.
+    }
+    const missing = result?.ok === true && Array.isArray(result.missing) ? result.missing : [];
+    if (missing.length) missingIds.value = new Set([...missingIds.value, ...missing]);
+  }
+  // A draft restored from storage may have outlived its uploads (held too long, or the server restarted).
+  const renewedRestoredIds = new Set();
+  watch(() => restoredAttachments.value.map((file) => file.attachmentId), (attachmentIds) => {
+    const fresh = attachmentIds.filter((attachmentId) => !renewedRestoredIds.has(attachmentId));
+    fresh.forEach((attachmentId) => renewedRestoredIds.add(attachmentId));
+    if (fresh.length) void renewHeldAttachments();
+  }, { immediate: true });
+  let renewTimer = null;
+  function stopRenewing() {
+    clearInterval(renewTimer);
+    renewTimer = null;
+  }
+  watch(() => heldIds.value.length > 0, (holding) => {
+    if (!holding) stopRenewing();
+    else if (!renewTimer) renewTimer = setInterval(() => void renewHeldAttachments(), ATTACHMENT_RENEW_INTERVAL_MS);
+  }, { immediate: true });
+  onScopeDispose(stopRenewing);
 
   function deleteUploadedFile(sessionId, attachmentId) {
     // Saved temporary files are released by conversation Close, including prior messages.
@@ -110,7 +152,7 @@ function useVibe64PromptAttachments(props, emit, { queueResizeTextarea, textarea
   }
 
   function attachmentsCanSubmit() {
-    return attachments.canSubmit.value;
+    return attachments.canSubmit.value && !holdsMissing.value;
   }
 
   async function attachFiles(files = []) {

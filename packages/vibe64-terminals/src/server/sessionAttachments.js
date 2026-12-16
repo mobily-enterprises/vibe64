@@ -27,15 +27,38 @@ import {
 } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
+import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
+/** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 
-function attachmentDirectory(paths, id) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(id)) {
+const ATTACHMENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const RENEW_ATTACHMENTS_MAX = 32;
+
+function assertAttachmentId(id) {
+  if (typeof id !== "string" || !ATTACHMENT_ID_PATTERN.test(id)) {
     throw new AppError(400, "Attachment id is invalid.", { code: "vibe64_agent_attachment_id_invalid" });
   }
-  return path.join(paths.artifactsRoot, "attachments", id);
+  return id;
+}
+
+function attachmentDirectory(paths, id) {
+  return path.join(paths.artifactsRoot, "attachments", assertAttachmentId(id));
+}
+
+/**
+ * The ids a renewal asks for: 1 to RENEW_ATTACHMENTS_MAX attachment ids, each one checked.
+ * @param {unknown} attachmentIds
+ */
+function renewalIds(attachmentIds) {
+  if (!Array.isArray(attachmentIds) || attachmentIds.length < 1 || attachmentIds.length > RENEW_ATTACHMENTS_MAX) {
+    throw new AppError(400, `A renewal names 1 to ${RENEW_ATTACHMENTS_MAX} attachments.`, {
+      code: "vibe64_agent_attachment_renewal_invalid",
+      params: { max: RENEW_ATTACHMENTS_MAX }
+    });
+  }
+  return [...new Set(attachmentIds.map(assertAttachmentId))];
 }
 
 /**
@@ -88,8 +111,19 @@ function plainUpload(upload) {
  * @param {object} dependencies
  * @param {ProjectService} dependencies.project
  * @param {RuntimeEnv} dependencies.env
+ * @param {RuntimeLogger} [dependencies.logger] Gets one line per upload (stored or refused) and per renewal that finds
+ *   uploads gone: ids, sizes, media types and codes, never a file's name or contents.
  */
-function createSessionAttachments({ project, env }) {
+function createSessionAttachments({ project, env, logger = null }) {
+  function log(level, fields, message) {
+    if (logger) logOperationalEvent(logger, level, { component: "vibe64.agent-attachments", ...fields }, message);
+  }
+
+  function logRefused(sessionId, code, status) {
+    const fields = { event: "vibe64.agent-attachment.refused", sessionId, code: String(code || ""), status: Number(status) || 500 };
+    log("info", fields, "Agent attachment upload refused.");
+  }
+
   async function attachmentContext(context) {
     const runtime = context.runtime || await project.createRuntimeWithoutSource();
     const session = context.session || await runtime.getSessionWithoutSource(context.sessionId);
@@ -143,6 +177,30 @@ function createSessionAttachments({ project, env }) {
   }
 
   async function uploadAttachment(context, input) {
+    const { sessionId } = context;
+    let result;
+    try {
+      result = await storeAttachment(context, input);
+    } catch (error) {
+      logRefused(sessionId, error?.code, error?.status ?? error?.statusCode);
+      throw error;
+    }
+    if (result?.ok === true) {
+      log("info", {
+        event: "vibe64.agent-attachment.stored",
+        sessionId,
+        attachmentId: result.attachmentId,
+        bytes: result.size,
+        mediaType: result.contentType,
+        extension: path.extname(result.fileName || "").toLowerCase()
+      }, "Agent attachment stored.");
+    } else {
+      logRefused(sessionId, result?.code, result?.statusCode ?? 400);
+    }
+    return result;
+  }
+
+  async function storeAttachment(context, input) {
     const { executionRoot, runtime, sessionId } = await attachmentContext(context);
     return storeCodexAttachment({
       executionRoot,
@@ -162,6 +220,25 @@ function createSessionAttachments({ project, env }) {
         }
       }
     });
+  }
+
+  /**
+   * Renews uploads the person has not sent yet, so they outlive the upload expiry while still in the composer.
+   * @param {{ sessionId: string, runtime?: object, session?: object }} context
+   * @param {{ attachmentIds: string[] }} input
+   * @returns {Promise<{ ok: true, renewed: string[], missing: string[] }>}
+   */
+  async function renewAttachments(context, input) {
+    const ids = renewalIds(input?.attachmentIds);
+    const { executionRoot, sessionId } = await attachmentContext(context);
+    const { busy = [], missing = [], retained = [] } = await renewCodexAttachments(executionRoot, sessionId, ids, { env });
+    if (missing.length > 0) {
+      const fields = { event: "vibe64.agent-attachment.missing", sessionId, attachmentIds: missing };
+      log("warn", fields, "Agent attachments asked to be renewed are gone.");
+    }
+    // A busy upload is still present: whoever holds it (its delivery, or its upload) is touching it already.
+    const present = new Set([...retained, ...busy]);
+    return { ok: true, renewed: ids.filter((id) => present.has(id)), missing };
   }
 
   async function deleteAttachment(context, input) {
@@ -263,6 +340,7 @@ function createSessionAttachments({ project, env }) {
 
   return Object.freeze({
     uploadAttachment,
+    renewAttachments,
     deleteAttachment,
     prepareMessage,
     deleteConversationAttachments,

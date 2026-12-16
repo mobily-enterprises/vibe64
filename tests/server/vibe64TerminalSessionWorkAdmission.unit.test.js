@@ -18,6 +18,8 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { controllerHarness } from "../fixtures/opencodeController.js";
+import { fixture as routingFixture } from "../fixtures/assistantRouting.js";
+import { withUploadedAgentAttachment } from "../../packages/vibe64-terminals/src/server/codexAttachments.js";
 import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { currentOsUser } from "../../packages/vibe64-core/src/server/osUserIdentity.js";
 
@@ -373,6 +375,39 @@ test("native replacement rejects active work and pending routing before changing
   await assert.rejects(f.service.replaceAgentConversation("session-1", input, { runtime: f.runtime }), /pending routing/);
   assert.equal(f.session.metadata.agent_identity_conversation_id, "pre-existing-thread");
   assert.equal(f.session.metadata.assistant_changeover, undefined);
+});
+
+// 16 Dec 2026: a message's Retry found its screenshots gone before anything reached the AI, and its request held the
+// chat, so Zap refused "Finish pending routing and helper cleanup first." until a restart.
+test("a request refused for a missing attachment does not hold back replacing the conversation", async (t) => {
+  const routed = await routingFixture(t, { mode: "senior" });
+  const request = { messageId: "request-1", message: "Look at these screenshots.", submissionKind: "send" };
+  routed.failAdmission();
+  await assert.rejects(routed.service.send("session-1", request, routed.context), /Lost admission response/);
+  routed.failAdmission(false);
+  routed.agent.inspectMessageAdmission = async () => ({ admission: "not-admitted" });
+  const env = { [VIBE64_CODEX_ATTACHMENTS_ROOT_ENV]: path.join(routed.root, "attachments") };
+  // A project's request context names the project the attachment belongs to, as the server's requests do.
+  const missing = await runWithProjectRequestContext({ slug: "fixture" }, () => withUploadedAgentAttachment(routed.root, "session-1",
+    "11111111-1111-4111-8111-111111111111", async () => assert.fail("the attachment is gone"), { env })).catch((error) => error);
+  await assert.rejects(routed.service.send("session-1", request, { ...routed.context,
+    onPromptSending: async () => { throw missing; } }), { code: "vibe64_agent_attachment_missing" });
+
+  const lock = agentWriteLockHarness();
+  const selection = { engineId: "opencode", agentId: "build", modelProviderId: "deepseek", modelId: "deepseek-chat",
+    variantId: "", catalogRevision: `sha256:${"a".repeat(64)}` };
+  const f = await terminalServiceFixture(t, lock, { assistantSelection: selection,
+    opencodeTerminalController: { createServerProcess() { throw new Error("Replacement must not start inference."); } } });
+  for (const [key, value] of Object.entries({ opencode_conversation_id: "ses_predecessor", agent_identity_provider: "opencode",
+    agent_identity_conversation_id: "ses_predecessor", agent_identity_workdir: f.session.metadata.source_path })) {
+    await f.runtime.store.writeMetadataValue("session-1", key, value);
+  }
+  f.session.metadata.assistant_routing_request = routed.metadata.assistant_routing_request;
+  const remove = f.runtime.store.deleteMetadataValue;
+  f.runtime.store.deleteMetadataValue = async (id, key) => { await remove(id, key); delete f.session.metadata[key]; };
+  f.service.configureAssistantRuntime({ readAssistantAccess: async () => ({ available: true, ownerOnly: false }) });
+  const input = { operationId: "replace-after-missing", expectedConversationId: "ses_predecessor", handover: "Continue." };
+  assert.equal((await f.service.replaceAgentConversation("session-1", input, { runtime: f.runtime })).replacement.status, "ready");
 });
 
 test("zap replaces the native conversation with a one-line handover, once per operation", async (t) => {

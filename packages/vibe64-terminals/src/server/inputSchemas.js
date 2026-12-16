@@ -72,6 +72,11 @@ const agentAttachmentActionInputValidator = validator({
   ...agentAttachmentFields,
   sessionId: sessionIdField
 });
+// Each id, and at most 32 of them, is checked by the renewal itself (sessionAttachments.js renewalIds).
+const agentAttachmentRenewActionInputValidator = validator({
+  attachmentIds: { ...attachmentIdsField, required: true },
+  sessionId: sessionIdField
+});
 const agentAttachmentDeleteActionInputValidator = validator({
   attachmentId: requiredText,
   sessionId: sessionIdField
@@ -359,6 +364,7 @@ export {
   terminalControlActionInputValidator,
   agentAttachmentActionInputValidator,
   agentAttachmentDeleteActionInputValidator,
+  agentAttachmentRenewActionInputValidator,
   openOutputTargetActionInputValidator,
   outputTargetActionInputValidator,
   outputTargetInputValidator,

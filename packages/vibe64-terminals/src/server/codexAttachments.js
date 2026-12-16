@@ -262,11 +262,14 @@ async function withUploadedAgentAttachment(executionRoot, sessionId, attachmentI
     ATTACHMENT_FILES
   ), { waitMs: attachmentLockWaitMs(options, ATTACHMENT_RENEW_LOCK_WAIT_MS) });
   if (result.busy || !result.exists || !result.value) {
-    throw attachmentUploadValidationError(
+    // Refused while a message's input is prepared, before anything reaches the AI: the message is known not sent, so
+    // its request fails with Retry instead of staying uncertain and holding its chat (16 Dec 2026).
+    throw Object.assign(attachmentUploadValidationError(
       result.busy ? "vibe64_agent_attachment_busy" : "vibe64_agent_attachment_missing",
-      result.busy ? "The attachment is busy. Try again." : "This attachment is no longer available. Upload it again.",
+      result.busy ? "The attachment is busy. Try again."
+        : "This attachment is no longer available. Remove the missing screenshot(s) and attach them again, then Retry.",
       result.busy ? 409 : 404
-    );
+    ), { delivery: "not-sent" });
   }
   return result.value;
 }

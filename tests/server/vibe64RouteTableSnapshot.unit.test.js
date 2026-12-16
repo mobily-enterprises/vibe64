@@ -265,6 +265,7 @@ POST /api/app/:slug/vibe64/repository/remote public app - vibe64.project.reposit
 POST /api/app/:slug/vibe64/secure-requests/:requestId/answer public app 131072 vibe64.secure-requests.answer
 POST /api/app/:slug/vibe64/sessions public app - vibe64.sessions.create.start
 POST /api/app/:slug/vibe64/sessions/:sessionId/agent-attachments public app 525336576 -
+POST /api/app/:slug/vibe64/sessions/:sessionId/agent-attachments/renew public app - vibe64.terminals.agent-attachment.renew
 POST /api/app/:slug/vibe64/sessions/:sessionId/agent-goal public app - vibe64.terminals.agent-goal.update
 POST /api/app/:slug/vibe64/sessions/:sessionId/agent-message public app - vibe64.sessions.agent-message.send
 POST /api/app/:slug/vibe64/sessions/:sessionId/agent-session public app - vibe64.terminals.agent-session.prepare
