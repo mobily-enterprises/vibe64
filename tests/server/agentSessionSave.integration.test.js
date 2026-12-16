@@ -457,7 +457,7 @@ test("a Save of work changed after the AI recorded its message does not use it, 
 test("a recorded message survives an Update that brings in other sessions' work, and describes the Save after it", async (t) => {
   const p = await twoSessions(t);
   const { alpha, beta } = p.sessions;
-  const story = "Reviews read public/ and online/, never the composed app";
+  const story = "Explain how the editor starts";
   await writeFile(path.join(alpha.sourcePath, "shared.txt"), "the work the message describes\n");
   const recorded = await p.helpers.alpha(["save-message"], story);
   assert.equal(recorded.code, 0, recorded.stderr);

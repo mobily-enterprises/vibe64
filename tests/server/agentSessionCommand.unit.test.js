@@ -61,7 +61,7 @@ test("agent shell commands run as session-owned managed executions and drain on 
   let commandExitCode = 0;
   const stopOwnedCalls = [];
   const stopCalls = [];
-  // 16 Dec 2026, mercmobily: each ended agent command stayed open until the host's minute sweep, two root helper calls
+  // 16 Dec 2026, on a workspace: each ended agent command stayed open until the host's minute sweep, two root helper calls
   // apiece. A command whose result is read is closed at once, with its exit status.
   const endCalls = [];
   // A command that is still running: its runner writes no result.

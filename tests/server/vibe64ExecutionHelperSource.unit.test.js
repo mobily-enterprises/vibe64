@@ -414,7 +414,7 @@ test("a stop of several executions names a bounded list of the workspace's own, 
   assert.match(await helperSource(),
     /action === "stop-many"[^}]{0,200}stopManagedExecutions\(\s*managedExecutionStopTargets\(payload\.executionIds, owner\), owner,\s*\{\s*termTimeoutMs: managedExecutionStopTimeoutMs\(payload\.termTimeoutMs\)/u,
     "the managed execution operation stops the payload's executions in one call, with the caller's bound");
-  // 16 Dec 2026, mercmobily: a reconcile asked one helper process per ended execution, and 150 of them held an editor's
+  // 16 Dec 2026, on a workspace: a reconcile asked one helper process per ended execution, and 150 of them held an editor's
   // start 74 s. It inspects them all in one call, each answered as inspect answers one.
   assert.match(await helperSource(),
     /action === "inspect-many"[^}]{0,200}managedExecutionInspections\(\s*managedExecutionStopTargets\(payload\.executionIds, owner\), owner/u,
