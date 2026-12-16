@@ -118,11 +118,13 @@ describe("routed chat delivery presentation", () => {
 
 it("shows restored review explanations as one system chat message without rewriting or duplicating history", () => {
   const receipt = { turnId: "accepted", user: { messageId: request.messageId, text: "Hello" } };
-  const routed = { ...request, mode: "auto", status: "working", delivery: "accepted", stage: "review", followup: {}, outcome: { turnId: "implementation-1", decision: "handoff", explanation: "The work is ready for review." } };
+  // Only a plan's Review and Deslop follows an implementation's handoff (16 Dec 2026: Senior's verification of a review
+  // and its "Ready for Senior review." notice are gone).
+  const routed = { ...request, mode: "auto", status: "working", delivery: "accepted", stage: "review", planReview: true, followup: {}, outcome: { turnId: "implementation-1", decision: "handoff", explanation: "The work is ready for review." } };
   const original = structuredClone(receipt);
   const turns = chatTurnsWithRouting([receipt], routed);
   expect(turns).toHaveLength(2);
-  expect(turns[1].system).toMatchObject({ role: "system", text: "Ready for Senior review.\n\nThe work is ready for review." });
+  expect(turns[1].system).toMatchObject({ role: "system", text: "Plan finished: Review and Deslop.\n\nThe work is ready for review." });
   expect(receipt).toEqual(original);
   expect(chatTurnsWithRouting(turns, routed)).toEqual(turns);
   expect(chatTurnsWithRouting(turns, { ...routed, stopped: true })).toEqual(turns);
