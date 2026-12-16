@@ -532,7 +532,9 @@ names none keeps the system's own account files, ranges and folders, as before:
   it was installed and starts the staging units, as a boot starts them from
   systemd's own folder, and gives each `0644` again (one a helper before this
   wrote under a stricter umask, which the editor could not read). A unit root
-  did not write, or one others may change, it leaves unlinked and reports. Every reader of the installed units (a release's
+  did not write, or one others may change, it leaves unlinked and reports. Each link and enable there takes
+  `--no-reload`, and one `systemctl daemon-reload` after them loads them all, at install as at every start: a link that
+  reloaded systemd itself made a start reload it once per unit. Every reader of the installed units (a release's
   port claim, retiring an application, a staging login) reads the same folder.
 - `VIBE64_SUDOERS_ROOT`: an absolute folder for the staging sudo rules in
   place of sudo's own, which the host's sudo configuration includes.

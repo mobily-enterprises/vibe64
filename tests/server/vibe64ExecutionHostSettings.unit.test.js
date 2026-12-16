@@ -506,7 +506,7 @@ test("a unit in systemd's own folder is enabled by name; one in another folder i
     process.umask(umask);
   }
   assert.deepEqual(host.commands, [
-    `systemctl enable --runtime ${path.join(folder, RELEASE_UNIT)}`,
+    `systemctl enable --runtime --no-reload ${path.join(folder, RELEASE_UNIT)}`,
     "systemctl daemon-reload",
     `systemctl reset-failed ${RELEASE_UNIT}`,
     `systemctl restart ${RELEASE_UNIT}`
@@ -517,7 +517,7 @@ test("a unit in systemd's own folder is enabled by name; one in another folder i
   host = unitHost();
   install(host, { enable: false, unitName: MANAGED_UNIT, unitPath: path.join(folder, MANAGED_UNIT), unitRoot: folder });
   assert.deepEqual(host.commands, [
-    `systemctl link --runtime ${path.join(folder, MANAGED_UNIT)}`,
+    `systemctl link --runtime --no-reload ${path.join(folder, MANAGED_UNIT)}`,
     "systemctl daemon-reload",
     `systemctl reset-failed ${MANAGED_UNIT}`,
     `systemctl start ${MANAGED_UNIT}`
@@ -573,10 +573,11 @@ test("relink-units links every unit root wrote outside systemd's folder again as
   // A unit others may write, or a link, is left as it is.
   assert.equal((await stat(path.join(folder, "vibe64-staging-test-shop-111111111111.service"))).mode & 0o777, 0o666);
   assert.equal((await stat(unrelated)).mode & 0o777, 0o640);
-  // The rest are linked and started all the same.
+  // The rest are linked and started all the same, with one reload of systemd for them all: a link or enable that reloaded
+  // itself made a start reload once per unit (16 Dec 2026, mercmobily's 7 units: 8 reloads, 9 s of its 18.8 s start).
   assert.deepEqual(host.commands, [
-    `systemctl link --runtime ${path.join(folder, MANAGED_UNIT)}`,
-    `systemctl enable --runtime ${path.join(folder, RELEASE_UNIT)}`,
+    `systemctl link --runtime --no-reload ${path.join(folder, MANAGED_UNIT)}`,
+    `systemctl enable --runtime --no-reload ${path.join(folder, RELEASE_UNIT)}`,
     "systemctl daemon-reload",
     `systemctl start --no-block ${RELEASE_UNIT}`
   ]);
@@ -588,7 +589,7 @@ test("relink-units links every unit root wrote outside systemd's folder again as
   assert.equal(host.commands.length, 4);
   // A unit systemd refuses to link is reported and never started.
   host = unitHost();
-  host.failing.add(`systemctl enable --runtime ${path.join(folder, RELEASE_UNIT)}`);
+  host.failing.add(`systemctl enable --runtime --no-reload ${path.join(folder, RELEASE_UNIT)}`);
   assert.throws(() => relinkSystemdUnits({ rootUid: UID, runAllowFailure: host.runAllowFailure, unitRoot: folder }),
     new RegExp(`${RELEASE_UNIT.replaceAll(".", "\\.")}: Unit file is masked\\.`, "u"));
   assert.deepEqual(host.commands.slice(-1), ["systemctl daemon-reload"]);

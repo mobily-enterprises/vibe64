@@ -117,5 +117,5 @@ function vibe64TestFilesInspection(section = {}) {
 
 export {
   TEST_FILES_ENTRY_FORMS, VIBE64_TEST_FILES_CONTRACT, VIBE64_TEST_FILES_SECTION,
-  parseTestFilesSection, parseVibe64TestFilesLines, shardedVerification, vibe64TestFilesInspection
+  parseVibe64TestFilesLines, shardedVerification, vibe64TestFilesInspection
 };

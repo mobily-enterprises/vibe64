@@ -452,10 +452,12 @@ function installSystemdUnit({
   // leaves an empty unit. Every account reads it (UNIT_MODE), whatever umask
   // sudo gave the helper.
   writeFileAtomicSync(unitPath, unit, { createDirectory: false, fileMode: UNIT_MODE });
+  // --no-reload: the one daemon-reload below loads it; a link or enable that reloaded itself reloaded systemd twice.
   if (linked) {
     run("systemctl", [
       enable ? "enable" : "link",
       "--runtime",
+      "--no-reload",
       unitPath
     ]);
   }
@@ -560,7 +562,9 @@ function relinkSystemdUnits({
       // The folder is root's alone, so the regular file just read is the one this changes.
       chmodSync(openedPath(directory, name), UNIT_MODE);
       const staging = kind === "staging";
-      if (systemctl([staging ? "enable" : "link", "--runtime", path.join(unitRoot, name)], name) && staging) {
+      // --no-reload: one daemon-reload after them all loads every unit. Each link or enable reloaded systemd itself
+      // until 16 Dec 2026, once per unit at every start (mercmobily's 7 units: 8 reloads, 9 s of an 18.8 s start).
+      if (systemctl([staging ? "enable" : "link", "--runtime", "--no-reload", path.join(unitRoot, name)], name) && staging) {
         stagingUnits.push(name);
       }
     }
