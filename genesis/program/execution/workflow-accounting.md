@@ -1052,7 +1052,7 @@ a pack will write (regular files and links' own sizes, leaving out tar's
 exclude patterns); a list, check or extract is bounded by the archive's own
 size. Project deletion's tar create, list and validation, session archive
 writes, reads and repacks, the untracked-files snapshot before a session is
-archived, and Online's managed database dump check all use it; no archive
+archived, and a host's database dump check all use it; no archive
 command keeps a fixed limit.
 
 Execution metadata carries only a validated workflow UUID. It cannot select a

@@ -1,19 +1,20 @@
 import { vibe64Error as projectDeletionError } from "./core.js";
+import { sanitizeLogText } from "./logging.js";
 
 const PROJECT_DELETION_STEP_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
 const PROJECT_DELETION_FAILURE_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u;
 const PROJECT_DELETION_FAILURE_MESSAGE_MAX = 500;
 
 /**
- * The first three non-empty lines of an error's message, cut to 500 characters:
- * enough to say why work failed without carrying a whole command's output.
+ * The first three non-empty lines of an error's message, with credentials redacted as the log redacts them, cut to
+ * 500 characters: enough to say why work failed without carrying a whole command's output or its secrets.
  * @param {unknown} error
  * @returns {string}
  */
 function errorFirstLines(error) {
   return String(error?.message || "")
     .split(/\r?\n/u)
-    .map(line => line.trim())
+    .map(line => sanitizeLogText(line).trim())
     .filter(Boolean)
     .slice(0, 3)
     .join("\n")
@@ -26,8 +27,10 @@ function errorFirstLines(error) {
  * @param {string} at ISO time of the failure
  */
 function deletionFailure(error, at) {
+  const code = String(error?.code || "");
   return {
-    code: String(error?.code || "") || "vibe64_project_delete_failed",
+    // A code the record can't keep would drop the whole failure, so its reason goes under the general code.
+    code: PROJECT_DELETION_FAILURE_CODE_PATTERN.test(code) ? code : "vibe64_project_delete_failed",
     message: errorFirstLines(error),
     at
   };

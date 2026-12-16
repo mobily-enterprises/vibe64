@@ -211,9 +211,10 @@ function assistantRoutingRequestForDisplay(metadata = {}) {
 }
 
 /**
- * Engines report a finished goal as either "complete" or "completed".
+ * Whether a goal has ended: engines report a finished goal as "complete" or "completed", and a pin whose native goal was
+ * cancelled, replaced or can't exist is "cancelled" (support case #89, 16 Dec 2026).
  */
-const goalStatusIsComplete = (status) => status === "complete" || status === "completed";
+const goalStatusIsComplete = (status) => status === "complete" || status === "completed" || status === "cancelled";
 const assistantGoalIsActive = (goal) => Boolean(goal) && !goalStatusIsComplete(goal.status);
 
 // The saved workflow request's own states (schema version 8): it runs or it ended. A request never waits for the person

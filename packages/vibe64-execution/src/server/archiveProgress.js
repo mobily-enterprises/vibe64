@@ -23,18 +23,23 @@ function archiveLimitMs(bytes = 0) {
 /**
  * The bytes of the regular files below `root` (itself counted when it is a file), leaving out each path relative to
  * `root` that matches one of `exclude` (tar's own exclude patterns, `*` matching one path segment) and everything below
- * it. Symbolic links count their own size and are never followed.
+ * it. Symbolic links count their own size and are never followed. What is gone or can't be read when measured counts
+ * nothing: the bytes only set a bound, and tar refuses what it can't pack in its own words.
  * @param {string} root
  * @param {{ exclude?: string[] }} [options]
  */
 async function archiveBytes(root, { exclude = [] } = {}) {
   const excluded = (relative) => relative && exclude.some((pattern) => path.matchesGlob(relative, pattern));
+  const unmeasurable = (error) => {
+    if (["EACCES", "ENOENT", "ENOTDIR", "EPERM"].includes(error?.code)) return null;
+    throw error;
+  };
   const walk = async (absolute, relative) => {
     if (excluded(relative)) return 0;
-    const info = await lstat(absolute);
-    if (!info.isDirectory()) return info.isFile() || info.isSymbolicLink() ? info.size : 0;
+    const info = await lstat(absolute).catch(unmeasurable);
+    if (!info?.isDirectory()) return info?.isFile() || info?.isSymbolicLink() ? info.size : 0;
     let total = 0;
-    for (const entry of await readdir(absolute)) {
+    for (const entry of await readdir(absolute).catch(unmeasurable) ?? []) {
       total += await walk(path.join(absolute, entry), relative ? `${relative}/${entry}` : entry);
     }
     return total;

@@ -439,15 +439,15 @@ function sha256Text(value = "") {
   return createHash("sha256").update(String(value || "")).digest("hex");
 }
 
-/**
- * Each disposable path is relative to the archived root (already carrying any
- * session-source prefix); tar leaves out that path and its contents.
- */
 /** A tar exclude pattern of the packed folder `sourceName`, relative to that folder. */
 function insideSource(sourceName = "", pattern = "") {
   return pattern.startsWith(`${sourceName}/`) ? pattern.slice(sourceName.length + 1) : pattern;
 }
 
+/**
+ * Each disposable path is relative to the archived root (already carrying any
+ * session-source prefix); tar leaves out that path and its contents.
+ */
 function tarExcludeArgs(slug = "", disposablePaths = []) {
   return disposablePaths.flatMap((entry) => ["--exclude", `${slug}/${entry}`, "--exclude", `${slug}/${entry}/*`]);
 }

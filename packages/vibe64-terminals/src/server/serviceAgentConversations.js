@@ -243,7 +243,7 @@ function createServiceAgentConversations({
     if (saved?.replacement?.status !== "preparing") {
       requireCompletedConversationRewind(context.session);
       const goal = await sessionAgent.readGoal(sessionId, context);
-      if (!["available", "unsupported"].includes(goal?.status)) fail(`The goal couldn't be read: ${goal?.error || goal?.status}`);
+      if (!["available", "unsupported"].includes(goal?.status)) fail(`The goal couldn't be read: ${goal?.error || "its AI didn't say why. Try again."}`);
       if (goal.goal && !["complete", "completed", "cancelled"].includes(goal.goal.status)) {
         fail("Finish the native goal before replacing its conversation.");
       }

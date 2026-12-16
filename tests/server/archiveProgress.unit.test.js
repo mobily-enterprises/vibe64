@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, lstat, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, lstat, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -85,6 +85,21 @@ test("the bytes to pack leave out excluded paths and never follow symbolic links
   await symlink(path.join(outside, "huge"), path.join(root, "link"));
   const { size: linkSize } = await lstat(path.join(root, "link"));
   assert.equal(await archiveBytes(root, { exclude: ["sessions/*/*/source/node_modules"] }), 15 + linkSize);
+});
+
+test("what is gone or can't be read when measured counts nothing, and tar refuses it in its own words", async (t) => {
+  const root = await scratch(t);
+  assert.equal(await archiveBytes(path.join(root, "gone")), 0);
+  await writeFile(path.join(root, "kept"), "k".repeat(7));
+  await mkdir(path.join(root, "locked"));
+  await writeFile(path.join(root, "locked", "inside"), "i".repeat(100));
+  await chmod(path.join(root, "locked"), 0o000);
+  try {
+    // root reads every folder; anyone else measures only what it can read.
+    assert.equal(await archiveBytes(root), process.getuid?.() === 0 ? 107 : 7);
+  } finally {
+    await chmod(path.join(root, "locked"), 0o700);
+  }
 });
 
 test("the overall bound is ten minutes plus a second per MiB: hours for a 9.6 GB project", () => {

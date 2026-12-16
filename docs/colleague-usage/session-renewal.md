@@ -18,7 +18,9 @@ OpenCode.
 
 Zapping again before sending a message changes nothing and shows the same
 confirmation. Zap waits until the session is idle: stop a running reply, close the native
-terminal, finish a goal or temporary AI work first, or it says which. It resets
+terminal, finish a goal or temporary AI work first, or it says which. A goal that has
+already ended, or that another goal replaced, never holds it up; if the goal
+can't be read, it says why. It resets
 the AI the session uses now; switching to an AI the session used before resumes
 that AI's own earlier conversation. Typing `/new` or `/clear` in the native
 terminal does not do this: the chat keeps resuming the conversation Vibe64

@@ -483,7 +483,8 @@ test("replacing the conversation settles the routed goal pin from the native goa
       store: {
         async writeMetadataValue(_sessionId, name, value) { metadata[name] = value; },
         async listSessionConversations() { return []; }
-      }
+      },
+      async getSessionWithoutSource(sessionId) { return { sessionId, metadata: { ...metadata } }; }
     }
   };
   const assistantContext = { assistantSessionOptions: async () => ({ ...context, session: { ...session, metadata: { ...metadata } } }) };
@@ -532,6 +533,11 @@ test("replacing the conversation settles the routed goal pin from the native goa
   nativeGoal = { status: "unavailable", goal: null, error: "The AI's connection is closed." };
   await assert.rejects(replace(), /The goal couldn't be read: The AI's connection is closed\./u);
   assert.equal(JSON.parse(metadata.assistant_routing_goal).status, "active");
+  // One that says nothing says that, never its bare status.
+  nativeGoal = { status: "unavailable", goal: null };
+  await assert.rejects(replace(), /The goal couldn't be read: its AI didn't say why\. Try again\./u);
+  nativeGoal = null;
+  await assert.rejects(replace(), /The goal couldn't be read: its AI didn't say why\. Try again\./u);
 });
 
 test("native retirement refuses a current open binding and requires the preservation callback", async (t) => {

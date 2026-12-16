@@ -1925,6 +1925,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/afterPlanPassesUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261114-after-plan-passes.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingGoals.js`
+- `packages/vibe64-terminals/src/server/serviceAgentConversations.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlan.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlanFiles.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlanAgentWrites.js`

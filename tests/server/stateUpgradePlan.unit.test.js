@@ -317,9 +317,26 @@ test("a standalone check reads and refuses every archived chat as an apply does,
   assert.equal(unstaged.chats, 2, "the archived chat is read and converted");
   assert.deepEqual(unstaged.updates.filter((update) => update.filePath === archive), [{ filePath: archive, unstaged: true }]);
   assert.deepEqual(unstaged.built, [], "no archive is repacked");
-  const staged = await prepare(true);
+  const repacks = [];
+  const uninstall = installVibe64ManagedExecutionProvider({
+    async runCommand(request, context) {
+      if (request.command === "tar" && request.args[0] === "-czf") repacks.push(request);
+      return context.runLocal();
+    },
+    async stopExecution() { return { ok: true, scopeEmpty: true }; }
+  });
+  let staged;
+  try {
+    staged = await prepare(true);
+  } finally {
+    uninstall();
+  }
   assert.equal(staged.chats, 2);
   assert.equal(staged.built.length, 1, "an apply's preparation repacks the archive it publishes");
+  // The repack runs while the archive it writes grows (a signal), bounded by what it packs, never by a fixed limit.
+  assert.equal(repacks.length, 1);
+  assert.ok(repacks[0].signal, "the repack is watched");
+  assert.ok(repacks[0].timeout >= archiveLimitMs(0), `${repacks[0].timeout} ms`);
   assert.ok(staged.updates.some((update) => update.filePath === archive && update.replacementPath), JSON.stringify(staged.updates));
   // What a preparation holds of a live chat: where its new file went and the digests of what it read, never the chat,
   // so what an apply holds follows the one chat it converts, not every chat of the workspace.

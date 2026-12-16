@@ -98,26 +98,38 @@ const GOAL_REFUSALS = Object.freeze({
 
 /**
  * The status a session's routed goal pin must have after a read of its native goal, which the pin follows:
+ * - a pin that ended (complete or cancelled): as it is, since only an accepted Set or Resume starts it again (an ended
+ *   pin's reads go to another AI than a live one's, sessionAgentGoals.js's goalOptions, so following them would flip it);
  * - no native goal: the pin's goal is over, "complete";
  * - a native goal with another objective: the pin's goal was replaced, "cancelled", except while a Set waits for its
- *   pin (an active intent with `pending`), whose new goal can show before its pin is saved;
- * - the pinned goal: its native status, except that only an accepted Set or Resume reactivates a completed pin;
+ *   pin (`setWaits`), whose new goal can show before its pin is saved;
+ * - the pinned goal: its native status;
  * - an engine with no goals ("unsupported"): nothing can finish the pin, "cancelled";
  * - a read that failed: the pin as it is.
  * Before 16 Dec 2026 a pin whose native goal was replaced stayed active, and Zap refused it (support case #89).
  * @param {object} pinned the session's `assistant_routing_goal`
  * @param {{ status: string, goal?: { objective: string, status: string } | null }} result the native read
- * @param {object | null} intent the session's goal continuation intent
+ * @param {boolean} setWaits whether a Set or Resume of the session's goal still waits for its pin
  */
-function pinnedGoalStatus(pinned, result, intent) {
+function pinnedGoalStatus(pinned, result, setWaits) {
+  if (goalStatusIsComplete(pinned.status)) return pinned.status;
   if (result?.status === "unsupported") return "cancelled";
   if (result?.status !== "available") return pinned.status;
   if (!result.goal) return "complete";
-  if (assistantGoalObjective(result.goal.objective, pinned) !== pinned.objective) {
-    return intent?.active && intent.pending ? pinned.status : "cancelled";
-  }
-  if (goalStatusIsComplete(pinned.status) && !goalStatusIsComplete(result.goal.status)) return pinned.status;
+  if (assistantGoalObjective(result.goal.objective, pinned) !== pinned.objective) return setWaits ? pinned.status : "cancelled";
   return result.goal.status;
+}
+
+/**
+ * The session's pin as a read of its native goal settles it, or null when it stays as it is. A Set waits for its pin
+ * while its command is unacknowledged (`pending`, the goal bar's) or this server still admits it (`admissions`: the goal
+ * action's Set records no pending command).
+ */
+function settledPin(session, result, admissions) {
+  const pinned = assistantRoutingGoalFromMetadata(session.metadata);
+  const intent = readGoalIntent(session);
+  const status = pinned && pinnedGoalStatus(pinned, result, Boolean(intent?.active && (intent.pending || admissions.has(intent.id))));
+  return pinned && status !== pinned.status ? { ...pinned, status } : null;
 }
 
 /**
@@ -470,9 +482,11 @@ function createServiceGoals({
       if (intent?.active && !intent.pending) await stopGoalIntent(sessionId, context, intent.id);
     }
     if (!pinned) return result;
-    const status = pinnedGoalStatus(pinned, result, readGoalIntent(context.session));
-    if (pinned.status !== status) {
-      await context.runtime.store.writeMetadataValue(sessionId, "assistant_routing_goal", JSON.stringify({ ...pinned, status }));
+    // A Set may have written its intent or its pin since this read began: the pin changes only as the session is now.
+    const settled = settledPin(context.session, result, goalAdmissions) &&
+      settledPin(await context.runtime.getSessionWithoutSource(sessionId), result, goalAdmissions);
+    if (settled) {
+      await context.runtime.store.writeMetadataValue(sessionId, "assistant_routing_goal", JSON.stringify(settled));
       await publishAgentSessionChanged(sessionId, { reason: "assistant-routing-changed" });
     }
     // Only the pinned goal shows the pin's own objective and routing, and not while a completed pin waits for an

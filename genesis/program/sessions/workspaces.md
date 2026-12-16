@@ -51,6 +51,8 @@ that turn without dropping either half. No saved history is rewritten.
 - `packages/vibe64-runtime/src/server/sessionArchivePublishing.js`
 - `packages/vibe64-runtime/src/server/sessionRenewalTransitions.js`
 - `packages/vibe64-runtime/src/server/sessionRenewalArchives.js`
+- `packages/vibe64-runtime/src/server/sessionSourceRecovery.js`
+- `packages/vibe64-runtime/src/server/sourceCommand.js`
 - `packages/vibe64-runtime/src/server/currentSessionRecords.js`
 - `packages/vibe64-runtime/src/server/sessionLocks.js`
 - `packages/vibe64-runtime/src/server/sessionWorktreeArchive.js`

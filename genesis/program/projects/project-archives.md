@@ -9,6 +9,10 @@ lifecycle; a host adds only the project resources it owns.
 - Main: `packages/vibe64-project/src/server/projectArchive.js`
 - `packages/vibe64-project/package.json`
 - `packages/vibe64-core/src/server/studioProjectContext.js`
+- `packages/vibe64-project/src/server/projectArchiveBundle.js`
+- `packages/vibe64-core/src/server/projectDeletion.js`
+- `packages/vibe64-core/src/server/workspaceProjectRecords.js`
+- `packages/vibe64-execution/src/server/archiveProgress.js`
 - `packages/vibe64-core/src/server/learningSpace.js`
 - `packages/vibe64-runtime/src/server/sessionStore.js`
 - `tests/server/projectArchive.unit.test.js`
@@ -38,15 +42,15 @@ the namespace, with the private values its secret questions hold), as archiving
 one session does; nothing in it is archived.
 
 A deletion that fails keeps why on its marker, `deletion.failure` (`{code,
-message, at}`: the error's code, the first three lines of its message, at most
-500 characters, never its output; `deletionFailure` in core's
+message, at}`: the error's code, the first three non-empty lines of its message, at
+most 500 characters, never its output (`error.result`); `deletionFailure` in core's
 `projectDeletion.js`, written by `recordWorkspaceProjectDeletionFailure`), and
 the held work's timing line names a failed outcome's `error {code, message}`. A
 Retry, which runs the same archive again, clears it when it begins
 (`beginWorkspaceProjectDeletion`). Older releases drop the field when they
 rewrite the record, losing only the reason, so it needs no state upgrade. Tar
-creates, lists and validates each archive with no fixed time limit: a pack runs
-while its archive keeps growing and is stopped only once it has not grown for
+creates, lists and validates each archive with no fixed time limit
+(`projectArchiveBundle.js`): a pack runs while its archive keeps growing and is stopped only once it has not grown for
 5 minutes (`vibe64_archive_stalled`), within an overall bound that grows with
 the bytes it handles (execution's `archiveProgress.js`). Until 15 Dec 2026 each
 tar run had a fixed 120 s, and a 9.6 GB project's deletion was cut off there on

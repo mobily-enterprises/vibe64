@@ -1663,6 +1663,18 @@ test("A failed project deletion keeps its reason on the record until a Retry beg
     });
     assert.equal(deletionFailure(new Error("x".repeat(900)), failure.at).message.length, 500);
     assert.equal(deletionFailure(new Error("Plain."), failure.at).code, "vibe64_project_delete_failed");
+    // A code the record could not keep is replaced, so the reason is kept with it rather than dropped.
+    const oddlyCoded = deletionFailure(Object.assign(new Error("Disk full."), { code: "tar exited 2" }), failure.at);
+    assert.deepEqual(normalizeProjectDeletion({ startedAt: failure.at, steps: {}, failure: oddlyCoded }).failure, {
+      code: "vibe64_project_delete_failed",
+      message: "Disk full.",
+      at: failure.at
+    });
+    // Every member who sees the Projects list reads the reason, so credentials a command's words carry never reach it.
+    assert.equal(
+      deletionFailure(new Error("git fetch https://x-access-token:ghs_secretvalue@github.com/o/r failed\nAuthorization: Bearer abc.def.ghi"), failure.at).message,
+      "git fetch https://x-access-token:[redacted] failed\nAuthorization: [redacted]"
+    );
 
     await context.recordWorkspaceProjectDeletionFailure({ slug: "doomed", failure });
     const failed = (await context.readWorkspaceProjectState({ slug: "doomed" })).metadata.deletion;

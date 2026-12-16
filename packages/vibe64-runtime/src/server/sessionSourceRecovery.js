@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { pathExists, vibe64Error } from "@local/vibe64-core/server/core";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { checkpointRefRoot } from "@local/vibe64-execution/server";
+import { archiveBytes } from "@local/vibe64-execution/server/archiveProgress";
 import { mkdirBeneath, rmBeneath, writeFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
 import {
@@ -160,15 +161,17 @@ async function writeDirtyRecoveryArtifacts({
   };
 }
 
-/** The bytes of the untracked files the snapshot packs, each counted as itself (a link is never followed). */
+/**
+ * The bytes the snapshot packs: each untracked path as tar packs it, an untracked nested repository (which Git lists as
+ * one `name/` entry) with everything below it, a link never followed (archiveBytes).
+ */
 async function untrackedBytes(worktreePath, relativePaths) {
   let total = 0;
   for (const relativePath of relativePaths) {
-    const info = await lstat(path.join(worktreePath, relativePath)).catch((error) => {
-      if (error?.code === "ENOENT") return null;
+    total += await archiveBytes(path.join(worktreePath, relativePath)).catch((error) => {
+      if (error?.code === "ENOENT") return 0;
       throw error;
     });
-    total += info?.size ?? 0;
   }
   return total;
 }

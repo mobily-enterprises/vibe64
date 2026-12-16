@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
-import { appendFile, chmod, mkdir, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { appendFile, chmod, lstat, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 
 import {
   installVibe64ManagedExecutionProvider,
   vibe64CapacityRejectedResult
 } from "@local/vibe64-execution/server";
+import { archiveLimitMs } from "@local/vibe64-execution/server/archiveProgress";
 import { createVibe64SessionStore } from "../../packages/vibe64-runtime/src/server/sessionStore.js";
+import { saveSessionSourceRecovery } from "../../packages/vibe64-runtime/src/server/sessionSourceRecovery.js";
 import { withTemporaryRoot } from "./vibe64TestHelpers.js";
 
 function createStore(root) {
@@ -206,5 +210,99 @@ test("a session archive write that keeps growing runs past the old minute and is
     assert.ok(request.timeout >= 10 * 60_000, `the write's overall bound is no fixed minute: ${request.timeout} ms`);
     assert.equal(request.signal?.aborted, false, "a growing write is never stopped");
     assert.equal(await store.withArchivedSession("session-a", () => "opened"), "opened");
+  });
+});
+
+test("an archive rewritten after its artifacts expire runs while it grows, never under a fixed limit", async () => {
+  await withTemporaryRoot(async (root) => {
+    const store = createStore(root);
+    await store.createSession({ sessionId: "session-a", runtimeKind: "genesis" });
+    await store.writeArtifact("session-a", "notes.txt", "Expire this");
+    await store.writeStatus("session-a", "archived");
+    await store.publishSessionArchive("session-a");
+    const writes = [];
+    const uninstall = installVibe64ManagedExecutionProvider({
+      async runCommand(request, context) {
+        if (request.command === "tar" && request.args[0] === "-czf") writes.push(request);
+        return context.runLocal();
+      },
+      async stopExecution() { return { ok: true, scopeEmpty: true }; }
+    });
+    try {
+      const pruned = await store.pruneArchivedSessionArtifacts("session-a", {
+        relativePaths: ["notes.txt"],
+        beforePrune: async () => ({ ok: true })
+      });
+      assert.deepEqual(pruned.paths, ["notes.txt"]);
+    } finally {
+      uninstall();
+    }
+    assert.equal(writes.length, 1);
+    assert.ok(writes[0].signal, "the rewrite is watched");
+    assert.ok(writes[0].timeout >= archiveLimitMs(0), `${writes[0].timeout} ms`);
+  });
+});
+
+const execFileAsync = promisify(execFile);
+const NESTED_BYTES = 3 * 1024 * 1024;
+
+/**
+ * A session whose source has a loose untracked file and an untracked nested repository, which Git lists as one
+ * `nested/` entry that tar packs whole. `snapshot()` saves its source recovery with `runCommand` as the provider.
+ */
+async function untrackedSourceSession(root) {
+  const worktreePath = path.join(root, "source");
+  const git = (cwd, ...args) => execFileAsync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd });
+  await mkdir(path.join(worktreePath, "nested"), { recursive: true });
+  await git(worktreePath, "init", "-q");
+  await git(worktreePath, "commit", "-q", "--allow-empty", "-m", "base");
+  await git(path.join(worktreePath, "nested"), "init", "-q");
+  await git(path.join(worktreePath, "nested"), "commit", "-q", "--allow-empty", "-m", "nested");
+  await writeFile(path.join(worktreePath, "nested", "big.bin"), Buffer.alloc(NESTED_BYTES, 1));
+  await writeFile(path.join(worktreePath, "loose.txt"), "loose");
+  const store = createStore(root);
+  await store.createSession({ sessionId: "session-a", runtimeKind: "genesis" });
+  const artifactsRoot = store.paths("session-a").artifactsRoot;
+  await mkdir(artifactsRoot, { recursive: true });
+  const listPath = path.join(artifactsRoot, "recovery", "untracked-files.list");
+  async function snapshot(runCommand) {
+    const uninstall = installVibe64ManagedExecutionProvider({ runCommand, async stopExecution() { return { ok: true, scopeEmpty: true }; } });
+    try {
+      return await saveSessionSourceRecovery({
+        session: { artifactsRoot, metadata: {}, sessionId: "session-a" },
+        store,
+        worktreeIsGitWorktree: true,
+        worktreePath
+      });
+    } finally {
+      uninstall();
+    }
+  }
+  return { listPath, snapshot };
+}
+
+test("the untracked-files snapshot is watched and bounded by every byte it packs, a nested repository's too", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { listPath, snapshot } = await untrackedSourceSession(root);
+    let write = null;
+    const details = await snapshot(async (request, context) => {
+      if (request.command === "tar") write = request;
+      return context.runLocal();
+    });
+    assert.equal(details.untrackedCount, 2);
+    assert.ok(write?.signal, "the snapshot runs while its archive grows");
+    assert.ok(write.timeout >= archiveLimitMs(NESTED_BYTES), `the bound counts the nested repository: ${write.timeout} ms`);
+    await assert.rejects(lstat(listPath), { code: "ENOENT" });
+  });
+});
+
+test("the untracked-files list is removed even when the snapshot's tar throws", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { listPath, snapshot } = await untrackedSourceSession(root);
+    await assert.rejects(snapshot(async (request, context) => {
+      if (request.command === "tar") throw new Error("tar provider failed");
+      return context.runLocal();
+    }), /tar provider failed/u);
+    await assert.rejects(lstat(listPath), { code: "ENOENT" });
   });
 });
