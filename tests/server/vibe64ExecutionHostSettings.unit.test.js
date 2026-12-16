@@ -574,7 +574,7 @@ test("relink-units links every unit root wrote outside systemd's folder again as
   assert.equal((await stat(path.join(folder, "vibe64-staging-test-shop-111111111111.service"))).mode & 0o777, 0o666);
   assert.equal((await stat(unrelated)).mode & 0o777, 0o640);
   // The rest are linked and started all the same, with one reload of systemd for them all: a link or enable that reloaded
-  // itself made a start reload once per unit (16 Dec 2026, mercmobily's 7 units: 8 reloads, 9 s of its 18.8 s start).
+  // itself made a start reload once per unit (16 Dec 2026, a workspace with 7 units: 8 reloads, 9 s of its 18.8 s start).
   assert.deepEqual(host.commands, [
     `systemctl link --runtime --no-reload ${path.join(folder, MANAGED_UNIT)}`,
     `systemctl enable --runtime --no-reload ${path.join(folder, RELEASE_UNIT)}`,

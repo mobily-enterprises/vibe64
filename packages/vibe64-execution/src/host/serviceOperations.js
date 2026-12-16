@@ -563,7 +563,7 @@ function relinkSystemdUnits({
       chmodSync(openedPath(directory, name), UNIT_MODE);
       const staging = kind === "staging";
       // --no-reload: one daemon-reload after them all loads every unit. Each link or enable reloaded systemd itself
-      // until 16 Dec 2026, once per unit at every start (mercmobily's 7 units: 8 reloads, 9 s of an 18.8 s start).
+      // until 16 Dec 2026, once per unit at every start (a workspace with 7 units: 8 reloads, 9 s of an 18.8 s start).
       if (systemctl([staging ? "enable" : "link", "--runtime", "--no-reload", path.join(unitRoot, name)], name) && staging) {
         stagingUnits.push(name);
       }
