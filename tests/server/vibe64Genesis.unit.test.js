@@ -680,7 +680,7 @@ test("a project in a folder of a larger repository reads its own Stack, never th
       "## Deployment", "", "- Runtimes: `nodejs`", "- Ready when: `GET` `/health` returns `204`",
       `- Serve \`Start\`: \`node\` \`${server}\``, ""].join("\n");
     await writeFile(path.join(repositoryRoot, "genesis/stack.md"), stack(
-      "- Prepare `Install the other project` with `nodejs` in `online` when `online/package.json` exists: `npm` `ci`",
+      "- Prepare `Install the other project` with `nodejs` in `other` when `other/package.json` exists: `npm` `ci`",
       "repository.js"
     ));
     await writeFile(path.join(projectRoot, "genesis/stack.md"), stack(

@@ -2,8 +2,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import process from "node:process";
 
 // `npm run npm-publish`: publishes the vibe64 npm package from this folder, wherever the repository holding it keeps it
-// (its root, or a folder of a larger repository). It commits and pushes nothing: a release's version bump is an
-// ordinary commit of this folder, made and shared like any other change.
+// (its root, or a folder of a larger repository). It commits nothing and pushes no branch: a release's version bump is
+// an ordinary commit of this folder, made and shared like any other change. (A `--ci-override` reason is the one thing
+// jskit-release pushes: it records it as a Git note on the published commit, on origin.)
 //
 // It first runs the shared release tool's `jskit-release prepare` here. When that changes files, they are the release's
 // bump: it stops, leaving them to commit, and publishing runs again once that commit is the branch's tip. When it changes
