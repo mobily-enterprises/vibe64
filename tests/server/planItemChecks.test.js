@@ -264,8 +264,9 @@ test("the run before the change reuses the session's installed dependencies, nev
   const source = f.source.source;
   await mkdir(path.join(source, "node_modules", "tool"), { recursive: true });
   await writeFile(path.join(source, "node_modules", "tool", "index.js"), "export const tool = 1;\n");
+  await writeFile(path.join(source, "package.json"), "{ \"name\": \"form\" }\n");
   await writeFile(path.join(source, "package-lock.json"), "{ \"lockfileVersion\": 3 }\n");
-  await commitBase(f, ["package-lock.json"]);
+  await commitBase(f, ["package.json", "package-lock.json"]);
   const same = (await check(1)).check;
   assert.equal(same.passed, true, JSON.stringify(same));
   assert.deepEqual(seen, ["export const tool = 1;\n"]);

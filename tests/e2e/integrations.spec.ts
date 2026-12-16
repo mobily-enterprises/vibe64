@@ -10,6 +10,7 @@ import { mockIntegrationShellReads } from "./support/integration-shell-mocks";
 import { DASHBOARD_PATH, directChatSessionId, viewports } from "./support/base-shell-data";
 import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
 import { INTEGRATIONS_AFTER_CALENDAR_FLOW, INTEGRATIONS_AFTER_TOKEN_FLOW } from "./support/integration-calendar-flow";
+import { INTEGRATIONS_AFTER_AWS_S3, INTEGRATIONS_AFTER_MICROSOFT_WORD, INTEGRATIONS_AFTER_SHOPIFY_CLIENT_CREDENTIALS, INTEGRATIONS_AFTER_SLACK_BOT } from "./support/integration-seams";
 import { atOtherWidths, expectUsable, expectUsableAtOtherWidths, viewportsNamed } from "./support/other-widths";
 import { poll } from "./support/poll";
 
@@ -73,11 +74,14 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "google-docs" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "calendar" },
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "responsive", otherWidths: viewportsNamed("medium", "expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "responsive-tokens", otherWidths: viewportsNamed("medium", "expanded") },
   // The compact screen's Env and per-user steps, and its verification-input and second-account steps, each from the
   // file the tests above leave.
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "compact-env" },
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "compact-verification" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "existing-tokens" },
+  { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "existing-tokens-2" },
+  { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "existing-tokens-3" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "existing-google" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "microsoft-excel" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "microsoft-teams" },
@@ -87,6 +91,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "microsoft-onedrive" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "microsoft" },
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "microsoft-documents", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "microsoft-documents-powerpoint", otherWidths: viewportsNamed("expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "additional-tokens" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "service-readers" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "regional" },
@@ -121,7 +126,9 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "clickhouse", otherWidths: viewportsNamed("expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "twitch", otherWidths: viewportsNamed("medium", "expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "slack", otherWidths: viewportsNamed("expanded") },
-  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "aws", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "slack-user", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "aws-s3", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "aws-athena", otherWidths: viewportsNamed("expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "redshift", otherWidths: viewportsNamed("expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "bigquery", otherWidths: viewportsNamed("expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "xero", otherWidths: viewportsNamed("expanded") },
@@ -151,6 +158,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "storyblok", otherWidths: viewportsNamed("medium", "expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "workday", otherWidths: viewportsNamed("expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "shopify", otherWidths: viewportsNamed("medium", "expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "shopify-token", otherWidths: viewportsNamed("medium", "expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "wiz", otherWidths: viewportsNamed("medium", "expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "ai", otherWidths: viewportsNamed("medium", "expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "gemini-enterprise", otherWidths: viewportsNamed("expanded") },
@@ -203,13 +211,19 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
     : providerBatch === "microsoft"
     ? "Microsoft integration forms save portable permissions and registration references"
     : providerBatch === "microsoft-documents"
-      ? "Microsoft Word and PowerPoint forms persist tenant, ownership and credential references"
+      ? "Microsoft Word form persists tenant, ownership and credential references"
+    : providerBatch === "microsoft-documents-powerpoint"
+      ? "Microsoft PowerPoint form persists tenant, ownership and credential references beside Microsoft Word"
     : providerBatch === "additional-tokens"
       ? "additional token integration forms save secret references and setup instructions"
     : providerBatch === "service-readers"
       ? "service reader integration forms save credentials and Google permissions"
     : providerBatch === "existing-tokens"
-      ? "token provider forms save one after another beside the existing configuration"
+      ? "token provider forms save one after another beside the existing configuration: Airtable to Apify"
+    : providerBatch === "existing-tokens-2"
+      ? "token provider forms save one after another beside the existing configuration: Calendly to Pipedrive"
+    : providerBatch === "existing-tokens-3"
+      ? "token provider forms save one after another beside the existing configuration: GitLab API to Asana"
     : providerBatch === "existing-google"
       ? "Google provider forms save one after another beside the existing configuration"
     : providerBatch === "regional"
@@ -272,8 +286,14 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
       ? "Twitch form persists registration, ownership and all permission choices"
     : providerBatch === "slack"
       ? "Slack form persists actor, compatible permissions and registration references"
-    : providerBatch === "aws"
-      ? "AWS S3 and Athena forms persist region, credential references and resource settings"
+    : providerBatch === "slack-user"
+      ? "Slack form switches a saved bot to a connected user and connects the shared account"
+    : providerBatch === "aws-s3"
+      ? "AWS S3 form persists region, credential references and bucket settings"
+    : providerBatch === "aws-athena"
+      ? "AWS Athena form persists region, credential references and workgroup settings beside AWS S3"
+    : providerBatch === "responsive-tokens"
+      ? "Resend and Firecrawl forms save key references, and Resend checks, connects and verifies its account"
     : providerBatch === "bigquery"
       ? "BigQuery form saves project ownership and explains OAuth permissions"
     : providerBatch === "redshift"
@@ -322,6 +342,8 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
       ? "Workday form validates tenant endpoints and preserves personal OAuth references"
     : providerBatch === "shopify"
       ? "Shopify form preserves store credentials and assistant action permissions"
+    : providerBatch === "shopify-token"
+      ? "Shopify form switches saved client credentials to an Admin API token and keeps action permissions"
     : providerBatch === "wiz"
       ? "Wiz form preserves scanner credentials, endpoints and policy filters"
     : providerBatch === "ai"
@@ -489,16 +511,22 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           } : {})
         });
       });
-      const listedTokenProviders = providerBatch === "resend" ? [["Resend", "resend"]] : providerBatch === "replicate" ? [["Replicate", "replicate"]] : providerBatch === "pipedrive" ? [["Pipedrive", "pipedrive"]] : providerBatch === "perplexity" ? [["Perplexity", "perplexity"]] : providerBatch === "notion" ? [["Notion", "notion"]] : providerBatch === "mapbox" ? [["Mapbox", "mapbox"]] : providerBatch === "mailgun" ? [["Mailgun", "mailgun"]] : providerBatch === "logo-dev" ? [["Logo.dev", "logo-dev"]] : providerBatch === "lexware" ? [["Lexware", "lexware"]] : providerBatch === "klipy" ? [["KLIPY", "klipy"]] : providerBatch === "incident-io" ? [["incident.io", "incident-io"]] : providerBatch === "google-maps" ? [["Google Maps Platform", "google-maps-platform"]] : ["gmail", "google-docs", "google-drive", "google-search-console", "google-sheets", "google-slides", "heygen", "hubspot", "lightspeed", "linear", "linkedin", "microsoft-excel", "microsoft-onedrive", "microsoft-onenote", "microsoft-outlook", "microsoft-sharepoint", "microsoft-teams", "fabric", "miro", "n8n", "oura", "existing-tokens", "existing-google", "compact-env", "compact-verification"].includes(providerBatch) ? [] : providerBatch === "gitlab-api" ? [["GitLab API", "gitlab-api"]] : providerBatch === "github-api" ? [["GitHub API", "github-api"]] : providerBatch === "gatewayapi" ? [["GatewayAPI", "gatewayapi"]] : providerBatch === "fireflies" ? [["Fireflies", "fireflies"]] : providerBatch === "firecrawl" ? [["Firecrawl", "firecrawl"]] : providerBatch === "elevenlabs" ? [["ElevenLabs", "elevenlabs"]] : providerBatch === "contentful" ? [["Contentful", "contentful"]] : providerBatch === "clay" ? [["Clay", "clay"]] : providerBatch === "calendly" ? [["Calendly", "calendly"]] : providerBatch === "airtable" ? [["Airtable", "airtable"]] : providerBatch === "apify" ? [["Apify", "apify"]] : providerBatch === "apollo" ? [["Apollo.io", "apollo-io"]] : providerBatch === "asana" ? [["Asana", "asana"]] : providerBatch === "brevo" ? [["Brevo", "brevo"]] : providerBatch === "attention" ? [["Attention", "attention"]] : providerBatch === "ashby" ? [["Ashby", "ashby"]] : null;
-      // The Resend and Firecrawl token flow runs in full in the responsive test, which pins the file it leaves
-      // (INTEGRATIONS_AFTER_TOKEN_FLOW); every other test that names no token providers of its own starts from that file
-      // instead of repeating the flow.
-      const tokenProviders = listedTokenProviders ?? (providerBatch === "responsive" ? [["Resend", "resend"], ["Firecrawl", "firecrawl"]] : []);
-      const startsAfterTokenFlow = listedTokenProviders === null && providerBatch !== "responsive";
+      const listedTokenProviders = providerBatch === "resend" ? [["Resend", "resend"]] : providerBatch === "replicate" ? [["Replicate", "replicate"]] : providerBatch === "pipedrive" ? [["Pipedrive", "pipedrive"]] : providerBatch === "perplexity" ? [["Perplexity", "perplexity"]] : providerBatch === "notion" ? [["Notion", "notion"]] : providerBatch === "mapbox" ? [["Mapbox", "mapbox"]] : providerBatch === "mailgun" ? [["Mailgun", "mailgun"]] : providerBatch === "logo-dev" ? [["Logo.dev", "logo-dev"]] : providerBatch === "lexware" ? [["Lexware", "lexware"]] : providerBatch === "klipy" ? [["KLIPY", "klipy"]] : providerBatch === "incident-io" ? [["incident.io", "incident-io"]] : providerBatch === "google-maps" ? [["Google Maps Platform", "google-maps-platform"]] : ["gmail", "google-docs", "google-drive", "google-search-console", "google-sheets", "google-slides", "heygen", "hubspot", "lightspeed", "linear", "linkedin", "microsoft-excel", "microsoft-onedrive", "microsoft-onenote", "microsoft-outlook", "microsoft-sharepoint", "microsoft-teams", "fabric", "miro", "n8n", "oura", "existing-tokens", "existing-tokens-2", "existing-tokens-3", "existing-google", "compact-env", "compact-verification"].includes(providerBatch) ? [] : providerBatch === "gitlab-api" ? [["GitLab API", "gitlab-api"]] : providerBatch === "github-api" ? [["GitHub API", "github-api"]] : providerBatch === "gatewayapi" ? [["GatewayAPI", "gatewayapi"]] : providerBatch === "fireflies" ? [["Fireflies", "fireflies"]] : providerBatch === "firecrawl" ? [["Firecrawl", "firecrawl"]] : providerBatch === "elevenlabs" ? [["ElevenLabs", "elevenlabs"]] : providerBatch === "contentful" ? [["Contentful", "contentful"]] : providerBatch === "clay" ? [["Clay", "clay"]] : providerBatch === "calendly" ? [["Calendly", "calendly"]] : providerBatch === "airtable" ? [["Airtable", "airtable"]] : providerBatch === "apify" ? [["Apify", "apify"]] : providerBatch === "apollo" ? [["Apollo.io", "apollo-io"]] : providerBatch === "asana" ? [["Asana", "asana"]] : providerBatch === "brevo" ? [["Brevo", "brevo"]] : providerBatch === "attention" ? [["Attention", "attention"]] : providerBatch === "ashby" ? [["Ashby", "ashby"]] : null;
+      // The Resend and Firecrawl token flow runs in full in the responsive-tokens test, which starts from the file the
+      // responsive test's calendar flow pins and pins the file it leaves (INTEGRATIONS_AFTER_TOKEN_FLOW); every other
+      // test that names no token providers of its own starts from that file instead of repeating the flow.
+      const tokenProviders = listedTokenProviders ?? (providerBatch === "responsive-tokens" ? [["Resend", "resend"], ["Firecrawl", "firecrawl"]] : []);
+      const startsAfterTokenFlow = listedTokenProviders === null && !["responsive", "responsive-tokens"].includes(providerBatch);
+      // Fourteen token providers save one after another beside the existing configuration, in three tests of a few
+      // each, so they run on separate workers at once instead of one after another in one long test.
       if (providerBatch === "existing-tokens") tokenProviders.push(
         ["Airtable", "airtable"], ["Notion", "notion"], ["Brevo", "brevo"],
-        ["ElevenLabs", "elevenlabs"], ["GitHub API", "github-api"], ["Apify", "apify"],
-        ["Calendly", "calendly"], ["HubSpot", "hubspot"], ["Linear", "linear"], ["Pipedrive", "pipedrive"],
+        ["ElevenLabs", "elevenlabs"], ["GitHub API", "github-api"], ["Apify", "apify"]
+      );
+      if (providerBatch === "existing-tokens-2") tokenProviders.push(
+        ["Calendly", "calendly"], ["HubSpot", "hubspot"], ["Linear", "linear"], ["Pipedrive", "pipedrive"]
+      );
+      if (providerBatch === "existing-tokens-3") tokenProviders.push(
         ["GitLab API", "gitlab-api"], ["Tally", "tally"], ["Contentful", "contentful"], ["Asana", "asana"]
       );
       if (providerBatch === "additional-tokens") tokenProviders.push(
@@ -516,14 +544,27 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
       if (providerBatch === "path-readers") tokenProviders.push(["Telegram", "telegram"], ["KLIPY", "klipy"]);
       if (providerBatch === "public-resources") tokenProviders.push(["Mapbox", "mapbox"], ["Google Maps Platform", "google-maps-platform"], ["Logo.dev", "logo-dev"]);
       const calendarFlow = ["calendar", "responsive"].includes(providerBatch);
-      if (!calendarFlow && !["google-ads-search", "analytics", "bigquery", "aws"].includes(providerBatch)) {
+      if (!calendarFlow && !["google-ads-search", "analytics", "bigquery", "aws-s3"].includes(providerBatch)) {
         await writeFile(path.join(source, "integrations.json"),
           ["compact-env", "compact-verification"].includes(providerBatch) || startsAfterTokenFlow ? INTEGRATIONS_AFTER_TOKEN_FLOW : INTEGRATIONS_AFTER_CALENDAR_FLOW);
       }
+      // The second test of a split behaviour starts from the file the first one pins (support/integration-seams.ts).
+      const seamFile = ({ "aws-athena": INTEGRATIONS_AFTER_AWS_S3, "shopify-token": INTEGRATIONS_AFTER_SHOPIFY_CLIENT_CREDENTIALS,
+        "slack-user": INTEGRATIONS_AFTER_SLACK_BOT, "microsoft-documents-powerpoint": INTEGRATIONS_AFTER_MICROSOFT_WORD } as Record<string, string>)[providerBatch];
+      if (seamFile) await writeFile(path.join(source, "integrations.json"), seamFile);
       await page.goto(`${DASHBOARD_PATH}/integrations`);
       const showProject = page.getByRole("button", { name: "Show project", exact: true });
       if (viewport.name !== "expanded") await showProject.click();
       const panel = page.locator(".integrations-panel");
+      // The provider approves while the person is away on its page: the page checks a pending connection again when it
+      // regains focus (useVibe64Integrations' refreshPendingConnection), but not while a connection or save command is
+      // still running, as one is just after Connect account or a selection; the connection controls are enabled again
+      // once none is. So the approval is recorded and the focus sent only then, never into a command still running.
+      const approveOnReturn = async (id: string, connection: Locator = panel.getByRole("region", { name: "Application connection" })) => {
+        await expect(connection.getByRole("button", { name: "Cancel connection", exact: true })).toBeEnabled();
+        connectionStatuses[id] = "connected";
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      };
       // A behaviour that runs at more than one width runs here once, at the compact width where the form is most
       // crowded, and checks at each of its other widths what the width changes. Whenever the form shows something new
       // (an integration added, a section opened, a menu or dialog about to be used) and when the behaviour ends, every
@@ -739,8 +780,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Connect account", exact: true }).click();
-        connectionStatuses.bigquery = "connected";
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await approveOnReturn("bigquery", connection);
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await expect(connection.getByText("Waiting for provider approval", { exact: true })).toBeVisible();
@@ -756,11 +796,12 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(errors).toEqual([]);
         return;
       }
-      if (providerBatch === "aws") {
+      if (providerBatch === "aws-s3" || providerBatch === "aws-athena") {
         page.setDefaultTimeout(10_000);
         const filePath = path.join(source, "integrations.json");
         const saved = { extensions: undefined };
-        for (const provider of [{ id: "aws-s3", name: "AWS S3" }, { id: "aws-athena", name: "AWS Athena" }]) {
+        // AWS Athena starts from the file AWS S3 pins, so it saves beside an existing S3 entry.
+        for (const provider of [{ id: "aws-s3", name: "AWS S3" }, { id: "aws-athena", name: "AWS Athena" }].filter(({ id }) => id === providerBatch)) {
           await addIntegration(panel, provider.name);
           const key = panel.getByRole("textbox", { name: "Access key ID reference", exact: true });
           const secret = panel.getByRole("textbox", { name: "Secret access key reference", exact: true });
@@ -867,6 +908,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
             await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
           }
         }
+        if (providerBatch === "aws-s3") expect(await readFile(filePath, "utf8")).toBe(INTEGRATIONS_AFTER_AWS_S3);
         await openAtOtherWidths();
         expect(errors).toEqual([]);
         return;
@@ -949,8 +991,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           await expect(connectionPanel.getByText("Not connected", { exact: true })).toBeVisible();
           await connectionPanel.getByRole("button", { name: "Connect account", exact: true }).click();
           await expect(connectionPanel.getByText("Waiting for provider approval", { exact: true })).toBeVisible();
-          connectionStatuses["google-calendar"] = "connected";
-          await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+          await approveOnReturn("google-calendar", connectionPanel);
           await expect(connectionPanel.getByText("Connected", { exact: true })).toBeVisible();
           await expect(connectionPanel.getByText("List calendars", { exact: true })).toBeVisible();
           await expect(connectionPanel.getByText("provider:future-permission", { exact: true })).toBeVisible();
@@ -1087,7 +1128,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         }
         await panel.getByRole("button", { name: "Save configuration" }).click();
         await expect(panel.getByRole("button", { name: "Save configuration" })).toBeDisabled();
-        if (id === "resend" && providerBatch === "responsive") {
+        if (id === "resend" && providerBatch === "responsive-tokens") {
           // The connection checks below leave feedback that times out on the page's own timers (see waitForFeedbackToClear).
           await page.clock.install();
           const connectionPanel = panel.getByRole("region", { name: "Application connection" });
@@ -1316,7 +1357,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         }
       }
       // The compact-env test starts from this file.
-      if (providerBatch === "responsive") expect(await readFile(filePath, "utf8")).toBe(INTEGRATIONS_AFTER_TOKEN_FLOW);
+      if (providerBatch === "responsive-tokens") expect(await readFile(filePath, "utf8")).toBe(INTEGRATIONS_AFTER_TOKEN_FLOW);
       if (["account-readers", "sales-readers", "path-readers", "public-resources"].includes(providerBatch)) {
         await page.reload();
         const restoredProviders = providerBatch === "public-resources" ? [
@@ -2118,68 +2159,77 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         const setup = panel.getByRole("button", { name: "Set up Wiz", exact: true }); await expandPanel(setup);
         await expect(panel.getByRole("link", { name: "Provider setup guide", exact: true })).toHaveAttribute("href", "https://marketplace.visualstudio.com/items?itemName=WizCloud.wiz-task");
       }
-      if (providerBatch === "shopify") {
-        await addIntegration(panel, "Shopify");
+      if (providerBatch === "shopify" || providerBatch === "shopify-token") {
         const shop = panel.getByRole("textbox", { name: "Shopify store domain", exact: true });
         const save = panel.getByRole("button", { name: "Save configuration", exact: true });
         const client = panel.getByRole("textbox", { name: "Client ID", exact: true });
-        await expect(panel.getByRole("textbox", { name: "Callback URL reference", exact: true })).toHaveCount(0);
-        await client.fill("fixture-shopify-client"); await save.click(); await expect(panel.locator(".v-input--error")).toHaveCount(1);
-        await shop.fill("https://whatever.com"); await save.click();
-        await expect(panel.getByText("Enter the store's permanent name.myshopify.com domain without a protocol, path or port.", { exact: true })).toBeVisible();
-        await shop.fill("fixture-store.myshopify.com");
-        await panel.getByRole("textbox", { name: "Client secret reference", exact: true }).fill("env:SHOPIFY_SECRET");
-        await panel.getByRole("button", { name: "Assistant permissions", exact: true }).click();
-        const labels = ["Enable Shopify", "Connect your Shopify store", "Claim your store", "Read products", "Create product", "Update product", "Delete product",
-          "Add product variant", "Update product variant", "Delete product variant", "Create discount code", "Update discount code", "Delete discount code",
-          "Create price rule", "Update price rule", "Delete price rule"];
-        for (const label of labels) await expect(panel.getByRole("combobox", { name: label, exact: true })).toHaveValue("Ask each time");
-        const choose = async (label: string, current: string, next: string) => {
-          const field = panel.locator(".v-input").filter({ has: page.getByRole("combobox", { name: label, exact: true }) });
-          await field.getByText(current, { exact: true }).click({ timeout: 10000 });
-          await checkOtherWidths();
-          for (const option of ["Ask each time", "Always allow", "Never allow"]) await expect(openMenu(page).getByRole("option", { name: option, exact: true })).toBeVisible();
-          await checkOtherWidths();
-          await openMenu(page).getByRole("option", { name: next, exact: true }).click();
-          await expect(page.getByRole("listbox")).toHaveCount(0);
-        };
-        await choose("Delete product", "Ask each time", "Never allow");
-        await choose("Manage all permissions", "Ask each time", "Always allow");
-        for (const label of labels) await expect(panel.getByRole("combobox", { name: label, exact: true })).toHaveValue("Always allow");
-        await choose("Claim your store", "Always allow", "Never allow");
-        await choose("Create product", "Always allow", "Ask each time");
-        await save.click(); await expect(save).toBeDisabled();
-        let file = JSON.parse(await readFile(filePath, "utf8"));
-        expect(file.registrations.shopify).toEqual({ source: "own", clientId: "fixture-shopify-client", clientSecretRef: "env:SHOPIFY_SECRET", grantType: "client_credentials" });
-        expect(file.integrations.shopify.assistantPolicy).toEqual({ enabled: true, defaultPermission: "always", actions: { claim: "never", "products.create": "ask" } });
         const enabled = panel.getByRole("checkbox", { name: "Allow assistant access", exact: true });
-        await enabled.uncheck({ timeout: 10000 });
-        await expect(panel.getByRole("combobox", { name: "Manage all permissions", exact: true })).toBeDisabled();
-        for (const label of labels) await expect(panel.getByRole("combobox", { name: label, exact: true })).toBeDisabled();
-        await save.click(); await expect(save).toBeDisabled();
-        await page.reload(); if (viewport.name !== "expanded") await showProject.click();
-        await panel.getByRole("list", { name: "Configured integrations" }).getByText("Shopify", { exact: true }).click();
-        await expect(shop).toHaveValue("fixture-store.myshopify.com"); await expect(client).toHaveValue("fixture-shopify-client");
-        await panel.getByRole("button", { name: "Assistant permissions", exact: true }).click();
-        await expect(enabled).not.toBeChecked(); await enabled.check();
-        await expect(panel.getByRole("combobox", { name: "Claim your store", exact: true })).toHaveValue("Never allow");
-        await expect(panel.getByRole("combobox", { name: "Create product", exact: true })).toHaveValue("Ask each time");
-        if (viewport.name === "compact") {
-          const field = panel.locator(".v-input").filter({ has: page.getByRole("combobox", { name: "Create product", exact: true }) });
-          expect(await field.locator(".v-field").evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(48);
+        if (providerBatch === "shopify") {
+          await addIntegration(panel, "Shopify");
+          await expect(panel.getByRole("textbox", { name: "Callback URL reference", exact: true })).toHaveCount(0);
+          await client.fill("fixture-shopify-client"); await save.click(); await expect(panel.locator(".v-input--error")).toHaveCount(1);
+          await shop.fill("https://whatever.com"); await save.click();
+          await expect(panel.getByText("Enter the store's permanent name.myshopify.com domain without a protocol, path or port.", { exact: true })).toBeVisible();
+          await shop.fill("fixture-store.myshopify.com");
+          await panel.getByRole("textbox", { name: "Client secret reference", exact: true }).fill("env:SHOPIFY_SECRET");
+          await panel.getByRole("button", { name: "Assistant permissions", exact: true }).click();
+          const labels = ["Enable Shopify", "Connect your Shopify store", "Claim your store", "Read products", "Create product", "Update product", "Delete product",
+            "Add product variant", "Update product variant", "Delete product variant", "Create discount code", "Update discount code", "Delete discount code",
+            "Create price rule", "Update price rule", "Delete price rule"];
+          for (const label of labels) await expect(panel.getByRole("combobox", { name: label, exact: true })).toHaveValue("Ask each time");
+          const choose = async (label: string, current: string, next: string) => {
+            const field = panel.locator(".v-input").filter({ has: page.getByRole("combobox", { name: label, exact: true }) });
+            await field.getByText(current, { exact: true }).click({ timeout: 10000 });
+            await checkOtherWidths();
+            for (const option of ["Ask each time", "Always allow", "Never allow"]) await expect(openMenu(page).getByRole("option", { name: option, exact: true })).toBeVisible();
+            await checkOtherWidths();
+            await openMenu(page).getByRole("option", { name: next, exact: true }).click();
+            await expect(page.getByRole("listbox")).toHaveCount(0);
+          };
+          await choose("Delete product", "Ask each time", "Never allow");
+          await choose("Manage all permissions", "Ask each time", "Always allow");
+          for (const label of labels) await expect(panel.getByRole("combobox", { name: label, exact: true })).toHaveValue("Always allow");
+          await choose("Claim your store", "Always allow", "Never allow");
+          await choose("Create product", "Always allow", "Ask each time");
+          await save.click(); await expect(save).toBeDisabled();
+          let file = JSON.parse(await readFile(filePath, "utf8"));
+          expect(file.registrations.shopify).toEqual({ source: "own", clientId: "fixture-shopify-client", clientSecretRef: "env:SHOPIFY_SECRET", grantType: "client_credentials" });
+          expect(file.integrations.shopify.assistantPolicy).toEqual({ enabled: true, defaultPermission: "always", actions: { claim: "never", "products.create": "ask" } });
+          await enabled.uncheck({ timeout: 10000 });
+          await expect(panel.getByRole("combobox", { name: "Manage all permissions", exact: true })).toBeDisabled();
+          for (const label of labels) await expect(panel.getByRole("combobox", { name: label, exact: true })).toBeDisabled();
+          await save.click(); await expect(save).toBeDisabled();
+          await page.reload(); if (viewport.name !== "expanded") await showProject.click();
+          await panel.getByRole("list", { name: "Configured integrations" }).getByText("Shopify", { exact: true }).click();
+          await expect(shop).toHaveValue("fixture-store.myshopify.com"); await expect(client).toHaveValue("fixture-shopify-client");
+          await panel.getByRole("button", { name: "Assistant permissions", exact: true }).click();
+          await expect(enabled).not.toBeChecked(); await enabled.check();
+          await expect(panel.getByRole("combobox", { name: "Claim your store", exact: true })).toHaveValue("Never allow");
+          await expect(panel.getByRole("combobox", { name: "Create product", exact: true })).toHaveValue("Ask each time");
+          if (viewport.name === "compact") {
+            const field = panel.locator(".v-input").filter({ has: page.getByRole("combobox", { name: "Create product", exact: true }) });
+            expect(await field.locator(".v-field").evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(48);
+          }
+          expect(await readFile(filePath, "utf8")).toBe(INTEGRATIONS_AFTER_SHOPIFY_CLIENT_CREDENTIALS);
+        } else {
+          // Starts from the file the Shopify test pins, with assistant access off, and turns it on again as that test
+          // does before it chooses another credential.
+          await panel.getByRole("list", { name: "Configured integrations" }).getByText("Shopify", { exact: true }).click();
+          await panel.getByRole("button", { name: "Assistant permissions", exact: true }).click();
+          await expect(enabled).not.toBeChecked(); await enabled.check();
+          await panel.getByText("App in your Shopify organization", { exact: true }).click();
+          await checkOtherWidths();
+          await openMenu(page).getByRole("option", { name: "Existing Admin API access token", exact: true }).click();
+          const token = panel.getByRole("textbox", { name: "Admin API access token reference", exact: true });
+          await token.fill("raw-secret"); await save.click(); await expect(panel.getByText("Use a reference such as env:VARIABLE_NAME.", { exact: true })).toBeVisible();
+          expect(await readFile(filePath, "utf8")).not.toContain("raw-secret"); await token.fill("env:SHOPIFY_TOKEN");
+          await save.click(); await expect(save).toBeDisabled();
+          const file = JSON.parse(await readFile(filePath, "utf8")); expect(file.integrations.shopify.authentication).toEqual({ method: "api-key", secretRef: "env:SHOPIFY_TOKEN" });
+          expect(file.integrations.shopify.assistantPolicy.actions).toEqual({ claim: "never", "products.create": "ask" });
+          expect(file.integrations["google-calendar"].displayName).toBe("After CLI update"); expect(file.extensions).toEqual(saved.extensions);
+          const setup = panel.getByRole("button", { name: "Set up Shopify", exact: true }); await expandPanel(setup);
+          await expect(panel.getByRole("link", { name: "Provider setup guide", exact: true })).toHaveAttribute("href", "https://shopify.dev/docs/apps/build/authentication-authorization/client-credentials-grant");
         }
-        await panel.getByText("App in your Shopify organization", { exact: true }).click();
-        await checkOtherWidths();
-        await openMenu(page).getByRole("option", { name: "Existing Admin API access token", exact: true }).click();
-        const token = panel.getByRole("textbox", { name: "Admin API access token reference", exact: true });
-        await token.fill("raw-secret"); await save.click(); await expect(panel.getByText("Use a reference such as env:VARIABLE_NAME.", { exact: true })).toBeVisible();
-        expect(await readFile(filePath, "utf8")).not.toContain("raw-secret"); await token.fill("env:SHOPIFY_TOKEN");
-        await save.click(); await expect(save).toBeDisabled();
-        file = JSON.parse(await readFile(filePath, "utf8")); expect(file.integrations.shopify.authentication).toEqual({ method: "api-key", secretRef: "env:SHOPIFY_TOKEN" });
-        expect(file.integrations.shopify.assistantPolicy.actions).toEqual({ claim: "never", "products.create": "ask" });
-        expect(file.integrations["google-calendar"].displayName).toBe("After CLI update"); expect(file.extensions).toEqual(saved.extensions);
-        const setup = panel.getByRole("button", { name: "Set up Shopify", exact: true }); await expandPanel(setup);
-        await expect(panel.getByRole("link", { name: "Provider setup guide", exact: true })).toHaveAttribute("href", "https://shopify.dev/docs/apps/build/authentication-authorization/client-credentials-grant");
       }
       if (providerBatch === "workday") {
         await addIntegration(panel, "Workday");
@@ -2377,8 +2427,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Connect account", exact: true }).click();
-        connectionStatuses.snowflake = "connected";
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await approveOnReturn("snowflake", connection);
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
         await checkOtherWidths();
@@ -2416,8 +2465,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await connection.getByRole("button", { name: "Check connection", exact: true }).click();
         await connection.getByRole("button", { name: "Connect account", exact: true }).click();
         await expect(connection.getByRole("link", { name: "Continue with provider" })).toHaveAttribute("href", "https://accounts.example/consent");
-        connectionStatuses.tiktok = "connected";
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await approveOnReturn("tiktok", connection);
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await expect(connection.getByText("Waiting for provider approval", { exact: true })).toBeVisible();
@@ -3252,8 +3300,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Connect account", exact: true }).click();
-        connectionStatuses.sanity = "connected";
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await approveOnReturn("sanity", connection);
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await expect(connection.getByText("Waiting for provider approval", { exact: true })).toBeVisible();
@@ -3301,8 +3348,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Connect account", exact: true }).click();
-        connectionStatuses.sentry = "connected";
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await approveOnReturn("sentry", connection);
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await expect(connection.getByText("Waiting for provider approval", { exact: true })).toBeVisible();
@@ -3421,8 +3467,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Connect account", exact: true }).click();
-        connectionStatuses["wordpress-com"] = "connected";
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await approveOnReturn("wordpress-com", connection);
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await expect(connection.getByText("Waiting for provider approval", { exact: true })).toBeVisible();
@@ -3650,8 +3695,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Connect account", exact: true }).click();
-        connectionStatuses.wave = "connected";
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await approveOnReturn("wave", connection);
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
@@ -4196,98 +4240,106 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
       }
-      if (providerBatch === "slack") {
-        await addIntegration(panel, "Slack");
+      if (providerBatch === "slack" || providerBatch === "slack-user") {
         const client = panel.getByRole("textbox", { name: "Client ID", exact: true });
         const secret = panel.getByRole("textbox", { name: "Client secret reference", exact: true });
         const callback = panel.getByRole("textbox", { name: "Callback URL reference", exact: true });
         const actor = panel.getByRole("combobox", { name: "Act in Slack as", exact: true });
         const owner = panel.getByRole("combobox", { name: "Account used by the application", exact: true });
         const save = panel.getByRole("button", { name: "Save configuration" });
-        await client.fill("assigned-slack-client");
-        await secret.fill("env:SLACK_SECRET");
-        await callback.fill("env:SLACK_CALLBACK");
         const signing = panel.getByRole("textbox", { name: "Signing secret reference (optional)", exact: true });
-        await signing.fill("env:SLACK_SIGNING_SECRET");
-        await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Team Slack");
-        await panel.getByText("One shared account", { exact: true }).click();
-        await checkOtherWidths();
-        await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         const permissions = panel.getByRole("button", { name: "Permissions", exact: true });
-        await expandPanel(permissions);
-        await expect(panel.getByRole("checkbox")).toHaveCount(52);
         const read = panel.getByRole("checkbox", { name: "View basic information about public channels in a workspace", exact: true });
         const history = panel.getByRole("checkbox", { name: "View messages and other content in public channels you are in", exact: true });
         const profile = panel.getByRole("checkbox", { name: "Edit a user's profile information and status", exact: true });
         const join = panel.getByRole("checkbox", { name: "Join public channels in a workspace", exact: true });
-        await expect(read).toBeChecked();
-        await history.uncheck();
-        await profile.check();
-        await panel.getByText("Connected user", { exact: true }).click();
-        await checkOtherWidths();
-        await openMenu(page).getByRole("option", { name: "Installed bot", exact: true }).click();
-        await expect(panel.getByRole("checkbox")).toHaveCount(49);
-        await expect(profile).toHaveCount(0);
-        await expect(read).toBeChecked();
-        await join.check();
-        await save.click();
-        await expect(save).toBeDisabled();
-        await dismissFeedbackIfShown(page);
-        const bot = JSON.parse(await readFile(filePath, "utf8"));
-        expect(bot.integrations.slack).toEqual({ provider: "slack", displayName: "Team Slack", accountMode: "per-user", scopes: ["channels:read", "channels:join"], settings: { actor: "bot", signingSecretRef: "env:SLACK_SIGNING_SECRET" }, authentication: { method: "oauth2", registrationRef: "slack" } });
-        expect(bot.registrations.slack).toEqual({ source: "own", clientId: "assigned-slack-client", clientSecretRef: "env:SLACK_SECRET", callbackUrlRef: "env:SLACK_CALLBACK" });
-        expect(bot.extensions).toEqual(saved.extensions);
-        await page.reload();
-        if (viewport.name !== "expanded") await showProject.click();
-        await panel.getByRole("list", { name: "Configured integrations" }).getByText("Team Slack", { exact: true }).click();
-        await expect(actor).toHaveValue("Installed bot");
-        await expect(owner).toHaveValue("Each app user's own account");
-        await expect(client).toHaveValue("assigned-slack-client");
-        await expect(secret).toHaveValue("env:SLACK_SECRET");
-        await expect(callback).toHaveValue("env:SLACK_CALLBACK");
-        await expect(signing).toHaveValue("env:SLACK_SIGNING_SECRET");
-        await expandPanel(permissions);
-        await expect(join).toBeChecked();
-        await expect(history).not.toBeChecked();
-        await panel.getByText("Installed bot", { exact: true }).click();
-        await checkOtherWidths();
-        await openMenu(page).getByRole("option", { name: "Connected user", exact: true }).click();
-        await expect(panel.getByRole("checkbox")).toHaveCount(52);
-        await expect(profile).not.toBeChecked();
-        await save.click();
-        await expect(save).toBeDisabled();
-        await dismissFeedbackIfShown(page);
-        const user = JSON.parse(await readFile(filePath, "utf8"));
-        expect(user.integrations.slack.settings).toEqual({ actor: "user", signingSecretRef: "env:SLACK_SIGNING_SECRET" });
-        expect(user.integrations.slack.scopes).toEqual(["channels:read"]);
-        expect(user.registrations.slack).toEqual(bot.registrations.slack);
-        const setup = panel.getByRole("button", { name: "Set up Slack", exact: true });
-        await expandPanel(setup);
-        await expect(panel.getByRole("link", { name: "Provider setup guide", exact: true })).toHaveAttribute("href", "https://docs.slack.dev/authentication/installing-with-oauth/");
-              await expect(panel.getByText(/For incoming events, copy Signing Secret/)).toBeVisible();
-        await expect(panel.getByText(/The application must verify signed raw request bytes/)).toBeVisible();
-        await expect(panel.getByText("Each user connects in your application's own account screen.", { exact: true })).toBeVisible();
-        await expect(panel.getByRole("region", { name: "Application connection" }).getByRole("button", { name: "Connect account", exact: true })).toHaveCount(0);
-        await dismissFeedbackIfShown(page);
-        await owner.press("Enter");
-        await checkOtherWidths();
-        await openMenu(page).getByRole("option", { name: "One shared account", exact: true }).click();
-        await save.click();
-        await expect(save).toBeDisabled();
-        await dismissFeedbackIfShown(page);
-        const connection = panel.getByRole("region", { name: "Application connection" });
-        await connection.getByRole("button", { name: "Connect account", exact: true }).click();
-        await expect(connection.getByRole("link", { name: "Continue with provider" })).toBeVisible();
-        await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
-        await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
-        await connection.getByRole("button", { name: "Connect account", exact: true }).click();
-        connectionStatuses.slack = "connected";
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-        await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
-        await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
-        await checkOtherWidths();
-        await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
-        await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
+        if (providerBatch === "slack") {
+          await addIntegration(panel, "Slack");
+          await client.fill("assigned-slack-client");
+          await secret.fill("env:SLACK_SECRET");
+          await callback.fill("env:SLACK_CALLBACK");
+          await signing.fill("env:SLACK_SIGNING_SECRET");
+          await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Team Slack");
+          await panel.getByText("One shared account", { exact: true }).click();
+          await checkOtherWidths();
+          await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
+          await expandPanel(permissions);
+          await expect(panel.getByRole("checkbox")).toHaveCount(52);
+          await expect(read).toBeChecked();
+          await history.uncheck();
+          await profile.check();
+          await panel.getByText("Connected user", { exact: true }).click();
+          await checkOtherWidths();
+          await openMenu(page).getByRole("option", { name: "Installed bot", exact: true }).click();
+          await expect(panel.getByRole("checkbox")).toHaveCount(49);
+          await expect(profile).toHaveCount(0);
+          await expect(read).toBeChecked();
+          await join.check();
+          await save.click();
+          await expect(save).toBeDisabled();
+          await dismissFeedbackIfShown(page);
+          const bot = JSON.parse(await readFile(filePath, "utf8"));
+          expect(bot.integrations.slack).toEqual({ provider: "slack", displayName: "Team Slack", accountMode: "per-user", scopes: ["channels:read", "channels:join"], settings: { actor: "bot", signingSecretRef: "env:SLACK_SIGNING_SECRET" }, authentication: { method: "oauth2", registrationRef: "slack" } });
+          expect(bot.registrations.slack).toEqual({ source: "own", clientId: "assigned-slack-client", clientSecretRef: "env:SLACK_SECRET", callbackUrlRef: "env:SLACK_CALLBACK" });
+          expect(bot.extensions).toEqual(saved.extensions);
+          await page.reload();
+          if (viewport.name !== "expanded") await showProject.click();
+          await panel.getByRole("list", { name: "Configured integrations" }).getByText("Team Slack", { exact: true }).click();
+          await expect(actor).toHaveValue("Installed bot");
+          await expect(owner).toHaveValue("Each app user's own account");
+          await expect(client).toHaveValue("assigned-slack-client");
+          await expect(secret).toHaveValue("env:SLACK_SECRET");
+          await expect(callback).toHaveValue("env:SLACK_CALLBACK");
+          await expect(signing).toHaveValue("env:SLACK_SIGNING_SECRET");
+          await expandPanel(permissions);
+          await expect(join).toBeChecked();
+          await expect(history).not.toBeChecked();
+          expect(await readFile(filePath, "utf8")).toBe(INTEGRATIONS_AFTER_SLACK_BOT);
+        } else {
+          // Starts from the file the Slack test pins, its installed bot saved, with its permissions open as that test
+          // leaves them.
+          const bot = JSON.parse(INTEGRATIONS_AFTER_SLACK_BOT);
+          await panel.getByRole("list", { name: "Configured integrations" }).getByText("Team Slack", { exact: true }).click();
+          await expandPanel(permissions);
+          await panel.getByText("Installed bot", { exact: true }).click();
+          await checkOtherWidths();
+          await openMenu(page).getByRole("option", { name: "Connected user", exact: true }).click();
+          await expect(panel.getByRole("checkbox")).toHaveCount(52);
+          await expect(profile).not.toBeChecked();
+          await save.click();
+          await expect(save).toBeDisabled();
+          await dismissFeedbackIfShown(page);
+          const user = JSON.parse(await readFile(filePath, "utf8"));
+          expect(user.integrations.slack.settings).toEqual({ actor: "user", signingSecretRef: "env:SLACK_SIGNING_SECRET" });
+          expect(user.integrations.slack.scopes).toEqual(["channels:read"]);
+          expect(user.registrations.slack).toEqual(bot.registrations.slack);
+          const setup = panel.getByRole("button", { name: "Set up Slack", exact: true });
+          await expandPanel(setup);
+          await expect(panel.getByRole("link", { name: "Provider setup guide", exact: true })).toHaveAttribute("href", "https://docs.slack.dev/authentication/installing-with-oauth/");
+                await expect(panel.getByText(/For incoming events, copy Signing Secret/)).toBeVisible();
+          await expect(panel.getByText(/The application must verify signed raw request bytes/)).toBeVisible();
+          await expect(panel.getByText("Each user connects in your application's own account screen.", { exact: true })).toBeVisible();
+          await expect(panel.getByRole("region", { name: "Application connection" }).getByRole("button", { name: "Connect account", exact: true })).toHaveCount(0);
+          await dismissFeedbackIfShown(page);
+          await owner.press("Enter");
+          await checkOtherWidths();
+          await openMenu(page).getByRole("option", { name: "One shared account", exact: true }).click();
+          await save.click();
+          await expect(save).toBeDisabled();
+          await dismissFeedbackIfShown(page);
+          const connection = panel.getByRole("region", { name: "Application connection" });
+          await connection.getByRole("button", { name: "Connect account", exact: true }).click();
+          await expect(connection.getByRole("link", { name: "Continue with provider" })).toBeVisible();
+          await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
+          await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
+          await connection.getByRole("button", { name: "Connect account", exact: true }).click();
+          await approveOnReturn("slack", connection);
+          await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
+          await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+          await checkOtherWidths();
+          await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
+          await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
+        }
       }
       if (providerBatch === "twitch") {
         await addIntegration(panel, "Twitch");
@@ -4367,8 +4419,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Connect account", exact: true }).click();
-        connectionStatuses.twitch = "connected";
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await approveOnReturn("twitch", connection);
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
@@ -4756,8 +4807,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
             await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
             await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
             await connection.getByRole("button", { name: "Connect account", exact: true }).click();
-            connectionStatuses.gmail = "connected";
-            await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+            await approveOnReturn("gmail", connection);
             await expect(connection.getByText("Connected account: business@example.test", { exact: true })).toBeVisible();
             await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
             await checkOtherWidths();
@@ -4841,9 +4891,11 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         if (!await permission.isVisible()) await panel.getByRole("button", { name: "Permissions", exact: true }).click();
         await expect(permission).toBeChecked();
       }
-      if (providerBatch === "microsoft-documents") {
+      if (providerBatch === "microsoft-documents" || providerBatch === "microsoft-documents-powerpoint") {
         const tenants = ["11111111-2222-3333-4444-555555555555", "consumers"];
-        for (const [index, [name, id]] of [["Microsoft Word", "microsoft-word"], ["Microsoft PowerPoint", "microsoft-powerpoint"]].entries()) {
+        // Microsoft PowerPoint starts from the file Microsoft Word pins, so it saves beside an existing Word entry.
+        for (const [index, [name, id]] of [...[["Microsoft Word", "microsoft-word"], ["Microsoft PowerPoint", "microsoft-powerpoint"]].entries()]
+          .filter(([index]) => index === (providerBatch === "microsoft-documents" ? 0 : 1))) {
           await addIntegration(panel, name);
           const tenant = panel.getByRole("textbox", { name: "Directory (tenant) ID", exact: true });
           const client = panel.getByRole("textbox", { name: "Client ID", exact: true });
@@ -4892,6 +4944,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           await expandPanel(setup);
           await expect(panel.getByRole("link", { name: "Provider setup guide", exact: true })).toHaveAttribute("href", "https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app");
         }
+        if (providerBatch === "microsoft-documents") expect(await readFile(filePath, "utf8")).toBe(INTEGRATIONS_AFTER_MICROSOFT_WORD);
       }
       expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
       await openAtOtherWidths();
@@ -5033,8 +5086,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await panel.getByRole("button", { name: "Save configuration", exact: true }).click();
         await panel.getByRole("button", { name: "Connect account", exact: true }).click();
         await expect(panel.getByRole("status")).toHaveText("Waiting for provider approval");
-        connectionStatuses.gmail = "connected";
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await approveOnReturn("gmail");
         const accountLabel = panel.getByText("Connected account: business@example.test", { exact: true });
         await expect(accountLabel).toBeVisible();
         await openCompactDashboardSection(page, "Dev Env");
@@ -5053,8 +5105,7 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await accounts.getByText("Support mailbox", { exact: true }).click();
         await expect(panel.getByRole("status")).toHaveText("Waiting for provider approval");
         await expect(accountLabel).toHaveCount(0);
-        connectionStatuses["gmail-2"] = "connected";
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await approveOnReturn("gmail-2");
         await expect(panel.getByText("Connected account: support@example.test", { exact: true })).toBeVisible();
         await accounts.getByText("Gmail", { exact: true }).click();
         await expect(accountLabel).toBeVisible();

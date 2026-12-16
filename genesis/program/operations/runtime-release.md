@@ -37,6 +37,7 @@ so the same command works without a source checkout in the relocated runtime.
 - `docs/state-upgrades.md`
 - Main: `tooling/release/pack-release.mjs`
 - `tooling/release/verify-runtime.mjs`
+- `tooling/release/npm-publish.mjs`
 - `tooling/release/verify-client-startup.mjs`
 - `tests/server/clientStartup.unit.test.js`
 - `tests/server/clientBuildId.integration.test.js`
@@ -391,12 +392,16 @@ The native-terminal proof is shared with release artifact creation: it starts a
 real PTY from the assembled package before release, catching missing packages
 and unusable native binaries without depending on a project's dependencies.
 
-`npm run npm-publish` runs the shared `jskit-release publish` tool, whose
-`jskitRelease.pack` command is `tooling/release/pack-release.mjs`. It requires a
-clean `main` checkout matching `origin/main`, compares the built, tested
-tarball's contents with the current npm version, and publishes only when they
-differ: it bumps the patch version, commits and pushes the bump, rebuilds and
-tests the tarball and publishes that same file. Unchanged contents publish
+`npm run npm-publish` runs `tooling/release/npm-publish.mjs`, which drives the
+shared JSKIT release tool, whose `jskitRelease.pack` command is
+`tooling/release/pack-release.mjs`, in this folder, wherever the repository
+holding it keeps it, and commits and pushes nothing. It requires a clean
+checkout matching `origin/main`. `jskit-release prepare` compares the built,
+tested tarball's contents with the current npm version; when they differ it
+bumps the patch version in the working tree and stops, so the bump is an
+ordinary commit like any other change. Once that commit is on `main`, the next
+run finds nothing to prepare, and `jskit-release publish` rebuilds and tests
+the tarball and publishes that same file. Unchanged contents publish
 nothing. Direct `npm publish` or `npm pack` in the source checkout fails with an
 instruction to use these commands, avoiding publication of the development tree.
 Every external dependency version must already exist in the target registry.

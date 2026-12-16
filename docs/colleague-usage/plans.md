@@ -190,8 +190,10 @@ What an item's check guarantees:
 What it can't prove: a part the earlier Stack already had but that can't run
 on the code before the plan (a runner script the plan changed, say) can't run
 a test file that already existed there, and its item says so. The run before the plan reuses the session's installed
-dependencies without changing them; when the base's lockfile differs from the
-session's, the item says "base dependencies differ from the session's". The
+dependencies without changing them, in each of its npm roots (each folder with
+a `package.json` and an installed `node_modules`); when a root's lockfile on
+the base differs from the session's, the item says "base dependencies differ
+from the session's" and names that lockfile. The
 AI never runs the whole test suite while the plan is being implemented: a turn
 that does has its report refused, naming the command.
 

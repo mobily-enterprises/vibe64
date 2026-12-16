@@ -651,8 +651,7 @@ describe("coming back to a routed project", () => {
   });
 });
 
-// Review 2026-12-14: Online's project page is its own (OnlineProjectShell), which never supplied the Reopen, so its
-// closed Preview offered none. The page's composable supplies it, so every host that uses it does.
+// Review 2026-12-14: a host's own project page, which never supplied the Reopen, offered none in its closed Preview. The page's composable supplies it, so every host that uses it does.
 describe("the Reopen the page supplies", () => {
   it("reaches what the page shows, reopens the project and says while it is reopening", async () => {
     fakeDocument();

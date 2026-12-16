@@ -17,8 +17,9 @@ const PAUSE_MARGIN_MS = 5_000;
  * sent to the other tabs, as John for the first tab and Mary for the next, timed on the page's clock.
  *
  * The moved clock runs ahead of the server's real-time pings, by as much as `keystrokes` calls to type and `expiries`
- * calls to expire move it, which each tab's live connection allows for. Call before the context opens its pages: the
- * clock is installed here.
+ * calls to expire move it, which each tab's live connection allows for; each move is made from a ping, as real time
+ * would have brought the server's by then, so no tab finds its connection silent and cycles it (which drops the
+ * typing it shows). Call before the context opens its pages: the clock is installed here.
  */
 export async function typingPresence(context: BrowserContext, server: StatusServer, { keystrokes, expiries = 0 }: {
   keystrokes: number; expiries?: number;
@@ -29,13 +30,18 @@ export async function typingPresence(context: BrowserContext, server: StatusServ
   // How many of those heartbeats the server has sent on to the other tabs.
   let answered = 0;
   const tabs: Page[] = [];
+  const relays: Array<Awaited<ReturnType<typeof relayConversation>>> = [];
+  // Every tab's live connection has just heard from the server, as before each move of the clock.
+  const pingTabs = () => Promise.all(relays.map((relay) => relay.ping()));
   const moves = { keystrokes: 0, expiries: 0 };
   return {
     /** Every heartbeat the tabs sent, as each sent it. */
     presence,
     /** Relays `page`'s live connection to the server and answers its heartbeats as tab `index` (0 is John). */
     async join(page: Page, index: number) {
-      (await relayConversation(page, server)).allowClockAhead(clockAhead);
+      const relay = await relayConversation(page, server);
+      relay.allowClockAhead(clockAhead);
+      relays.push(relay);
       tabs.push(page);
       await page.route("**/presence", async (route) => {
         const body = route.request().postDataJSON();
@@ -56,11 +62,14 @@ export async function typingPresence(context: BrowserContext, server: StatusServ
     /**
      * Types `text` into `composer` and moves the clock through the debounce: the heartbeat goes out one debounce after
      * the keystroke, never sooner. The clock stops before the keystroke and only this moves it through that wait, so
-     * nothing has been sent halfway through it however long the machine takes.
+     * nothing has been sent halfway through it however long the machine takes. `whileShown` then runs with the clock
+     * still stopped: the heartbeat expires on that clock, so the other tabs show it for as long as `whileShown` takes,
+     * however long the machine takes to deliver and draw it. The clock runs again once it returns.
      */
-    async type(composer: Locator, text: string) {
+    async type(composer: Locator, text: string, whileShown: () => Promise<unknown> = async () => {}) {
       moves.keystrokes += 1;
       expect(moves.keystrokes, "keystrokes this test declared to typingPresence").toBeLessThanOrEqual(keystrokes);
+      await pingTabs();
       // The clock can only stop at a moment still ahead of every tab's clock.
       const now = Math.max(...await Promise.all(tabs.map((page) => page.evaluate(() => Date.now()))));
       await context.clock.pauseAt(now + PAUSE_MARGIN_MS);
@@ -74,6 +83,7 @@ export async function typingPresence(context: BrowserContext, server: StatusServ
       await poll(() => presence.length).toBe(sent + 1);
       // The server has sent it on to the other tabs.
       await poll(() => answered).toBe(sent + 1);
+      await whileShown();
       // Page loads and the rest of each tab's work run on the clock again.
       await context.clock.resume();
     },
@@ -93,6 +103,7 @@ export async function typingPresence(context: BrowserContext, server: StatusServ
     async expire() {
       moves.expiries += 1;
       expect(moves.expiries, "expiries this test declared to typingPresence").toBeLessThanOrEqual(expiries);
+      await pingTabs();
       await context.clock.runFor(TYPING_MS);
     }
   };

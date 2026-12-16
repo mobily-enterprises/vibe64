@@ -70,6 +70,14 @@ the test target's declaration.
 
 ## Where you're running
 
+This repository is developed inside the platform repository that holds it in
+its `public/` folder, beside the platform's own code; its `main` is written
+only by that repository's export, one public commit for each platform commit
+that changed `public/`. Edit it there, never here: in a session of that
+repository, or in a laptop worktree of it. Pull requests opened here by
+outside contributors are imported there, reviewed and merged under `public/`,
+and closed here with a link once their commit is published.
+
 Development normally happens inside a Vibe64 session, often with connected
 repositories listed in `.development/connected.json`. Agents also run directly in a
 checkout on the person's laptop. The Git workflow depends on which:
@@ -131,10 +139,10 @@ boundaries and test-scope requirements still apply.
 A project's JSKIT pins are the `@jskit-ai/*` versions in its `package.json`
 and `package-lock.json`.
 
-- This repository and a platform built on it move their JSKIT and Genesis
+- This repository and the platform that holds it move their JSKIT and Genesis
   pins together after each JSKIT or Genesis release, in one session of that
-  platform, which has this repository as a connected copy and saves both in
-  one Save. Never move them in a session of this repository alone, or by hand
+  platform, which moves both in one run and saves them in one Save. Never
+  move them in this repository alone, or by hand
   in development (a hand-run `jskit-release pin`, `npm install` or
   `npm run jskit:update` of a JSKIT or Genesis package). A platform's own
   release ships the pins it finds: it releases and pins neither JSKIT nor
@@ -218,8 +226,9 @@ repository's npm scripts, selected Genesis Stack guidance, and JSKIT's
 authoritative documentation and package-owned patterns for maintenance and
 verification.
 
-- This repository's `origin/main` is the public Vibe64 source of truth; edit it
-  only as described in **Where you're running**.
+- This repository's source is the `public/` folder of the platform repository
+  that holds it, and its `main` is that folder as exported; edit it only as
+  described in **Where you're running**.
 - Genesis owns project intent, technology guidance, explanatory Program, agent skills, hooks, verification guidance, and Machine/Program Cities. Its portable files live below `genesis/`, `.genesis/`, `.agents/skills/`, `.codex/hooks.json`, `.claude/settings.json`, and the generated `.opencode/plugins/genesis-project-guidance.js`.
 - `.vibe64/` is not product, prompt, Stack, Program, indexing, or City authority. Keep only narrowly declared application helpers such as a Vibe64 Launch preview-identity executable when required.
 - Runtime/session state is Vibe64-owned runtime-local state, not source-owned repository content.

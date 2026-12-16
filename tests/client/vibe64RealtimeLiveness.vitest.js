@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { attachVibe64RealtimeLiveness } from "../../packages/main/src/client/vibe64RealtimeLiveness.js";
+import { attachVibe64RealtimeQueryRecovery } from "../../packages/main/src/client/vibe64RealtimeQueries.js";
 
 function createEmitter() {
   const listeners = new Map();
@@ -107,6 +108,48 @@ it("cycles once when a tick arrives 5 min late because the machine slept", () =>
 
   expect(socket.disconnect).toHaveBeenCalledTimes(1);
   expect(socket.connect).toHaveBeenCalledTimes(1);
+});
+
+// An editor that stopped leaves a connection the browser still reports open; the cycle's connect is refused, so the
+// page's reads are not started again and a read that finds no editor runs out its minute to JSKIT's recovery. An
+// editor that answers the connect is back: its reads start again.
+it("cycles a silent connection to a stopped editor without reading the Vibe64 queries again", () => {
+  globalThis.document.hidden = false;
+  const queryClient = { invalidateQueries: vi.fn(), refetchQueries: vi.fn(async () => null) };
+  const stopped = createSocket();
+  stopped.connect = vi.fn(() => {
+    stopped.active = true;
+    stopped.emit("connect_error");
+  });
+  const detachRecovery = attachVibe64RealtimeQueryRecovery({
+    queryClient,
+    realtime: { socket: stopped },
+    reconnect: { subscribe: () => () => {} }
+  });
+  detach = attachVibe64RealtimeLiveness({ realtime: { socket: stopped } });
+
+  vi.setSystemTime(Date.now() + 60_000);
+  vi.advanceTimersByTime(15_000);
+
+  expect(stopped.disconnect).toHaveBeenCalledTimes(1);
+  expect(stopped.connect).toHaveBeenCalledTimes(1);
+  expect(queryClient.refetchQueries).not.toHaveBeenCalled();
+  detachRecovery();
+
+  const answering = createSocket();
+  const detachAnswering = attachVibe64RealtimeQueryRecovery({
+    queryClient,
+    realtime: { socket: answering },
+    reconnect: { subscribe: () => () => {} }
+  });
+  const detachLiveness = attachVibe64RealtimeLiveness({ realtime: { socket: answering } });
+  vi.setSystemTime(Date.now() + 60_000);
+  vi.advanceTimersByTime(15_000);
+  detachLiveness();
+  detachAnswering();
+
+  expect(answering.connect).toHaveBeenCalledTimes(1);
+  expect(queryClient.refetchQueries).toHaveBeenCalledTimes(1);
 });
 
 // A socket Socket.IO is retrying, and one the server refused (Socket.IO stops; JSKIT's recovery refreshes the session

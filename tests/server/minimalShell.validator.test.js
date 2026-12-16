@@ -105,7 +105,7 @@ test("the application owns verification and uses exact JSKIT dependency specifie
 
 test("package publication runs the shared release tool with the tested runtime artifact", async () => {
   const packageJson = await readPackageJson();
-  assert.equal(packageJson.scripts?.["npm-publish"], "jskit-release publish");
+  assert.equal(packageJson.scripts?.["npm-publish"], "node ./tooling/release/npm-publish.mjs");
   assert.equal(packageJson.scripts?.release, undefined);
   assert.equal(packageJson.jskitRelease?.pack, "node ./tooling/release/pack-release.mjs");
 });

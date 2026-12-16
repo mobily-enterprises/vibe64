@@ -58,6 +58,13 @@ test("home loads through a self-contained mocked Studio shell", { tag: "@smoke" 
 test("an editor that does not answer shows Updating…, and after about a minute JSKIT's shell recovery with Retry", { tag: "@smoke" }, async ({ page }) => {
   // The project read and the page's health check get no answer, and keep getting none.
   let unanswered = true;
+  // Nor does its realtime connection, as with an editor that stopped: every connect is refused. A connection that
+  // reaches the test server, whose pings come on the real clock while the page's runs ahead, would look silent to
+  // the page's liveness check, which reconnects it, and each reconnect reads the projects again.
+  await page.routeWebSocket(/\/socket\.io\//u, (socket) => {
+    if (unanswered) void socket.close();
+    else socket.connectToServer();
+  });
   await mockReadyStudioShell(page, {
     failGet(apiPathname) {
       return unanswered && (apiPathname === "/api/vibe64/projects" || apiPathname === "/api/health");
@@ -223,8 +230,8 @@ function updateNotices(page: Page) {
 /**
  * The page's realtime connection, answered here as the editor's server answers it (Socket.IO over a WebSocket): each
  * connection hears the build the server serves, JSKIT's realtime.served-client-build, from `announce` as it is then.
- * The test server never connects the mocked shell's page (it stays "Realtime disconnected"), so the page's socket is
- * answered here. `announced` resolves once the first connection was told.
+ * The test server would announce the build the page runs, so the page's socket is answered here instead. `announced`
+ * resolves once the first connection was told.
  */
 async function mockRealtime(page: Page, announce: string) {
   let told = () => {};

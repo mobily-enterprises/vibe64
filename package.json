@@ -77,7 +77,7 @@
     "jskit:check": "jskit check",
     "pack:release": "node ./tooling/release/pack-release.mjs",
     "test:client:file": "node tooling/run-targeted-client-tests.mjs",
-    "npm-publish": "jskit-release publish"
+    "npm-publish": "node ./tooling/release/npm-publish.mjs"
   },
   "jskitVerify": {
     "parts": [

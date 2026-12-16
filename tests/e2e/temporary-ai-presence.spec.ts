@@ -50,14 +50,16 @@ for (const engineId of ["codex", "opencode"]) {
       }));
 
       const [writer, reader] = pages;
-      const type = (text: string) => typingTabs.type(composer(writer), text);
+      // Each check of a heartbeat runs while it shows: its expiry waits for the clock, which stays stopped meanwhile.
+      const type = (text: string, whileShown?: () => Promise<unknown>) => typingTabs.type(composer(writer), text, whileShown);
       for (const width of [390, 960, 1600]) {
         await reader.setViewportSize({ width, height: 900 });
-        await type(`Question at ${width}px`);
-        await expect(typing(reader)).toBeVisible();
-        await expect(typing(writer)).toHaveCount(0);
-        await reader.screenshot({ path: info.outputPath(`typing-${width}.png`) });
-        expect(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await type(`Question at ${width}px`, async () => {
+          await expect(typing(reader)).toBeVisible();
+          await expect(typing(writer)).toHaveCount(0);
+          await reader.screenshot({ path: info.outputPath(`typing-${width}.png`) });
+          expect(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        });
       }
 
       await workspace(reader).getByRole("button", { name: "Chat two", exact: true }).click();
@@ -68,17 +70,17 @@ for (const engineId of ["codex", "opencode"]) {
       await expect(reader.getByText("John is typing…", { exact: true })).toHaveCount(0);
       // Typing in the first chat, sent on while the reader shows Main chat, does not show there: Sam's typing, sent after
       // it, shows alone, so the reader has received the writer's heartbeat and left it out.
-      await type("Still typing in the first chat");
-      await typingTabs.someoneTypes("Sam");
-      await expect(reader.locator("[data-assistant-composer-support]").filter({ hasText: "Sam is typing…" })).toBeVisible();
-      await expect(reader.getByText("John is typing…", { exact: true })).toHaveCount(0);
+      await type("Still typing in the first chat", async () => {
+        await typingTabs.someoneTypes("Sam");
+        await expect(reader.locator("[data-assistant-composer-support]").filter({ hasText: "Sam is typing…" })).toBeVisible();
+        await expect(reader.getByText("John is typing…", { exact: true })).toHaveCount(0);
+      });
 
       // Returning to the saved chat receives the next heartbeat, without copying draft text.
       await reader.reload();
       await openTemporaryAi(reader);
       await expect(composer(reader)).toBeVisible();
-      await type("Ready to send");
-      await expect(typing(reader)).toBeVisible();
+      await type("Ready to send", () => expect(typing(reader)).toBeVisible());
       await workspace(writer).getByRole("button", { name: /^(Send message|Steer assistant)$/ }).click();
       // Typing shows once the AI's turn has ended: while it works, the chat says so instead.
       await expect(working(reader)).toBeVisible();
@@ -91,8 +93,7 @@ for (const engineId of ["codex", "opencode"]) {
       await typingTabs.expire();
       await expect(typing(reader)).toHaveCount(0);
       const heartbeats = presence.length;
-      await type("Close this conversation");
-      await expect(typing(reader)).toBeVisible();
+      await type("Close this conversation", () => expect(typing(reader)).toBeVisible());
       expect(presence.length).toBeGreaterThan(heartbeats);
       await workspace(writer).getByRole("button", { name: "Close Chat one", exact: true }).click();
       await expect(typing(reader)).toHaveCount(0);
@@ -108,8 +109,10 @@ for (const engineId of ["codex", "opencode"]) {
       expect(server.state.requests.filter(request => /\/temporary-conversations\/one\/(?:turns|stop)$/u.test(request))).toEqual([]);
       expect(server.connectionCount()).toBe(2);
     } finally {
-      await context.close();
-      await server.close();
+      // Past its timeout, Playwright has already closed the test's contexts: closing this one again would fail, and its
+      // error would replace the one that says where the test stopped.
+      try { if (info.status !== "timedOut") await context.close(); }
+      finally { await server.close(); }
     }
   });
 }

@@ -14,13 +14,14 @@
 // The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
 // supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
 // (wholeCheckRefusal), and a named-files check that already passed on the same tree (namedCheckRecord).
-import { link, lstat, mkdir, readFile, readdir, readlink, rm, stat, symlink } from "node:fs/promises";
+import { link, lstat, mkdir, readFile, readdir, readlink, stat, symlink } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   inspectGenesisVerification, inspectVibe64BrowserSuites, inspectVibe64TestFiles, namedFilesPlan, runnerOf
 } from "@local/vibe64-genesis/server";
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { sessionCheckCopiesPath, sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { MANUAL_PROOF_FORM, workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
@@ -251,8 +252,7 @@ async function runNamed(runner, session, runs, files, cwd, red, connected = []) 
 // `## Test files` section refused every red run, so no item could ever count as tested).
 const CURRENT_STACK = ["genesis/stack.md", "genesis/version"];
 
-// The session's installed dependencies a base worktree reuses, and the lockfiles that say whether the base's differ.
-const DEPENDENCY_FOLDERS = ["node_modules"];
+// The lockfiles that say whether an npm root's installed dependencies are the base's.
 const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"];
 
 /**
@@ -270,26 +270,42 @@ async function mirrorTree(from, to) {
   }));
 }
 
+const isFolder = (folder) => stat(folder).then((found) => found.isDirectory(), () => false);
+
 /**
- * Gives the base worktree the session's installed dependencies where the base has none of its own (the run before the
- * change has no install step of its own), and says when the base's lockfile differs from the session's: its run then
- * used dependencies the base didn't ask for. "" when nothing was reused or the lockfiles agree.
+ * The session's npm roots, relative to its source ("" for the source itself): each folder whose tracked package.json
+ * has an installed node_modules beside it (15 Dec 2026: a source holding an app and a library side by side, each its
+ * own npm root, gave the run before the change only the top folder's packages).
+ */
+async function npmRoots(sourceRoot) {
+  const listed = await sourceGit(sourceRoot, ["ls-files", "-z", "--", "package.json", "*/package.json"]);
+  const folders = listed.ok ? listed.stdout.split("\0").filter(Boolean).map((file) => path.posix.dirname(file)) : [];
+  const installed = [];
+  for (const root of [...new Set(folders)].sort().map((folder) => (folder === "." ? "" : folder))) {
+    if (await isFolder(path.join(sourceRoot, root, "node_modules"))) installed.push(root);
+  }
+  return installed;
+}
+
+/**
+ * Gives the base worktree the session's installed dependencies, in each npm root the base holds that has none of its
+ * own (the run before the change has no install step of its own), and says which of those roots' lockfiles differ from
+ * the session's: its run then used dependencies the base didn't ask for. "" when nothing was reused or the lockfiles
+ * agree.
  */
 async function reuseDependencies(sourceRoot, folder, base) {
-  let reused = false;
-  for (const name of DEPENDENCY_FOLDERS) {
-    const installed = await stat(path.join(sourceRoot, name)).then((found) => found.isDirectory(), () => false);
-    if (!installed || await lstat(path.join(folder, name)).then(() => true, () => false)) continue;
-    await mirrorTree(path.join(sourceRoot, name), path.join(folder, name));
-    reused = true;
-  }
-  if (!reused) return "";
   const differ = [];
-  for (const file of LOCKFILES) {
-    const here = await readFile(path.join(sourceRoot, file), "utf8").catch(() => null);
-    if (here === null) continue;
-    const there = await sourceGit(sourceRoot, ["show", `${base}:${file}`]);
-    if (!there.ok || there.stdout !== here) differ.push(file);
+  for (const root of await npmRoots(sourceRoot)) {
+    const target = path.join(folder, root, "node_modules");
+    if (!(await isFolder(path.join(folder, root))) || await lstat(target).then(() => true, () => false)) continue;
+    await mirrorTree(path.join(sourceRoot, root, "node_modules"), target);
+    for (const name of LOCKFILES) {
+      const file = path.posix.join(root, name);
+      const here = await readFile(path.join(sourceRoot, file), "utf8").catch(() => null);
+      if (here === null) continue;
+      const there = await sourceGit(sourceRoot, ["show", `${base}:${file}`]);
+      if (!there.ok || there.stdout !== here) differ.push(file);
+    }
   }
   return differ.length ? `base dependencies differ from the session's (${differ.join(", ")})` : "";
 }
@@ -375,7 +391,7 @@ async function withPreChangeWorktree(sourceRoot, base, files, run, readStack, st
       await sourceGit(start.path, ["worktree", "remove", "--force", start.there]);
       await sourceGit(start.path, ["worktree", "prune"]);
     }
-    await rm(`${folder}-connected`, { recursive: true, force: true });
+    await removeTree(`${folder}-connected`);
     await sourceGit(sourceRoot, ["worktree", "remove", "--force", folder]);
     await sourceGit(sourceRoot, ["worktree", "prune"]);
   }

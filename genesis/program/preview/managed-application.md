@@ -1057,8 +1057,8 @@ recorded at the close, `project-runtime-marker-missing` only when none was. Prev
 names an idle close **Closed after 30 minutes idle** (from the shared
 `PROJECT_RUNTIME_DORMANT_CLOSE_AFTER_MS`) and any other **Project is closed**, and
 offers **Reopen** whenever the project page provides its reopen
-(`VIBE64_PROJECT_REOPEN_KEY`, provided by `useVibe64AppPage`, so public's and
-Online's project pages both have it). The output status reads again when its project's
+(`VIBE64_PROJECT_REOPEN_KEY`, provided by `useVibe64AppPage`, so every project
+page built on it has it, the editor's own and a host's). The output status reads again when its project's
 `runtime-opened` or `runtime-closed` event arrives.
 Evidence: `tests/client/vibe64OutputControls.vitest.js`,
 `tests/client/useVibe64OutputStatus.vitest.js`.

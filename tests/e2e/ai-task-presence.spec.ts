@@ -46,14 +46,16 @@ for (const engineId of ["codex", "opencode"]) {
       }));
 
       const [writer, reader] = pages;
-      const type = (text: string) => typingTabs.type(composer(writer), text);
+      // Each check of a heartbeat runs while it shows: its expiry waits for the clock, which stays stopped meanwhile.
+      const type = (text: string, whileShown?: () => Promise<unknown>) => typingTabs.type(composer(writer), text, whileShown);
       for (const width of [390, 960, 1600]) {
         await reader.setViewportSize({ width, height: 900 });
-        await type(`Question at ${width}px`);
-        await expect(typing(reader)).toBeVisible();
-        await expect(typing(writer)).toHaveCount(0);
-        await reader.screenshot({ path: info.outputPath(`typing-${width}.png`) });
-        expect(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await type(`Question at ${width}px`, async () => {
+          await expect(typing(reader)).toBeVisible();
+          await expect(typing(writer)).toHaveCount(0);
+          await reader.screenshot({ path: info.outputPath(`typing-${width}.png`) });
+          expect(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        });
       }
 
       // Hiding the window leaves nothing about the task's typing on the page.
@@ -63,8 +65,7 @@ for (const engineId of ["codex", "opencode"]) {
 
       // Coming back receives the next heartbeat, without copying draft text.
       await openChat(reader);
-      await type("Ready to send");
-      await expect(typing(reader)).toBeVisible();
+      await type("Ready to send", () => expect(typing(reader)).toBeVisible());
       await taskWindow(writer).getByRole("button", { name: /^(Send message|Steer assistant)$/ }).click();
       await expect(typing(reader)).toHaveCount(0);
       // Typing presence expires by itself; the client sends no "stopped typing" request.
@@ -76,8 +77,10 @@ for (const engineId of ["codex", "opencode"]) {
       expect(server.state.requests.filter(request => request === `POST ${canonical}/messages`)).toHaveLength(1);
       expect(server.state.subscriptions).toContain(id);
     } finally {
-      await context.close();
-      await server.close();
+      // Past its timeout, Playwright has already closed the test's contexts: closing this one again would fail, and its
+      // error would replace the one that says where the test stopped.
+      try { if (info.status !== "timedOut") await context.close(); }
+      finally { await server.close(); }
     }
   });
 }

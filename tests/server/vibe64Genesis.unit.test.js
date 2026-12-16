@@ -664,6 +664,43 @@ test("Vibe64 interprets setup from the pinned Stack package and owns the opaque 
   });
 });
 
+// Genesis's "repository" mode reads the top level of the Git worktree around projectRoot; Vibe64's projectRoot is the
+// project itself, so one in a folder of a larger repository reads its own Stack, and checks its own paths against it.
+test("a project in a folder of a larger repository reads its own Stack, never the repository's", async () => {
+  await withTemporaryRoot(async (root) => {
+    const repositoryRoot = path.join(root, "repository");
+    const projectRoot = path.join(repositoryRoot, "public");
+    const outsideRoot = path.join(root, "outside");
+    await mkdir(repositoryRoot);
+    await initializeGit(repositoryRoot);
+    await initializeGenesisProject({ projectRoot: repositoryRoot });
+    await cp(path.join(repositoryRoot, "genesis"), path.join(projectRoot, "genesis"), { recursive: true });
+    await cp(path.join(repositoryRoot, "genesis"), path.join(outsideRoot, "genesis"), { recursive: true });
+    const stack = (setup, server) => ["# Stack", "", "## Components", "", "## Workspace setup", "", setup, "",
+      "## Deployment", "", "- Runtimes: `nodejs`", "- Ready when: `GET` `/health` returns `204`",
+      `- Serve \`Start\`: \`node\` \`${server}\``, ""].join("\n");
+    await writeFile(path.join(repositoryRoot, "genesis/stack.md"), stack(
+      "- Prepare `Install the other project` with `nodejs` in `online` when `online/package.json` exists: `npm` `ci`",
+      "repository.js"
+    ));
+    await writeFile(path.join(projectRoot, "genesis/stack.md"), stack(
+      "- Prepare `Install dependencies` with `nodejs` when `package.json` exists: `npm` `ci`",
+      "project.js"
+    ));
+    await writeFile(path.join(projectRoot, "package.json"), "{}\n");
+    const serverOf = async (options) => (await inspectVibe64Deployment(options)).steps.at(-1).argv;
+
+    const setup = await inspectVibe64WorkspaceSetup({ environment: {}, projectRoot });
+    assert.deepEqual(setup.diagnostics, []);
+    assert.deepEqual(setup.steps.map((step) => step.argv), [["npm", "ci"]]);
+    assert.deepEqual(await serverOf({ projectRoot }), ["node", "project.js"]);
+    assert.deepEqual(await serverOf({ projectRoot, rootMode: "repository" }), ["node", "project.js"]);
+    assert.deepEqual(await serverOf({ projectRoot: repositoryRoot }), ["node", "repository.js"]);
+    // A folder in no repository at all is still Genesis's to refuse in "repository" mode.
+    await assert.rejects(serverOf({ projectRoot: outsideRoot }), { code: "GIT_REPOSITORY_REQUIRED" });
+  });
+});
+
 test("Vibe64 owns deployment interpretation while Genesis exposes its opaque Stack section", async () => {
   await withTemporaryRoot(async (projectRoot) => {
     await initializeGit(projectRoot);

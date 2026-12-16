@@ -490,17 +490,20 @@ test("standalone Training Feature uses actual OS-owner authority only for truste
   const initial = await server.inject({ method: "GET", url: "/api/vibe64/training/learning" });
   assert.equal(initial.statusCode, 200, initial.body);
   assert.equal(initial.json().revision, 0);
+  const osActor = currentOsUser();
+  // Another account than the one running the test, whatever its uid (a test machine's account made by
+  // `useradd --system` is often 999).
+  const forged = { uid: osActor.uid + 1, username: "forged" };
   const started = await server.inject({ method: "POST", url: "/api/vibe64/training/lessons/start", payload: {
-    ...f.input, actor: { uid: 999, username: "forged" }, vibe64User: { uid: 999, role: "owner" }
+    ...f.input, actor: forged, vibe64User: { uid: forged.uid, role: "owner" }
   } });
   assert.equal(started.statusCode, 200, started.body);
   const id = started.json().active.attemptId;
-  const osActor = currentOsUser();
   const state = await training.learners.readState({ actor: osActor });
   assert.equal(state.progress.learnerId, String(osActor.uid));
   assert.equal(state.active.attemptId, id);
   assert.equal(Object.hasOwn(state.active, "preparation") || Object.hasOwn(state.active, "projectSlug"), false);
-  assert.equal((await training.learners.readState({ actor: { uid: 999, username: "forged" } })).progress.attempts.length, 0);
+  assert.equal((await training.learners.readState({ actor: forged })).progress.attempts.length, 0);
   const resumed = await server.inject({ method: "POST", url: `/api/vibe64/training/attempts/${id}/resume`, payload: {
     attemptId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
   } });

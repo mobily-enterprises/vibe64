@@ -269,14 +269,17 @@ before calling `runNamedFiles` with `red: true`:
   either and counts as failing, the same way. The green run shows which part
   ran the file. When the base's Stack can't be read or declares no
   Verification, every file runs.
-- It reuses the session's installed dependencies (`node_modules`) where the
-  base has none: a mirror of real folders whose files are hard links to the
-  installed ones, so what a run adds or removes there stays in the worktree
-  and the session's dependencies are never moved, removed or replaced. When
-  the base's lockfile (`package-lock.json`, `npm-shrinkwrap.json`,
-  `yarn.lock`, `pnpm-lock.yaml`) differs from the session's, the run still
-  goes, and the item's red result says "base dependencies differ from the
-  session's (<lockfile>)".
+- It reuses the session's installed dependencies (`node_modules`) in every
+  npm root of the source (each folder whose tracked `package.json` has an
+  installed `node_modules` beside it, the source itself or a subfolder) that
+  the base holds and that has none there: a mirror of real folders whose
+  files are hard links to the installed ones, so what a run adds or removes
+  there stays in the worktree and the session's dependencies are never moved,
+  removed or replaced. When a reused root's lockfile (`package-lock.json`,
+  `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`) differs from the
+  base's, the run still goes, and the item's red result says "base
+  dependencies differ from the session's (<lockfile>)", each lockfile named
+  by its path in the source (`app/package-lock.json`).
 - Everything else is the base's: its code, its `package.json` and the scripts
   in it. A part the base declares but whose runner can't run there (a runner
   script the plan changed, say) fails its listing, and the red run is refused,

@@ -6,6 +6,7 @@ import {
 } from "./architectureInspection.js";
 import { vibe64ArchitectureLayout, VIBE64_ARCHITECTURE_LAYOUT_SECTION } from "./architectureLayout.js";
 import { existsSync } from "node:fs";
+import { lstat, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -397,7 +398,36 @@ async function vibe64ConversationInstructions({ workdir, promptContext }, {
  * release the locks it runs under while it still writes.
  */
 function inspectGenesis(inspector, options = {}) {
-  return withinGenesisDeadline(() => runGenesisOperation(inspector, options));
+  return withinGenesisDeadline(async () => runGenesisOperation(inspector, await projectRootInspection(options)));
+}
+
+async function hasGitEntry(folder) {
+  try {
+    await lstat(path.join(folder, ".git"));
+    return true;
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return false;
+    throw error;
+  }
+}
+
+/**
+ * Genesis's default rootMode, "repository", reads the top level of the Git worktree around projectRoot
+ * (genesis-compiler's inspectionRoot), so a project in a folder of a larger repository would be read as that
+ * repository: its Stack, with the project's own paths. Vibe64's projectRoot is the project itself. One inside a
+ * worktree that is not its top level (no `.git` of its own, one in a folder above) is read as exactly that folder,
+ * Genesis's "directory" mode. A worktree's top level, or a folder in no worktree (which "repository" mode refuses),
+ * keeps the caller's mode.
+ */
+async function projectRootInspection(options) {
+  const projectRoot = normalizeText(options.projectRoot);
+  if (options.rootMode === "directory" || !path.isAbsolute(projectRoot)) return options;
+  const root = await realpath(projectRoot).catch(() => "");
+  if (!root || await hasGitEntry(root)) return options;
+  for (let folder = path.dirname(root); ; folder = path.dirname(folder)) {
+    if (await hasGitEntry(folder)) return { ...options, rootMode: "directory" };
+    if (path.dirname(folder) === folder) return options;
+  }
 }
 
 function exactGenesisContract(result, contract) {

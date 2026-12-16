@@ -184,8 +184,8 @@ test("active plans are read through no link and within their bound: a plan large
   await assert.rejects(readVibe64ActivePlans({ systemRoot: "relative" }), /absolute system root/u);
 });
 
-// A host's report of its active plans (work.plans[].state): each plan's state as Online's report names it, from the
-// plan's record (schemaVersion 2, shared/planState.js), whose contract with the control app keeps building, checking and
+// A host's report of its active plans (work.plans[].state): each plan's state as that report names it, from the
+// plan's record (schemaVersion 2, shared/planState.js), whose contract keeps building, checking and
 // stopped (15 Dec 2026): a plan waiting for the person, or paused, is reported "stopped". A plan its Review and Deslop
 // completed is still listed while its final check runs, while it waits for the person, or while it is paused.
 test("each active plan says its state: building, checking or stopped (waiting or paused), or null when it isn't running", async (t) => {

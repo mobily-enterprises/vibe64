@@ -43,7 +43,7 @@ const MAX_PLAN_STATE_BYTES = 1024 * 1024;
 /** The phases a plan's record holds (the terminals' shared/planState.js PLAN_STATES). */
 const PLAN_STATES = Object.freeze(["building", "checking"]);
 /**
- * The plan's states as Online's VPS report names them (its contract with the control app keeps building, checking and
+ * The plan's states as a host's report of the machine names them (that report's contract keeps building, checking and
  * stopped, 15 Dec 2026): a plan waiting for the person, or paused, is reported "stopped", as a Stopped plan was.
  */
 const REPORTED_PLAN_STATES = Object.freeze({ working: "building", checking: "checking", waiting: "stopped", paused: "stopped" });
@@ -296,7 +296,7 @@ async function sessionActivePlan(sessionRoot) {
 
 /**
  * The active plans in a system root's projects, by project folder and session folder, each with when its plan was
- * last brought up to date (null when that cannot be read) and its state as Online's report names it (building,
+ * last brought up to date (null when that cannot be read) and its state as a host's report names it (building,
  * checking or stopped, REPORTED_PLAN_STATES; null while it isn't running): what each session's plan view shows. A
  * temporary chat's plan is not here, as its turns are not among the working turns.
  * @param {{ systemRoot: string }} options

@@ -3,8 +3,8 @@ import { VIBE64_PAGES_CHANGED_EVENT } from "../shared/pagesChanged.js";
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEvents} RuntimeEvents */
 
 /**
- * Publishes Pages' own changed event to the open pages of the project (Online lets it reach only the people who may
- * read that project). The payload is the page's id, its version and what happened, never its contents.
+ * Publishes Pages' own changed event to the open pages of the project (a host may let it reach only the people who
+ * may read that project). The payload is the page's id, its version and what happened, never its contents.
  * @param {object} dependencies
  * @param {RuntimeEvents} dependencies.events
  */

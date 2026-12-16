@@ -3820,7 +3820,7 @@ pass (the owner, 13 Dec 2026): `finishPlan` records neither, whatever its final
 check found, and nothing else does; a pass's record moves only when the pass
 itself runs. A host's report of the machine reads each active plan's state
 (`readVibe64ActivePlans` in `workingTurns.js`, which reports a waiting or paused
-plan as `"stopped"`, so the VPS report's contract is unchanged). The Colleague
+plan as `"stopped"`, so the host's report keeps its contract). The Colleague
 guides `docs/colleague-usage/plans.md`, `docs/colleague-usage/plan-steps.md`
 and `docs/colleague-usage/full-test-suite.md` explain it to the person, and
 `docs/design/simple-plan-machine.md` records the decision.
