@@ -334,4 +334,27 @@ function runnerOf({ argv, scripts = {} }) {
   return { name: runner.name, tokens: resolved.tokens, at, operands, multiPart };
 }
 
-export { RUNNER_NAMES, namedFilesPlan, runnerOf, runsWholeSuite };
+/**
+ * A sharded Verification part (its entry's `shard`, from `## Test files`' `Shards of`) as `n` checks, `n` held to 1..max:
+ * each labelled `<label> (shard k of n)`, its argv the part's with the shard argument filled in (an npm script's after a
+ * `--` of its own unless the command has one), `part` the part's label and `shard` with its `k` and `n`.
+ * @param {{ label: string, argv: string[], shard: { argument: string, max: number } }} entry
+ * @param {number} n the shards wanted: the free slots across ready machines at placement
+ */
+function expandShards(entry, n) {
+  const { argument, max } = entry.shard;
+  const count = Math.min(max, Math.max(1, Math.floor(Number(n)) || 1));
+  const dashes = scriptCall(entry.argv)?.dashes ? ["--"] : [];
+  return Array.from({ length: count }, (_, index) => {
+    const k = index + 1;
+    return {
+      ...entry,
+      label: `${entry.label} (shard ${k} of ${count})`,
+      argv: [...entry.argv, ...dashes, argument.replace("{k}", String(k)).replace("{n}", String(count))],
+      part: entry.label,
+      shard: { ...entry.shard, k, n: count }
+    };
+  });
+}
+
+export { RUNNER_NAMES, expandShards, namedFilesPlan, runnerOf, runsWholeSuite };

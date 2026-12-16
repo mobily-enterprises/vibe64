@@ -99,8 +99,13 @@ function createRecordedCheckRunner(runner, { records, stack = readStackChecks })
     const answered = {};
     const narrowed = {};
     for (const { label } of entries) {
-      if (before[label]?.answer) answered[label] = passAnswer(before[label].answer);
-      else if (before[label]?.narrow) narrowed[label] = { files: before[label].narrow.files, line: before[label].narrow.line };
+      if (before[label]?.answer) {
+        answered[label] = passAnswer(before[label].answer);
+      } else if (before[label]?.narrow) {
+        const { files, line, shards } = before[label].narrow;
+        // A sharded part's failed shards (`shards`: { n, failed }), which the host reruns alone, each as it ran.
+        narrowed[label] = { files, line, ...(shards ? { shards } : {}) };
+      }
     }
     // Each part that ran to its exit is recorded as the host finishes it (`onPartEnd`), so a Retry right after Stop
     // answers the parts finished so far even while the stopped one is still being torn down (E79); a part the host
@@ -125,6 +130,7 @@ function createRecordedCheckRunner(runner, { records, stack = readStackChecks })
         runnerCommand: testFilesRunner(part.label) || entry.argv,
         failureCap: FINAL_CHECK_FAILURE_LIMIT,
         narrowed: narrow,
+        ...(Array.isArray(part.shards) ? { shards: part.shards } : {}),
         keepsTree: true
       }));
       recorded.set(part.label, kept);

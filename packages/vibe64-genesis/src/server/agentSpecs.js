@@ -330,11 +330,13 @@ ${list(TEST_FILES_ENTRY_FORMS)}
 - \`node --test\` and \`go test\` run exactly the operands they are given, so their options must be written whole (\`--test-concurrency=2\`, \`-run=TestX\`): a word that is no option would be a file or package of its own. go test runs a package's every test file, so name all of them; cargo test runs integration test targets, \`tests/<name>.rs\`.
 - A runner of the project's own (a script that runs the files with the project's setup) says how it lists with \`listed with\`: given those options and the files, it prints the files it would run, one per line, then \`Total: N file(s)\` last, running no test, as \`jskit test --list\` does (a JSKIT project's \`jskit test\` is such a runner). A script lists through itself, its options after its \`--\`.
 - A runner the host doesn't know, a listing of more or fewer files than were named, or one that fails is refused with the reason and nothing runs: a named-file check never runs the whole suite instead.
+- \`Shards of\` splits a Verification part into shards for a whole run, each its own check: \`sharded\` the runner's own option that runs one shard, \`{k}\` and \`{n}\` once each (Playwright's, Vitest's and Jest's \`--shard={k}/{n}\`), \`up to\` the most shards, 2 or more. A whole run splits the part into as many shards as there are free slots across the ready test machines, at least 1 and at most that; each shard is labelled \`<label> (shard k of n)\` and runs the Verification command with the option filled in (an npm script's after its \`--\`). The part passes only when every shard does. Its label must be a Verification entry's; each label at most once.
 `,
     example: `
 - Files of \`application\`: \`node\` \`--test\` \`--test-concurrency=2\`
 - Files of \`python\`: \`python3\` \`-m\` \`pytest\`
 - Files of \`server\`, listed with \`--list\`: \`npm\` \`run\` \`test:server\`
+- Shards of \`browser\`: sharded \`--shard={k}/{n}\` up to 12
 `
   }),
   sectionSpec({

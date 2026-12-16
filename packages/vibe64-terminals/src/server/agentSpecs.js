@@ -196,6 +196,7 @@ Wherever it runs, a check gets this and nothing more, so write checks that need 
 - Each part owns its databases, ports and output folder (\`test-results/<part>\`, say), so parts run side by side and identical runs agree.
 - Budgets come from the machine (\`V64_TEST_CONCURRENCY\`, \`PLAYWRIGHT_WORKERS\`, JSKIT's \`testConcurrency()\`): never pin a worker or concurrency count, to make a run pass or otherwise.
 - A run reports each part's wall time and its 10 slowest files, so a slow part shows, and its cause is measured before anything waits longer.
+- A part too long for one machine (a browser suite, say) keeps its one \`- Verify\` entry, never one entry per shard, and is split into shards by a \`## Test files\` \`Shards of\` entry (\`vibe64-helper spec test-files\`): a whole run spreads its shards across the test machines' free slots, and the part passes only when every shard does.
 
 ## A check of named files
 

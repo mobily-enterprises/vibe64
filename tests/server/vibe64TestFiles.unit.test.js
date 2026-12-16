@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  parseVibe64TestFilesLines,
-  vibe64TestFilesInspection
-} from "../../packages/vibe64-genesis/src/server/testFiles.js";
-import { namedFilesPlan } from "../../packages/vibe64-genesis/src/server/testFileRunners.js";
+import * as testFiles from "../../packages/vibe64-genesis/src/server/testFiles.js";
+import * as testFileRunners from "../../packages/vibe64-genesis/src/server/testFileRunners.js";
+
+const { parseVibe64TestFilesLines, vibe64TestFilesInspection } = testFiles;
+const { namedFilesPlan } = testFileRunners;
 
 const CWD = "/work/app";
 const plan = (argv, files, scripts) => namedFilesPlan({ argv, files, scripts });
@@ -35,6 +35,57 @@ test("Test files declares, per Verification label, the runner's own command that
   }
   assert.deepEqual(vibe64TestFilesInspection({ status: "missing" }).entries, []);
   assert.equal(vibe64TestFilesInspection({ status: "ready", lines: ["- Files of `unit`: `pytest`"] }).status, "ready");
+});
+
+test("Shards of splits a Verification part into shards, its option and most shards declared by its label", () => {
+  const inspection = vibe64TestFilesInspection({ status: "ready", lines: [
+    "- Files of `server`: `node` `--test`",
+    "- Shards of `browser`: sharded `--shard={k}/{n}` up to 12"
+  ] });
+  assert.deepEqual(inspection.entries, [{ label: "server", argv: ["node", "--test"] }]);
+  assert.deepEqual(inspection.shards, [{ label: "browser", shard: { argument: "--shard={k}/{n}", max: 12 }, line: 2 }]);
+  assert.equal(vibe64TestFilesInspection({ status: "ready", lines: ["- Shards of `e2e`: sharded `--shard={k}/{n}` up to 4"] })
+    .status, "ready", "a section of Shards of entries alone is declared");
+
+  const verification = [{ label: "lint", argv: ["npm", "run", "lint"] }, { label: "browser", argv: ["npm", "run", "test:e2e"] }];
+  assert.deepEqual(testFiles.shardedVerification(verification, inspection.shards), [
+    { label: "lint", argv: ["npm", "run", "lint"] },
+    { label: "browser", argv: ["npm", "run", "test:e2e"], shard: { argument: "--shard={k}/{n}", max: 12 } }
+  ]);
+  assert.throws(() => testFiles.shardedVerification(verification.slice(0, 1), inspection.shards),
+    (error) => /Shards of `browser` names no Verification entry \(line 2\)/u.test(error.message) && error.details.line === 2);
+
+  for (const [lines, message, line] of [
+    [["- Shards of `browser`: `--shard={k}/{n}` up to 12"], /Use: - Shards of `verification-label`: sharded/u, 1],
+    [["- Files of `unit`: `pytest`", "- Shards of `browser`: sharded `--shard={k}/{n}` up to"], /Use: - Shards of/u, 2],
+    [["- Shards of `browser`: sharded `--shard={k}` up to 12"], /holding \{k\} and \{n\} once each/u, 1],
+    [["- Shards of `browser`: sharded `--shard={k}/{k}` up to 12"], /holding \{k\} and \{n\} once each/u, 1],
+    [["- Shards of `browser`: sharded `shard={k}/{n}` up to 12"], /holding \{k\} and \{n\} once each/u, 1],
+    [["- Shards of `browser`: sharded `--shard={k}/{n}` up to 1"], /up to 2 or more shards/u, 1],
+    [["- Shards of `b`: sharded `--shard={k}/{n}` up to 3", "- Shards of `b`: sharded `--shard={k}/{n}` up to 4"],
+      /Duplicate sharded Verification label/u, 2]
+  ]) {
+    assert.throws(() => vibe64TestFilesInspection({ status: "ready", lines }), (error) => message.test(error.message)
+      && error.details.line === line && error.message.endsWith(" Exact grammar: vibe64-helper spec test-files."), lines.join(" | "));
+  }
+});
+
+test("expandShards makes a sharded part n checks, labelled and given its shard, n held to 1..max", () => {
+  const browser = { label: "browser", argv: ["npm", "run", "test:e2e"], shard: { argument: "--shard={k}/{n}", max: 12 } };
+  assert.deepEqual(testFileRunners.expandShards(browser, 3), [1, 2, 3].map((k) => ({
+    label: `browser (shard ${k} of 3)`,
+    argv: ["npm", "run", "test:e2e", "--", `--shard=${k}/3`],
+    part: "browser",
+    shard: { argument: "--shard={k}/{n}", max: 12, k, n: 3 }
+  })));
+  assert.deepEqual(testFileRunners.expandShards(browser, 40).map(({ label }) => label).at(-1), "browser (shard 12 of 12)");
+  assert.deepEqual(testFileRunners.expandShards(browser, 0).map(({ argv }) => argv),
+    [["npm", "run", "test:e2e", "--", "--shard=1/1"]]);
+  // A command that already hands its script arguments after -- gets the shard after them; a runner's own takes it as is.
+  assert.deepEqual(testFileRunners.expandShards({ ...browser, argv: ["npm", "run", "test:e2e", "--", "--x"] }, 2)[1].argv,
+    ["npm", "run", "test:e2e", "--", "--x", "--shard=2/2"]);
+  assert.deepEqual(testFileRunners.expandShards({ ...browser, argv: ["npx", "playwright", "test"] }, 2)[0].argv,
+    ["npx", "playwright", "test", "--shard=1/2"]);
 });
 
 test("pytest takes the files after its own options and lists them with --collect-only -q", () => {

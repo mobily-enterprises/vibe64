@@ -45,8 +45,8 @@ import { VIBE64_PROJECT_SERVICES_SECTION, parseVibe64ProjectServicesLines, vibe6
 import { VIBE64_BROWSER_SUITES_SECTION, vibe64BrowserSuitesInspection } from "./browserSuites.js";
 import { VIBE64_STAGING_DATA_SECTION, vibe64StagingDataInspection } from "./stagingData.js";
 import { failedOnly, failedOnlyRun } from "./testFileFailures.js";
-import { namedFilesPlan, runnerOf, runsWholeSuite } from "./testFileRunners.js";
-import { VIBE64_TEST_FILES_SECTION, parseVibe64TestFilesLines, vibe64TestFilesInspection } from "./testFiles.js";
+import { expandShards, namedFilesPlan, runnerOf, runsWholeSuite } from "./testFileRunners.js";
+import { VIBE64_TEST_FILES_SECTION, parseVibe64TestFilesLines, shardedVerification, vibe64TestFilesInspection } from "./testFiles.js";
 import {
   VIBE64_WORKSPACE_SETUP_SECTION,
   connectedSetupInput,
@@ -776,6 +776,8 @@ export {
   inspectVibe64ProjectServices,
   parseVibe64ProjectServicesLines,
   inspectVibe64TestFiles,
+  expandShards,
+  shardedVerification,
   namedFilesPlan,
   runnerOf,
   failedOnly,

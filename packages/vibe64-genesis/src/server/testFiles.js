@@ -8,6 +8,10 @@ import { backtickedArguments, invalidStackOperation, isExplicitlyEmptyStackSecti
  * How each runner lists the files before they run is Vibe64's own knowledge (testFileRunners.js), or, for a runner of the
  * project's own, the entry's `listed with` options: given them and the files, it prints the files it would run, one per
  * line, then `Total: N file(s)`, running no test, as `jskit test --list` does.
+ *
+ * A `Shards of` entry splits a Verification part a whole run runs into shards, one check each: the runner's own argument
+ * that runs one shard (`--shard={k}/{n}`), and the most shards it may be split into. Genesis owns `## Verification`'s
+ * grammar, so the part's sharding is declared here, in Vibe64's section, by its Verification label.
  */
 
 const VIBE64_TEST_FILES_SECTION = "Test files";
@@ -16,21 +20,49 @@ const CODE = "VIBE64_TEST_FILES_INVALID";
 const LOCATION = "genesis/stack.md#Test files";
 const TEST_FILES_ENTRY_FORMS = Object.freeze([
   "- Files of `verification-label`: `command` `argument`...",
-  "- Files of `verification-label`, listed with `--option`...: `command` `argument`..."
+  "- Files of `verification-label`, listed with `--option`...: `command` `argument`...",
+  "- Shards of `verification-label`: sharded `--option={k}/{n}` up to <max>"
 ]);
+const SHARD_ENTRY = /^- Shards of `([^`\r\n]+)`:[ \t]+sharded[ \t]+`([^`\r\n]+)`[ \t]+up to[ \t]+([1-9]\d*)$/u;
+
+/** A `Shards of` entry's argument and maximum, refused naming its line unless the argument fills `{k}` and `{n}` once each. */
+function shardEntry(source, line) {
+  const match = source.match(SHARD_ENTRY);
+  if (!match) invalidStackOperation(CODE, LOCATION, `Use: ${TEST_FILES_ENTRY_FORMS[2]} (line ${line}: ${source})`, line);
+  const [, label, argument, maxText] = match;
+  const placeholders = argument.match(/\{[^}]*\}/gu) || [];
+  if (placeholders.length !== 2 || !placeholders.includes("{k}") || !placeholders.includes("{n}") || /\s/u.test(argument)
+    || !argument.startsWith("-")) {
+    const problem = `A shard argument is one option holding {k} and {n} once each, as \`--shard={k}/{n}\` (line ${line}: ${source})`;
+    invalidStackOperation(CODE, LOCATION, problem, line);
+  }
+  const max = Number(maxText);
+  if (!Number.isSafeInteger(max) || max < 2) {
+    invalidStackOperation(CODE, LOCATION, `A sharded part goes up to 2 or more shards (line ${line}: ${source})`, line);
+  }
+  return { label, shard: { argument, max }, line };
+}
 
 /**
  * @param {string[]} lines the section's lines
- * @returns {{ label: string, argv: string[], listWith?: string[] }[]}
+ * @returns {{ entries: { label: string, argv: string[], listWith?: string[] }[],
+ *   shards: { label: string, shard: { argument: string, max: number }, line: number }[] }}
  */
-function parseVibe64TestFilesLines(lines) {
+function parseTestFilesSection(lines) {
   if (!Array.isArray(lines)) invalidStackOperation(CODE, LOCATION, "Expected exact Test files section lines.");
-  if (isExplicitlyEmptyStackSection(lines)) return [];
+  if (isExplicitlyEmptyStackSection(lines)) return { entries: [], shards: [] };
   const entries = [];
+  const shards = [];
   for (const [index, text] of lines.entries()) {
     const source = text.trim();
     if (!source) continue;
     const line = index + 1;
+    if (source.startsWith("- Shards of ")) {
+      const entry = shardEntry(source, line);
+      if (shards.some(({ label }) => label === entry.label)) invalidStackOperation(CODE, LOCATION, "Duplicate sharded Verification label.", line);
+      shards.push(entry);
+      continue;
+    }
     const match = source.match(/^- Files of `([^`\r\n]+)`(?:, listed with ((?:`[^`\r\n]+`[ \t]*)+))?:[ \t]+(.+)$/u);
     if (!match) invalidStackOperation(CODE, LOCATION, `Use: ${TEST_FILES_ENTRY_FORMS.join(" or ")}`, line);
     if (entries.some(({ label }) => label === match[1])) invalidStackOperation(CODE, LOCATION, "Duplicate Verification label.", line);
@@ -44,21 +76,46 @@ function parseVibe64TestFilesLines(lines) {
       ...(listWith ? { listWith } : {})
     });
   }
-  if (!entries.length) invalidStackOperation(CODE, LOCATION, "Declare an entry or exactly `- Nothing.`.");
-  return entries;
+  if (!entries.length && !shards.length) invalidStackOperation(CODE, LOCATION, "Declare an entry or exactly `- Nothing.`.");
+  return { entries, shards };
+}
+
+/**
+ * @param {string[]} lines the section's lines
+ * @returns {{ label: string, argv: string[], listWith?: string[] }[]} its `Files of` entries
+ */
+const parseVibe64TestFilesLines = (lines) => parseTestFilesSection(lines).entries;
+
+/**
+ * The Verification commands with each sharded part's `shard` (`{ argument, max }`) from the section's `Shards of`
+ * entries; a `Shards of` entry naming no Verification label is refused, naming its line.
+ * @param {{ label: string, argv: string[] }[]} commands the Stack's Verification commands
+ * @param {{ label: string, shard: { argument: string, max: number }, line: number }[]} shards
+ */
+function shardedVerification(commands, shards = []) {
+  for (const { label, line } of shards) {
+    if (!commands.some((command) => command.label === label)) {
+      invalidStackOperation(CODE, LOCATION, `Shards of \`${label}\` names no Verification entry (line ${line}).`, line);
+    }
+  }
+  return commands.map((command) => {
+    const sharded = shards.find(({ label }) => label === command.label);
+    return sharded ? { ...command, shard: sharded.shard } : command;
+  });
 }
 
 function vibe64TestFilesInspection(section = {}) {
-  const entries = section.status === "ready" ? parseVibe64TestFilesLines(section.lines) : [];
+  const { entries, shards } = section.status === "ready" ? parseTestFilesSection(section.lines) : { entries: [], shards: [] };
   return {
     contract: VIBE64_TEST_FILES_CONTRACT,
-    status: section.status === "blocked" ? "blocked" : entries.length ? "ready" : "unconfigured",
+    status: section.status === "blocked" ? "blocked" : entries.length || shards.length ? "ready" : "unconfigured",
     entries,
+    shards,
     diagnostics: section.diagnostics || []
   };
 }
 
 export {
   TEST_FILES_ENTRY_FORMS, VIBE64_TEST_FILES_CONTRACT, VIBE64_TEST_FILES_SECTION,
-  parseVibe64TestFilesLines, vibe64TestFilesInspection
+  parseTestFilesSection, parseVibe64TestFilesLines, shardedVerification, vibe64TestFilesInspection
 };

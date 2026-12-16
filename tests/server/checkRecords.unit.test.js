@@ -709,9 +709,10 @@ const FINAL_PARTS = [
 const failsIn = (file) => B_FAILS.replace("test at b.test.js", `test at ${file}`);
 
 /**
- * A session's final checks over a scratch source, through the host's runner as Vibe64 wraps it: `outcome(label, files)`
- * says how each part the host runs ends (`files`: the failing files it was given, null for a whole run); `ran` is what
- * the host ran, `requests` what it was asked.
+ * A session's final checks over a scratch source, through the host's runner as Vibe64 wraps it: `outcome(label, files,
+ * narrowing)` says how each part the host runs ends (`files`: the failing files it was given, null for a whole run;
+ * `narrowing`: the part's whole narrowing, and any other field it gives goes on the part's answer, such as its `shards`);
+ * `ran` is what the host ran, `requests` what it was asked.
  */
 async function finalChecks(t, outcome) {
   const root = await scratch(t);
@@ -744,9 +745,9 @@ async function finalChecks(t, outcome) {
         const files = narrowed[label]?.files || null;
         ran.push([label, files]);
         next += 1;
-        const { exit = 0, output = "" } = outcome(label, files) || {};
+        const { exit = 0, output = "", ...extra } = outcome(label, files, narrowed[label]) || {};
         const command = `vibe64-helper check -- ${[...argv, ...(files ? ["--", ...files] : [])].join(" ")}`;
-        const part = { label, command, exit, counts: null, runId: `chk_${next}`, failedFiles: [], output };
+        const part = { label, command, exit, counts: null, runId: `chk_${next}`, failedFiles: [], output, ...extra };
         await onPartEnd?.(part);
         parts.push(part);
       }
@@ -859,4 +860,31 @@ test("a final check's part whose report doesn't say what failed (a crash) runs w
   assert.deepEqual(Object.keys(f.requests[1].narrowed), ["unit"]);
   assert.deepEqual(f.ran.slice(3), [["unit", ["tests/unit/b.test.js"]], ["api", null]]);
   assert.equal(await f.passed(), true);
+});
+
+// Plan item 15 (16 Dec 2026): a sharded part (`## Test files`' `Shards of`) the host ran as shards, one of which failed
+// with a report that names no files (a crash), reruns only that shard, never the whole suite.
+test("a final check's sharded part whose failed shard named no files reruns only that shard, as it ran; its pass completes the part", async (t) => {
+  let failing = true;
+  const f = await finalChecks(t, (label, files, narrowing) => {
+    if (label !== "api") return null;
+    const ran = narrowing?.shards ? narrowing.shards.failed : [1, 2, 3];
+    const exit = (k) => (failing && k === 2 ? 1 : 0);
+    const shards = ran.map((k) => ({ k, n: 3, exit: exit(k), runId: `shard_${k}`, counts: null }));
+    return { exit: shards.some((shard) => shard.exit !== 0) ? 1 : 0, output: failing ? "Segmentation fault (core dumped)\n" : "", shards };
+  });
+  assert.equal((await f.check()).exit, 1);
+
+  failing = false;
+  assert.equal((await f.check()).exit, 0);
+  assert.deepEqual(Object.keys(f.requests[1].answered), ["lint", "unit"]);
+  assert.deepEqual(f.requests[1].narrowed, {
+    api: {
+      files: [],
+      shards: { n: 3, failed: [2] },
+      line: "rerunning only shard 2 of 3, which failed in its last run (check chk_3). The rest of the part passed already, " +
+        "so a pass of it completes it."
+    }
+  });
+  assert.equal(await f.passed(), true, "the shard's pass completes the part's");
 });

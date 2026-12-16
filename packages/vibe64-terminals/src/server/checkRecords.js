@@ -320,6 +320,29 @@ function finalNarrowing(part, failed, scripts, changedSince) {
   };
 }
 
+/**
+ * What a failed sharded final-check part (a host that split it into shards, each its own check, keeps `shards` on its
+ * answer: `{ k, n, exit }`) runs instead of its whole self when its report named no files: only the shards that failed,
+ * each with the n it ran with, which a host never splits again (another n would be other tests); null when none is
+ * known to have failed. Never the whole suite for one failed shard (plan item 15, 16 Dec 2026).
+ * @param {object} failed its last run's record
+ */
+function shardNarrowing(failed) {
+  const whole = failed.narrowed ? failed.narrowed.whole : failed.runId;
+  const shards = Array.isArray(failed.shards) ? failed.shards : [];
+  const failing = shards.filter((shard) => shard.exit !== 0).map((shard) => shard.k);
+  const n = shards[0]?.n;
+  if (!whole || failing.length === 0 || !Number.isSafeInteger(n)) return null;
+  return {
+    files: [],
+    shards: { n, failed: failing },
+    after: failed.runId,
+    whole,
+    line: `rerunning only ${failing.length === 1 ? "shard" : "shards"} ${failing.join(", ")} of ${n}, which failed in its last run ` +
+      `(check ${failed.runId}). The rest of the part passed already, so a pass of ${failing.length === 1 ? "it" : "them"} completes it.`
+  };
+}
+
 /** What a failed run's record keeps of what failed (FAILING_TESTS_KEPT, FAILING_FILES_KEPT), or null to run it whole. */
 function keptFailing(failing) {
   if (!failing || failing.files.length > FAILING_FILES_KEPT) return null;
@@ -513,7 +536,8 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
     for (const part of facts) {
       const { label, key, pass, failed } = part;
       const sameInputs = Boolean(key) && failed?.key === key;
-      const narrow = failed && (sameInputs || (since && failed.tree === since)) ? finalNarrowing(part, failed, scripts, !sameInputs) : null;
+      const narrow = failed && (sameInputs || (since && failed.tree === since))
+        ? finalNarrowing(part, failed, scripts, !sameInputs) || shardNarrowing(failed) : null;
       // A part that passed on the tree it carries over from, whose runner the table knows: a lint reads every file.
       const testRunner = Boolean(runnerOf({ argv: part.command, scripts }));
       const earlier = !pass && !failed && since && key && testRunner ? passAt(keyAt(part.argv, since)) : null;
@@ -565,7 +589,7 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
    * @param {{ session: object, argv: string[], cwd: string, treeRoot: string, key?: string | null, toolset?: string }} check
    * @param {{ command: string, counts?: object | null, exit: number, runId: string, output?: string, durationMs?: number,
    *   where?: string, narrowed?: object | null, runnerCommand?: string[], failing?: object | null, entry?: string[],
-   *   quick?: { label: string }, failureCap?: number, keepsTree?: boolean }} run narrowed: the narrowing it ran, whose
+   *   quick?: { label: string }, failureCap?: number, keepsTree?: boolean, shards?: object[] }} run narrowed: the narrowing it ran, whose
    *   `whole` (a final check's, consultWhole) makes its pass complete that whole run's; entry: the Verification entry a
    *   whole run is of, as declared, when it was asked otherwise (through a managed runner), counted only for a run from its
    *   checkout's root; quick: the project's quick check, which the next one asks as this one ran; failureCap: the failure
@@ -599,6 +623,8 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
       files: run.narrowed.files || [],
       ...(run.narrowed.whole ? { whole: run.narrowed.whole } : {})
     } : null;
+    // A sharded part's shards, each with its n and exit, which the next final check reruns only the failed of.
+    const shards = Array.isArray(run.shards) ? run.shards.map(({ k, n, exit }) => ({ k, n, exit })) : null;
     // A final check's part that ran only what failed after a whole run of it: its pass completes that run's.
     const completes = narrowed?.whole && run.exit === 0 && key ? { after: narrowed.whole } : null;
     // A whole Verification part's pass (the host ran it with the failure limit, never a check of named files) keeps its
@@ -635,6 +661,7 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
       ...(narrowed ? { narrowed } : {}),
       ...(completes ? { completes } : {}),
       ...(failing ? { failing } : {}),
+      ...(shards ? { shards } : {}),
       ...(contents ? { contents } : {}),
       ...(report ? { report } : {})
     });
