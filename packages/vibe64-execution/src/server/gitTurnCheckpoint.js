@@ -322,7 +322,7 @@ async function writeGitWorktreeTreeUnlocked({
     const selectedPaths = Array.isArray(paths)
       ? paths.map((entry) => String(entry || "")).filter(Boolean)
       : [];
-    await assertCheckpointDiskBudget({
+    const { untrackedPaths } = await assertCheckpointDiskBudget({
       gitDirectory,
       paths: selectedPaths,
       project,
@@ -331,18 +331,56 @@ async function writeGitWorktreeTreeUnlocked({
       temporaryDiskReserveBytes,
       worktreePath: normalizedWorktreePath
     });
-    await requiredGitOutput(runCommand, normalizedWorktreePath, [
-      "add",
-      "-A",
-      "--",
-      ...(selectedPaths.length > 0 ? selectedPaths : ["."])
-    ], { env: { ...indexEnv, GIT_LITERAL_PATHSPECS: "1" }, project });
+    const addPaths = selectedPaths.length > 0 ? selectedPaths : ["."];
+    const commitless = await commitlessNestedRepositories({
+      project,
+      runCommand,
+      untrackedPaths,
+      worktreePath: normalizedWorktreePath
+    });
+    await requiredGitOutput(runCommand, normalizedWorktreePath, commitless.length > 0
+      ? [
+          "add",
+          "-A",
+          "--",
+          ...addPaths.map((entry) => `:(literal)${entry}`),
+          ...commitless.map((entry) => `:(exclude,literal)${entry}`)
+        ]
+      : ["add", "-A", "--", ...addPaths], {
+      env: commitless.length > 0 ? indexEnv : { ...indexEnv, GIT_LITERAL_PATHSPECS: "1" },
+      project
+    });
     return await requiredGitOutput(runCommand, normalizedWorktreePath, [
       "write-tree"
     ], { env: indexEnv, project });
   } finally {
     await removeTree(temporaryRoot);
   }
+}
+
+/**
+ * Untracked nested repositories with no commit checked out (made with `git init` and never committed): Git has no
+ * commit to record for one as a gitlink, and `git add` refuses the whole tree with "does not have a commit checked
+ * out". The tree leaves them out, as it leaves out the content behind a gitlink; they stay untracked files of the
+ * source, which `git status` and the archive's untracked snapshot still see. `untrackedPaths` is
+ * `git ls-files --others --exclude-standard` of the paths added, which lists an untracked nested repository as one entry
+ * ending in "/"; one whose HEAD names a commit is left to `git add` as before.
+ */
+async function commitlessNestedRepositories({ project, runCommand, untrackedPaths, worktreePath }) {
+  const commitless = [];
+  for (const entry of untrackedPaths.filter((candidate) => candidate.endsWith("/"))) {
+    const repository = entry.slice(0, -1);
+    const head = await gitCommand(runCommand, worktreePath, [
+      "-C",
+      repository,
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      "HEAD^{commit}"
+    ], { project });
+    if (head.ok !== true) commitless.push(repository);
+  }
+  return commitless;
 }
 
 /**
@@ -451,9 +489,10 @@ async function assertCheckpointDiskBudget({
     ], { project }),
     statfs(gitDirectory)
   ]);
+  const untrackedPaths = nullSeparatedPaths(untrackedText);
   const candidates = [...new Set([
     ...nullSeparatedPaths(trackedText),
-    ...nullSeparatedPaths(untrackedText)
+    ...untrackedPaths
   ])];
   const sizedCandidates = [];
   for (const candidate of candidates) {
@@ -483,7 +522,7 @@ async function assertCheckpointDiskBudget({
     Math.max(0, availableBytes - reserveBytes)
   );
   if (estimatedTemporaryBytes <= effectiveBudgetBytes) {
-    return;
+    return { untrackedPaths };
   }
   const largest = sizedCandidates
     .sort((left, right) => right.bytes - left.bytes || left.path.localeCompare(right.path))

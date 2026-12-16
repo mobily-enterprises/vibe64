@@ -473,6 +473,34 @@ test("archive recovery rehearsal restores session source and conversation ACLs a
   });
 });
 
+test("a deletion failure whose reason cannot be recorded is logged, and the deletion's own error is still thrown", async () => {
+  await withArchiveTest(async ({ projectContext }) => {
+    await projectContext.createWorkspaceProjectRecord({ slug: "unrecorded" });
+    const deletionError = Object.assign(new Error("runtime would not close"), { code: "runtime_busy" });
+    const warnings = [];
+    const service = createProjectArchiveService({
+      closeProjectRuntime: async () => { throw deletionError; },
+      logger: { info() {}, error() {}, debug() {}, warn: (fields, message) => warnings.push({ fields, message }) },
+      projectContext: {
+        ...projectContext,
+        async recordWorkspaceProjectDeletionFailure() {
+          throw Object.assign(new Error("disk full\nsecond line"), { code: "ENOSPC" });
+        }
+      }
+    });
+
+    await assert.rejects(service.archiveProject({ slug: "unrecorded" }), (error) => error === deletionError);
+    assert.equal(warnings.length, 1);
+    assert.deepEqual(warnings[0].fields, {
+      event: "vibe64.project.delete.failure-not-recorded",
+      slug: "unrecorded",
+      code: "ENOSPC",
+      message: "disk full",
+      failureCode: "runtime_busy"
+    });
+  });
+});
+
 test("project deletion refuses a state path that is not the slug's exact runtime root", async () => {
   await withArchiveTest(async ({ projectContext }) => {
     await projectContext.createWorkspaceProjectRecord({

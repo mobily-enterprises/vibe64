@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -17,6 +17,7 @@ import {
 } from "../../packages/vibe64-project/src/server/connectedAdapters/index.js";
 import { restoreNpm, swappedNpmSources, syncNpmCopies } from "../../packages/vibe64-project/src/server/connectedAdapters/npm.js";
 import { packArchive } from "../../packages/vibe64-deploy/src/package.js";
+import { archiveLimitMs } from "../../packages/vibe64-execution/src/server/archiveProgress.js";
 import { startFakeNpmRegistry, writePackage } from "./fakeNpmRegistry.js";
 
 const exec = promisify(execFile);
@@ -428,6 +429,32 @@ test("npm: when Save cannot keep the newly locked published copy aside it says s
   ]);
   // The copy kept aside is still the 1.0.0 the swap replaced, so it is no measure of 1.1.0.
   assert.deepEqual((await f.proof()).published, [{ package: "@proof/lib", connected: "1.1.0", locked: "1.1.0" }]);
+});
+
+test("npm: unpacking the newly locked published copy is bounded by its size, never by a fixed ten minutes", { timeout: 120_000 }, async t => {
+  const f = await fixture(t);
+  assert.equal((await f.step("apply")).ok, true);
+  await f.registry.publish(f.libDir);
+  // The packed tarball grows (sparse) to 3 GiB, so its bound is past the old fixed ten minutes.
+  const size = 3 * 1024 ** 3;
+  const unpacks = [];
+  const sized = async request => {
+    if (request.command === "tar") {
+      unpacks.push({ request, size: (await stat(request.args[1])).size });
+      return { ok: false, stdout: "", stderr: "tar: stopped by the test" };
+    }
+    const result = await f.runCommand(request);
+    if (request.command === "npm" && request.args[0] === "pack" && result.ok) {
+      const destination = request.args[request.args.indexOf("--pack-destination") + 1];
+      await truncate(path.join(destination, JSON.parse(result.stdout)[0].filename), size);
+    }
+    return result;
+  };
+  await bumpConnectedDependencies({ repositories: f.repositories, sessionSourceRoot: f.app, runCommand: sized });
+  assert.equal(unpacks.length, 1);
+  assert.equal(unpacks[0].size, size);
+  assert.equal(unpacks[0].request.timeout, archiveLimitMs(size));
+  assert.ok(unpacks[0].request.timeout > 10 * 60_000);
 });
 
 test("npm: a dependency no registry version satisfies refuses the swap and says which", { timeout: 120_000 }, async t => {

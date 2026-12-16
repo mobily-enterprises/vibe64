@@ -3,7 +3,7 @@
 // downloads keep nothing that fails its pinned checksum.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, readlink, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, readlink, stat, truncate, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { deflateRawSync } from "node:zlib";
@@ -15,6 +15,7 @@ import {
   installAndroidSdk
 } from "../../packages/vibe64-packaging/src/server/toolchains/androidSdk.js";
 import { downloadVerified, unpackInto } from "../../packages/vibe64-packaging/src/server/toolchains/download.js";
+import { archiveLimitMs } from "../../packages/vibe64-execution/src/server/archiveProgress.js";
 import { describeJdk, findJdk } from "../../packages/vibe64-packaging/src/server/toolchains/jdk.js";
 import { fakeAndroidSdk, fakeToolchains } from "./packagingAndroidTestTools.js";
 import { temporaryFolder } from "./packagingRegistryTestTools.js";
@@ -274,6 +275,24 @@ function zipOf(entries) {
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...locals, directory, end]);
 }
+
+test("a tarball's unpack is bounded by the archive's size, so a large toolchain is never cut off for it", async (t) => {
+  const root = await temporaryFolder(t, "vibe64-tar-bound-");
+  const archive = path.join(root, "jdk.tar.gz");
+  const size = 3 * 1024 ** 3;
+  await writeFile(archive, "");
+  await truncate(archive, size);
+  const requests = [];
+  const runCommand = async (request) => {
+    requests.push(request);
+    await mkdir(path.join(request.cwd, "jdk"), { recursive: true });
+    return { ok: true, exitCode: 0, stdout: "", stderr: "" };
+  };
+  await unpackInto(archive, path.join(root, "out"), { inner: "jdk", kind: "tar", baseEnvironment: process.env, runCommand });
+  assert.deepEqual(requests.map((request) => request.command), ["tar"]);
+  assert.equal(requests[0].timeout, archiveLimitMs(size));
+  assert.ok(requests[0].timeout > 10 * 60_000);
+});
 
 test("zips unpack without a system unzip, keeping executable bits and inner links, and never outside", async (t) => {
   const root = await temporaryFolder(t, "vibe64-zip-");

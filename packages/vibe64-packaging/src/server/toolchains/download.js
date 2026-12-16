@@ -13,6 +13,7 @@ import { inflateRawSync } from "node:zlib";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { publishError } from "../errors.js";
 import { passthroughEnvironment, runPackagingTool } from "../stages.js";
+import { archiveLimitMs } from "@local/vibe64-execution/server/archiveProgress";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 async function exists(file) {
@@ -98,8 +99,16 @@ function javaToolEnvironment(environment, folder) {
   };
 }
 
-async function runOrFail(argv, { cwd, env, label, signal, runCommand = runPackagingTool }) {
-  const result = await runCommand({ command: argv[0], args: argv.slice(1), cwd, env, ...(signal ? { signal } : {}) });
+/**
+ * Runs `argv` and throws what it said unless it succeeded. A `timeout` (ms) bounds the run: the request carries it,
+ * and it aborts the run's signal too, since runPackagingTool stops a command only through its signal.
+ */
+async function runOrFail(argv, { cwd, env, label, signal, timeout, runCommand = runPackagingTool }) {
+  const bound = timeout ? AbortSignal.timeout(timeout) : null;
+  const stop = signal && bound ? AbortSignal.any([signal, bound]) : signal || bound;
+  const result = await runCommand({
+    command: argv[0], args: argv.slice(1), cwd, env, ...(stop ? { signal: stop } : {}), ...(timeout ? { timeout } : {})
+  });
   if (result?.ok !== true) {
     const exit = result?.exitCode == null ? "" : ` with exit code ${result.exitCode}`;
     throw publishError("VIBE64_PUBLISH_TOOLCHAIN_COMMAND_FAILED", `${label} failed${exit}.`, {
@@ -186,6 +195,8 @@ async function unpackInto(archiveFile, destination, options) {
         cwd: unpacking,
         env,
         label: `Unpacking ${path.basename(archiveFile)}`,
+        // Bounded by the archive's size, like every archive read: only a hang stops it.
+        timeout: archiveLimitMs((await stat(archiveFile)).size),
         runCommand
       });
     }

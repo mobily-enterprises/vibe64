@@ -21,6 +21,7 @@ import {
   statBeneath,
   writeFileBeneath
 } from "@local/vibe64-execution/server/filesBeneath";
+import { archiveLimitMs } from "@local/vibe64-execution/server/archiveProgress";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { notUsed } from "./adapterResults.js";
 import { connectedNpmPackages, installedCopies, missingDependencies, swapPlan } from "./npmPackages.js";
@@ -746,8 +747,11 @@ async function keepPublishedCopy({ sessionSourceRoot, name, spec, runCommand }) 
     });
     const filename = packed?.ok === true ? JSON.parse(String(packed.stdout || "[]"))[0]?.filename : "";
     if (!filename) return failed(packed);
+    const tarball = path.join(downloadPath, filename);
+    // Bounded by the tarball's size, like every archive read: only a hang stops it.
+    const { size } = await statBeneath(sessionSourceRoot, path.join(download, filename), TREE_FILES);
     const extracted = await runCommand({
-      command: "tar", args: ["-xzf", path.join(downloadPath, filename), "-C", downloadPath], cwd: downloadPath, timeout: NPM_TIMEOUT_MS
+      command: "tar", args: ["-xzf", tarball, "-C", downloadPath], cwd: downloadPath, timeout: archiveLimitMs(size)
     });
     if (extracted?.ok !== true) return failed(extracted);
     await removeAt(sessionSourceRoot, backupDir);

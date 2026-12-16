@@ -42,6 +42,8 @@ import {
   writeJsonAtomic
 } from "./projectArchiveBundle.js";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import { sanitizeLogText } from "@local/vibe64-core/server/logging";
 import { withCrucialOperation } from "@local/vibe64-core/server/plannedRestart";
 import { privateProjectRoot } from "@local/vibe64-core/server/privateStores";
 import {
@@ -98,6 +100,8 @@ async function assumeArchiveHeadroom() {}
  * @param {(request: { slug: string, reason: string }) => Promise<object>} dependencies.closeProjectRuntime
  * @param {() => Date} [dependencies.clock]
  * @param {typeof NO_HOST_RESOURCES} [dependencies.hostResources]
+ * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} [dependencies.logger]
+ *   hears a deletion failure whose reason could not be kept with the project
  * @param {StudioProjectContext} dependencies.projectContext
  * @param {typeof rm} [dependencies.removePath]
  * @param {typeof runVibe64Command} [dependencies.runCommand]
@@ -109,6 +113,7 @@ function createProjectArchiveService({
   closeProjectRuntime,
   clock = () => new Date(),
   hostResources = NO_HOST_RESOURCES,
+  logger = silentLogger,
   projectContext,
   removePath = rm,
   runCommand = runVibe64Command,
@@ -497,9 +502,17 @@ function createProjectArchiveService({
           slug
         });
       } catch (error) {
-        await projectContext.recordWorkspaceProjectDeletionFailure({ slug, failure: deletionFailure(error, clock().toISOString()) })
-          // The deletion's own error is what the caller hears; a reason that can't be stored doesn't replace it.
-          .catch(() => {});
+        const failure = deletionFailure(error, clock().toISOString());
+        // The deletion's own error is what the caller hears; a reason that can't be stored is logged, not thrown.
+        await projectContext.recordWorkspaceProjectDeletionFailure({ slug, failure }).catch((recordError) => {
+          logger.warn({
+            event: "vibe64.project.delete.failure-not-recorded",
+            slug,
+            code: recordError?.code,
+            message: sanitizeLogText(String(recordError?.message || "").split(/\r?\n/u)[0]),
+            failureCode: failure.code
+          }, "A project deletion's failure could not be recorded.");
+        });
         throw error;
       }
     }));

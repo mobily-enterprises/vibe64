@@ -94,6 +94,7 @@ function createTraining({
     facts
   });
   const projectArchive = createProjectArchiveService({
+    logger,
     projectContext,
     closeProjectRuntime: ({ slug, reason }) => project.runInProjectContext(
       slug,

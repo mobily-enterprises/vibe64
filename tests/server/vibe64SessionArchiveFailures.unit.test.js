@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { appendFile, chmod, lstat, mkdir, writeFile } from "node:fs/promises";
+import { appendFile, chmod, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -248,16 +248,16 @@ const NESTED_BYTES = 3 * 1024 * 1024;
 
 /**
  * A session whose source has a loose untracked file and an untracked nested repository, which Git lists as one
- * `nested/` entry that tar packs whole. `snapshot()` saves its source recovery with `runCommand` as the provider.
+ * `nested/` entry that tar packs whole (`nestedCommit: false` leaves it with no commit). `snapshot()` saves its source recovery with `runCommand` as the provider.
  */
-async function untrackedSourceSession(root) {
+async function untrackedSourceSession(root, { nestedCommit = true } = {}) {
   const worktreePath = path.join(root, "source");
   const git = (cwd, ...args) => execFileAsync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd });
   await mkdir(path.join(worktreePath, "nested"), { recursive: true });
   await git(worktreePath, "init", "-q");
   await git(worktreePath, "commit", "-q", "--allow-empty", "-m", "base");
   await git(path.join(worktreePath, "nested"), "init", "-q");
-  await git(path.join(worktreePath, "nested"), "commit", "-q", "--allow-empty", "-m", "nested");
+  if (nestedCommit) await git(path.join(worktreePath, "nested"), "commit", "-q", "--allow-empty", "-m", "nested");
   await writeFile(path.join(worktreePath, "nested", "big.bin"), Buffer.alloc(NESTED_BYTES, 1));
   await writeFile(path.join(worktreePath, "loose.txt"), "loose");
   const store = createStore(root);
@@ -303,6 +303,23 @@ test("the untracked-files list is removed even when the snapshot's tar throws", 
       if (request.command === "tar") throw new Error("tar provider failed");
       return context.runLocal();
     }), /tar provider failed/u);
+    await assert.rejects(lstat(listPath), { code: "ENOENT" });
+  });
+});
+
+// A nested repository made with `git init` and never committed has nothing Git can record as a gitlink: the archive
+// keeps its files as untracked content of the source instead of failing with "does not have a commit checked out".
+test("a session source holding an untracked nested repository with no commits is archived", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { listPath, snapshot } = await untrackedSourceSession(root, { nestedCommit: false });
+    let packed = "";
+    const details = await snapshot(async (request, context) => {
+      if (request.command === "tar") packed = await readFile(request.args[request.args.indexOf("-T") + 1], "utf8");
+      return context.runLocal();
+    });
+    assert.equal(details.dirty, true);
+    assert.equal(details.untrackedCount, 2);
+    assert.deepEqual(packed.split("\0").filter(Boolean).sort(), ["loose.txt", "nested/"]);
     await assert.rejects(lstat(listPath), { code: "ENOENT" });
   });
 });
