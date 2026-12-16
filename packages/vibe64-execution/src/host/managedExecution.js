@@ -47,6 +47,7 @@ import {
   writeManagedExecutionResult
 } from "./executionReceipts.js";
 import {
+  managedExecutionInspections,
   managedExecutionStopTargets,
   managedExecutionStopTimeoutMs,
   managedRunnerCgroupMeasurements,
@@ -110,6 +111,13 @@ function handleManagedExecutionOperation(payload = {}) {
     process.stdout.write(`${JSON.stringify({ ok: true, results: stopManagedExecutions(
       managedExecutionStopTargets(payload.executionIds, owner), owner,
       { termTimeoutMs: managedExecutionStopTimeoutMs(payload.termTimeoutMs) }
+    ) })}\n`);
+    return;
+  }
+  // Each execution's inspection is its own result, as stop-many's proofs are.
+  if (action === "inspect-many") {
+    process.stdout.write(`${JSON.stringify({ ok: true, results: managedExecutionInspections(
+      managedExecutionStopTargets(payload.executionIds, owner), owner
     ) })}\n`);
     return;
   }

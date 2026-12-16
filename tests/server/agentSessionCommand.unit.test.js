@@ -61,6 +61,9 @@ test("agent shell commands run as session-owned managed executions and drain on 
   let commandExitCode = 0;
   const stopOwnedCalls = [];
   const stopCalls = [];
+  // 16 Dec 2026, mercmobily: each ended agent command stayed open until the host's minute sweep, two root helper calls
+  // apiece. A command whose result is read is closed at once, with its exit status.
+  const endCalls = [];
   // A command that is still running: its runner writes no result.
   const RUNNING_COMMAND = "sleep 300";
   const descriptor = {
@@ -136,6 +139,10 @@ test("agent shell commands run as session-owned managed executions and drain on 
       stopCalls.push([executionId, options]);
       return { executionId, ok: true, stopped: true };
     },
+    async endExecution(executionId, ending) {
+      endCalls.push([executionId, ending]);
+      return { ok: true, closed: true };
+    },
     async stopOwnedExecutions(selector, options) {
       stopOwnedCalls.push([selector, options]);
       return {
@@ -172,6 +179,7 @@ test("agent shell commands run as session-owned managed executions and drain on 
     assert.equal(result.ok, true);
     assert.equal(result.stdout, "started chrome\n");
     assert.equal(runCalls.length, 1);
+    assert.deepEqual(endCalls, [["execution-1", { exitCode: 0 }]], "its execution is closed with its exit status once it ended");
     const request = runCalls[0];
     assert.equal(request.mode, "detached");
     assert.equal(request.execution.kind, "job");
@@ -574,4 +582,30 @@ test("project contract decisions are one shared predicate and keep agent status 
   failure = Object.assign(new Error("Genesis is unavailable."), { code: "GENESIS_UNAVAILABLE" });
   await assert.rejects(service.sessionStatus("session-1"), { code: "GENESIS_UNAVAILABLE" },
     "other inspection failures keep failing the status command");
+});
+
+test("an ended execution is closed through the host's provider, and a provider without endExecution fails naming the fix", async () => {
+  const { endVibe64Execution, installVibe64ManagedExecutionProvider } = await import(
+    "../../packages/vibe64-execution/src/server/managedExecution.js"
+  );
+  assert.deepEqual(await endVibe64Execution("execution-1", { exitCode: 0 }), { ok: true, closed: false },
+    "without a provider nothing is left open to close");
+  const ended = [];
+  const runCommand = async () => ({ ok: true });
+  const stopExecution = async () => ({ ok: true });
+  let release = installVibe64ManagedExecutionProvider({
+    runCommand, stopExecution, endExecution: async (...call) => { ended.push(call); return { ok: true, closed: true }; }
+  });
+  try {
+    assert.deepEqual(await endVibe64Execution("execution-1", { exitCode: 3 }), { ok: true, closed: true });
+    assert.deepEqual(ended, [["execution-1", { exitCode: 3 }]]);
+  } finally {
+    release();
+  }
+  release = installVibe64ManagedExecutionProvider({ runCommand, stopExecution });
+  try {
+    await assert.rejects(endVibe64Execution("execution-1", { exitCode: 0 }), /has no endExecution.*add it to the provider/u);
+  } finally {
+    release();
+  }
 });

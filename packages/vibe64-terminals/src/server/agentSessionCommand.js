@@ -34,6 +34,7 @@ import { vibe64ErrorResponse, vibe64StatusCode } from "@local/vibe64-core/server
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import {
   agentControlFilePath,
+  endVibe64Execution,
   forgetVibe64SessionExecutions,
   runVibe64Command,
   stopVibe64Execution,
@@ -172,6 +173,23 @@ function builtItems(plan) {
 }
 
 /**
+ * An ended agent command's execution is closed now, not at the host's next sweep (16 Dec 2026: a Review pass's
+ * reviewers ran 12-20 agent commands a minute, and each stayed open until the minute's sweep). A failure to close
+ * leaves it to that sweep.
+ */
+async function closeEndedCommand({ endExecution, logger }, executionId, exitCode) {
+  await endExecution(executionId, { exitCode }).catch((error) => {
+    logger.warn({ error, executionId }, "Closing an ended agent command's execution failed; the host's sweep closes it.");
+  });
+}
+
+/** An agent command's answer from its exit status and output. */
+function agentCommandResult(execution, exitCode, output) {
+  const ok = exitCode === 0;
+  return { execution, exitCode, ok, output, stderr: ok ? "" : output, stdout: ok ? output : "" };
+}
+
+/**
  * @param {object} dependencies
  * @param {(request: object) => Promise<object>} dependencies.listProjectSessions
  * @param {(request: object) => Promise<object>} dependencies.sendProjectMessage
@@ -199,6 +217,7 @@ function builtItems(plan) {
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {typeof runVibe64Command} [dependencies.runCommand]
  * @param {typeof stopVibe64Execution} [dependencies.stopExecution]
+ * @param {typeof endVibe64Execution} [dependencies.endExecution] closes an agent command the host ran once it ended
  * @param {typeof stopVibe64OwnedExecutions} [dependencies.stopOwnedExecutions]
  * @param {() => readonly import("./types.js").HelperCommandGroup[]} [dependencies.readHelperCommandGroups] the
  *   vibe64-helper groups the session command serves, as they are at each call: services, those other packages
@@ -233,6 +252,7 @@ function createAgentSessionCommandService({
   publishSessionChanged,
   runCommand = runVibe64Command,
   stopExecution = stopVibe64Execution,
+  endExecution = endVibe64Execution,
   stopOwnedExecutions = stopVibe64OwnedExecutions,
   readHelperCommandGroups = () => NO_HELPER_COMMAND_GROUPS,
   checkRunner = NO_CHECK_RUNNER,
@@ -681,14 +701,8 @@ function createAgentSessionCommandService({
         error?.code === "ENOENT" ? "" : Promise.reject(error)
       ));
       const normalizedExitCode = Number.isInteger(exitCode) ? exitCode : 1;
-      return {
-        execution: started.execution,
-        exitCode: normalizedExitCode,
-        ok: normalizedExitCode === 0,
-        output,
-        stderr: normalizedExitCode === 0 ? "" : output,
-        stdout: normalizedExitCode === 0 ? output : ""
-      };
+      await closeEndedCommand({ endExecution, logger }, executionId, normalizedExitCode);
+      return agentCommandResult(started.execution, normalizedExitCode, output);
     } catch (error) {
       await stopExecution(executionId, {
         reason: error?.code || "agent-session-command-failed"

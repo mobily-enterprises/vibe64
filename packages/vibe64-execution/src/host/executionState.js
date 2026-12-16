@@ -215,6 +215,21 @@ function maximumCounter(...values) {
 }
 
 function writeManagedExecutionState(unitName = "", executionId = "", owner = {}) {
+  process.stdout.write(`${JSON.stringify(managedExecutionInspection(unitName, executionId, owner))}\n`);
+}
+
+/**
+ * Each named execution's inspection, as `inspect` answers one, in one helper call: a reconcile that finds many
+ * executions ended asks once, not one helper process each (16 Dec 2026: 150 ended agent commands took an editor's
+ * start 74 s, two root helper calls apiece, its 90 s start check failed a platform release).
+ * @param {{ executionId: string, unitName: string }[]} executions
+ * @param {object} owner
+ */
+function managedExecutionInspections(executions = [], owner = {}) {
+  return executions.map(({ executionId, unitName }) => managedExecutionInspection(unitName, executionId, owner));
+}
+
+function managedExecutionInspection(unitName = "", executionId = "", owner = {}) {
   const state = managedExecutionState(unitName, executionId, owner);
   let oomBoundary = null;
   let taskLimit = state.taskLimit;
@@ -249,13 +264,13 @@ function writeManagedExecutionState(unitName = "", executionId = "", owner = {})
       unitName, workspace: workspaceFromDaemonUsername(owner.username), startedAt, until
     });
   }
-  process.stdout.write(`${JSON.stringify({
+  return {
     executionId,
     ok: true,
     ...state,
     oomBoundary,
     taskLimit
-  })}\n`);
+  };
 }
 
 function managedExecutionTaskLimitJournal(text, { unitName, workspace, startedAt, until }) {
@@ -431,7 +446,7 @@ function stopManagedExecutions(executions = [], owner = {}, {
  */
 function managedExecutionStopTargets(executionIds, owner = {}) {
   if (!Array.isArray(executionIds) || executionIds.length < 1 || executionIds.length > MANAGED_EXECUTION_STOP_MANY_MAX) {
-    throw new Error("Vibe64 exec helper requires a bounded list of the managed executions to stop.");
+    throw new Error("Vibe64 exec helper requires a bounded list of the managed executions it acts on.");
   }
   const ids = [...new Set(executionIds.map((id) => managedExecutionId(id)))];
   return ids.map((executionId) => ({ executionId, unitName: managedExecutionUnitName(executionId, owner) }));
@@ -493,6 +508,7 @@ function releaseEndedManagedExecutions(owner = {}, keepExecutionIds = [], {
 }
 
 export {
+  managedExecutionInspections,
   managedExecutionOomBoundary,
   managedExecutionState,
   managedExecutionStopTargets,

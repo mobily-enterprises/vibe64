@@ -44,6 +44,7 @@ export {
 } from "./result.js";
 export {
   VIBE64_MANAGED_EXECUTION_REQUIRED_ENV,
+  endVibe64Execution,
   finishVibe64Workflow,
   forgetVibe64SessionExecutions,
   installVibe64ManagedExecutionProvider,

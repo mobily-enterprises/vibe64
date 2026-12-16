@@ -216,6 +216,26 @@ async function inspectVibe64Service(executionId) {
   };
 }
 
+/**
+ * Closes a detached execution its caller saw end, with the exit status its caller read (an agent command, whose
+ * result its caller reads), so the host records it now rather than at its next sweep. The installed provider must
+ * offer `endExecution`: one without it fails here, naming the fix. Without a provider there is nothing to close: a
+ * detached execution this server ran ends with its process.
+ * @param {string} executionId
+ * @param {{ exitCode?: number }} [ending]
+ * @returns {Promise<{ ok: boolean, closed: boolean }>}
+ */
+async function endVibe64Execution(executionId = "", { exitCode } = {}) {
+  const normalizedExecutionId = String(executionId || "").trim();
+  if (!normalizedExecutionId || !installedProvider) return { ok: true, closed: false };
+  // readable-check: allow method-probe - input validation: a provider installed before endExecution existed fails loudly here
+  if (typeof installedProvider.endExecution !== "function") {
+    throw new TypeError("The managed execution provider has no endExecution: a host's provider closes a detached " +
+      "execution its caller saw end (endVibe64Execution); add it to the provider installVibe64ManagedExecutionProvider installs.");
+  }
+  return installedProvider.endExecution(normalizedExecutionId, { exitCode });
+}
+
 async function stopVibe64Execution(executionId = "", options = {}) {
   const normalizedExecutionId = String(executionId || "").trim();
   if (!normalizedExecutionId) {
@@ -275,6 +295,7 @@ async function stopVibe64OwnedExecutions(selector = {}, options = {}) {
 }
 
 export {
+  endVibe64Execution,
   forgetVibe64Execution,
   forgetVibe64SessionExecutions,
   inspectVibe64Service,
