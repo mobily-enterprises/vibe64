@@ -133,6 +133,9 @@ test("Senior saves necessary rework, Junior implements it, then Senior reviews a
   await manageWorkPlan(f.context, { operation: "write", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "", text }, "review");
   await finish(f, "handoff", { explanation: "The review discovered missing edge-case handling. The technical plan now records its repair." });
   assert.equal(f.state().stage, "implementation"); assert.equal(f.sends[2].selection.modelId, f.assignments.junior.modelId);
+  // Junior's rework turn implements: it is not told to review again.
+  assert.equal(f.state().reason, "implementation");
+  assert.doesNotMatch(f.sends[2].input.message, /Review the preceding coding work/u);
   const reworked = await readWorkPlan(f.context);
   assert.match(reworked.text, /Repair an exposed edge case/);
   // Junior builds and proves the repair, so the plan leaves Implementation again.
@@ -441,13 +444,14 @@ test("a live planning completion observed before its native event continues plan
   assert.equal(f.helperCalls(), 1); assert.equal(f.sends[1].selection.modelId, "gpt-6-astra");
 });
 
-test("an explicitly chosen Junior reviewer hands verification to Senior instead of starting implementation", async t => {
+// Its handoff reports the review finished, as any review's outside the plan's Review and Deslop (16 Dec 2026: it no
+// longer hands verification to Senior; "a junior review without a plan that reports handoff is finished in one turn").
+test("an explicitly chosen Junior reviewer runs on Junior and leaves completing to Senior", async t => {
   const f = await fixture(t);
   f.router.respond = async () => ({ ok: true, text: '{"mode":"junior","reason":"review"}' });
   await f.service.send("session-1", { ...request, message: "Junior, review this work" }, f.context);
   assert.equal(f.sends[0].selection.modelId, "deepseek-flash");
   await assert.rejects(report(f, "complete"), /Only Senior/);
-  await finish(f, "handoff"); assert.equal(f.state().stage, "review"); assert.equal(f.sends[1].selection.modelId, "gpt-6-astra");
 });
 
 test("Stop during the first implementation ends the request, and Implement plan starts implementation again with a fresh message", async t => {
@@ -798,6 +802,22 @@ test("a lesson's work runs no pass and is never saved automatically, whatever it
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.equal(f.state().status, "complete"); assert.equal(f.sends.length, 1);
   assert.deepEqual(started(f), []); assert.deepEqual(f.saves, []);
+});
+
+// 16 Dec 2026 (session 2026-12-05_13-41-49): Router read a fix request as a review; its turn fixed it and reported
+// handoff, which was taken for rework ("Returning to Junior for rework") and cost a second turn. Only the plan's Review
+// and Deslop sends rework back: any other review's handoff reports the request finished, in its one turn.
+for (const role of ["senior", "junior"]) test(`in Auto, a ${role} review without a plan that reports handoff is finished in one turn`, async t => {
+  const f = await savingFixture(t, { mode: "auto" }, { readyPlan: false });
+  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: role, reason: "review" }) });
+  await f.service.send("session-1", request, f.context);
+  assert.equal(f.state().stage, "review");
+  await finish(f, "handoff", { involved: false, explanation: "Both leftovers fixed and checked." });
+  assert.deepEqual([f.state().status, f.state().error, f.sends.length], ["complete", undefined, 1]);
+  assert.deepEqual(noticeTexts(f).filter(text => !text.startsWith("Save")), ["Work finished.\n\nBoth leftovers fixed and checked."]);
+  assert.equal(assistantRoutingStatusLabel(f.state()), "Work finished.");
+  assert.doesNotMatch(f.sends[0].input.message, /hand back to Junior|return to your own implementation/u, "no rework is offered outside a plan");
+  assert.deepEqual(f.saves, [0]);
 });
 
 test("with automatic save off, finished work is not saved", async t => {

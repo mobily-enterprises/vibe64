@@ -6,6 +6,7 @@ import {
   assistantWorkflowStateIsSupported,
   assistantWorkflowMessageIds,
   assistantRunsPlanReview,
+  assistantWorkflowInstructions,
   assistantWorkflowRole
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
@@ -271,6 +272,35 @@ function savesAutomatically(metadata) {
     return false;
   }
 }
+/** Whether an Auto request's turn reports a workflow outcome: its planning, implementation and review turns do, its
+ * conversation turns do not. */
+const assistantAutoOutcome = (request) => request.mode === "auto" && (request.workflow || request.stage === "planning");
+/**
+ * The workflow outcome instructions a routed turn opens with (assistantRoutingDelivery.js), or "" for a turn that gets
+ * none: a conversation turn, and the plan's final check run by the AI, whose request carries its own. The chat's
+ * "Save changes" and "Run full test suite after plan" switches shape the text.
+ * @param {object} request the routing request
+ * @param {Record<string, string>} metadata the chat's metadata
+ */
+function routingOutcomeInstructions(request, metadata) {
+  return !assistantRunsWholeChecks(request) && (request.workflow || assistantAutoOutcome(request))
+    ? assistantWorkflowInstructions(request, { autoSave: savesAutomatically(metadata), fullTestSuite: runsFullTestSuite(metadata) })
+    : "";
+}
+/**
+ * What the main chat's engine gets back after it compacts its context (16 Dec 2026: a compaction replaced an Auto
+ * turn's opening message with the model's summary, and the turn ended without the outcome it was told to report): the
+ * outcome instructions of its running request, rebuilt from the saved record as its delivery built them. "" when no
+ * request runs, when it gets none, and for another conversation of the session (a temporary chat's engine), whose
+ * routing record is its own.
+ * @param {Record<string, string>} metadata the session's metadata
+ * @param {string} conversationId the native conversation that compacted
+ */
+function compactionOutcomeInstructions(metadata, conversationId) {
+  if (!conversationId || conversationId !== metadata.agent_identity_conversation_id) return "";
+  const request = parseRequest(metadata[STATE_KEY]);
+  return request?.status === "working" ? routingOutcomeInstructions(request, metadata) : "";
+}
 function parseRequest(value) {
   const request = value ? JSON.parse(value) : null;
   if (request && request.schemaVersion !== ASSISTANT_ROUTING_REQUEST_SCHEMA) {
@@ -390,8 +420,10 @@ export {
   assistantCancelledMessageIds,
   assistantPlanHandsOff,
   assistantActHandsOn,
+  assistantAutoOutcome,
   assistantPlanRole,
   assistantRoutingRequestForMessage,
+  compactionOutcomeInstructions,
   endWithPlan,
   failure,
   fromAnotherSession,
@@ -408,6 +440,7 @@ export {
   readCancelled,
   receiptTurnId,
   recentVisibleMessages,
+  routingOutcomeInstructions,
   runsFullTestSuite,
   savesAutomatically,
   worksInParallel,

@@ -1,7 +1,7 @@
 // The session's hook for Claude Code and Codex. PreToolUse: every shell command runs through the session's wrapper.
 // PostToolUse (`<hook> claude|codex`): every Read and shell command, with what it returned, goes to the session's control,
 // which records the reads it proves (Terminals' readCoverage/readCoverageHooks.js); it prints nothing and never fails or
-// holds the tool.
+// holds the tool. SessionStart after a compaction (`<hook> claude`): the control's answer becomes the engine's context.
 import http from "node:http";
 import process from "node:process";
 
@@ -52,31 +52,44 @@ function denyOutput(reason = "") {
   };
 }
 
-/** Hands a PostToolUse event to the session's control; any failure is the tool's no concern. */
-function recordRead(engine, event) {
+/**
+ * Hands an engine's event to the session's control at `route` and resolves with its JSON answer, or null: any failure
+ * is the engine's no concern.
+ */
+function sendToControl(route, engine, event) {
   let control = null;
   try {
     control = JSON.parse(process.env[CONTROL_ENV_NAME] || "null");
   } catch {
-    return Promise.resolve();
+    return Promise.resolve(null);
   }
   if (!["socketPath", "token", "sessionId", "generationId"].every((field) => typeof control?.[field] === "string" && control[field])) {
-    return Promise.resolve();
+    return Promise.resolve(null);
   }
   const body = JSON.stringify({ token: control.token, sessionId: control.sessionId, generationId: control.generationId, engine, event });
   return new Promise((resolve) => {
     const request = http.request({
       socketPath: control.socketPath,
       method: "POST",
-      path: "/agent-session-command/read-hook",
+      path: route,
       timeout: RECORD_TIMEOUT_MS,
       headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }
     }, (response) => {
-      response.resume();
-      response.on("end", resolve);
-      response.on("error", resolve);
+      let text = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk) => {
+        text += chunk;
+      });
+      response.on("end", () => {
+        try {
+          resolve(response.statusCode === 200 ? JSON.parse(text) : null);
+        } catch {
+          resolve(null);
+        }
+      });
+      response.on("error", () => resolve(null));
     });
-    request.on("error", resolve);
+    request.on("error", () => resolve(null));
     request.on("timeout", () => request.destroy());
     request.end(body);
   });
@@ -85,7 +98,15 @@ function recordRead(engine, event) {
 const engine = process.argv[2] || "";
 if (engine) {
   const event = await readInput().catch(() => null);
-  if (event?.hook_event_name === "PostToolUse") await recordRead(engine, event);
+  if (event?.hook_event_name === "PostToolUse") await sendToControl("/agent-session-command/read-hook", engine, event);
+  // After a compaction: the running routing request's outcome instructions, which the compaction took out of the
+  // turn's opening message, come back as context (Terminals' compactionOutcomeInstructions).
+  if (event?.hook_event_name === "SessionStart" && event.source === "compact") {
+    const additionalContext = (await sendToControl("/agent-session-command/compaction-hook", engine, event))?.additionalContext;
+    if (typeof additionalContext === "string" && additionalContext) {
+      process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } })}\n`);
+    }
+  }
   process.exit(0);
 }
 

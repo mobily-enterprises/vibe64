@@ -744,20 +744,20 @@ function createAssistantRoutingOutcomes({
         // Senior saved a change to the plan being implemented: the implementation goes on, Junior's in Auto.
         nextStage = "implementation";
         Object.assign(state, { resolvedMode: "junior", reason: "implementation", workflow: true, review: true, planInvolved: true });
+      } else if (outcome.decision === "handoff" && assistantRunsPlanReview(state)) {
+        // The plan's Review and Deslop is the one review that sends rework back: to implementation, Junior's in Auto,
+        // the same agent's otherwise.
+        nextStage = "implementation";
+        Object.assign(state, { reason: "implementation", ...(state.mode === "auto" ? { resolvedMode: "junior" } : {}) });
       } else if (outcome.decision === "handoff") {
-        // Rework returns to implementation: Junior's in Auto, the same agent's otherwise.
-        const auto = state.mode === "auto";
-        const returning = state.stage === "review" && (!auto || assistantWorkflowRole(state) === "senior");
-        nextStage = returning ? "implementation" : "review";
-        if (returning && auto) state.resolvedMode = "junior";
-        // Any other finished implementation ends the work, saved when Automatically save changes is on.
-        if (state.stage === "implementation") {
-          state.status = "complete";
-          await records.save(context, state);
-          await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
-          completed = saveAfter(context, state);
-          return;
-        }
+        // Any other handoff reports the request finished, a review's as an implementation's (16 Dec 2026: a fix request
+        // Router read as a review was fixed and reported, then bounced to "Returning to Junior for rework" and a second
+        // turn), saved when Automatically save changes is on.
+        state.status = "complete";
+        await records.save(context, state);
+        await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
+        completed = saveAfter(context, state);
+        return;
       }
       await records.prepareFollowup(context, state, nextStage);
       if (nextStage === "implementation") delete state.resumeImplementation;

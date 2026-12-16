@@ -911,8 +911,10 @@ test("Automatically save changes names where it comes from", () => {
 });
 
 test("a review returns rework to the implementation that owns it", () => {
-  // A direct chat's review returns rework to its own implementation; only Auto's hands it back to Junior.
-  assert.match(assistantModePrompt("senior", "Change the form", { intent: "review" }), /hand back to Junior/);
+  // Only the plan's Review and Deslop sends rework back: Auto's to Junior, a direct chat's to its own implementation.
+  assert.match(assistantModePrompt("senior", "Change the form", { intent: "review", rework: "junior" }), /hand back to Junior/);
+  // Any other review reports what it needs (16 Dec 2026: its handoff reports the work finished, never rework).
+  assert.match(assistantModePrompt("senior", "Change the form", { intent: "review" }), /report what it needs instead of starting it in this review/);
   const direct = assistantModePrompt("custom", "Change the form", { intent: "review", rework: "self" });
   assert.match(direct, /return to your own implementation through the workflow outcome command/);
   assert.doesNotMatch(direct, /hand back to Junior|another Senior review/);

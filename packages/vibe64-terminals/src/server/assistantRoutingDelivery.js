@@ -14,7 +14,6 @@ import {
 } from "@local/vibe64-runtime/shared";
 import {
   assistantModePrompt,
-  assistantWorkflowInstructions,
   assistantGoalIsActive,
   assistantWorkflowRole,
   assistantRunsPlanReview
@@ -34,7 +33,8 @@ import {
   recentVisibleMessages,
   fromAnotherSession,
   runsFullTestSuite,
-  savesAutomatically
+  assistantAutoOutcome,
+  routingOutcomeInstructions
 } from "./assistantRoutingRequests.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
@@ -250,7 +250,7 @@ function createAssistantRoutingDelivery({
     }
     const includePlanInstructions = !taskPurpose && (state.mode === "auto" || ["senior", "junior"].includes(state.mode));
     // Auto's planning, implementation and review turns report a workflow outcome; its conversation turns do not.
-    const autoOutcome = state.mode === "auto" && (state.workflow || state.stage === "planning");
+    const autoOutcome = assistantAutoOutcome(state);
     // A typed UI pass message names its scope as the request its Genesis task
     // receives, as a commit range in the message is Deslop's. A run sent by
     // name, as Run in Passes sends Genesis's own request, goes verbatim.
@@ -298,18 +298,19 @@ function createAssistantRoutingDelivery({
     // A workflow turn's outcome instructions follow its request, except where Genesis's requests must stay the
     // message's last paragraphs: the whole-project checks carry their own, and the plan's Review and Deslop gets them
     // before its request.
-    // The texts that promise the plan's final check follow the chat's "Run full test suite after plan" switch.
+    // The texts that promise the plan's final check follow the chat's "Run full test suite after plan" switch. After a
+    // compaction the engine's hook gets the same outcome instructions back (compactionOutcomeInstructions).
     const fullTestSuite = runsFullTestSuite(context.session.metadata);
-    const outcomeInstructions = !checks && (state.workflow || autoOutcome)
-      ? assistantWorkflowInstructions(state, { autoSave: savesAutomatically(context.session.metadata), fullTestSuite }) : "";
+    const outcomeInstructions = routingOutcomeInstructions(state, context.session.metadata);
     const planInstructions = includePlanInstructions
       ? workPlanInstructions(role, { autoOutcome, auto: state.mode === "auto", fullTestSuite }) : "";
     let message = assistantModePrompt(role, request, {
       intent,
       // Auto's Junior implementing a plan leaves browser checks to the plan's Review and Deslop.
       browserReview: state.stage === "implementation" && state.mode === "auto" && state.planInvolved === true && state.resolvedMode === "junior",
-      // Auto's Senior hands rework to Junior; a direct chat's own agent does it in its workflow.
-      rework: state.mode === "auto" ? "junior" : state.workflow ? "self" : "report",
+      // Only the plan's Review and Deslop sends rework back: Auto's to Junior, a direct chat's to its own agent. Any other
+      // review fixes what it can and reports the rest, and its handoff reports the work finished.
+      rework: !planReview ? "report" : state.mode === "auto" ? "junior" : "self",
       // A pass covers the connected repositories the app is built from as it does this one, and so does the plan's
       // Review and Deslop.
       connected: taskPurpose || planReview ? connectedCopyNames(context.session) : [],

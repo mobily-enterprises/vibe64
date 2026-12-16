@@ -1870,6 +1870,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/projectMessage.js`
 
 - `tests/server/agentSessionCommand.unit.test.js`
+- `tests/server/compactionOutcomeInstructions.unit.test.js`
 
 - `tests/client/useVibe64AssistantAccessCache.vitest.js`
 
@@ -3120,7 +3121,7 @@ plan's steps and the next step above the message box in `docs/colleague-usage/pl
 Discussion is read-only. Beginning a Senior turn never modifies or invalidates a
 plan. Junior preserves delivered work and records actual evidence in Progress
 without rewriting scope. Senior reads both documents and verifies the agreed
-requirements. Auto continues unfinished review or saves substantial necessary
+requirements. In the plan's Review and Deslop, Auto continues unfinished review or saves substantial necessary
 technical rework for Junior, within the agreed outcome, then reviews again.
 Changed product requirements need the person's decision. Only Senior explicitly
 completes a verified plan. Direct roles remain direct. Stop, native questions,
@@ -4023,6 +4024,21 @@ instructions (`directWorkflowInstructions`) tell a request that reviews its plan
 other (a goal's, a lesson's, Fix it with AI's) that the person's Continue starts
 it; and every turn is told never to start a pass on its own.
 
+A turn's outcome instructions are one text from one function
+(`routingOutcomeInstructions` in
+[assistantRoutingRequests.js](../../../packages/vibe64-terminals/src/server/assistantRoutingRequests.js)),
+which delivery puts in the turn's opening message. An engine that compacts its
+context mid-turn replaces that message with its own summary (16 Dec 2026: an Auto
+implementation turn then ended without its outcome), so Claude Code's
+`SessionStart` hook for `compact` (`agentSessionCommandHook.js claude`, set in
+`claudeFlagSettings`) asks the session control's `compaction-hook` route, which
+returns the same text rebuilt from the saved request (`compactionOutcomeInstructions`)
+as the hook's `additionalContext`: only while the request is working, only for
+the main chat's conversation (`agent_identity_conversation_id`), and nothing for a
+turn delivery gave none. Codex and OpenCode get nothing back yet: JSKIT starts
+Codex with only its PreToolUse and PostToolUse hooks, and Vibe64's OpenCode
+plugin does not use OpenCode's compaction hook.
+
 The admitted agent uses the existing authenticated session-helper socket's
 `plan read` and `plan outcome` operations. The read supplies exact request/turn/stage
 identity, including when there is no plan. Outcome accepts continue/handoff/wait/
@@ -4039,7 +4055,9 @@ explicitly completed through its existing lifecycle operation.
 
 After the exact native turn succeeds, continue retains role/stage; handoff moves
 a plan reported finished to its Review and Deslop, that review's saved substantial in-scope rework back to
-the implementation, and otherwise ends the work. Save is a separate choice. A wait ends the request ("Waiting for: <waitsFor>"; a
+the implementation, and otherwise ends the work as finished ("Work finished", then auto-save per the chat's settings):
+any other review's handoff included, since only the plan's Review and Deslop sends rework back, and a review
+outside a plan is offered none. Save is a separate choice. A wait ends the request ("Waiting for: <waitsFor>"; a
 plan's waits, and the person's next message carries it on); while the plan is paused, a continue or handoff ends the
 request and starts nothing; accepted steering invalidates an older outcome and retains the running role; once the steered
 turn reports again and succeeds, it advances, completes and saves as an unsteered turn would. Stop prevents late work.

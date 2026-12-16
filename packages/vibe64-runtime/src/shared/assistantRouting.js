@@ -406,15 +406,15 @@ function connectedPassScope(names) {
  * @param {string} message
  * @param {{ planInstructions?: string, intent?: string, browserReview?: boolean, rework?: "junior" | "self" | "report",
  *   connected?: string[], runsPass?: boolean }} [options]
- *   rework: where a review sends substantial rework. Auto's review hands it back to Junior,
- *   a direct chat's review (one upgraded in flight) returns to its own implementation, and a review outside
- *   a workflow reports it. connected: the names of the session's connected copies, which a pass's scope takes in.
+ *   rework: where a review sends substantial rework. Only the plan's Review and Deslop sends it back: Auto's to
+ *   Junior, a direct chat's to its own implementation; any other review reports it.
+ *   connected: the names of the session's connected copies, which a pass's scope takes in.
  *   runsPass: a turn of another role that runs a pass too (the plan's Review and Deslop), whose
  *   scope takes them in as the pass's own turn's does.
  */
 function assistantModePrompt(mode, message, options = {}) {
   let { planInstructions = "", intent = "", browserReview = false } = options;
-  const { rework = "junior", connected = [], runsPass = false } = options;
+  const { rework = "report", connected = [], runsPass = false } = options;
   const direct = "Work directly from the user's request and conversation, answering questions or implementing changes as requested. You may edit application files when requested. Make ordinary local choices using established project patterns, ask about unresolved scope or design decisions, preserve unrelated work, and verify changes with relevant checks.";
   const instructions = {
     custom: direct,
@@ -555,7 +555,7 @@ function assistantWorkflowInstructions(state, { autoSave = false, fullTestSuite 
     `Auto workflow stage: ${state.stage}. The workflow remains Working until an explicit outcome is processed; a native turn ending does not finish the task.`,
     "Use vibe64-helper plan read to obtain workflow.messageId, workflow.turnId, workflow.stage and BOTH Plan and Progress. This read works even without a plan. Read all pages when a plan is involved.",
     "Before your final response, report one outcome through vibe64-helper plan outcome with JSON on stdin: {messageId, turnId, stage, decision, explanation, progress, expectedRevision, expectedProgressRevision}. Use the exact workflow identity from the read. decision is continue, handoff, wait, or complete; explanation names concrete evidence or the exact blocker; progress is true only for actual new work or verification. Supply paired revisions only for the plan involved in this task; leave unrelated plans unchanged. The outcome only informs Vibe64: the person sees your final response, never your reasoning or tool calls, so put your complete reply, including any question, in your final response.",
-    "continue keeps this stage and agent when authorised work remains. handoff from implementation reports the requested work finished: for an involved plan it reports the plan finished, which Vibe64 accepts only once every item is proven (- [x]), and then runs the plan's Review and Deslop, one Senior turn that completes the plan; otherwise the work ends there. During the plan's Review and Deslop, handoff returns substantial necessary rework to Junior. If explicitly selected Junior is reviewing, handoff requests Senior verification. Senior must save the technical plan and evidence for rework before handoff, preserving the agreed outcome and completed work. A changed product requirement needs the person's decision.",
+    "continue keeps this stage and agent when authorised work remains. handoff from implementation reports the requested work finished: for an involved plan it reports the plan finished, which Vibe64 accepts only once every item is proven (- [x]), and then runs the plan's Review and Deslop, one Senior turn that completes the plan; otherwise the work ends there. During the plan's Review and Deslop, handoff returns substantial necessary rework to Junior; any other review's handoff reports the requested work finished, as implementation's does. Senior must save the technical plan and evidence for rework before handoff, preserving the agreed outcome and completed work. A changed product requirement needs the person's decision.",
     "wait is only for something outside the person: another session's commit, a deploy finishing, a test machine, a release, or a pause the person asked for. It retains this stage and gives waitsFor, one line in your own words naming what it waits for, which the person reads as \"Waiting for: <waitsFor>\"; a plan that waits stays on, and the person's next message carries it on. Anything you need from the person (an answer, an OK, a choice) must be a numbered question in your final reply, which always waits for their answer, whatever outcome you report. A finished planning-only request waits for authorisation to execute, which its plan card asks for (Implement plan): report wait; it must not start implementation itself. A clarification or status question is not a stop: incorporate it and continue. An explicit Stop remains respected.",
     "complete is Senior-only. Only the plan's Review and Deslop completes a plan: it verifies every item, each proven (- [x]), completes the plan with the plan helper, then reports complete with the returned revisions; Vibe64 archives it. An implementation turn that finished a plan reports handoff (complete counts as the same report). Without a plan, complete finishes a review or work that changed no files; finished implementation that changed files reports handoff. Never archive the plan yourself.",
     "For incomplete implementation use continue, not handoff. Browser and visual checks assigned to Senior are an expected handoff. During Senior's check, unfinished checks use continue; necessary implementation rework uses handoff; genuine blockers use wait. Do not ask the person to request the next authorised stage. Never start a pass on your own: Vibe64 runs only the plan's Review and Deslop, and other passes run when the person starts them.",
@@ -602,7 +602,7 @@ function assistantRoutingOutcomeNotice(request) {
   } else if (request.outcome.stage === "planning") {
     handoff = "Plan changed. Implementation continues.";
   } else if (request.stage === "review") {
-    handoff = request.planReview ? "Plan finished: Review and Deslop." : !auto ? "Ready for review." : "Ready for Senior review.";
+    handoff = "Plan finished: Review and Deslop.";
   }
   const headings = {
     continue: "Continuing work.",
@@ -634,8 +634,9 @@ function assistantRoutingStatusLabel(request) {
     if (request.stopped) return "Stopped.";
     if (request.error) return "Stopped before it finished.";
     if (!request.workflow) return "Reply finished.";
-    if (request.stage === "review") return "Review complete — read the findings above.";
-    return request.outcome?.decision === "handoff" ? "Work finished." : "Reply finished.";
+    // A handoff reports the work finished, a review's as an implementation's.
+    if (request.outcome?.decision === "handoff") return "Work finished.";
+    return request.stage === "review" ? "Review complete — read the findings above." : "Reply finished.";
   }
   if (request.delivery === "routing") return "Choosing the recipient with Router…";
   if (request.delivery === "failed") return "Request not sent";

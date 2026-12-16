@@ -185,13 +185,9 @@ function assistantPlanReviewMessage({ review = "", deslop = "", fullTestSuite = 
   return [planReviewInstructions(fullTestSuite), review, deslop].filter(Boolean).join("\n\n");
 }
 
-/** Senior's verification after a review an explicitly chosen Junior did, with no plan involved. */
-const ASSISTANT_SENIOR_VERIFICATION_MESSAGE = "Senior verification: Check the preceding review's findings and fixes against my request and accepted steering. Inspect the implementation and evidence, fix in-scope issues and run relevant checks. Report findings, fixes, actual checks and anything unverified.";
-
 export {
   ASSISTANT_FINISHING_DEFAULTS,
   ASSISTANT_NO_FINISHING,
-  ASSISTANT_SENIOR_VERIFICATION_MESSAGE,
   AUTO_SAVE_SETTING,
   FULL_TEST_SUITE_ID,
   FULL_TEST_SUITE_SETTING,

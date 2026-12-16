@@ -9,7 +9,6 @@ import {
   assistantWorkflowMessageIds
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import {
-  ASSISTANT_SENIOR_VERIFICATION_MESSAGE,
   PLAN_ITEMS_TOGETHER,
   assistantPlanReviewMessage
 } from "@local/vibe64-runtime/shared/assistantFinishing";
@@ -290,7 +289,6 @@ function createAssistantRoutingRecords({
     }
     if (handoff) lead = handoff.implementing ? ASSISTANT_PLAN_CHANGE_MESSAGE : ASSISTANT_PLAN_HANDOFF_MESSAGE;
     if (acting) lead = ASSISTANT_ACT_HANDOFF_MESSAGE;
-    if (stage === "review" && !planReview) lead = ASSISTANT_SENIOR_VERIFICATION_MESSAGE;
     let previous = `Previous outcome: ${state.outcome?.explanation || "The previous turn was interrupted or ended without a valid outcome."}`;
     if (handoff) previous = `The previous turn (${assistantModeLabel(handoff.role)}) handed this request to Senior and wrote no plan.`;
     if (acting) {
