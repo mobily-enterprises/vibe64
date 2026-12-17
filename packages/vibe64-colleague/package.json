@@ -71,9 +71,9 @@
     }
   },
   "dependencies": {
-    "@jskit-ai/assistant-core": "0.2.154",
-    "@jskit-ai/assistant-runtime": "0.2.170",
-    "@jskit-ai/assistant-voice": "0.2.170",
+    "@jskit-ai/assistant-core": "0.2.155",
+    "@jskit-ai/assistant-runtime": "0.2.171",
+    "@jskit-ai/assistant-voice": "0.2.171",
     "@jskit-ai/kernel": "0.2.58",
     "@jskit-ai/realtime": "0.2.106",
     "@jskit-ai/shell-web": "0.2.94",

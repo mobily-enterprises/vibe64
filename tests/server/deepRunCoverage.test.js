@@ -13,6 +13,7 @@ import {
   readWorkPlanPage
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { claudeTranscripts, codexTranscripts } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverageReads.js";
+import { deepRunLeavesOut } from "../../packages/vibe64-terminals/src/server/deepRunSources.js";
 
 // Live, 5 Dec 2026: in a "run all passes" deep run, helper agents only searched a part's 28 screen files (~4,400 lines),
 // said so, and the session agent ticked the part anyway. Measured from the agents' recorded tool calls, Security had read
@@ -45,7 +46,8 @@ const PLAN = [
 
 const git = async (root, args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
 
-async function fixture(t, { files = FILES, unmeasured = [] } = {}) {
+// leavesOut: the session's real choice of what a run leaves out, asked of Genesis (deepRunSources.js).
+async function fixture(t, { files = FILES, unmeasured = [], plan = PLAN, leavesOut = false } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-deep-run-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = path.join(root, "source");
@@ -68,7 +70,8 @@ async function fixture(t, { files = FILES, unmeasured = [] } = {}) {
     connectedRoots: [],
     transcripts: async () => transcripts,
     requestText: "Run every pass deeply.",
-    git
+    git,
+    ...(leavesOut ? { leavesOut: (request, scope) => deepRunLeavesOut({ sourceRoot: source, connectedRoots: [], request, scope }) } : {})
   };
   let calls = 0;
   // One recorded tool call in a Claude Code transcript: the call, then its result as the model received it.
@@ -95,7 +98,7 @@ async function fixture(t, { files = FILES, unmeasured = [] } = {}) {
     transcripts.helpers.push(file);
     return file;
   };
-  await manageWorkPlan(context, { operation: "new", text: PLAN }, "senior", { deepRun: async () => sources });
+  await manageWorkPlan(context, { operation: "new", text: plan }, "senior", { deepRun: async () => sources });
   // The agent's plan command, from a read of the whole pair.
   const agent = async (operation, role, extra = {}) => {
     const page = await readWorkPlanPage(context);
@@ -262,6 +265,33 @@ async function revisions(context) {
   const page = await readWorkPlanPage(context);
   return { expectedRevision: page.revision, expectedProgressRevision: page.progressRevision };
 }
+
+// Genesis 1.10.54: Review judges code and the Test pass judges tests, so a deep Review run's inventory leaves out the
+// files the project declares as tests (`## Test locations`, Genesis's `inspect tests`); every other pass's keeps them,
+// and a project that declares none keeps them for Review too.
+const STACK = "# Stack\n\n## Components\n\n- `nodejs`\n";
+const TESTED = { ...FILES, "tests/orders.test.js": "test();\n", "genesis/stack.md": `${STACK}\n## Test locations\n\n- \`tests/\`\n` };
+const deepPlan = (request, parts) => [`# ${request}`, "", `Deep run: ${request}`, "", ...parts, ""].join("\n");
+const CODE_PARTS = ["- [ ] Part 1: server", "  Files: `src/server/`, `README.md`", "- [ ] Part 2: client", "  Files: `src/client/`"];
+
+test("a deep Review leaves out the declared test files, and still needs every other file", async (t) => {
+  const f = await fixture(t, { files: TESTED, leavesOut: true, plan: deepPlan(REQUEST, CODE_PARTS) });
+  assert.deepEqual((await f.status()).parts.map((part) => part.files), [3, 2], "the test file is in no part's count");
+  await assert.rejects(
+    fixture(t, { files: TESTED, leavesOut: true, plan: deepPlan(REQUEST, CODE_PARTS.slice(0, 2)) }),
+    (error) => error.code === "vibe64_deep_run_inventory_mismatch" && /src\/client\/app\.js/u.test(error.message)
+  );
+});
+
+for (const [name, request, files] of [
+  ["a Review whose project declares no test locations", REQUEST, { ...TESTED, "genesis/stack.md": STACK }],
+  ["a Test pass", "Test pass the whole app deeply.", TESTED]
+]) test(`${name} still needs the test files`, async (t) => {
+  await assert.rejects(
+    fixture(t, { files, leavesOut: true, plan: deepPlan(request, CODE_PARTS) }),
+    (error) => error.code === "vibe64_deep_run_inventory_mismatch" && /tests\/orders\.test\.js/u.test(error.message)
+  );
+});
 
 test("only the person accepts a part as it is, with a reason the plan shows; completion needs every part read or accepted", async (t) => {
   const f = await fixture(t);

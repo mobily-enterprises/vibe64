@@ -2818,7 +2818,12 @@ the part naming it most specifically. When the plan is made
 `deep-run.json` beside the plan: the files Git shows in the source and each
 connected copy (`../connected/<name>/…`), without Genesis's own files,
 lockfiles, links and binaries, or the files changed since the commit
-(`deepRunInventory.js`). Every agent new, write and complete refuses
+(`deepRunInventory.js`). A Review run, as Genesis words Review's deep requests
+(its pass list's runs and since-base request), leaves out the files each
+repository declares as tests in its Stack's `## Test locations` (Genesis's
+`inspect tests`, `listGenesisProjectTests`; a copy's under its own prefix):
+Review judges code and the Test pass judges tests. Every other pass's run, and a
+repository that declares none, keeps them (`deepRunSources.js`). Every agent new, write and complete refuses
 (vibe64_deep_run_inventory_mismatch) parts that leave an inventory file out,
 name a file that is not there or name one file twice, and a plan worded like a
 deep run without the line (vibe64_deep_run_undeclared). Which files were read

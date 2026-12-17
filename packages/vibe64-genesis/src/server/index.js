@@ -105,6 +105,7 @@ const {
   inspectStackSection,
   inspectStackSections,
   inspectSubsystems,
+  inspectTests,
   inspectVerification,
   listStackPieces,
   listTemplates,
@@ -554,6 +555,24 @@ async function listGenesisPasses(options) {
 }
 
 /**
+ * The project's test files as its Stack declares them (`## Test locations`): Genesis's `inspect tests`, the Git-visible
+ * files at or below each entry, never a guess from names. `declared` is false, with no files, without the section, and
+ * for a folder that is no Genesis project (no genesis/stack.md), which declares none.
+ * @param {{ projectRoot: string, rootMode?: string }} options
+ * @returns {Promise<{ declared: boolean, files: string[] }>}
+ */
+async function listGenesisProjectTests(options) {
+  const result = await inspectGenesis(inspectTests, options).catch((error) => {
+    if (error?.code === "STACK_REQUIRED") return { declared: false, files: [] };
+    throw error;
+  });
+  if (typeof result?.declared !== "boolean" || !Array.isArray(result.files)) {
+    throw new Error("Genesis did not say which files the project declares as tests.");
+  }
+  return { declared: result.declared, files: result.files };
+}
+
+/**
  * Declares finished the pass or passes a completed plan ran, as Vibe64 does when it archives the plan: Genesis's
  * `passes done --request <the plan's request> --commit`. Genesis alone decides from the request which passes it ran;
  * it records them in the project's pass record and commits the record files alone ("Pass finished: ..."), with the
@@ -814,6 +833,7 @@ export {
   inspectGenesisAgentIntegrations,
   inspectGenesisSkills,
   listGenesisPasses,
+  listGenesisProjectTests,
   recordGenesisPassFinished,
   listGenesisStackPieces,
   listGenesisTemplates,

@@ -1,9 +1,49 @@
 // What a session's deep run is checked against (deepRunCoverage's DeepRunSources): its source and connected copies,
 // the session's read coverage, which says what its agents received, and what the person asked for in the running
-// request.
+// request, and what a Review run leaves out.
+import path from "node:path";
+import { listGenesisPasses, listGenesisProjectTests } from "@local/vibe64-genesis/server";
 import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { sessionReadCoverage, sessionTranscripts } from "./readCoverage/sessionReadCoverage.js";
+
+/**
+ * Whether `request` is one of the Review pass's deep runs, as Genesis words them: a run it offers (the whole app, or
+ * since its last completed run), or its deep run over the changes since a base commit, `scope`'s.
+ * @param {{ runs?: { request: string }[], sinceBase?: { deep?: string } } | undefined} review Genesis's Review pass
+ * @param {string} request the plan's `Deep run:` request
+ * @param {{ kind: string, commit?: string }} scope
+ */
+function isReviewRun(review, request, scope) {
+  if (!review) return false;
+  const asked = request.toLowerCase();
+  if ((review.runs || []).some((run) => run.request.toLowerCase() === asked)) return true;
+  const sinceBase = review.sinceBase?.deep;
+  return scope.kind === "since" && typeof sinceBase === "string" && sinceBase.replace("{base}", scope.commit).toLowerCase() === asked;
+}
+
+/**
+ * What a deep run's inventory leaves out: for the Review pass, the files each repository declares as tests (Genesis
+ * 1.10.54 judges tests in the Test pass and leaves them out of Review's deep inventory), each connected copy's under its
+ * own `../connected/<name>/` prefix; nothing for any other pass's run, and nothing a repository does not declare.
+ * @param {{ sourceRoot: string, connectedRoots: string[], request: string, scope: { kind: string, commit?: string },
+ *   listPasses?: typeof listGenesisPasses, listTests?: typeof listGenesisProjectTests }} run
+ * @returns {Promise<string[]>}
+ */
+async function deepRunLeavesOut({
+  sourceRoot, connectedRoots, request, scope, listPasses = listGenesisPasses,
+  listTests = listGenesisProjectTests
+}) {
+  const { passes } = await listPasses({ projectRoot: sourceRoot, connectedRoots, rootMode: "directory" });
+  if (!isReviewRun(passes.find((pass) => pass.id === "review"), request, scope)) return [];
+  const leftOut = [];
+  for (const root of [sourceRoot, ...connectedRoots]) {
+    const prefix = root === sourceRoot ? "" : path.relative(sourceRoot, root).split(path.sep).join("/");
+    const { files } = await listTests({ projectRoot: root, rootMode: "directory" });
+    for (const file of files) leftOut.push(prefix ? path.posix.join(prefix, file) : file);
+  }
+  return leftOut;
+}
 
 /**
  * @param {{ metadata?: Record<string, string> }} session the session, with its metadata
@@ -13,9 +53,12 @@ import { sessionReadCoverage, sessionTranscripts } from "./readCoverage/sessionR
  * @returns {import("./deepRunCoverage.js").DeepRunSources}
  */
 function deepRunSources(session, homes, sessionRoot, request = null) {
+  const sourceRoot = sessionSourcePath(session);
+  const connectedRoots = sessionConnectedRoots(session);
   return {
-    sourceRoot: sessionSourcePath(session),
-    connectedRoots: sessionConnectedRoots(session),
+    sourceRoot,
+    connectedRoots,
+    leavesOut: (request, scope) => deepRunLeavesOut({ sourceRoot, connectedRoots, request, scope }),
     requestText: [request?.input?.displayMessage, request?.input?.message, ...(request?.steering || []).map((entry) => entry?.text)]
       .filter((text) => typeof text === "string").join("\n"),
     transcripts: () => sessionTranscripts(session, homes),
@@ -23,4 +66,4 @@ function deepRunSources(session, homes, sessionRoot, request = null) {
   };
 }
 
-export { deepRunSources };
+export { deepRunLeavesOut, deepRunSources };

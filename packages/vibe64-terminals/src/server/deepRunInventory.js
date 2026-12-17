@@ -45,10 +45,16 @@ const nulList = (stdout) => stdout.split("\0").filter(Boolean);
 /**
  * The run's inventory, sorted.
  * @param {{ sourceRoot: string, connectedRoots?: string[], scope: { kind: "whole" } | { kind: "since", commit: string },
- *   git?: (root: string, args: string[]) => Promise<string> }} options
+ *   leaveOut?: string[], git?: (root: string, args: string[]) => Promise<string> }} options leaveOut: files the run's pass
+ *   leaves out, named as the inventory names them (a Review run's declared test files)
  * @returns {Promise<string[]>}
  */
-async function deepRunInventory({ sourceRoot, connectedRoots = [], scope, git = sourceGit }) {
+async function deepRunInventory({ sourceRoot, connectedRoots = [], scope, leaveOut = [], git = sourceGit }) {
+  const left = new Set(leaveOut);
+  return (await listedInventory({ sourceRoot, connectedRoots, scope, git })).filter((file) => !left.has(file));
+}
+
+async function listedInventory({ sourceRoot, connectedRoots, scope, git }) {
   if (scope.kind === "since") {
     const changed = nulList(await git(sourceRoot, ["diff", "--name-only", "-z", scope.commit, "--"])).filter(sourcePath);
     return (await keepText(sourceRoot, "", changed)).sort();

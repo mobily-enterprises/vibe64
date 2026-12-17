@@ -96,7 +96,11 @@ async function startRecord(plan, sources, coverage) {
     scope: plan.scope,
     startedAt,
     inventory: await deepRunInventory({
-      sourceRoot: sources.sourceRoot, connectedRoots: sources.connectedRoots, scope: plan.scope, git: sources.git
+      sourceRoot: sources.sourceRoot,
+      connectedRoots: sources.connectedRoots,
+      scope: plan.scope,
+      git: sources.git,
+      leaveOut: sources.leavesOut ? await sources.leavesOut(plan.request, plan.scope) : []
     }),
     window: { marker },
     // For release 26, which reads its own cursors: the run starts at the marker, with no reads of its own.
@@ -195,6 +199,8 @@ function unreadRefusal(parts, covered) {
  * @property {() => Promise<{ main: string[], helpers: string[], unmeasured?: string[] }>} transcripts the session
  *   agent's transcripts, its helper agents', and the engines in use whose reads Vibe64 cannot measure
  * @property {string} [requestText] what the person asked for in the running request
+ * @property {(request: string, scope: object) => Promise<string[]>} [leavesOut] the files the run's pass leaves out of its
+ *   inventory (deepRunSources' deepRunLeavesOut: a Review run's declared test files)
  * @property {(root: string, args: string[]) => Promise<string>} [git]
  * @property {{ read: Function, mark: Function }} [coverage] the session's read coverage; without it, one kept beside the
  *   plan over `transcripts`
