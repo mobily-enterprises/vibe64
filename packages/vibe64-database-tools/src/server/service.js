@@ -113,9 +113,14 @@ function createService({
       const schema = await sessionDatabase.currentSchema(context);
       const overview = await readDataOverview(context.session);
       const reference = (value) => dataOverviewReference(schema, value);
-      const relationships = schema.relationships.map((relationship) => ({ ...relationship, reference: reference(relationship.id) }));
+      // Partitions are part of their parent table (dataOverviewCoverage), so the overview leaves them, and the
+      // relationships the database copies onto each, out.
+      const partitions = new Set(schema.tables.filter((table) => table.partitionOf).map((table) => table.qualifiedName));
+      const tables = schema.tables.filter((table) => !partitions.has(table.qualifiedName));
+      const relationships = schema.relationships.filter((relationship) => !partitions.has(relationship.sourceTable))
+        .map((relationship) => ({ ...relationship, reference: reference(relationship.id) }));
       const coverage = dataOverviewCoverage({
-        tables: schema.tables.map((table) => ({ qualifiedName: reference(table.qualifiedName) })),
+        tables: tables.map((table) => ({ qualifiedName: reference(table.qualifiedName) })),
         relationships: relationships.map((relationship) => ({ id: relationship.reference }))
       }, overview.definition);
       return {
@@ -128,7 +133,7 @@ function createService({
           database: schema.database,
           engine: schema.engine,
           refreshedAt: schema.refreshedAt,
-          tables: schema.tables.map((table) => ({
+          tables: tables.map((table) => ({
             reference: reference(table.qualifiedName),
             qualifiedName: table.qualifiedName,
             kind: table.kind,

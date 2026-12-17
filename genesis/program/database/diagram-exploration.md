@@ -218,7 +218,13 @@ A MySQL definition that names tables with a database prefix is invalid: the UI
 shows that MySQL table references must omit the database name and keeps all
 physical tables available, while the authoring command still returns the
 original definition. Reads never rewrite project source or guess that a missing
-table was renamed. Unassigned
+table was renamed. A PostgreSQL partition is part of its parent table, which
+the schema inspector reads from the catalog (`pg_inherits`, partitions only)
+and records as the partition's `partitionOf`, its root table through nested
+partitioning. The definition lists only the parent; partitions, however many
+are added or dropped, are left out of the overview's schema and coverage and
+never count as Other tables or missing. MySQL's partitions are not tables of
+their own and SQLite has none. Unassigned
 tables appear under Other tables, and missing references remain visible as a
 warning until reviewed. An invalid definition falls back to all tables in Other
 tables with its error visible. Opening each actor exposes every current table

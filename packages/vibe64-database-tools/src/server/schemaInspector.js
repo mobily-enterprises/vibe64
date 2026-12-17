@@ -12,7 +12,10 @@ const postgresTablesQuery = (knex) => knex.raw(`
       WHEN c.relkind IN ('r', 'p', 'f') THEN true
       WHEN c.relkind = 'v' THEN COALESCE(v.is_updatable = 'YES', false)
       ELSE false
-    END AS is_updatable
+    END AS is_updatable,
+    CASE WHEN c.relispartition THEN (
+      SELECT i.inhparent::text FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid
+    ) END AS partition_parent_id
   FROM pg_catalog.pg_class c
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
   LEFT JOIN information_schema.views v
@@ -382,6 +385,15 @@ async function inspectPostgresSchema(knex, connection = {}) {
   const tables = tableRows.map((record) => normalizedTable(record, postgresTableKind(record.relkind)));
   const byKey = new Map(tables.map((table) => [tableKey(table.schema, table.name), table]));
   const byId = new Map(tables.map((table) => [table.physicalId, table]));
+  // A partition is part of its parent table, as the catalog says (pg_inherits, for partitions only): it names the root
+  // table it belongs to, through nested partitioning, as far up as this login can see.
+  const parents = new Map(tableRows.filter((record) => record.partition_parent_id)
+    .map((record) => [toText(record.table_id), toText(record.partition_parent_id)]));
+  for (const table of tables) {
+    let root = null;
+    for (let id = parents.get(table.physicalId); byId.has(id); id = parents.get(id)) root = byId.get(id);
+    if (root) table.partitionOf = root.qualifiedName;
+  }
 
   for (const record of columnRows) {
     const table = byKey.get(tableKey(record.schema_name, record.table_name));
