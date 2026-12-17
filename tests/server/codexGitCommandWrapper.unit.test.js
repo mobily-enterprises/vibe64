@@ -1,0 +1,426 @@
+// The generated git, gh and vibe64-github wrapper as a process: how it is written, which control identity it takes,
+// the request it sends, the answers it reads, the stdin it reads, and how it runs real Git as the answer says.
+
+import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { chmod, open, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import net from "node:net";
+import path from "node:path";
+import test from "node:test";
+import { pathToFileURL } from "node:url";
+
+import { VIBE64_RUNTIME_NAMESPACE_ENV } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
+import { prepareCodexGitCommand } from "@local/vibe64-terminals/server/codexGitCommand";
+import { realGitPath } from "../../packages/vibe64-terminals/src/server/codexGitCommandLocal.js";
+import { agentShellEnv, runWithOpenStdin } from "./codexGitCommandFixtures.js";
+import { withTemporaryRoot } from "./vibe64TestHelpers.js";
+
+process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
+
+const SPEC_LINE = "Before you report it or repeat a write: vibe64-helper spec managed-git\n";
+
+// The session's wrappers, served by a stand-in command service that records each request and answers as `answer`
+// says.
+async function prepareWrappers(root, sessionId, answer = () => ({ ok: true, exitCode: 0, stdout: "ok" })) {
+  const calls = [];
+  const service = { answer };
+  const prepared = await prepareCodexGitCommand({
+    commandService: { logger: silentLogger,
+      async run(input) {
+        calls.push(input);
+        return service.answer(input);
+      }
+    },
+    env: { VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(root, "attachments") },
+    sessionId,
+    stateRoot: root
+  });
+  const shellEnv = agentShellEnv();
+  // A test run inside a session must not take its own agent shell for this one's.
+  delete shellEnv.VIBE64_CODEX_GIT_COMMAND_NO_STDIN_PARENT_PID;
+  return {
+    calls,
+    env: { ...shellEnv, HOME: root, GIT_CEILING_DIRECTORIES: path.dirname(root), ...prepared.env },
+    prepared,
+    service,
+    wrapper: (command) => path.join(prepared.hostWrapperDir, command)
+  };
+}
+
+// Runs one wrapper with its stdin a closed pipe holding `input`, or a file descriptor, killed at `limitMs`.
+function runWrapper(command, args, { cwd, env, input = "", stdin, limitMs = 8000 }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd, env, killSignal: "SIGKILL", timeout: limitMs, stdio: [stdin ?? "pipe", "pipe", "pipe"]
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    child.once("error", reject);
+    child.once("close", (exitCode, signal) => resolve({ exitCode, pid: child.pid, signal, stderr, stdout }));
+    if (stdin === undefined) {
+      child.stdin.on("error", () => {});
+      child.stdin.end(input);
+    }
+  });
+}
+
+async function withFileStdin(filePath, callback) {
+  const handle = await open(filePath, "r");
+  try {
+    return await callback(handle.fd);
+  } finally {
+    await handle.close();
+  }
+}
+
+// A control socket answering with raw bytes: `respond(socket, request)` gets each whole request's head lines and
+// JSON body.
+async function rawControl(root, name, respond) {
+  const requests = [];
+  const sockets = new Set();
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+    socket.on("error", () => {});
+    let bytes = Buffer.alloc(0);
+    let answered = false;
+    socket.on("data", (chunk) => {
+      bytes = Buffer.concat([bytes, chunk]);
+      const split = bytes.indexOf("\r\n\r\n");
+      if (answered || split < 0) return;
+      const lines = bytes.subarray(0, split).toString("latin1").split("\r\n");
+      const length = Number(/^content-length:\s*(\d+)/imu.exec(lines.join("\n"))?.[1] || 0);
+      if (bytes.length < split + 4 + length) return;
+      answered = true;
+      const request = { body: JSON.parse(bytes.subarray(split + 4, split + 4 + length).toString("utf8")), lines };
+      requests.push(request);
+      respond(socket, request);
+    });
+  });
+  const socketPath = path.join(root, `${name}.sock`);
+  server.listen(socketPath);
+  await once(server, "listening");
+  return {
+    requests,
+    socketPath,
+    async close() {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  };
+}
+
+function jsonResponse(payload) {
+  const body = Buffer.from(typeof payload === "string" ? payload : JSON.stringify(payload));
+  return Buffer.concat([Buffer.from(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n`), body]);
+}
+
+function identityEnv(socketPath, { generationId = "raw-generation", sessionId = "raw-session", token = "raw-token" } = {}) {
+  return {
+    VIBE64_CODEX_GIT_COMMAND_GENERATION: generationId,
+    VIBE64_CODEX_GIT_COMMAND_SESSION_ID: sessionId,
+    VIBE64_CODEX_GIT_COMMAND_SOCKET: socketPath,
+    VIBE64_CODEX_GIT_COMMAND_TOKEN: token
+  };
+}
+
+test("git, gh and vibe64-github are written executable, and a wrapper whose mode alone changed is repaired in place", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { prepared } = await prepareWrappers(root, "mode-session");
+    for (const command of ["git", "gh", "vibe64-github"]) {
+      assert.equal((await stat(path.join(prepared.hostWrapperDir, command))).mode & 0o777, 0o755, command);
+    }
+    const gh = path.join(prepared.hostWrapperDir, "gh");
+    const past = new Date("2026-01-02T03:04:05Z");
+    await chmod(gh, 0o644);
+    await utimes(gh, past, past);
+    await prepareWrappers(root, "mode-session");
+    const repaired = await stat(gh);
+    assert.equal(repaired.mode & 0o777, 0o755);
+    assert.equal(repaired.mtimeMs, past.getTime(), "its content was not written again");
+  });
+});
+
+test("a wrapper linked under another name refuses to run", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { calls, env, wrapper } = await prepareWrappers(root, "name-session");
+    const other = path.join(root, "hub");
+    await symlink(wrapper("git"), other);
+    const result = await runWrapper(other, ["status"], { cwd: root, env });
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.stderr, "Codex git command wrapper was invoked with an unsupported command.\n");
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("the wrapper sends one POST naming the route, with exactly the command's fields, trimmed identity and forwarded Git names", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { env, wrapper } = await prepareWrappers(root, "request-session");
+    const control = await rawControl(root, "request", (socket) => socket.end(jsonResponse({ ok: true, exitCode: 0, stdout: "sent" })));
+    try {
+      const padded = Object.fromEntries(Object.entries(identityEnv(control.socketPath)).map(([name, value]) => [name, `  ${value}\t`]));
+      const result = await runWrapper(wrapper("gh"), ["issue", "list"], {
+        cwd: root,
+        env: { ...env, ...padded, VIBE64_CODEX_GIT_COMMAND_CONTRACT_VERSION: "7", FOO: "bar", GIT_DIR: "x", GIT_TRACE: "1" }
+      });
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.equal(result.stdout, "sent");
+      const [{ body, lines }] = control.requests;
+      assert.deepEqual(lines, [
+        "POST /codex-git-command/run HTTP/1.1",
+        "Host: localhost",
+        "Content-Type: application/json",
+        `Content-Length: ${Buffer.byteLength(JSON.stringify(body))}`,
+        "Connection: close"
+      ]);
+      assert.deepEqual(Object.keys(body).sort(),
+        ["args", "command", "cwd", "env", "generationId", "inputBase64", "runsLocally", "sessionId", "token"]);
+      assert.deepEqual(body.env, { GIT_DIR: "x" });
+      assert.equal(body.generationId, "raw-generation");
+      assert.equal(body.sessionId, "raw-session");
+      assert.equal(body.token, "raw-token");
+    } finally {
+      await control.close();
+    }
+  });
+});
+
+test("a complete environment identity is used over any control file; an incomplete or unreadable file falls back to the environment", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { env, prepared, wrapper } = await prepareWrappers(root, "identity-session");
+    const controlFile = path.join(prepared.hostWrapperDir, "controls", "git.json");
+    const control = await rawControl(root, "identity", (socket) => socket.end(jsonResponse({ ok: true, exitCode: 0, stdout: "answered" })));
+    const gh = (extra) => runWrapper(wrapper("gh"), ["issue", "list"], { cwd: root, env: { ...env, ...extra } });
+    try {
+      const fileIdentity = { generationId: "file-generation", sessionId: "file-session", socketPath: control.socketPath, token: "file-token" };
+      for (const content of ["not json{", JSON.stringify(fileIdentity)]) {
+        await writeFile(controlFile, content);
+        const result = await gh(identityEnv(control.socketPath, { sessionId: "env-session" }));
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.equal(control.requests.at(-1).body.sessionId, "env-session");
+      }
+      // The environment's identity is incomplete (a blanked token): a complete file names the control.
+      const result = await gh(identityEnv(control.socketPath, { token: "" }));
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.equal(control.requests.at(-1).body.sessionId, "file-session");
+      const requests = control.requests.length;
+      for (const content of ["not json{", JSON.stringify({ ...fileIdentity, token: "   " }), JSON.stringify({ ...fileIdentity, generationId: 5 })]) {
+        await writeFile(controlFile, content);
+        const refused = await gh(identityEnv(control.socketPath, { token: "" }));
+        assert.equal(refused.exitCode, 1, content);
+        assert.match(refused.stderr, /^vibe64_agent_control_unavailable: Managed Git control identity is unavailable\./u, content);
+      }
+      assert.equal(control.requests.length, requests, "nothing was sent without a complete identity");
+    } finally {
+      await control.close();
+    }
+  });
+});
+
+test("vibe64-github never reads stdin, and gh sends a regular file given as stdin", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { calls, env, wrapper } = await prepareWrappers(root, "file-stdin-session");
+    const inputFile = path.join(root, "input.txt");
+    await writeFile(inputFile, "file payload");
+    const github = await withFileStdin(inputFile, (fd) => runWrapper(wrapper("vibe64-github"), ["refresh"], { cwd: root, env, stdin: fd }));
+    assert.equal(github.exitCode, 0, github.stderr);
+    assert.equal(calls.at(-1).command, "vibe64-github");
+    assert.equal(calls.at(-1).inputBase64, "");
+    const openPipe = await runWithOpenStdin(wrapper("vibe64-github"), ["refresh"], { cwd: root, env });
+    assert.equal(openPipe.exitCode, 0, openPipe.stderr);
+    assert.equal(openPipe.fallbackEndedInput, false);
+    assert.equal(calls.at(-1).inputBase64, "");
+    const gh = await withFileStdin(inputFile, (fd) => runWrapper(wrapper("gh"), ["issue", "list"], { cwd: root, env, stdin: fd }));
+    assert.equal(gh.exitCode, 0, gh.stderr);
+    assert.equal(Buffer.from(calls.at(-1).inputBase64, "base64").toString("utf8"), "file payload");
+  });
+});
+
+test("gh reads a piped stdin only for a command that takes its input, and git only for fetch --stdin", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { calls, env, wrapper } = await prepareWrappers(root, "pipe-stdin-session");
+    // Node reads --env-file from the whole command line, the wrapper's own arguments too, and stops when the file is
+    // missing.
+    await writeFile(path.join(root, "values.env"), "");
+    for (const [command, args] of [
+      ["gh", ["api", "--input=-", "repos/o/r/issues"]],
+      ["gh", ["api", "-F", "body=@-", "repos/o/r/issues"]],
+      ["gh", ["secret", "set", "NAME"]],
+      ["gh", ["variable", "set", "NAME", "--repo", "o/r"]],
+      ["gh", ["ssh-key", "add"]],
+      ["gh", ["gpg-key", "add"]],
+      ["gh", ["gist", "create"]],
+      ["gh", ["workflow", "run", "ci.yml", "--json"]],
+      ["git", ["fetch", "--stdin", "origin"]]
+    ]) {
+      const result = await runWrapper(wrapper(command), args, { cwd: root, env, input: "piped input" });
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.equal(Buffer.from(calls.at(-1).inputBase64, "base64").toString("utf8"), "piped input", `${command} ${args.join(" ")}`);
+    }
+    for (const args of [
+      ["secret", "set", "NAME", "-b", "value"],
+      ["secret", "set", "NAME", "--body=value"],
+      ["variable", "set", "NAME", "-f", "values.env"],
+      ["secret", "set", "--env-file", "values.env"],
+      ["ssh-key", "add", "key.pub"],
+      ["gpg-key", "add", "key.asc"],
+      ["gist", "create", "notes.txt"],
+      ["workflow", "run", "ci.yml"]
+    ]) {
+      const result = await runWithOpenStdin(wrapper("gh"), args, { cwd: root, env });
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.equal(result.fallbackEndedInput, false, `gh ${args.join(" ")} waited for its stdin`);
+      assert.equal(calls.at(-1).inputBase64, "");
+    }
+  });
+});
+
+test("the wrapper reports a connection error outside the control's own codes as it is", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { env, wrapper } = await prepareWrappers(root, "enotdir-session");
+    const file = path.join(root, "plain-file");
+    await writeFile(file, "");
+    const socketPath = path.join(file, "control.sock");
+    const result = await runWrapper(wrapper("gh"), ["issue", "list"], { cwd: root, env: { ...env, ...identityEnv(socketPath) } });
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.stderr, `connect ENOTDIR ${socketPath}\n`);
+  });
+});
+
+test("the wrapper reads chunked answers, answers with no length as they arrive, and refuses a body that is no object", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { env, wrapper } = await prepareWrappers(root, "response-session");
+    const answer = JSON.stringify({ ok: true, exitCode: 0, stdout: "chunked answer" });
+    const chunked = `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n${(10).toString(16)}\r\n${answer.slice(0, 10)}\r\n`
+      + `${(answer.length - 10).toString(16)}\r\n${answer.slice(10)}\r\n0\r\n\r\n`;
+    const responses = [
+      (socket) => socket.end(chunked),
+      // The last chunk's final byte comes in a later write, which needs a pause to arrive on its own.
+      (socket) => {
+        socket.write(chunked.slice(0, -1));
+        setTimeout(() => socket.end("\n"), 100);
+      },
+      // No Content-Length and no chunks: whatever came with the head is the answer, the connection still open.
+      (socket) => socket.write(`HTTP/1.1 200 OK\r\n\r\n${JSON.stringify({ ok: true, exitCode: 0, stdout: "unframed answer" })}`),
+      (socket) => socket.end(jsonResponse("[]"))
+    ];
+    const control = await rawControl(root, "response", (socket) => responses.shift()(socket));
+    const gh = () => runWrapper(wrapper("gh"), ["issue", "list"], { cwd: root, env: { ...env, ...identityEnv(control.socketPath) } });
+    try {
+      for (const expected of ["chunked answer", "chunked answer", "unframed answer"]) {
+        const result = await gh();
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.equal(result.stdout, expected);
+      }
+      const array = await gh();
+      assert.equal(array.exitCode, 1);
+      assert.match(array.stderr, /^vibe64_codex_git_command_response_invalid: Managed Git returned an incomplete response\./u);
+    } finally {
+      await control.close();
+    }
+  });
+});
+
+test("an answer's local plan runs real Git for git only: its program, environment and config, the shell's editor kept", async () => {
+  await withTemporaryRoot(async (root) => {
+    const git = realGitPath();
+    const plan = {
+      git,
+      env: { PROBE: "from-plan" },
+      config: [["alias.probe", "!printf '%s|%s|%s' \"$PROBE\" \"$GIT_CONFIG_COUNT\" \"$GIT_EDITOR\""]]
+    };
+    const { env, service, wrapper } = await prepareWrappers(root, "local-plan-session", () => ({ ok: true, exitCode: 0, stdout: "gh answer", local: plan }));
+    const gh = await runWrapper(wrapper("gh"), ["probe"], { cwd: root, env });
+    assert.equal(gh.exitCode, 0, gh.stderr);
+    assert.equal(gh.stdout, "gh answer");
+    // A shell count that is no number starts the plan's config at 0.
+    const probe = await runWrapper(wrapper("git"), ["probe"], { cwd: root, env: { ...env, GIT_CONFIG_COUNT: "many", GIT_EDITOR: "shell-editor" } });
+    assert.equal(probe.exitCode, 0, probe.stderr);
+    assert.equal(probe.stdout, "from-plan|1|shell-editor");
+
+    service.answer = () => ({ ok: true, exitCode: 0, local: { ...plan, git: "git" } });
+    const relative = await runWrapper(wrapper("git"), ["probe"], { cwd: root, env });
+    assert.equal(relative.exitCode, 1);
+    assert.equal(relative.stderr, "vibe64_codex_git_command_response_invalid: Managed Git returned no Git program. The requested command was not submitted.\n");
+    service.answer = () => ({ ok: true, exitCode: 0, local: { ...plan, git: "/nonexistent/git" } });
+    const missing = await runWrapper(wrapper("git"), ["probe"], { cwd: root, env });
+    assert.equal(missing.exitCode, 1);
+    assert.equal(missing.stderr, "vibe64_codex_git_command_git_missing: Git could not start (ENOENT).\n");
+  });
+});
+
+test("real Git takes the wrapper's own process, or runs as its child with stdin, exit code and signals passed through", async () => {
+  await withTemporaryRoot(async (root) => {
+    const plan = {
+      git: realGitPath(),
+      config: [
+        ["alias.parent", "!printf '%s' \"$PPID\""],
+        ["alias.echo", "!f() { cat; }; f"],
+        ["alias.fail", "!exit 7"],
+        ["alias.killed", "!kill -KILL $PPID"],
+        ["alias.wait", "!trap 'echo got-term; exit 0' TERM; echo ready; i=0; while [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done"]
+      ]
+    };
+    const { calls, env, wrapper } = await prepareWrappers(root, "exec-session", () => ({ ok: true, exitCode: 0, local: plan }));
+    const parent = await runWrapper(wrapper("git"), ["parent"], { cwd: root, env });
+    assert.equal(parent.exitCode, 0, parent.stderr);
+    assert.equal(parent.stdout, String(parent.pid), "Git replaced the wrapper's process");
+
+    // fetch --stdin's input, already read, reaches Git through a pipe.
+    const fetched = await runWrapper(wrapper("git"), ["echo", "fetch", "--stdin"], { cwd: root, env, input: "fetch input" });
+    assert.equal(fetched.exitCode, 0, fetched.stderr);
+    assert.equal(fetched.stdout, "fetch input");
+    assert.equal(Buffer.from(calls.at(-1).inputBase64, "base64").toString("utf8"), "fetch input");
+
+    // Without process.execve, Git runs as the wrapper's child.
+    const probe = path.join(root, "no-execve.mjs");
+    await writeFile(probe, "delete process.execve;\n");
+    const childEnv = { ...env, NODE_OPTIONS: `--import=${pathToFileURL(probe).href}` };
+    const echoed = await runWrapper(wrapper("git"), ["echo"], { cwd: root, env: childEnv, input: "inherited input" });
+    assert.equal(echoed.exitCode, 0, echoed.stderr);
+    assert.equal(echoed.stdout, "inherited input");
+    const failed = await runWrapper(wrapper("git"), ["fail"], { cwd: root, env: childEnv });
+    assert.equal(failed.exitCode, 7);
+    const killed = await runWrapper(wrapper("git"), ["killed"], { cwd: root, env: childEnv });
+    assert.equal(killed.signal, "SIGKILL", "Git's signal is the wrapper's");
+
+    const child = spawn(wrapper("git"), ["wait"], { cwd: root, env: childEnv, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let terminated = false;
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      if (!terminated && stdout.startsWith("ready\n")) {
+        terminated = true;
+        child.kill("SIGTERM");
+      }
+    });
+    const [exitCode, signal] = await once(child, "close");
+    assert.equal(stdout, "ready\ngot-term\n", stderr);
+    assert.equal(signal, "SIGTERM", `exit ${exitCode}`);
+  });
+});
+
+test("the wrapper reports a timeout, a platform failure and an ordinary failure each in its own words", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { env, service, wrapper } = await prepareWrappers(root, "failure-session");
+    for (const [answer, stderr, exitCode] of [
+      [{ ok: false, timedOut: true }, "vibe64_codex_git_command_timed_out: Managed Git command timed out.\n"
+        + "The command's effects are unconfirmed. Check the result before retrying a write.\n" + SPEC_LINE, 1],
+      [{ ok: false, error: "Plain platform failure." }, `Plain platform failure.\n${SPEC_LINE}`, 1],
+      [{ ok: false, code: "vibe64_platform_broke", error: "Hidden error.", stderr: "own stderr\n" }, `own stderr\n${SPEC_LINE}`, 1],
+      [{ ok: false, code: "vibe64_codex_git_command_failed", error: "Hidden error.", exitCode: 2, stderr: "git says no\n",
+        diagnostic: { commandSubmitted: true, stage: "command" } }, "git says no\n", 2]
+    ]) {
+      service.answer = () => answer;
+      const result = await runWrapper(wrapper("gh"), ["issue", "list"], { cwd: root, env });
+      assert.equal(result.stderr, stderr);
+      assert.equal(result.exitCode, exitCode);
+    }
+  });
+});

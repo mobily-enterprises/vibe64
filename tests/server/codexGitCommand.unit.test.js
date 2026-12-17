@@ -2,10 +2,9 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { prepareAgentHelperCommand } from "../../packages/vibe64-terminals/src/server/agentHelperCommand.js";
@@ -26,11 +25,9 @@ import {
   VIBE64_RUNTIME_NAMESPACE_ENV
 } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
 import {
-  SESSION_SOURCE_PATH_AUTHORITY_MANAGED,
   sessionTempPath
 } from "@local/vibe64-core/server/sessionSourcePath";
 import {
-  createCodexGitCommandService,
   prepareCodexGitCommand
 } from "@local/vibe64-terminals/server/codexGitCommand";
 import { PUSH_CHECK_ENV, PUSH_CHECK_HOOKS_DIR, PUSH_CHECK_SCRIPT } from "../../packages/vibe64-terminals/src/server/gitPushCheck.js";
@@ -38,137 +35,21 @@ import {
   withTemporaryRoot,
   projectServiceCollaborators
 } from "./vibe64TestHelpers.js";
-import { endChildInput } from "./childInputTestHelpers.js";
+import {
+  agentShellEnv,
+  credentialGateway,
+  githubSession,
+  identityGateway,
+  runNodeProgramBounded,
+  runProcessWithInput,
+  runWithOpenStdin,
+  serviceForSession,
+  sessionSource,
+  temporaryFolderFixture,
+  withEditorTemp
+} from "./codexGitCommandFixtures.js";
 
 process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
-
-const SESSION_SOURCE_DESCRIPTOR_METADATA_NAMES = Object.freeze([
-  "base_commit",
-  "canonical_commit",
-  "repository_mode",
-  "source",
-  "source_kind",
-  "source_path",
-  "source_path_authority",
-  "source_removed"
-]);
-
-function runProcessWithInput(command, args = [], {
-  cwd = "",
-  env = process.env,
-  input = ""
-} = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      cwd,
-      env,
-      stdio: ["pipe", "pipe", "pipe"]
-    });
-    const stderrChunks = [];
-    const stdoutChunks = [];
-    child.stdout.on("data", (chunk) => {
-      stdoutChunks.push(chunk);
-    });
-    child.stderr.on("data", (chunk) => {
-      stderrChunks.push(chunk);
-    });
-    child.once("error", reject);
-    child.once("close", (exitCode, signal) => {
-      const stdoutBytes = Buffer.concat(stdoutChunks);
-      const stderrBytes = Buffer.concat(stderrChunks);
-      resolve({ exitCode, signal, stderr: stderrBytes.toString("utf8"), stdout: stdoutBytes.toString("utf8"), stderrBytes, stdoutBytes });
-    });
-    endChildInput(child, input);
-  });
-}
-
-function sessionSource(root = "", sessionId = "session-1", metadata = {}) {
-  const sourcePath = path.join(root, "managed", "sessions", "active", sessionId, "source");
-  return {
-    id: sessionId,
-    metadata: {
-      source_kind: "session_clone",
-      source_path: sourcePath,
-      source_path_authority: SESSION_SOURCE_PATH_AUTHORITY_MANAGED,
-      ...metadata
-    },
-    sessionId
-  };
-}
-
-function githubSession(root = "", sessionId = "github-session") {
-  const user = currentOsUser();
-  const session = sessionSource(root, sessionId, {
-    github_repository: "owner/repo",
-    source_remote_url: "https://github.com/owner/repo.git"
-  });
-  Object.assign(session.metadata, {
-    session_git_command_actor_reason: "unit-test",
-    session_git_command_actor_scope: "user",
-    session_git_command_actor_session_id: sessionId,
-    session_git_command_actor_source_root: session.metadata.source_path,
-    session_git_command_actor_thread_id: "thread-1",
-    session_git_command_actor_user_key: user.username,
-    session_git_command_actor_workdir: session.metadata.source_path
-  });
-  return session;
-}
-
-function serviceForSession(session = {}, {
-  authorizeActorAccess = null,
-  commandBudgetMs,
-  env = process.env,
-  logger = silentLogger,
-  metadataReads = null,
-  now,
-  currentProjectSlug = () => "",
-  readCurrentProject,
-  refreshGithub,
-  runGatewayCommand
-} = {}) {
-  return createCodexGitCommandService({
-    authorizeActorAccess,
-    commandBudgetMs,
-    env,
-    logger,
-    now,
-    project: {
-      currentProjectSlug,
-      readCurrentProject,
-      refreshGithub,
-      async createSessionStore() {
-        return {
-          async mutateSession(sessionId, operation) {
-            assert.equal(sessionId, session.sessionId);
-            return operation();
-          },
-          async readMetadataValue(sessionId, name) {
-            assert.equal(sessionId, session.sessionId);
-            metadataReads?.push(name);
-            return session.metadata?.[name] || "";
-          },
-          async writeMetadataValue(sessionId, name, value) {
-            assert.equal(sessionId, session.sessionId);
-            session.metadata[name] = value;
-          },
-          async readSessionSourceDescriptor(sessionId) {
-            assert.equal(sessionId, session.sessionId);
-            return {
-              metadata: Object.fromEntries(
-                SESSION_SOURCE_DESCRIPTOR_METADATA_NAMES.map((name) => [
-                  name,
-                  session.metadata?.[name] || ""
-                ])
-              ),
-              sessionId
-            };
-          }
-        };
-      }
-    },
-    runGatewayCommand
-  });
-}
 
 test("GitHub refresh uses the managed socket and publishes only its bound project", async () => {
   await withTemporaryRoot(async (root) => {
@@ -361,33 +242,6 @@ test("Codex recognizes a GitHub session from its source remote URL", async () =>
     assert.equal(gatewayCalls[2].gitAuthToken, "secret-github-token");
   });
 });
-
-// A child whose stdin is an open pipe nobody writes or closes, as Node's async execFile and spawn leave it.
-function runWithOpenStdin(command, args, { cwd, env }) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
-    let fallbackEndedInput = false;
-    let stderr = "";
-    let stdout = "";
-    const fallback = setTimeout(() => {
-      fallbackEndedInput = true;
-      child.stdin.end("late input");
-    }, 5000);
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk.toString("utf8");
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString("utf8");
-    });
-    child.stdin.on("error", () => {});
-    child.once("error", reject);
-    child.once("close", (exitCode, signal) => {
-      clearTimeout(fallback);
-      child.stdin.destroy();
-      resolve({ exitCode, fallbackEndedInput, signal, stderr, stdout });
-    });
-  });
-}
 
 test("Codex Git wrapper transports the complete command request, and stdin only to a command that reads it", async () => {
   await withTemporaryRoot(async (root) => {
@@ -951,16 +805,6 @@ test("Codex rejects gh for a non-GitHub session", async () => {
   });
 });
 
-// Who last spoke is the session's Git actor; their identity is their own Git name and email, read as one of their
-// commands where each person has their own account (as Save reads it).
-function identityGateway(calls, { unset = false } = {}) {
-  return async (request) => {
-    calls.push(request);
-    if (request.actor === "owner-user") return unset ? { ok: false, exitCode: 1, stdout: "" } : { ok: true, exitCode: 0, stdout: "user.name Ana Diaz\nuser.email ana@example.test\n" };
-    return { ok: true, exitCode: 0, stdout: "" };
-  };
-}
-
 test("local Git in a GitHub session runs in the session with no token, its commits naming the person who last spoke", async () => {
   await withTemporaryRoot(async (root) => {
     const session = githubSession(root);
@@ -1094,97 +938,6 @@ test("the AI's Git runs local commands in a connected copy without a credential,
     assert.equal(gatewayCalls.length, 0, "nothing ran in the editor");
   });
 });
-
-// An agent's shell has no Git or gh variables but Vibe64's own (commandBaseEnv): this process's environment without
-// those a test host sets for its own Git.
-function agentShellEnv() {
-  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:GIT|GH)_/u.test(name)));
-}
-
-// The editor's TMPDIR for one test, short as a host's is, which holds the
-// session's own temporary folder; it is removed with all in it.
-async function withEditorTemp(callback) {
-  const editorTemp = await realpath(await mkdtemp(path.join(tmpdir(), "v64-et-")));
-  const previous = process.env.TMPDIR;
-  process.env.TMPDIR = editorTemp;
-  try {
-    return await callback(editorTemp);
-  } finally {
-    if (previous === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = previous;
-    await rm(editorTemp, { force: true, recursive: true });
-  }
-}
-
-// A session's source with one commit, a connected copy, its own temporary
-// folder in the editor's TMPDIR, and another session beside it, with the
-// generated wrapper running through the real gateway.
-async function temporaryFolderFixture(root, editorTemp, { identity = {} } = {}) {
-  const session = sessionSource(root, "temp-session");
-  const source = session.metadata.source_path;
-  const sessionRoot = path.dirname(source);
-  const temp = sessionTempPath(source);
-  assert.equal(path.dirname(temp), editorTemp);
-  const copy = path.join(sessionRoot, "connected", "library");
-  const otherSource = path.join(root, "managed", "sessions", "active", "other-session", "source");
-  // The rest of the editor's TMPDIR, which every session's folder shares.
-  const sharedTemp = editorTemp;
-  const commit = "a".repeat(40);
-  session.metadata.connected_copies = JSON.stringify({
-    library: { repository: "acme/library", branch: "main", path: copy, baseCommit: commit, canonicalCommit: commit }
-  });
-  const plain = { GIT_CONFIG_NOSYSTEM: "1", HOME: root, PATH: process.env.PATH,
-    GIT_AUTHOR_NAME: "Fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid",
-    GIT_COMMITTER_NAME: "Fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid" };
-  for (const folder of [source, copy, otherSource]) {
-    await mkdir(folder, { recursive: true });
-    for (const args of [["init", "--quiet", "-b", "main"], ["commit", "--quiet", "--allow-empty", "-m", path.basename(folder)]]) {
-      const result = await runProcessWithInput("git", args, { cwd: folder, env: plain });
-      assert.equal(result.exitCode, 0, result.stderr);
-    }
-  }
-  await mkdir(temp, { mode: 0o770 });
-  const calls = [];
-  const service = serviceForSession(session, {
-    runGatewayCommand: (request) => {
-      calls.push(request);
-      return runVibe64Command(request);
-    }
-  });
-  const prepared = await prepareCodexGitCommand({
-    commandService: service,
-    env: { VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(root, "attachments") },
-    sessionId: session.sessionId,
-    stateRoot: root
-  });
-  const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
-  const git = (args, { cwd = temp, env = {} } = {}) => runProcessWithInput(path.join(prepared.hostWrapperDir, "git"), args, {
-    cwd,
-    env: { ...baseEnv, ...prepared.env, ...identity, ...env }
-  });
-  return { baseEnv, calls, copy, git, otherSource, plain, prepared, session, sharedTemp, source, temp };
-}
-
-// Runs `program` (an ES module) with Node, its `git` the session's wrapper, and kills it at `limitMs`.
-function runNodeProgramBounded(program, args, { cwd, env, limitMs }) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--input-type=module", "-e", program, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, limitMs);
-    child.once("error", reject);
-    child.once("close", (exitCode) => {
-      clearTimeout(timer);
-      resolve({ exitCode, stderr, stdout, timedOut });
-    });
-  });
-}
 
 // Node's async execFile and spawn leave a child's stdin an open pipe nobody writes: a test fixture's `git init` hung
 // for ever while the wrapper read all stdin before sending the command.
@@ -1791,39 +1544,6 @@ test("Save of a Vibe64 Git session commits under the saving person's own Git ide
     assert.equal(gatewayCalls.length, 0);
   });
 });
-
-// Load review 2026-10-29: each GitHub session-work check ran `gh auth token`
-// and `git config` as the person before its own job, three managed jobs where
-// one does the work. The server's update probe runs every 30 seconds.
-function credentialGateway({
-  commandResult = { exitCode: 0, ok: true, stdout: "" },
-  identityResult = () => ({ exitCode: 0, ok: true, stdout: "user.name Ana Diaz\nuser.email ana@example.test\n" })
-} = {}) {
-  const calls = { command: 0, identity: 0, repositoryConfig: 0, token: 0 };
-  const executions = [];
-  return {
-    calls,
-    executions,
-    async runGatewayCommand(request) {
-      executions.push({ args: request.args.slice(0, 2), execution: request.execution, sessionId: request.session?.sessionId });
-      if (request.command === "gh" && request.args[0] === "auth") {
-        calls.token += 1;
-        return { exitCode: 0, ok: true, stdout: `token-${calls.token}\n` };
-      }
-      if (request.actor === "owner-user" && request.args[0] === "config") {
-        calls.identity += 1;
-        return identityResult(request);
-      }
-      // An agent's command with the token reads its repository's config first.
-      if (request.args[0] === "config" && request.args.includes("--list")) {
-        calls.repositoryConfig += 1;
-        return { exitCode: 0, ok: true, stdout: "" };
-      }
-      calls.command += 1;
-      return typeof commandResult === "function" ? commandResult(request) : commandResult;
-    }
-  };
-}
 
 test("session-work checks within the credential TTL reuse the actor's token and never read Git identity", async () => {
   await withTemporaryRoot(async (root) => {

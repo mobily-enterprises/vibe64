@@ -84,12 +84,14 @@ function controlFileHostPath(options) {
 
 /** @param {string} controlFilePath */
 function wrapperScriptSource(controlFilePath) {
+  // CommonJS, with child_process loaded only when Git runs as a child: every AI git call starts this script, and an
+  // ES module start cost it more.
   return `#!/usr/bin/env node
-import { spawn } from "node:child_process";
-import { fstatSync, readFileSync } from "node:fs";
-import net from "node:net";
-import path from "node:path";
-import tty from "node:tty";
+"use strict";
+const { fstatSync, readFileSync } = require("node:fs");
+const net = require("node:net");
+const path = require("node:path");
+const tty = require("node:tty");
 
 const allowedCommands = new Set(${JSON.stringify(CODEX_GIT_COMMAND_WRAPPER_NAMES)});
 const command = path.basename(process.argv[1] || "");
@@ -275,7 +277,7 @@ function runRealGit(plan, input) {
       fail("vibe64_codex_git_command_git_missing: Git could not start (" + String(error?.code || error) + ").");
     }
   }
-  const child = spawn(gitPath, args, { argv0: "git", env, stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"] });
+  const child = require("node:child_process").spawn(gitPath, args, { argv0: "git", env, stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"] });
   if (input !== undefined) child.stdin.end(input);
   // A terminal sends Ctrl-C and Ctrl-\\ to Git as well; anything else that stops this process stops Git.
   for (const signal of ["SIGINT", "SIGQUIT"]) process.on(signal, () => {});
@@ -307,6 +309,7 @@ if (!socketPath || !sessionId || !token || !generationId) {
 
 // The agent's own shell keeps a stdin nobody closes, so a command it starts directly reads none. Otherwise a command
 // Vibe64 runs gets a file given as stdin, and a pipe only when it reads one.
+(async () => {
 const kind = command === "vibe64-github" || noStdinParentPid === process.ppid ? "other" : stdinKind();
 const input = (kind === "file" && command !== "git") || (kind !== "other" && takesInput()) ? await readStdin() : undefined;
 const response = await requestSocket({
@@ -382,6 +385,7 @@ if (payload.ok === true && payload.local && command === "git") {
   const exitCode = Number.isInteger(payload.exitCode) ? payload.exitCode : (payload.ok === false ? 1 : 0);
   process.exitCode = exitCode;
 }
+})();
 `;
 }
 

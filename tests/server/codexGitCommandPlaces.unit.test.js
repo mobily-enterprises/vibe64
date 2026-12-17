@@ -1,0 +1,369 @@
+import assert from "node:assert/strict";
+import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import test from "node:test";
+
+import { VIBE64_RUNTIME_NAMESPACE_ENV } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
+import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
+import {
+  createSessionGitPlaces,
+  forwardedGitEnv,
+  placeGitCommand
+} from "../../packages/vibe64-terminals/src/server/codexGitCommandPlaces.js";
+import { parseGitInvocation } from "../../packages/vibe64-terminals/src/server/gitInvocation.js";
+import { withTemporaryRoot } from "./vibe64TestHelpers.js";
+import { githubSession, serviceForSession, sessionSource, withEditorTemp } from "./codexGitCommandFixtures.js";
+
+process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
+
+const PROBE_ARGS = ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--is-bare-repository", "--show-toplevel"];
+
+// A session's source, a connected copy and another folder on this computer, all at their real paths, with the
+// session's temporary folder in the editor's TMPDIR, and its places counting each read of the copies.
+async function placesFixture(root, sessionId = "places-session") {
+  const real = await realpath(root);
+  const sessionRoot = path.join(real, "managed", "sessions", "active", sessionId);
+  const source = path.join(sessionRoot, "source");
+  const copy = path.join(sessionRoot, "connected", "library");
+  const other = path.join(real, "elsewhere");
+  for (const folder of [source, copy, other]) await mkdir(folder, { recursive: true });
+  const temp = sessionTempPath(source);
+  await mkdir(temp, { mode: 0o770 });
+  const copyReads = [];
+  const places = createSessionGitPlaces({
+    readCopies: async () => {
+      copyReads.push(sessionId);
+      return [{ name: "library", path: copy }];
+    },
+    sourceRoot: source
+  });
+  return { ceiling: `${sessionRoot}:${path.dirname(temp)}`, copy, copyReads, other, places, real, source, temp };
+}
+
+// Plain local Git as the editor would answer it: the probe finds `found` (git folder, common folder, bare, top level),
+// or no repository; `remote -v` lists `remotes`.
+function plainGit({ found = null, remotes = "" } = {}) {
+  const calls = [];
+  async function run(args, env) {
+    calls.push({ args, env });
+    if (args.includes("--path-format=absolute")) return found ? { ok: true, stdout: `${found.join("\n")}\n` } : { ok: false, stdout: "" };
+    if (args.at(-2) === "remote" && args.at(-1) === "-v") return { ok: true, stdout: remotes };
+    throw new Error(`Placement ran git ${args.join(" ")}`);
+  }
+  return { calls, run };
+}
+
+test("the wrapper forwards only the repository's location and plain Git's author and committer, each a non-empty string with no NUL", () => {
+  assert.deepEqual(forwardedGitEnv({
+    GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+    GIT_AUTHOR_EMAIL: "",
+    GIT_AUTHOR_NAME: "Throwaway Tester",
+    GIT_COMMITTER_DATE: "2026\0-01-01",
+    GIT_COMMITTER_EMAIL: "throwaway@example.invalid",
+    GIT_COMMITTER_NAME: 7,
+    GIT_CONFIG_GLOBAL: "/tmp/gitconfig",
+    GIT_DIR: "/tmp/repo/.git",
+    GIT_SSH_COMMAND: "ssh -i key",
+    GIT_WORK_TREE: "/tmp/repo",
+    HOME: "/tmp"
+  }), {
+    GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+    GIT_AUTHOR_NAME: "Throwaway Tester",
+    GIT_COMMITTER_EMAIL: "throwaway@example.invalid",
+    GIT_DIR: "/tmp/repo/.git",
+    GIT_WORK_TREE: "/tmp/repo"
+  });
+  for (const value of [null, undefined, "GIT_DIR=/x", ["/x"]]) assert.deepEqual(forwardedGitEnv(value), {});
+});
+
+test("Git's own options read every -C in order, the last --git-dir and --work-tree spaced or joined, --bare, and the first non-option as the operation", () => {
+  assert.deepEqual(parseGitInvocation(["-C", "a", "--git-dir=g", "--work-tree", "w", "--bare", "-c", "k=v", "log", "--git-dir=later"]), {
+    bare: true, chdirs: ["a"], gitDir: "g", operation: "log", operationIndex: 8, workTree: "w"
+  });
+  assert.deepEqual(parseGitInvocation(["--git-dir", "one", "--git-dir=two", "--work-tree=x", "--work-tree", "y", "-C", "a", "-C", "../b",
+    "--no-pager", "status"]), { bare: false, chdirs: ["a", "../b"], gitDir: "two", operation: "status", operationIndex: 11, workTree: "y" });
+  // A value is never the operation, even one that looks like one.
+  assert.deepEqual(parseGitInvocation(["-c", "commit", "-C", "push"]), {
+    bare: false, chdirs: ["push"], gitDir: null, operation: "", operationIndex: 4, workTree: null
+  });
+});
+
+test("the source reached through a link is the source, and the temporary folder counts only as this account's real folder", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const { copyReads, places, real, source, temp } = await placesFixture(root);
+    const git = plainGit();
+    await mkdir(path.join(source, "src"));
+    // The session's source as its record names it, through a link; the command's working directory as it really is.
+    await symlink(path.join(real, "managed"), path.join(real, "alias"));
+    const aliasSource = path.join(real, "alias", "sessions", "active", "places-session", "source");
+    const throughLink = createSessionGitPlaces({
+      readCopies: async () => {
+        copyReads.push("alias");
+        return [];
+      },
+      sourceRoot: aliasSource
+    });
+    for (const args of [["status"], ["-C", "src", "log"]]) {
+      assert.deepEqual(await placeGitCommand({ args, cwd: source, env: {}, places: throughLink, runPlainGit: git.run }),
+        { env: {}, place: { kind: "source", path: args[0] === "-C" ? path.join(source, "src") : source, root: aliasSource } }, args.join(" "));
+    }
+
+    await mkdir(path.join(temp, "work"));
+    const inTemp = await placeGitCommand({ args: ["status"], cwd: path.join(temp, "work"), env: {}, places, runPlainGit: git.run });
+    assert.deepEqual(inTemp.place, { kind: "temp", path: path.join(temp, "work"), root: temp });
+    assert.deepEqual(copyReads, []);
+
+    // A session whose temporary folder is a link (the command runs where it leads), or a file: outside the session.
+    await mkdir(path.join(real, "elsewhere", "work"));
+    for (const [sessionId, make, cwd] of [
+      ["linked-temp", (folder) => symlink(path.join(real, "elsewhere"), folder), () => path.join(real, "elsewhere", "work")],
+      ["file-temp", (folder) => writeFile(folder, ""), (folder) => folder]
+    ]) {
+      const linkedSource = path.join(real, "managed", "sessions", "active", sessionId, "source");
+      await mkdir(linkedSource, { recursive: true });
+      const linkedTemp = sessionTempPath(linkedSource);
+      await make(linkedTemp);
+      const linkedPlaces = createSessionGitPlaces({ readCopies: async () => [], sourceRoot: linkedSource });
+      const refused = await placeGitCommand({ args: ["status"], cwd: cwd(linkedTemp), env: {}, places: linkedPlaces, runPlainGit: git.run });
+      assert.equal(refused.failure?.code, "vibe64_codex_git_command_cwd_invalid", sessionId);
+    }
+    assert.deepEqual(git.calls.map((call) => call.args), [PROBE_ARGS]);
+  }));
+});
+
+test("a clone from the temporary folder is placed where its default folder, --reference, --separate-git-dir and file:// lead", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const { copy, other, places, source, temp } = await placesFixture(root);
+    const git = plainGit();
+    await symlink(other, path.join(temp, "escape"));
+    const place = (args) => placeGitCommand({ args, cwd: temp, env: {}, places, runPlainGit: git.run });
+    const refused = async (args, code, message = null) => {
+      const result = await place(args);
+      assert.equal(result.failure?.code, code, args.join(" "));
+      if (message) assert.match(result.failure.error, message, args.join(" "));
+    };
+    const allowed = async (args, readRoots) => {
+      const result = await place(args);
+      assert.equal(result.failure, undefined, `${args.join(" ")}: ${result.failure?.error}`);
+      assert.deepEqual(result.place, { kind: "temp", path: temp, root: temp });
+      assert.deepEqual(result.readRoots, readRoots, args.join(" "));
+    };
+
+    // The folder a clone names none for is its repository's last name, without .git.
+    await allowed(["clone", "https://example.invalid/owner/fine.git"], []);
+    for (const repository of ["https://example.invalid/owner/escape.git", "git@example.invalid:escape", "https://example.invalid/owner/escape/.git"]) {
+      await refused(["clone", repository], "vibe64_codex_git_command_place_invalid");
+    }
+    // A repository it copies from on this computer is read; one it writes its git folder into is changed.
+    await allowed(["clone", "--reference", source, "https://example.invalid/owner/r.git", "r"], [source]);
+    await allowed(["clone", `--reference-if-able=${copy}`, "https://example.invalid/owner/r.git", "r"], [copy]);
+    await refused(["clone", "--reference", source, "--reference-if-able", copy, "https://example.invalid/owner/r.git", "r"],
+      "vibe64_codex_git_command_place_mixed", /acts on both this session's source and connected repository library/u);
+    await refused(["clone", "--reference", other, "https://example.invalid/owner/r.git", "r"], "vibe64_codex_git_command_place_invalid");
+    await refused(["clone", "--separate-git-dir", path.join(source, "separate"), "https://example.invalid/owner/r.git", "r"],
+      "vibe64_codex_git_command_place_mixed", /would change this session's source/u);
+    await refused(["clone", `--separate-git-dir=${other}/separate`, "https://example.invalid/owner/r.git", "r"], "vibe64_codex_git_command_place_invalid");
+    // A file:// address is a repository on this computer.
+    await allowed(["clone", `file://${source}`, "r"], [source]);
+    for (const address of [`file://${other}`, `FILE://localhost${other}`]) {
+      await refused(["clone", address, "r"], "vibe64_codex_git_command_place_invalid");
+    }
+    assert.deepEqual(git.calls, [], "a clone makes its repository, so nothing is probed");
+  }));
+});
+
+test("the temporary folder's probe runs plain Git with the command's -C and discovery's ceiling, but never for clone, no operation or init of a missing folder", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const { ceiling, places, temp } = await placesFixture(root);
+    await mkdir(path.join(temp, "repo"));
+    await mkdir(path.join(temp, "existing"));
+    const env = { GIT_AUTHOR_NAME: "Throwaway Tester" };
+    const probed = async (args, cwd = temp) => {
+      const git = plainGit();
+      const result = await placeGitCommand({ args, cwd, env, places, runPlainGit: git.run });
+      assert.equal(result.failure, undefined, `${args.join(" ")}: ${result.failure?.error}`);
+      return git.calls;
+    };
+    const lookupEnv = { GIT_AUTHOR_NAME: "Throwaway Tester", GIT_CEILING_DIRECTORIES: ceiling };
+
+    assert.deepEqual(await probed(["status"], path.join(temp, "repo")), [{ args: PROBE_ARGS, env: lookupEnv }]);
+    assert.deepEqual(await probed(["-C", "repo", "-c", "core.pager=cat", "log"]), [{ args: ["-C", "repo", "-c", "core.pager=cat", ...PROBE_ARGS], env: lookupEnv }]);
+    assert.deepEqual(await probed(["init", "existing"]), [{ args: ["-C", path.join(temp, "existing"), ...PROBE_ARGS], env: lookupEnv }]);
+    for (const args of [["clone", "https://example.invalid/owner/r.git"], ["-C", "repo"], ["init", "missing"]]) {
+      assert.deepEqual(await probed(args), [], args.join(" "));
+    }
+  }));
+});
+
+test("a temporary folder's push, fetch or pull reaches the remotes its repository lists or --repo names, each placed", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const { ceiling, other, places, temp } = await placesFixture(root);
+    const repo = path.join(temp, "repo");
+    await mkdir(repo);
+    const found = [path.join(repo, ".git"), path.join(repo, ".git"), "false", repo];
+    const remote = (name, url) => `${name}\t${url} (fetch)\n${name}\t${url} (push)\n`;
+    const place = (args, remotes = "") => {
+      const git = plainGit({ found, remotes });
+      return placeGitCommand({ args, cwd: repo, env: {}, places, runPlainGit: git.run }).then((result) => ({ calls: git.calls, result }));
+    };
+
+    // fetch with no remote named reaches every remote `remote -v` lists.
+    const listed = await place(["fetch"], remote("origin", "https://example.invalid/owner/r.git") + remote("stray", other));
+    assert.equal(listed.result.failure?.code, "vibe64_codex_git_command_place_invalid");
+    assert.deepEqual(listed.calls.at(-1), { args: ["remote", "-v"], env: { GIT_CEILING_DIRECTORIES: ceiling } });
+    const remoteOnly = await place(["fetch"], remote("origin", "https://example.invalid/owner/r.git") + remote("scratch", path.join(temp, "scratch")));
+    assert.equal(remoteOnly.result.failure, undefined, remoteOnly.result.failure?.error);
+    // --repo names the remote, before any repository named after it.
+    for (const args of [["push", `--repo=${other}`], ["push", "--repo", other, "https://example.invalid/owner/r.git", "HEAD:main"]]) {
+      const named = await place(args);
+      assert.equal(named.result.failure?.code, "vibe64_codex_git_command_place_invalid", args.join(" "));
+    }
+  }));
+});
+
+test("a temporary folder's repository leading into the source reads it without locks but never changes it, and reading two places is refused", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const { ceiling, copy, places, source, temp } = await placesFixture(root);
+    const repo = path.join(temp, "repo");
+    await mkdir(repo);
+    const git = plainGit({ found: [path.join(source, ".git"), path.join(source, ".git"), "false", source] });
+    const env = { GIT_AUTHOR_NAME: "Throwaway Tester" };
+
+    const read = await placeGitCommand({ args: ["log"], cwd: repo, env, places, runPlainGit: git.run });
+    assert.deepEqual(read, {
+      env: { GIT_AUTHOR_NAME: "Throwaway Tester", GIT_CEILING_DIRECTORIES: ceiling, GIT_OPTIONAL_LOCKS: "0" },
+      place: { kind: "temp", path: repo, root: temp },
+      readRoots: [source]
+    });
+    const written = await placeGitCommand({ args: ["commit", "-m", "x"], cwd: repo, env, places, runPlainGit: git.run });
+    assert.equal(written.failure?.code, "vibe64_codex_git_command_place_mixed");
+    assert.ok(written.failure.error.includes(`would change this session's source (${source}) from outside it`), written.failure.error);
+
+    // Reading nothing of the session takes Git's usual locks.
+    const own = await placeGitCommand({ args: ["log"], cwd: repo, env, places, runPlainGit: plainGit({ found: [path.join(repo, ".git"), path.join(repo, ".git"), "false", repo] }).run });
+    assert.deepEqual(own, { env: { GIT_AUTHOR_NAME: "Throwaway Tester", GIT_CEILING_DIRECTORIES: ceiling }, place: { kind: "temp", path: repo, root: temp }, readRoots: [] });
+
+    const both = await placeGitCommand({ args: [`--git-dir=${source}/.git`, "--work-tree", copy, "log"], cwd: temp, env, places, runPlainGit: git.run });
+    assert.equal(both.failure?.code, "vibe64_codex_git_command_place_mixed");
+    assert.match(both.failure.error, /acts on both this session's source and connected repository library/u);
+  }));
+});
+
+test("the service places the AI's Git: the source's hot path reads no copies, --git-dir resolves, and plain Git's plan and probe are the temporary folder's", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const session = sessionSource(root, "places-service");
+    const source = session.metadata.source_path;
+    const temp = sessionTempPath(source);
+    const outside = path.join(root, "outside");
+    for (const folder of [path.join(source, ".git"), path.join(temp, "work"), outside]) await mkdir(folder, { recursive: true });
+    await symlink(".git", path.join(source, "gd"));
+    const ceiling = `${path.dirname(await realpath(source))}:${path.dirname(temp)}`;
+    const metadataReads = [];
+    const calls = [];
+    const service = serviceForSession(session, {
+      env: { VIBE64_WORKSPACE: "unit-workspace" },
+      metadataReads,
+      runGatewayCommand: async (request) => {
+        calls.push(request);
+        return { exitCode: 128, ok: false, stdout: "" };
+      }
+    });
+    const run = (args, cwd, env = {}) => service.run({ args, command: "git", cwd, env, runsLocally: true, sessionId: session.sessionId });
+
+    const hot = await run(["status"], source);
+    assert.equal(hot.ok, true, hot.error);
+    assert.deepEqual(hot.local.env, { GIT_TERMINAL_PROMPT: "0" });
+    assert.equal(metadataReads.includes("connected_copies"), false, "the source's hot path reads no connected copies");
+
+    const gitDir = await run(["--git-dir=gd", "log"], source);
+    assert.deepEqual(gitDir.local.env, { GIT_DIR: await realpath(path.join(source, ".git")), GIT_TERMINAL_PROMPT: "0" });
+
+    const cloned = await run(["clone", source, "copy-of-source"], temp, { GIT_AUTHOR_NAME: "Throwaway Tester", GIT_CONFIG_GLOBAL: "/dev/null" });
+    assert.deepEqual(cloned.local.config, [["safe.directory", temp], ["safe.directory", source], ["credential.helper", ""]]);
+    assert.deepEqual(cloned.local.env, {
+      GIT_AUTHOR_NAME: "Throwaway Tester", GIT_CEILING_DIRECTORIES: ceiling, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0"
+    });
+    assert.equal(calls.length, 0);
+
+    // The probe is plain Git started in the root of the place the command runs from.
+    for (const [cwd, args, allowedRoot] of [[path.join(temp, "work"), [], temp], [source, ["-C", path.join(temp, "work")], source]]) {
+      calls.length = 0;
+      assert.equal((await run([...args, "status"], cwd)).ok, true);
+      assert.equal(calls.length, 1);
+      const { signal, timeout, ...probe } = calls[0];
+      assert.equal(signal, undefined);
+      assert.ok(timeout > 0, String(timeout));
+      assert.deepEqual(probe, {
+        actor: "app",
+        allowedRoots: [allowedRoot],
+        args: [...args, ...PROBE_ARGS],
+        command: "git",
+        cwd,
+        env: { GIT_CEILING_DIRECTORIES: ceiling },
+        envPolicy: "auth",
+        execution: { label: "Running Git for the AI", operationId: "agent-git", projectSlug: "" },
+        gitIdentity: "none",
+        gitSafeDirectories: [cwd],
+        gitTransport: "anonymous",
+        input: undefined,
+        mode: "capture",
+        outputEncoding: "base64",
+        project: { workspace: "unit-workspace" },
+        purpose: "codex",
+        runtimes: ["git"],
+        session: { sessionId: session.sessionId }
+      });
+    }
+
+    calls.length = 0;
+    const away = await run(["status"], outside);
+    assert.equal(away.code, "vibe64_codex_git_command_cwd_invalid");
+    assert.ok(metadataReads.includes("connected_copies"), "a command outside the source reads the copies");
+
+    // Copies that cannot be read refuse the command, with their own code or the copies' one.
+    session.metadata.connected_copies = "{not json";
+    const unreadable = await run(["status"], outside);
+    assert.equal(unreadable.code, "vibe64_connected_copies_invalid");
+    assert.match(unreadable.error, /connected repository records are invalid/u);
+    Object.defineProperty(session.metadata, "connected_copies", { enumerable: true, get() { throw new Error("The copies' record could not be read."); } });
+    const failed = await run(["status"], outside);
+    assert.equal(failed.code, "vibe64_connected_copies_invalid");
+    assert.equal(failed.error, "The copies' record could not be read.");
+    assert.equal(calls.length, 0);
+  }));
+});
+
+test("a command budget already spent runs no probe of the temporary folder", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const session = sessionSource(root, "places-budget");
+    const temp = sessionTempPath(session.metadata.source_path);
+    await mkdir(session.metadata.source_path, { recursive: true });
+    await mkdir(path.join(temp, "work"), { recursive: true });
+    const calls = [];
+    const service = serviceForSession(session, { commandBudgetMs: 1, runGatewayCommand: async (request) => calls.push(request) });
+    await service.run({ args: ["status"], command: "git", cwd: path.join(temp, "work"), runsLocally: true, sessionId: session.sessionId });
+    assert.deepEqual(calls, []);
+  }));
+});
+
+test("in a connected copy the AI's remote listing, credential helper and vibe64-github are refused as the copy's remote", async () => {
+  await withTemporaryRoot(async (root) => {
+    const session = githubSession(root);
+    const copyPath = path.join(path.dirname(session.metadata.source_path), "connected", "library");
+    const commit = "a".repeat(40);
+    session.metadata.connected_copies = JSON.stringify({
+      library: { repository: "acme/library", branch: "main", path: copyPath, baseCommit: commit, canonicalCommit: commit }
+    });
+    await mkdir(copyPath, { recursive: true });
+    const calls = [];
+    const service = serviceForSession(session, {
+      refreshGithub: async () => { throw new Error("A copy must not refresh GitHub."); },
+      runGatewayCommand: async (request) => calls.push(request)
+    });
+    for (const [command, args] of [["git", ["remote", "-v"]], ["git", ["credential", "fill"]], ["vibe64-github", ["refresh"]]]) {
+      const refused = await service.run({ args, command, cwd: copyPath, runsLocally: true, sessionId: session.sessionId });
+      assert.equal(refused.code, "vibe64_codex_git_command_connected_remote", `${command} ${args.join(" ")}`);
+    }
+    assert.deepEqual(calls, []);
+  });
+});
