@@ -97,3 +97,27 @@ test("without a managed host, a control admits its token from any of the person'
   assert.equal(answer.status, 200, JSON.stringify(answer));
   assert.deepEqual(ran, ["session-a"]);
 });
+
+// The caller check runs on every request, and the AI's Git sends one for every git command it runs: it reads the
+// caller with one python3 start that imports nothing slow, so a request costs about one bare python3 start, whether
+// a run sends 5 or 50 (`import socket, json` once tripled it, and every wrapped git call paid it).
+test("on a managed host, a control's caller check costs about one bare python3 start per request, flat from 5 to 50", posix, async (t) => {
+  await managedHost(t);
+  const { body, socketPath } = await controlFixture(t);
+  const perCall = async (calls, once) => {
+    const startedAt = performance.now();
+    for (let index = 0; index < calls; index += 1) await once();
+    return (performance.now() - startedAt) / calls;
+  };
+  const bare = await perCall(10, () => runFile("python3", ["-I", "-S", "-c", ""], { timeout: 30_000 }));
+  const request = async () => {
+    const answer = await requestUnixJsonCommand({ socketPath, path: "/proof/run", body: JSON.parse(body), timeoutMs: 30_000 });
+    assert.equal(answer.statusCode, 200, answer.text);
+  };
+  const few = await perCall(5, request);
+  const many = await perCall(50, request);
+  const costs = JSON.stringify({ bare, few, many });
+  assert.ok(few <= bare * 1.5 + 5, `5 requests cost ${costs} ms each`);
+  assert.ok(many <= bare * 1.5 + 5, `50 requests cost ${costs} ms each`);
+  assert.ok(many <= few * 1.5 + 5, `the cost per request grows with requests: ${costs}`);
+});

@@ -17,12 +17,14 @@ import { vibe64ExecutionServesSession, vibe64ManagedExecutionProvider } from "./
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
 const PEER_READ_TIMEOUT_MS = 10_000;
-// SO_PEERPIDFD (Linux 6.5); Python names no constant for it.
+// SO_PEERPIDFD (Linux 6.5); Python names no constant for it. It runs on every request to a control, and the AI's Git
+// sends one for every command, so it imports only the C socket module: socket and json doubled its cost. It answers
+// the pid, a newline and the cgroup.
 const PEER_PROCESS_PROGRAM = `
-import json, socket, sys
-peer = socket.socket(fileno=0)
+import _socket, sys
+peer = _socket.socket(fileno=0)
 try:
-    pidfd = peer.getsockopt(socket.SOL_SOCKET, 77)
+    pidfd = peer.getsockopt(_socket.SOL_SOCKET, 77)
 finally:
     peer.detach()
 def pid():
@@ -38,7 +40,7 @@ with open(f"/proc/{first}/cgroup") as groups:
     cgroup = groups.read()
 if pid() != first:
     sys.exit(3)
-json.dump({"pid": first, "cgroup": cgroup}, sys.stdout)
+sys.stdout.write(f"{first}\\n{cgroup}")
 `;
 const EXECUTION_UNIT = /^vibe64-exec-[a-z0-9-]+-([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})\.service$/u;
 
@@ -83,7 +85,10 @@ async function socketPeerProcess(socket, env) {
     stdin: socket,
     timeout: PEER_READ_TIMEOUT_MS
   });
-  return JSON.parse(stdout);
+  const newline = stdout.indexOf("\n");
+  const pid = Number(stdout.slice(0, newline));
+  if (newline < 0 || !Number.isSafeInteger(pid) || pid <= 0) throw new Error("The caller's process could not be read.");
+  return { pid, cgroup: stdout.slice(newline + 1) };
 }
 
 /**
