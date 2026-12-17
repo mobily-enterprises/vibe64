@@ -175,6 +175,11 @@ The build id follows the source alone, never the directory a build runs in:
 of its source. The default hashes the path from the build's root as well, and a
 composition links its packages from outside its root, so the same source built
 in another directory was another build and announced an update.
+Vite stays on 8.3 (`~8.3.8`, past GHSA-p4f5-76q4-ffq7) for the same reason: from
+8.4 every build adds each chunk's module ids to its file hash, relative to the
+build's directory (its preload signatures, which 8.3 computes only with
+`build.chunkImportMap`), so a module linked from outside the root renamed the
+chunks, and the page, with the directory's depth.
 `tests/server/clientBuildId.integration.test.js` builds the source in two
 directories, its packages linked from outside each, and in a third with a
 one-line change.
