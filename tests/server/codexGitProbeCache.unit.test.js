@@ -181,3 +181,21 @@ test("init with a target probes its folder every time, while a command in the sa
     assert.equal(probes, 3);
   }));
 });
+
+// With GIT_DIR Git reads the repository it names, not one discovery finds: its HEAD, config and folders are keyed,
+// and one that leads elsewhere (commondir, a .git file) is never cached.
+test("a probe for a command naming GIT_DIR is keyed by that repository and is not reused once it changes", async () => {
+  await withBase(async (base, ceilingEnv) => {
+    const named = await makeRepository(path.join(base, "named"));
+    const cwd = path.join(base, "work");
+    await mkdir(cwd);
+    const lookupEnv = { ...ceilingEnv, GIT_DIR: path.join(named, ".git") };
+    const before = await discoveryKey({ cwd, globalArgs: [], lookupEnv });
+    assert.notEqual(before, "");
+    await writeFile(path.join(named, ".git", "config"), "[core]\n\tworktree = /elsewhere\n");
+    const after = await discoveryKey({ cwd, globalArgs: [], lookupEnv });
+    assert.notEqual(after, before, "a change to the named repository's config changes the key");
+    await writeFile(path.join(named, ".git", "commondir"), "../other/.git\n");
+    assert.equal(await discoveryKey({ cwd, globalArgs: [], lookupEnv }), "", "a named repository with a commondir is never cached");
+  });
+});

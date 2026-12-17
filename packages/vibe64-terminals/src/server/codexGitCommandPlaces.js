@@ -12,7 +12,7 @@
 //   temporary folder that holds the session's, or a change to the source or a
 //   copy made from outside it): refused.
 
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { pathInsideOrEqual } from "@local/vibe64-core/server/core";
@@ -290,20 +290,58 @@ async function gitCommandLocations({ cwd, env, invocation, values }) {
  * ls-remote reaches, as the command names them or its repository's remotes
  * list them: push changes them, the others read them.
  */
-async function remoteLocations({ listRemotes, locations, operation }) {
-  if (!REMOTE_OPERATIONS.has(operation)) return [];
+async function remoteLocations({ found, listRemotes, locations, operation }) {
+  if (!REMOTE_OPERATIONS.has(operation)) return { reached: [] };
+  // Git also takes a remote from its repository's legacy files (remotes/<name>, branches/<name>), which `remote -v`
+  // never lists: a repository keeping any has remotes this check can't see.
+  const [gitDir, commonDir] = found;
+  for (const folder of [...new Set([gitDir, commonDir].filter(Boolean))]) {
+    for (const legacy of ["remotes", "branches"]) {
+      if ((await readdir(path.join(folder, legacy)).catch(() => [])).length > 0) {
+        return { failure: legacyRemotesFailure(path.join(folder, legacy), operation) };
+      }
+    }
+  }
   const given = locations.named("--repo").at(-1) ?? locations.positionals[0];
   const direction = operation === "push" ? "push" : "fetch";
-  const known = given === undefined || !repositoryArgument(given).remote ? await listRemotes() : new Map();
+  let known = new Map();
+  if (given === undefined || !repositoryArgument(given).remote) {
+    const listed = await listRemotes();
+    // A repository whose remotes can't be listed may have any; with no repository there are none to list.
+    if (!listed && found.length > 0) return { failure: unlistedRemotesFailure(operation) };
+    known = listed || known;
+  }
   const urls = given === undefined
     ? [...known.values()].flatMap((remote) => remote[direction])
     : known.get(given)?.[direction] || [given];
-  const found = [];
+  // Git resolves a relative path from where it runs once it has found its repository (its top level, or a bare
+  // repository's own folder), not from the command's folder: each of them is checked.
+  const bases = [...new Set([locations.dir, ...found])];
+  const reached = [];
   for (const url of urls) {
     const local = url ? repositoryArgument(url).local : undefined;
-    if (local !== undefined) found.push(await physicalPath(locations.dir, local));
+    if (local === undefined) continue;
+    for (const base of path.isAbsolute(local) ? [locations.dir] : bases) reached.push(await physicalPath(base, local));
   }
-  return found;
+  return { reached };
+}
+
+function legacyRemotesFailure(folder, operation) {
+  return commandFailure(
+    `This repository keeps legacy remote files (${folder}), which name remotes Vibe64 can't check, so it refused this ` +
+      `git ${operation}. Remove them and name the remote with git remote add instead.`,
+    "vibe64_codex_git_command_remote_legacy",
+    { statusCode: 403 }
+  );
+}
+
+function unlistedRemotesFailure(operation) {
+  return commandFailure(
+    `Vibe64 could not list this repository's remotes (git remote -v failed), so it can't tell where this git ${operation} ` +
+      "would reach and refused it.",
+    "vibe64_codex_git_command_remotes_unreadable",
+    { statusCode: 403 }
+  );
 }
 
 function parseRemotes(stdout = "") {
@@ -325,12 +363,14 @@ function parseRemotes(stdout = "") {
  * @param {string} request.cwd the command's physical working directory
  * @param {Record<string, string>} request.env what the wrapper forwarded (forwardedGitEnv)
  * @param {ReturnType<typeof createSessionGitPlaces>} request.places
+ * @param {((request: { cwd: string, globalArgs: string[], lookupEnv: Record<string, string> }, list: () => Promise<Map<string, { fetch: string[], push: string[] }> | null>) => Promise<Map<string, { fetch: string[], push: string[] }> | null>) | null} [request.remotesCache]
+ *   the service's reuse of the temporary folder's `remote -v` while what Git reads for it is unchanged
  * @param {ReturnType<typeof import("./codexGitProbeCache.js").createProbeCache> | null} [request.probeCache] the
  *   service's reuse of the temporary folder's probe while what Git's discovery reads is unchanged
  * @param {(args: string[], env: Record<string, string>) => Promise<{ ok?: boolean, stdout?: string, outputEncoding?: string }>} request.runPlainGit
  *   runs plain local Git, as the temporary folder's commands run, from the command's working directory
  */
-async function placeGitCommand({ args, cwd, env, places, probeCache = null, runPlainGit }) {
+async function placeGitCommand({ args, cwd, env, places, probeCache = null, remotesCache = null, runPlainGit }) {
   const values = Array.isArray(args) ? args.map((arg) => String(arg)) : [];
   const invocation = parseGitInvocation(values);
   const explicit = invocation.chdirs.length > 0 || invocation.gitDir !== null || invocation.workTree !== null ||
@@ -359,16 +399,23 @@ async function placeGitCommand({ args, cwd, env, places, probeCache = null, runP
   // computer it reaches must stay in the session too.
   const globalArgs = values.slice(0, invocation.operationIndex);
   const lookupEnv = plainEnv(env, locations.env, { ceiling: await places.discoveryCeilings() });
-  const found = await classify(await probeRepository({ cwd, globalArgs, invocation, lookupEnv, probeCache, runPlainGit, writes }));
+  const foundPaths = await probeRepository({ cwd, globalArgs, invocation, lookupEnv, probeCache, runPlainGit, writes });
+  const found = await classify(foundPaths);
   const remotes = await remoteLocations({
+    found: foundPaths,
     listRemotes: async () => {
-      const result = await runPlainGit([...globalArgs, "remote", "-v"], lookupEnv);
-      return result?.ok === true ? parseRemotes(commandText(result)) : new Map();
+      const list = async () => {
+        const result = await runPlainGit([...globalArgs, "remote", "-v"], lookupEnv);
+        return result?.ok === true ? parseRemotes(commandText(result)) : null;
+      };
+      // Reused only while everything Git reads for it is unchanged (codexGitRemotesCache.js).
+      return remotesCache ? remotesCache({ cwd, globalArgs, lookupEnv }, list) : list();
     },
     locations,
     operation: invocation.operation
   });
-  const reached = await classify(remotes);
+  if (remotes.failure) return { failure: remotes.failure };
+  const reached = await classify(remotes.reached);
   const changed = [...found.filter(() => writes.length > 0), ...(invocation.operation === "push" ? reached : [])];
   const refused = [...found, ...reached].find((place) => place.kind === "other");
   if (refused) return { failure: outsideFailure(refused, places.tempRoot) };

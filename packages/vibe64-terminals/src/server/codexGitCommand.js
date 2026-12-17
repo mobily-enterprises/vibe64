@@ -46,6 +46,7 @@ import { localGitPlan } from "./codexGitCommandLocal.js";
 import { createSessionGitPlaces, forwardedGitEnv, placeGitCommand, placeGithubCommand } from "./codexGitCommandPlaces.js";
 import { commandRequiresGithubToken, githubTokenCommandRefusal } from "./codexGitCommandToken.js";
 import { createProbeCache } from "./codexGitProbeCache.js";
+import { createRemotesCache } from "./codexGitRemotesCache.js";
 import { GITHUB_TOKEN_COMMAND_ENV, githubTokenConfigRefusal } from "./githubTokenGit.js";
 import { parseGitInvocation } from "./gitInvocation.js";
 import { PUSH_CHECK_ENV, PUSH_CHECK_HOOKS_DIR, PUSH_CHECK_SCRIPT, PUSH_IDENTITY_REFUSED_CODE } from "./gitPushCheck.js";
@@ -243,6 +244,7 @@ function createCodexGitCommandService({
   const actorCredentials = createActorCredentialCache({ now });
   // The temporary folder's probe, reused while what Git's discovery reads is unchanged (codexGitProbeCache.js).
   const probeCache = createProbeCache();
+  const remotesCache = createRemotesCache();
   // Each person's last answered Git identity read, used only when a read fails.
   // It lives in this process's memory, one entry per person and tool home.
   const answeredAuthors = new Map();
@@ -523,6 +525,11 @@ function createCodexGitCommandService({
           env: forwardedGitEnv(input.env),
           places,
           probeCache,
+          // Keyed by the environment the gateway gives this very request (codexGitRemotesCache.js).
+          remotesCache: (request, list) => remotesCache({
+            ...request,
+            gatewayRequest: plainGitRequest({ args: [...request.globalArgs, "remote", "-v"], env: request.lookupEnv })
+          }, list),
           runPlainGit: async (probeArgs, probeEnv) => {
             const checked = await runWithinBudget({
               ...plainGitRequest({ args: probeArgs, env: probeEnv }),

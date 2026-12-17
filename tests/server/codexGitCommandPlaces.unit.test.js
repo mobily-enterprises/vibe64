@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
@@ -10,6 +10,8 @@ import {
   forwardedGitEnv,
   placeGitCommand
 } from "../../packages/vibe64-terminals/src/server/codexGitCommandPlaces.js";
+import { realGitPath } from "../../packages/vibe64-terminals/src/server/codexGitCommandLocal.js";
+import { createRemotesCache } from "../../packages/vibe64-terminals/src/server/codexGitRemotesCache.js";
 import { parseGitInvocation } from "../../packages/vibe64-terminals/src/server/gitInvocation.js";
 import { withTemporaryRoot } from "./vibe64TestHelpers.js";
 import { githubSession, serviceForSession, sessionSource, withEditorTemp } from "./codexGitCommandFixtures.js";
@@ -42,12 +44,14 @@ async function placesFixture(root, sessionId = "places-session") {
 
 // Plain local Git as the editor would answer it: the probe finds `found` (git folder, common folder, bare, top level),
 // or no repository; `remote -v` lists `remotes`.
-function plainGit({ found = null, remotes = "" } = {}) {
+function plainGit({ found = null, remotes = "", remotesFail = false } = {}) {
   const calls = [];
   async function run(args, env) {
     calls.push({ args, env });
     if (args.includes("--path-format=absolute")) return found ? { ok: true, stdout: `${found.join("\n")}\n` } : { ok: false, stdout: "" };
-    if (args.at(-2) === "remote" && args.at(-1) === "-v") return { ok: true, stdout: remotes };
+    if (args.at(-2) === "remote" && args.at(-1) === "-v") {
+      return remotesFail ? { ok: false, exitCode: 128, stdout: "", stderr: "fatal: bad config" } : { ok: true, stdout: remotes };
+    }
     throw new Error(`Placement ran git ${args.join(" ")}`);
   }
   return { calls, run };
@@ -218,6 +222,109 @@ test("a temporary folder's push, fetch or pull reaches the remotes its repositor
       const named = await place(args);
       assert.equal(named.result.failure?.code, "vibe64_codex_git_command_place_invalid", args.join(" "));
     }
+  }));
+});
+
+// Git also takes a remote from its repository's legacy files ($GIT_DIR/remotes/<name>, branches/<name>), which
+// `remote -v` never lists: a push named after one reached wherever the file said. A repository with any such file has
+// remotes this check cannot see, so its remote commands are refused; the empty branches folder Git's template makes
+// is not one.
+test("a temporary folder's remote command is refused while its repository keeps legacy remote files", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const { other, places, temp } = await placesFixture(root);
+    const repo = path.join(temp, "repo");
+    await mkdir(path.join(repo, ".git", "branches"), { recursive: true });
+    const found = [path.join(repo, ".git"), path.join(repo, ".git"), "false", repo];
+    const place = (args) => placeGitCommand({ args, cwd: repo, env: {}, places, runPlainGit: plainGit({ found }).run });
+    assert.equal((await place(["push", "legacy", "HEAD:main"])).failure, undefined, "an empty branches folder is no remote");
+    const outcomes = [];
+    for (const [folder, args] of [["remotes", ["push", "legacy", "HEAD:main"]], ["branches", ["fetch", "legacy"]]]) {
+      await mkdir(path.join(repo, ".git", folder), { recursive: true });
+      await writeFile(path.join(repo, ".git", folder, "legacy"), `URL: ${other}\n`);
+      const refused = await place(args);
+      outcomes.push([folder, refused.failure?.code, /legacy remote files/u.test(refused.failure?.error || "")]);
+      await rm(path.join(repo, ".git", folder, "legacy"));
+    }
+    assert.deepEqual(outcomes, [
+      ["remotes", "vibe64_codex_git_command_remote_legacy", true],
+      ["branches", "vibe64_codex_git_command_remote_legacy", true]
+    ]);
+  }));
+});
+
+// Git resolves a relative remote URL from the work tree's top level (or the git folder), not from the folder the
+// command ran in: each place it could resolve to is checked.
+test("a temporary folder's relative remote URL is checked from the repository's top level and git folder too", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const { places, temp } = await placesFixture(root);
+    const repo = path.join(temp, "repo");
+    const deeper = path.join(repo, "sub", "deeper");
+    await mkdir(deeper, { recursive: true });
+    const found = [path.join(repo, ".git"), path.join(repo, ".git"), "false", repo];
+    // From deeper, ../../x stays in the repository; from its top level, it leaves the session's temporary folder.
+    const remotes = "origin\t../../x.git (fetch)\norigin\t../../x.git (push)\n";
+    const pushed = await placeGitCommand({ args: ["push"], cwd: deeper, env: {}, places, runPlainGit: plainGit({ found, remotes }).run });
+    assert.equal(pushed.failure?.code, "vibe64_codex_git_command_place_invalid", JSON.stringify(pushed));
+  }));
+});
+
+// A repository whose remotes can't be listed may have any: its remote commands are refused. With no repository there
+// are no listed remotes, and a path named on the command line is still checked.
+test("a temporary folder's remote command is refused when its repository's remotes can't be listed", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const { places, temp } = await placesFixture(root);
+    const repo = path.join(temp, "repo");
+    await mkdir(repo);
+    const found = [path.join(repo, ".git"), path.join(repo, ".git"), "false", repo];
+    const unlisted = await placeGitCommand({ args: ["push"], cwd: repo, env: {}, places, runPlainGit: plainGit({ found, remotesFail: true }).run });
+    assert.equal(unlisted.failure?.code, "vibe64_codex_git_command_remotes_unreadable", JSON.stringify(unlisted));
+    assert.match(unlisted.failure.error, /could not list this repository's remotes/u);
+    const noRepository = await placeGitCommand({
+      args: ["ls-remote", path.join(temp, "scratch.git")], cwd: temp, env: {}, places, runPlainGit: plainGit({ remotesFail: true }).run
+    });
+    assert.equal(noRepository.failure, undefined, noRepository.failure?.error);
+  }));
+});
+
+// A cached `remote -v` answer only saves its run: the legacy files, each place a relative URL can resolve to, and an
+// unreadable listing are checked on every command.
+test("a temporary folder's remote command is still refused from a cached remote listing", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const { places, real, temp } = await placesFixture(root);
+    const repo = path.join(temp, "repo");
+    const deeper = path.join(repo, "sub", "deeper");
+    await mkdir(deeper, { recursive: true });
+    for (const folder of ["objects", "refs"]) await mkdir(path.join(repo, ".git", folder), { recursive: true });
+    await writeFile(path.join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+    await writeFile(path.join(repo, ".git", "config"), "");
+    const home = path.join(real, "home");
+    await mkdir(home);
+    const gatewayEnv = { HOME: home, PATH: path.dirname(realGitPath()), XDG_CONFIG_HOME: path.join(home, ".config") };
+    const found = [path.join(repo, ".git"), path.join(repo, ".git"), "false", repo];
+    const remote = (url) => `origin\t${url} (fetch)\norigin\t${url} (push)\n`;
+    const outcomes = async (git, runs) => {
+      const cache = createRemotesCache({ managedHost: () => true, resolveEnvironment: async () => gatewayEnv });
+      const remotesCache = (request, list) => cache({ ...request, gatewayRequest: {} }, list);
+      const codes = [];
+      for (const [cwd, before] of runs) {
+        await before?.();
+        codes.push((await placeGitCommand({ args: ["push"], cwd, env: {}, places, remotesCache, runPlainGit: git.run })).failure?.code);
+      }
+      return { codes, listings: git.calls.filter((call) => call.args.at(-1) === "-v").length };
+    };
+    const legacy = async () => {
+      await mkdir(path.join(repo, ".git", "remotes"));
+      await writeFile(path.join(repo, ".git", "remotes", "origin"), "URL: /elsewhere\n");
+    };
+    assert.deepEqual({
+      relative: await outcomes(plainGit({ found, remotes: remote("../../x.git") }), [[deeper], [deeper]]),
+      unreadable: await outcomes(plainGit({ found, remotesFail: true }), [[repo], [repo]]),
+      legacy: await outcomes(plainGit({ found, remotes: remote("https://example.invalid/r.git") }), [[repo], [repo, legacy]])
+    }, {
+      relative: { codes: ["vibe64_codex_git_command_place_invalid", "vibe64_codex_git_command_place_invalid"], listings: 1 },
+      unreadable: { codes: ["vibe64_codex_git_command_remotes_unreadable", "vibe64_codex_git_command_remotes_unreadable"], listings: 2 },
+      legacy: { codes: [undefined, "vibe64_codex_git_command_remote_legacy"], listings: 1 }
+    });
   }));
 });
 

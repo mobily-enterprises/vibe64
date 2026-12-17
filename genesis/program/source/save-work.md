@@ -347,7 +347,26 @@ start's real path to the first ceiling with its `.git`, `HEAD`, `objects`, `refs
 and `commondir` (device, inode, owner, mode), and the repository's `HEAD`, `config`
 and `config.worktree` content; a `.git` file or link, a `commondir`, a config
 naming an include or options other than `-C` are probed every call (on 7 Dec 2026
-each probe was a gateway run of about half a second);
+each probe was a gateway run of about half a second), and a `GIT_DIR` the command
+names is keyed by that repository's own `HEAD`, `config` and folders (one with a
+`commondir` is probed every call). A check that runs out of the command's budget
+refuses it (`vibe64_codex_git_command_place_timed_out`) rather than placing it as
+if Git found nothing. For push, fetch, pull and ls-remote, a repository keeping
+legacy remote files (`remotes/<name>`, `branches/<name>`, which `remote -v` never
+lists) is refused (`vibe64_codex_git_command_remote_legacy`), so is one whose
+`remote -v` fails (`vibe64_codex_git_command_remotes_unreadable`), and a relative
+remote URL is checked from the command's folder, the work tree's top level and
+the git folder, wherever Git could resolve it. On a managed host the `remote -v`
+answer is reused (`codexGitRemotesCache.js`, about 400 ms a gateway run on
+17 Dec 2026) only while everything Git reads for it is unchanged: the probe's key,
+the environment the gateway gives that Git (`resolveVibe64CommandEnvironment`, its
+own resolver: `HOME`, `XDG_CONFIG_HOME`, `PATH`, every `GIT_*`), the Git binary it
+runs and the system and global config files `git var` names for it, by identity
+and content; never off a managed host, nor for a Git that is not a binary, an
+environment naming `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`,
+`GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_PARAMETERS` or `GIT_COMMON_DIR`, any config
+naming an include, or a config file that is a link, not a regular file, over
+64 KiB or unreadable; the checks above run on a reused answer too;
 a change to the source or a copy from the temporary folder is refused
 (`vibe64_codex_git_command_place_mixed`), and anything outside the session
 (another session or project, a shared temporary folder) is refused with a
@@ -358,6 +377,9 @@ renewal and a failed source's archive remove the temporary folder
 (`removeSessionTempFolder`). Sources:
 `tests/server/vibe64ConnectedCopies.unit.test.js`,
 `tests/server/codexGitCommand.unit.test.js`,
+`tests/server/codexGitCommandPlaces.unit.test.js`,
+`tests/server/codexGitProbeCache.unit.test.js`,
+`tests/server/codexGitRemotesCache.unit.test.js`,
 `tests/server/vibe64RepositoryUpdateProbe.unit.test.js`,
 `tests/server/codexOuterTurnCheckpoint.unit.test.js`,
 `tests/server/sessionTempFolder.unit.test.js`,

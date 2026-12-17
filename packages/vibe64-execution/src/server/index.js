@@ -31,6 +31,7 @@ export {
   tryAcquireExclusiveFileLock
 } from "./engines/fileLock.js";
 export {
+  resolveVibe64CommandEnvironment,
   runVibe64Command
 } from "./runVibe64Command.js";
 export {

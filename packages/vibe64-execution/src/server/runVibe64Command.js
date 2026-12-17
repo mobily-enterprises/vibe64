@@ -171,6 +171,46 @@ function stoppingResult(request) {
   });
 }
 
+function commandBaseEnv(request) {
+  return request.inheritProcessEnv ? { ...process.env, ...request.baseEnv } : { ...request.baseEnv };
+}
+
+/**
+ * The environment a command runs with, before its execution's own variables: what runVibe64Command gives it.
+ * @param {ReturnType<typeof normalizeVibe64CommandRequest>} request
+ * @param {Awaited<ReturnType<typeof resolveVibe64CommandActor>>} actor
+ * @param {Record<string, string>} baseEnv
+ */
+async function commandEnvironment(request, actor, baseEnv, {
+  provider = vibe64ManagedExecutionProvider(),
+  managedRequired = vibe64ManagedExecutionRequired(baseEnv) || vibe64ManagedExecutionRequired(process.env)
+} = {}) {
+  // A standalone editor uses the tools on its owner's shell PATH. A managed
+  // host and commands crossing Unix identities keep the host policy.
+  const managedHost = Boolean(provider) || managedRequired || hostIsManaged();
+  const localPath = !managedHost && processRunsAsActorAccount(actor)
+    ? [baseEnv.PATH, process.env.PATH].filter(Boolean).join(":")
+    : "";
+  const env = withUsageRecordingEnvironment(request, await resolveCommandEnvAsync({
+    actor,
+    baseEnv,
+    localPath,
+    request: request.stagingEnvironmentFile ? { ...request, project: {}, session: {} } : request
+  }));
+  return { env, localPath };
+}
+
+/**
+ * The environment runVibe64Command would run `input` with, resolved the same way without running anything: for a
+ * caller that must know what its command reads (codexGitRemotesCache.js keys Git's config by it).
+ * @param {object} input a runVibe64Command request
+ */
+async function resolveVibe64CommandEnvironment(input = {}) {
+  const request = normalizeVibe64CommandRequest(input);
+  const actor = await resolveVibe64CommandActor(request);
+  return (await commandEnvironment(request, actor, commandBaseEnv(request))).env;
+}
+
 async function runVibe64Command(input = {}) {
   let request = null;
   // Where the host's runtime guard records a tool it refuses this finite command (blockedTools.js), so its failure
@@ -186,12 +226,7 @@ async function runVibe64Command(input = {}) {
     const actor = await resolveVibe64CommandActor(request);
     if (request.mode === "capture") blockedTools = await openBlockedToolsRecord(request);
     const annotated = (result) => blockedTools ? blockedTools.annotate(result, request.runtimeDeclaration) : result;
-    const baseEnv = request.inheritProcessEnv
-      ? {
-          ...process.env,
-          ...request.baseEnv
-        }
-      : { ...request.baseEnv };
+    const baseEnv = commandBaseEnv(request);
     // A command's blocked-tools record is its own or none: one inherited from the process that started this editor
     // (a finite command of the host's, whose guard records there) is that command's, which this one never writes.
     const executionEnv = (value = {}) => {
@@ -206,18 +241,8 @@ async function runVibe64Command(input = {}) {
     const managedRequired = vibe64ManagedExecutionRequired(baseEnv) ||
       vibe64ManagedExecutionRequired(process.env);
     const requiresHelper = realUserActorRequiresInstalledHelper(actor);
-    // A standalone editor uses the tools on its owner's shell PATH. A managed
-    // host and commands crossing Unix identities keep the host policy.
-    const managedHost = Boolean(provider) || managedRequired || hostIsManaged();
-    const localPath = !managedHost && processRunsAsActorAccount(actor)
-      ? [baseEnv.PATH, process.env.PATH].filter(Boolean).join(":")
-      : "";
-    const env = executionEnv(withUsageRecordingEnvironment(request, await resolveCommandEnvAsync({
-      actor,
-      baseEnv,
-      localPath,
-      request: request.stagingEnvironmentFile ? { ...request, project: {}, session: {} } : request
-    })));
+    const { env: resolvedEnv, localPath } = await commandEnvironment(request, actor, baseEnv, { provider, managedRequired });
+    const env = executionEnv(resolvedEnv);
     // A PTY env factory is called synchronously per terminal; it carries the
     // Git identity this command already resolved.
     const resolvedGitIdentityEnv = Object.fromEntries([
@@ -313,5 +338,6 @@ async function runVibe64Command(input = {}) {
 }
 
 export {
+  resolveVibe64CommandEnvironment,
   runVibe64Command
 };

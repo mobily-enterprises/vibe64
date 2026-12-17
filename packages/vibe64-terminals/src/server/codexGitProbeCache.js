@@ -80,6 +80,13 @@ async function discoveryKey({ cwd, globalArgs, lookupEnv }) {
       throw new Uncacheable();
     });
     const inputs = [JSON.stringify({ start, real, lookupEnv: Object.entries(lookupEnv).sort() })];
+    // GIT_DIR names the repository Git reads, whatever discovery finds: its own folder, never one that leads elsewhere.
+    if (lookupEnv.GIT_DIR) {
+      const named = path.resolve(start, lookupEnv.GIT_DIR);
+      const entry = await entryOf(named);
+      if (!entry?.isDirectory() || await entryOf(path.join(named, "commondir"))) throw new Uncacheable();
+      inputs.push(named, identity(entry), ...await repositoryInputs(named));
+    }
     for (let folder = real; !ceilings.has(folder); folder = path.dirname(folder)) {
       const entries = await Promise.all(ENTRY_NAMES.map((name) => entryOf(path.join(folder, name))));
       inputs.push(folder, identity(await entryOf(folder)), ...entries.map(identity));
