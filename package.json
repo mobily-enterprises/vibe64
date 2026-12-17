@@ -123,7 +123,7 @@
     "@jskit-ai/connectors-core": "0.2.97",
     "@jskit-ai/connectors-web": "0.2.97",
     "@jskit-ai/http-runtime": "0.2.61",
-    "@jskit-ai/http-web": "0.2.114",
+    "@jskit-ai/http-web": "0.2.115",
     "@jskit-ai/kernel": "0.2.58",
     "@jskit-ai/material-web": "0.1.23",
     "@jskit-ai/payments-core": "0.2.83",
@@ -182,10 +182,10 @@
     "ws": "^8.20.1"
   },
   "devDependencies": {
-    "@jskit-ai/agent-docs": "0.1.456",
+    "@jskit-ai/agent-docs": "0.1.457",
     "@jskit-ai/auth-web": "0.2.110",
     "@jskit-ai/config-eslint": "0.1.261",
-    "@jskit-ai/jskit-catalog": "0.2.208",
+    "@jskit-ai/jskit-catalog": "0.2.209",
     "@jskit-ai/release": "0.1.26",
     "@playwright/test": "1.61.1",
     "@typescript-eslint/eslint-plugin": "8.72.2",

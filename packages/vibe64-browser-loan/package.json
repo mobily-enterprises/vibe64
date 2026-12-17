@@ -102,7 +102,7 @@
     }
   },
   "dependencies": {
-    "@jskit-ai/http-web": "0.2.114",
+    "@jskit-ai/http-web": "0.2.115",
     "@jskit-ai/kernel": "0.2.58",
     "@jskit-ai/realtime": "0.2.106",
     "@jskit-ai/shell-web": "0.2.94",
