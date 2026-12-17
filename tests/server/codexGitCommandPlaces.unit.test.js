@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 
 import { VIBE64_RUNTIME_NAMESPACE_ENV } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
 import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
@@ -304,7 +306,8 @@ test("a temporary folder's remote command is still refused from a cached remote 
     const remote = (url) => `origin\t${url} (fetch)\norigin\t${url} (push)\n`;
     const outcomes = async (git, runs) => {
       const cache = createRemotesCache({ managedHost: () => true, resolveEnvironment: async () => gatewayEnv });
-      const remotesCache = (request, list) => cache({ ...request, gatewayRequest: {} }, list);
+      const runGit = async (args) => ({ ok: true, stdout: (await promisify(execFile)(realGitPath(), args, { env: gatewayEnv })).stdout });
+      const remotesCache = (request, list) => cache({ ...request, gatewayRequest: {}, runGit }, list);
       const codes = [];
       for (const [cwd, before] of runs) {
         await before?.();

@@ -361,8 +361,8 @@ answer is reused (`codexGitRemotesCache.js`, about 400 ms a gateway run on
 17 Dec 2026) only while everything Git reads for it is unchanged: the probe's key,
 the environment the gateway gives that Git (`resolveVibe64CommandEnvironment`, its
 own resolver: `HOME`, `XDG_CONFIG_HOME`, `PATH`, every `GIT_*`), the Git binary it
-runs and the system and global config files `git var` names for it, by identity
-and content; never off a managed host, nor for a Git that is not a binary, an
+runs and the system and global config files that Git names (`git var`, run
+through the gateway once per program and environment), by identity and content; never off a managed host, nor for a Git that is not a binary, an
 environment naming `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`,
 `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_PARAMETERS` or `GIT_COMMON_DIR`, any config
 naming an include, or a config file that is a link, not a regular file, over

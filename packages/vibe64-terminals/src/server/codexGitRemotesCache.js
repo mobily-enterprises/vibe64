@@ -3,7 +3,6 @@ import { access, constants, lstat, open, readFile, realpath } from "node:fs/prom
 import path from "node:path";
 
 import { resolveVibe64CommandEnvironment, vibe64ManagedExecutionProvider } from "@local/vibe64-execution/server";
-import { execFileCommand } from "@local/vibe64-execution/server/commandSpawner";
 import { discoveryKey } from "./codexGitProbeCache.js";
 
 // The temporary folder's `git remote -v` (codexGitCommandPlaces.js's remoteLocations) is a whole run in the gateway,
@@ -13,8 +12,8 @@ import { discoveryKey } from "./codexGitProbeCache.js";
 //   GIT_DIR names, with its HEAD, config and config.worktree;
 // - the environment the gateway gives that Git (resolveVibe64CommandEnvironment, the gateway's own resolver): its
 //   HOME, XDG_CONFIG_HOME, PATH and every GIT_* variable, the command scope's config among them;
-// - the Git program its PATH finds, and the system and global config files that program reads, as `git var` names
-//   them for that environment.
+// - the Git program its PATH finds, and the system and global config files that Git reads, as `git var` run through
+//   the gateway (that Git, with that environment) names them, asked once per program and environment.
 // Never reused: off a managed host (a person's own computer runs whichever git their PATH finds, wrappers and shims
 // included), a Git program that is not a binary, an environment naming GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM,
 // GIT_CONFIG_NOSYSTEM, GIT_CONFIG_PARAMETERS or GIT_COMMON_DIR, any config (a file or the command scope) naming an
@@ -61,26 +60,31 @@ async function gitProgram(env) {
     } finally {
       await handle.close();
     }
-    return { input: `${real}:${identity(await lstat(real))}`, path: real };
+    return { input: `${real}:${identity(await lstat(real))}` };
   }
   throw new Uncacheable();
 }
 
-// `git var`'s answers by the program (its real path and identity) and the environment they were asked with.
+// `git var`'s answers by the program (its real path and identity) and the environment they were asked with: a gateway
+// run each, made once.
 // readable-check: allow no-process-state - per-process: config file paths a given Git binary reports, fixed for that binary and environment
 const configFileAnswers = new Map();
 
-/** The config files `git` reads for `env`: `git var`'s system and global ones, asked of that program. */
-async function configFiles(program, env) {
+/**
+ * The config files the gateway's Git reads for `env`: `git var`'s system and global ones.
+ * @param {(args: string[]) => Promise<{ ok?: boolean, stdout?: string, outputEncoding?: string }>} runGit runs that
+ *   Git through the gateway, as the `remote -v` it keys
+ */
+async function configFiles(program, env, runGit) {
   const varEnv = Object.fromEntries(["HOME", "XDG_CONFIG_HOME", "PATH"].filter((name) => env[name]).map((name) => [name, env[name]]));
   const memo = `${program.input}\n${JSON.stringify(varEnv)}`;
   if (configFileAnswers.has(memo)) return configFileAnswers.get(memo);
   const files = [];
   for (const name of ["GIT_CONFIG_SYSTEM", "GIT_CONFIG_GLOBAL"]) {
-    const { stdout } = await execFileCommand(program.path, ["var", name], { env: varEnv, timeout: 5000 }).catch(() => {
-      throw new Uncacheable();
-    });
-    files.push(...stdout.split("\n").filter(Boolean));
+    const answer = await runGit(["var", name]).catch(() => null);
+    if (answer?.ok !== true) throw new Uncacheable();
+    const text = Buffer.from(answer.stdout || "", answer.outputEncoding === "base64" ? "base64" : "utf8").toString("utf8");
+    files.push(...text.split("\n").filter(Boolean));
   }
   if (!files.length || !files.every((file) => path.isAbsolute(file))) throw new Uncacheable();
   configFileAnswers.set(memo, files);
@@ -91,8 +95,10 @@ async function configFiles(program, env) {
  * The key of a `remote -v` answer, or "" when it is not one this cache reuses.
  * @param {{ cwd: string, globalArgs: string[], lookupEnv: Record<string, string> }} request what the probe's key reads
  * @param {Record<string, string>} env the environment the gateway runs that Git with
+ * @param {(args: string[]) => Promise<{ ok?: boolean, stdout?: string, outputEncoding?: string }>} runGit runs that Git
+ *   through the gateway
  */
-async function remotesKey(request, env) {
+async function remotesKey(request, env, runGit) {
   const discovered = await discoveryKey(request);
   if (!discovered) return "";
   try {
@@ -100,7 +106,7 @@ async function remotesKey(request, env) {
     const keyed = Object.entries(env).filter(([name]) => name.startsWith("GIT_") || ["HOME", "PATH", "XDG_CONFIG_HOME"].includes(name)).sort();
     if (keyed.some(([name, value]) => /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/u.test(name) && /include/iu.test(value))) throw new Uncacheable();
     const program = await gitProgram(env);
-    const files = await Promise.all((await configFiles(program, env)).map(configFileInput));
+    const files = await Promise.all((await configFiles(program, env, runGit)).map(configFileInput));
     return createHash("sha256").update([discovered, JSON.stringify(keyed), program.input, ...files].join("\n")).digest("hex");
   } catch (error) {
     if (error instanceof Uncacheable) return "";
@@ -122,12 +128,12 @@ function createRemotesCache({
 } = {}) {
   const answers = new Map();
   /**
-   * @param {{ cwd: string, globalArgs: string[], lookupEnv: Record<string, string>, gatewayRequest: object }} request
+   * @param {{ cwd: string, globalArgs: string[], lookupEnv: Record<string, string>, gatewayRequest: object, runGit: (args: string[]) => Promise<object> }} request
    * @param {() => Promise<Map<string, { fetch: string[], push: string[] }> | null>} list
    */
   return async function cachedRemotes(request, list) {
     if (!managedHost()) return list();
-    const keyOf = async () => remotesKey(request, await resolveEnvironment(request.gatewayRequest));
+    const keyOf = async () => remotesKey(request, await resolveEnvironment(request.gatewayRequest), request.runGit);
     const key = await keyOf();
     if (key && answers.has(key)) {
       const answer = answers.get(key);

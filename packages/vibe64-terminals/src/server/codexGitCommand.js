@@ -528,7 +528,11 @@ function createCodexGitCommandService({
           // Keyed by the environment the gateway gives this very request (codexGitRemotesCache.js).
           remotesCache: (request, list) => remotesCache({
             ...request,
-            gatewayRequest: plainGitRequest({ args: [...request.globalArgs, "remote", "-v"], env: request.lookupEnv })
+            gatewayRequest: plainGitRequest({ args: [...request.globalArgs, "remote", "-v"], env: request.lookupEnv }),
+            runGit: async (gitArgs) => runWithinBudget({
+              ...plainGitRequest({ args: gitArgs, env: request.lookupEnv }),
+              allowedRoots: await cwdRoots()
+            })
           }, list),
           runPlainGit: async (probeArgs, probeEnv) => {
             const checked = await runWithinBudget({
