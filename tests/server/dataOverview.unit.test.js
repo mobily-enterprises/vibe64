@@ -70,22 +70,22 @@ test("coverage preserves renamed/missing references and includes new and unclass
   assert.equal(coverage.classified + coverage.others.length, coverage.total);
 });
 
-// Support case #94: mercbot's usage_events has a partition a day and console_audit one a month (nested). New
-// partitions appear and old ones go, so listing them by name never stays right: each counts as its parent table, as
-// the database's catalog says (partitionOf), and listing the parent covers whatever partitions exist.
+// A table with a partition a day, another with nested monthly partitions. New partitions appear and old ones go, so
+// listing them by name never stays right: each counts as its parent table, as the database's catalog says
+// (partitionOf), and listing the parent covers whatever partitions exist.
 function partitionedSchema(days) {
   const table = (name, extra = {}) => ({ name, schema: "public", qualifiedName: `public.${name}`, kind: "table",
     columns: [{ name: "id", nativeType: "bigint", nullable: false }], keys: [], ...extra });
   return {
-    database: "mercbot", engine: "postgresql", refreshedAt: "2027-01-15T00:00:00Z",
+    database: "shop", engine: "postgresql", refreshedAt: "2027-01-15T00:00:00Z",
     tables: [
-      table("usage_events", { kind: "partitioned-table" }),
-      ...days.map((day) => table(`usage_events_${day}`, { partitionOf: "public.usage_events" })),
-      table("console_audit", { kind: "partitioned-table" }),
-      table("console_audit_2027", { kind: "partitioned-table", partitionOf: "public.console_audit" }),
-      table(`console_audit_${days[0].slice(0, 6)}`, { partitionOf: "public.console_audit" }),
+      table("order_events", { kind: "partitioned-table" }),
+      ...days.map((day) => table(`order_events_${day}`, { partitionOf: "public.order_events" })),
+      table("audit_entries", { kind: "partitioned-table" }),
+      table("audit_entries_2027", { kind: "partitioned-table", partitionOf: "public.audit_entries" }),
+      table(`audit_entries_${days[0].slice(0, 6)}`, { partitionOf: "public.audit_entries" }),
       // A real table no actor lists, named like a partition.
-      table("usage_events_archive")
+      table("order_events_archive")
     ],
     relationships: []
   };
@@ -93,8 +93,8 @@ function partitionedSchema(days) {
 const PARTITIONED_OVERVIEW = {
   version: 1,
   actors: [
-    { table: "public.usage_events", name: "Usage", description: "", tables: ["public.usage_events"] },
-    { table: "public.console_audit", name: "Audit", description: "", tables: ["public.console_audit"] }
+    { table: "public.order_events", name: "Orders", description: "", tables: ["public.order_events"] },
+    { table: "public.audit_entries", name: "Audit", description: "", tables: ["public.audit_entries"] }
   ]
 };
 
@@ -102,12 +102,12 @@ test("partitions count as their parent table, as partitions are added and droppe
   for (const days of [["20270113", "20270114"], ["20270114", "20270115", "20270116"], ["20270201"]]) {
     const schema = partitionedSchema(days);
     const coverage = dataOverviewCoverage(schema, PARTITIONED_OVERVIEW);
-    assert.deepEqual(coverage.others, ["public.usage_events_archive"], days.join());
+    assert.deepEqual(coverage.others, ["public.order_events_archive"], days.join());
     assert.deepEqual(coverage.missing, [], days.join());
-    assert.deepEqual(coverage.unreviewed, ["public.usage_events_archive"], days.join());
+    assert.deepEqual(coverage.unreviewed, ["public.order_events_archive"], days.join());
     assert.deepEqual([coverage.total, coverage.classified, coverage.reviewed], [3, 2, 2], days.join());
     const other = dataOverviewGraph(schema, PARTITIONED_OVERVIEW).groups.find((group) => group.id === "other-tables");
-    assert.deepEqual(other.tables, ["public.usage_events_archive"], days.join());
+    assert.deepEqual(other.tables, ["public.order_events_archive"], days.join());
   }
 });
 
@@ -128,7 +128,7 @@ test("the helper's overview counts partitions as their parent and leaves them ou
     }),
     localDatabaseServers: async () => ({ managed: true, databases: [] }),
     sessionDatabaseEnvironment: async () => {
-      const endpoint = { host: "127.0.0.1", port: 5432, database: "mercbot" };
+      const endpoint = { host: "127.0.0.1", port: 5432, database: "shop" };
       return { databaseToolEnvironment: {
         contract: "vibe64.database-tool-environment.v1", kind: "postgresql",
         read: { ...endpoint, username: "reader" }, write: { ...endpoint, username: "writer" }
@@ -141,11 +141,11 @@ test("the helper's overview counts partitions as their parent and leaves them ou
   });
   const read = await service.readOverview({ sessionId: "test" });
   assert.equal(read.ok, true, JSON.stringify(read));
-  assert.deepEqual(read.coverage.others, ["public.usage_events_archive"]);
+  assert.deepEqual(read.coverage.others, ["public.order_events_archive"]);
   assert.deepEqual(read.coverage.missing, []);
   assert.equal(read.valid, true);
   assert.deepEqual(read.schema.tables.map((table) => table.reference),
-    ["public.usage_events", "public.console_audit", "public.usage_events_archive"]);
+    ["public.order_events", "public.audit_entries", "public.order_events_archive"]);
   assert.match(read.instructions, /partition/u);
 });
 

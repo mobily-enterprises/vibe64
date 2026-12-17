@@ -707,7 +707,7 @@ test("PostgreSQL inspection normalizes every visible object, relationship, index
   assert.equal(schema.tables[1].updatable, false);
 });
 
-// Support case #94: a partition is part of its parent table, which PostgreSQL's catalog says (pg_inherits, for
+// A partition is part of its parent table, which PostgreSQL's catalog says (pg_inherits, for
 // partitions only), so each partition names the root table it belongs to, through nested partitioning, as far up as
 // this login can see, and nothing is guessed from names.
 test("PostgreSQL inspection names each partition's root table from the catalog, never from its name", async () => {
@@ -719,34 +719,34 @@ test("PostgreSQL inspection names each partition's root table from the catalog, 
     if (sql.includes("FROM pg_catalog.pg_class c") && sql.includes("obj_description")) {
       queries.push(sql);
       return [
-        table("10", "usage_events", "p"),
-        table("11", "usage_events_20270114", "r", "10"),
-        table("20", "console_audit", "p"),
-        table("21", "console_audit_2027", "p", "20"),
-        table("22", "console_audit_202701", "r", "21"),
+        table("10", "order_events", "p"),
+        table("11", "order_events_20270114", "r", "10"),
+        table("20", "audit_entries", "p"),
+        table("21", "audit_entries_2027", "p", "20"),
+        table("22", "audit_entries_202701", "r", "21"),
         // A parent this login cannot see: the partition stays a table of its own.
         table("30", "hidden_part", "r", "99"),
         // Named like a partition, but the catalog says it is not one.
-        table("40", "usage_events_archive", "r")
+        table("40", "order_events_archive", "r")
       ];
     }
     if (/FROM pg_catalog\.pg_(attribute|constraint|index)/u.test(sql)) return [];
     assert.fail(`Unexpected PostgreSQL inspection query: ${sql.slice(0, 80)}`);
   };
   const schema = await inspectDatabaseSchema({
-    connection: { database: "mercbot", engine: "postgresql", label: "PostgreSQL" },
+    connection: { database: "shop", engine: "postgresql", label: "PostgreSQL" },
     knex: { raw: async (sql) => ({ rows: rowsFor(sql) }) }
   });
   assert.match(queries[0], /pg_catalog\.pg_inherits/u);
   assert.match(queries[0], /relispartition/u);
   assert.deepEqual(Object.fromEntries(schema.tables.map((entry) => [entry.qualifiedName, entry.partitionOf ?? null])), {
-    "public.console_audit": null,
-    "public.console_audit_2027": "public.console_audit",
-    "public.console_audit_202701": "public.console_audit",
+    "public.audit_entries": null,
+    "public.audit_entries_2027": "public.audit_entries",
+    "public.audit_entries_202701": "public.audit_entries",
     "public.hidden_part": null,
-    "public.usage_events": null,
-    "public.usage_events_20270114": "public.usage_events",
-    "public.usage_events_archive": null
+    "public.order_events": null,
+    "public.order_events_20270114": "public.order_events",
+    "public.order_events_archive": null
   });
 });
 
