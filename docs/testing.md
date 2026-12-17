@@ -100,7 +100,19 @@ the files given (`tests/server/testCommand.unit.test.js` refuses one that does).
   runner names in the guard's `NODE_OPTIONS` entry (`withHostPathGuard`): a
   command a test starts with a `TMPDIR` of its own (a session's Preview) still
   changes the folders the test gave it there; a sibling, or a system root
-  named as either, stays refused.
+  named as either, stays refused. Nor may a test change Vibe64 state it did
+  not make (7 and 8 Dec 2026: test runs in a workspace's session wrote their
+  throwaway projects' session records into its real
+  `~/.local/state/vibe64/projects`): the guard refuses any change below the
+  account's state roots, those of its passwd home and those the runner names
+  in the guard's entry from the environment it started with
+  (`accountStateRoots`: `VIBE64_SYSTEM_ROOT`, the folder below
+  `VIBE64_PROJECTS_ROOT`, `XDG_STATE_HOME` and `HOME`), and below the run
+  home's own `.local/state/vibe64`, which a test naming no state root would
+  share with every other file. A test gives the code under test its own roots
+  (`explicitSystemRoot`, `projectRuntimeRoot` inside `withTemporaryRoot`,
+  `env: {}` with its own `home`). Online's runs load the same guard in its
+  state scope alone (`withStateRootGuard`, `scope=state`).
 - `tooling/test-skip-disk-flush.mjs`, in every server test process and each
   Node child it starts: a durable write's flush (fsync, fdatasync) still checks
   its descriptor but no longer waits for the disk. Nothing a test writes has to

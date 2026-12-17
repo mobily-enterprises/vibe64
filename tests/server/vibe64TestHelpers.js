@@ -18,9 +18,13 @@ import { upgradeChatHistoryRevisions, upgradeChatHistorySegments, upgradeChatTra
 import { conversationFiles } from "@local/vibe64-runtime/server/sessionConversationFiles";
 import { parseTranscriptLog, transcriptLogContents } from "@local/vibe64-runtime/server/sessionTranscriptLog";
 
+// withTemporaryRoot's folder while its callback runs: the home whose state folder projectRuntimeRoot names.
+let temporaryHome = "";
+
 async function withTemporaryRoot(callback) {
   const previousRuntimeNamespace = process.env[VIBE64_RUNTIME_NAMESPACE_ENV];
   const previousHome = process.env.HOME;
+  const previousTemporaryHome = temporaryHome;
   if (!String(previousRuntimeNamespace || "").trim()) {
     process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
   }
@@ -34,8 +38,10 @@ async function withTemporaryRoot(callback) {
       recursive: true
     });
     process.env.HOME = tempRoot;
+    temporaryHome = tempRoot;
     return await callback(root);
   } finally {
+    temporaryHome = previousTemporaryHome;
     if (tempRoot) {
       await rm(tempRoot, {
         force: true,
@@ -73,8 +79,20 @@ function sourceMetadata(targetRoot, sessionId = "session") {
   };
 }
 
-function projectRuntimeRoot(targetRoot) {
-  return path.join(resolveDefaultLocalEditorSystemRoot({ env: process.env }), EXTERNAL_PROJECT_LOCAL_ROOTS_DIR, localProjectKeyFromTargetRoot(targetRoot));
+/**
+ * The project's state folder, as a local editor whose home is `home` keeps it: below withTemporaryRoot's folder, or the
+ * temporary folder a test names. Never the account's, which XDG_STATE_HOME, VIBE64_SYSTEM_ROOT or HOME outside
+ * withTemporaryRoot would name (7 and 8 Dec 2026: tests that named none wrote their projects' session records into a
+ * workspace's real ~/.local/state/vibe64/projects).
+ * @param {string} targetRoot
+ * @param {string} [home]
+ */
+function projectRuntimeRoot(targetRoot, home = temporaryHome) {
+  if (!home) {
+    throw new Error("projectRuntimeRoot names a test's own state folder: call it inside withTemporaryRoot, or pass the test's temporary folder.");
+  }
+  return path.join(resolveDefaultLocalEditorSystemRoot({ env: {}, home }), EXTERNAL_PROJECT_LOCAL_ROOTS_DIR,
+    localProjectKeyFromTargetRoot(targetRoot));
 }
 
 // Seed completed historical state without retaining an application Undo API.

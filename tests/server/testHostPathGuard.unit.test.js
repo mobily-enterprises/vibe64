@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { withHostPathGuard } from "../../tooling/run-targeted-tests.mjs";
+import { accountStateRoots, withHostPathGuard, withStateRootGuard } from "../../tooling/run-targeted-tests.mjs";
 
 const GUARD = new URL("../../tooling/test-host-path-guard.mjs", import.meta.url).href;
 
@@ -209,4 +210,103 @@ test("the test host path guard's checkout exemption does not reach a sibling fol
   const outcome = startUnderGuard(program);
   if (systemLocation) assert.match(outcome, /^test started a program from a system location: /u);
   else assert.equal(outcome, "ENOENT");
+});
+
+// The account's own Vibe64 state (7 and 8 Dec 2026: test runs in a workspace's session wrote their throwaway projects'
+// session records into its real ~/.local/state/vibe64/projects). The state root here is one the test owns, named in the
+// guard's entry as a runner names the account's, below a folder of the test's TMPDIR: a TMPDIR that holds a state root
+// is not the tests' own there. Each change aims inside a folder that does not exist, so a missing guard fails with ENOENT.
+const STATE_PROBE = (stateRoot, sibling) => `
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+const outcome = (run) => { try { run(); return "ran"; } catch (error) { return error.code || error.message; } };
+const passwdState = path.join(os.userInfo().homedir, ".local", "state", "vibe64", "vibe64-guard-proof-missing", "file");
+console.log(JSON.stringify({
+  named: outcome(() => fs.writeFileSync(${JSON.stringify(path.join(stateRoot, "projects", "missing", "session.json"))}, "")),
+  opened: outcome(() => fs.openSync(${JSON.stringify(path.join(stateRoot, "missing", "file"))}, "a")),
+  made: outcome(() => fs.mkdirSync(${JSON.stringify(path.join(stateRoot, "projects", "project-a"))}, { recursive: true })),
+  passwd: outcome(() => fs.writeFileSync(passwdState, "")).startsWith("test changed the account's own Vibe64 state: ") ? "refused" : "not refused",
+  sibling: outcome(() => fs.writeFileSync(${JSON.stringify(path.join(sibling, "missing", "file"))}, "")),
+  system: outcome(() => fs.writeFileSync("/etc/codex/vibe64-guard-proof-missing/file", ""))
+}));
+`;
+
+test("the guard refuses a test's change to the account's own Vibe64 state, wherever the runner or the passwd home name it", async (t) => {
+  const scratch = await mkdtemp(path.join(os.tmpdir(), "vibe64-guard-proof-state-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const stateRoot = path.join(scratch, "account", ".local", "state", "vibe64");
+  const sibling = path.join(scratch, "account", ".local", "state", "vibe64-other");
+  const guard = (scope) => `--import=${GUARD}?${scope}state-root=${encodeURIComponent(stateRoot)}`;
+  const run = (scope) => {
+    const result = spawnSync(process.execPath, ["--input-type=module", "--eval", STATE_PROBE(stateRoot, sibling)], {
+      encoding: "utf8", env: { ...process.env, NODE_OPTIONS: guard(scope) }
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const refusal = (file, operation) => `test changed the account's own Vibe64 state: ${file} (${operation}). Tests keep ` +
+    "Vibe64 state below their TMPDIR: give the code under test its own roots (systemRoot, projectRuntimeRoot).";
+  const refused = {
+    named: refusal(path.join(stateRoot, "projects", "missing", "session.json"), "writeFileSync"),
+    opened: refusal(path.join(stateRoot, "missing", "file"), "openSync"),
+    made: refusal(path.join(stateRoot, "projects", "project-a"), "mkdirSync"),
+    passwd: "refused",
+    sibling: "ENOENT"
+  };
+  assert.deepEqual(run(""), { ...refused, system: "test changed a system location: /etc/codex/vibe64-guard-proof-missing/file (writeFileSync). Tests change files only below their TMPDIR or their own checkout." });
+  // The state scope alone (Online's runners) refuses the same state, and leaves system locations to the project.
+  const stateOnly = run("scope=state&");
+  assert.deepEqual({ ...stateOnly, system: stateOnly.system === "ENOENT" || stateOnly.system === "EACCES" }, { ...refused, system: true });
+});
+
+// A test's own TMPDIR below a state root stays its own: the state a test gives itself there is the test's.
+test("the guard lets a test change its own TMPDIR, even one below a state root", async (t) => {
+  const scratch = await mkdtemp(path.join(os.tmpdir(), "vibe64-guard-proof-state-tmp-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const stateRoot = path.join(scratch, "state", "vibe64");
+  const own = path.join(stateRoot, "tmp");
+  await mkdir(own, { recursive: true });
+  const probe = `
+import fs from "node:fs";
+try { fs.writeFileSync(${JSON.stringify(path.join(own, "file"))}, ""); console.log("ran"); } catch (error) { console.log(error.message); }
+`;
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", probe], {
+    encoding: "utf8", env: { ...process.env, TMPDIR: own, NODE_OPTIONS: `--import=${GUARD}?state-root=${encodeURIComponent(stateRoot)}` }
+  });
+  assert.equal(result.stdout.trim(), "ran", result.stderr);
+});
+
+// The runner names the account's state roots in the guard's entry, from the environment it was started with, and the
+// run home's own, which every test that names no state root would share: the tests' processes no longer see either.
+test("the runner names the account's and the run home's Vibe64 state to the guard, and Online's runs get its state scope", () => {
+  const account = { HOME: "/home/person", XDG_STATE_HOME: "/home/person/.state", VIBE64_SYSTEM_ROOT: "/srv/vibe64/system",
+    VIBE64_PROJECTS_ROOT: "/srv/vibe64/projects" };
+  assert.deepEqual(accountStateRoots(account), ["/srv/vibe64/system", "/srv/vibe64/projects/.vibe64-demon",
+    "/home/person/.state/vibe64", "/home/person/.local/state/vibe64"]);
+  assert.deepEqual(accountStateRoots({ HOME: "relative", XDG_STATE_HOME: " " }), []);
+  const named = (options) => new URL(options.split(/\s+/u).find((option) => option.startsWith(`--import=${GUARD}`))
+    .slice("--import=".length)).searchParams;
+  const whole = named(withHostPathGuard({ TMPDIR: "/tmp/run", HOME: "/tmp/run/vibe64-test-home-1" }, account).NODE_OPTIONS);
+  assert.deepEqual(whole.getAll("state-root"), [...accountStateRoots(account), "/tmp/run/vibe64-test-home-1/.local/state/vibe64"]);
+  assert.equal(whole.get("scope"), null);
+  // Online's runs: the guard's state scope, without the account's own system root or XDG state folder.
+  const online = withStateRootGuard({ ...account, NODE_OPTIONS: "--no-warnings", PATH: "/bin" }, account);
+  assert.deepEqual([online.VIBE64_SYSTEM_ROOT, online.XDG_STATE_HOME, online.PATH, online.HOME], [undefined, undefined, "/bin", "/home/person"]);
+  assert.equal(named(online.NODE_OPTIONS).get("scope"), "state");
+  assert.deepEqual(named(online.NODE_OPTIONS).getAll("state-root"), accountStateRoots(account));
+  // Public's runner started from such a run replaces the state scope with the whole guard.
+  const nested = withHostPathGuard({ NODE_OPTIONS: online.NODE_OPTIONS, TMPDIR: "/tmp/run" }, account).NODE_OPTIONS;
+  assert.equal(nested.match(/test-host-path-guard/gu).length, 1, nested);
+  assert.match(nested, /^--no-warnings --import=\S+\?run-tmpdir=/u);
+});
+
+// Every test file the runner starts refuses the run home's default state: a test that names no state root would share
+// it with every other file of the run.
+test("this test's own process refuses the run home's default Vibe64 state", {
+  skip: !String(process.env.NODE_OPTIONS || "").includes("test-host-path-guard") &&
+    "runs where the tests load the host path guard (tooling/run-targeted-tests.mjs)"
+}, () => {
+  const file = path.join(os.homedir(), ".local", "state", "vibe64", "vibe64-guard-proof-missing", "file");
+  assert.throws(() => writeFileSync(file, ""), { message: new RegExp(`^test changed the account's own Vibe64 state: ${RegExp.escape(file)} `, "u") });
 });

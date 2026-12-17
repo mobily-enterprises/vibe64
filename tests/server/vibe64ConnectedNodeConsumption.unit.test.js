@@ -68,7 +68,7 @@ async function createTask(target, name, releaseRoot, env, setupLines = [installL
   await writeLibrary(copyRoot, `${name} original source`);
   const copy = { repository: "example/library", branch: "main", path: copyRoot, baseCommit: "a".repeat(40), canonicalCommit: "a".repeat(40) };
   const runtime = new Vibe64SessionRuntime({
-    promptEnvironment: env, projectContextRoot: target, projectRuntimeRoot: projectRuntimeRoot(target)
+    promptEnvironment: env, projectContextRoot: target, projectRuntimeRoot: projectRuntimeRoot(target, path.dirname(target))
   });
   await runtime.store.createSession({ sessionId: name, runtimeKind: "genesis", metadata: {
     ...sourceMetadata(target, name),
@@ -382,7 +382,7 @@ test("removing a session's last typed npm dependency puts the published package 
   }));
   // As the project service offers its repositories, and the terminals their connected preparation.
   const repositories = createProjectRepositories({ env, logger: silentLogger, publishProjectChanged: async () => {},
-    selection: { selectedProjectRuntimeRoot: () => projectRuntimeRoot(target) } });
+    selection: { selectedProjectRuntimeRoot: () => projectRuntimeRoot(target, tempRoot) } });
   const project = { ...repositories, projectEnvironmentStatus: async () => ({ status: "ready" }), readCurrentProject: async () => ({}) };
   const connectedPreparation = options => prepareConnectedRepositories({ ...options, codexGitCommand: {}, env, project });
   const runner = createWorkspaceSetupRunner({ project, connectedPreparation });

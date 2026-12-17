@@ -24,10 +24,51 @@ export function withPreload(env, moduleUrl) {
 // NODE_OPTIONS and TMPDIR of the editor's): such a command may run with a TMPDIR of its own (a session's Preview), yet
 // change the folders the test gave it below the run's (12 Dec 2026: a host keeps a run's TMPDIR below /var/lib, and
 // every Preview a test-target test started was refused its own source folder). An entry already there stays.
-export function withHostPathGuard(env = process.env) {
-  if (String(env.NODE_OPTIONS || "").includes(`--import=${HOST_PATH_GUARD}`)) return { ...env };
+// The entry also names the Vibe64 state roots the guard refuses every test to change (accountStateRoots): the account's,
+// from `account`, the environment the runner was started with, and the run home's own (withRunHome), the default a test
+// that names no state root of its own would share with every other file of the run.
+// An entry of the guard's state scope alone (withStateRootGuard, inherited from an Online test that runs public's tests)
+// gives way to the whole guard.
+export function withHostPathGuard(env = process.env, account = process.env) {
+  const stateOnly = new RegExp(`(?:^|\\s)--import=${RegExp.escape(`${HOST_PATH_GUARD}?scope=state`)}\\S*`, "gu");
+  const current = String(env.NODE_OPTIONS || "").replace(stateOnly, "").trim();
+  if (current.includes(`--import=${HOST_PATH_GUARD}`)) return { ...env };
   const runTemp = encodeURIComponent(path.resolve(String(env.TMPDIR || os.tmpdir())));
-  return withPreload(env, `${HOST_PATH_GUARD}?run-tmpdir=${runTemp}`);
+  return withPreload({ ...env, NODE_OPTIONS: current },
+    `${HOST_PATH_GUARD}?run-tmpdir=${runTemp}${stateRootParameters(account, env)}`);
+}
+
+// The Vibe64 state folders the account's own environment names: its system root (VIBE64_SYSTEM_ROOT, or the one below
+// VIBE64_PROJECTS_ROOT) and its state folder below XDG_STATE_HOME or HOME. A runner gives its tests a home and a session
+// of their own (withRunHome, withoutHostSession), so the guard, loaded in the tests' processes, would no longer see
+// them: the runner names them in the guard's entry. The guard adds the account's passwd home's own, whatever HOME says.
+export function accountStateRoots(env = process.env) {
+  const named = (value) => {
+    const folder = String(value || "").trim();
+    return path.isAbsolute(folder) ? path.resolve(folder) : "";
+  };
+  const projects = named(env.VIBE64_PROJECTS_ROOT);
+  const stateHome = named(env.XDG_STATE_HOME);
+  const home = named(env.HOME);
+  return [...new Set([named(env.VIBE64_SYSTEM_ROOT), projects && path.join(projects, ".vibe64-demon"),
+    stateHome && path.join(stateHome, "vibe64"), home && path.join(home, ".local", "state", "vibe64")].filter(Boolean))];
+}
+
+function stateRootParameters(account, env) {
+  return [...new Set([...accountStateRoots(account), ...accountStateRoots(env)])]
+    .map((root) => `&state-root=${encodeURIComponent(root)}`).join("");
+}
+
+// For a project whose tests may change system locations, which loads the guard only for the account's own Vibe64
+// state (Online's runners): the guard's state scope, with the account's state roots. Its tests run without the
+// account's VIBE64_SYSTEM_ROOT and XDG_STATE_HOME, so a state root a test does not name follows HOME, as in
+// withRunHome (a test that sets its own HOME keeps its state there), and one that still reaches the account's is
+// refused by the guard, naming the path.
+export function withStateRootGuard(env = process.env, account = process.env) {
+  const own = Object.fromEntries(Object.entries(env)
+    .filter(([name]) => name !== "VIBE64_SYSTEM_ROOT" && name.toLowerCase() !== "xdg_state_home"));
+  if (String(env.NODE_OPTIONS || "").includes(`--import=${HOST_PATH_GUARD}`)) return own;
+  return withPreload(own, `${HOST_PATH_GUARD}?scope=state${stateRootParameters(account, own)}`);
 }
 
 // Every server test process returns from a file flush without waiting for the disk (test-skip-disk-flush.mjs).

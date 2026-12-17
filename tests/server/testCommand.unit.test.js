@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { runServerTests, serverTestFiles, serverTestOptions, serverTestRun } from "../../tooling/run-server-tests.mjs";
-import { targetedTestArguments, withoutHostSession, withTestAppEnvironment } from "../../tooling/run-targeted-tests.mjs";
+import { accountStateRoots, targetedTestArguments, withoutHostSession, withTestAppEnvironment } from "../../tooling/run-targeted-tests.mjs";
 import { loadTimeBudgets } from "../../tooling/test-time-budgets.mjs";
 import { BUDGET_VARIABLE, testConcurrency } from "@jskit-ai/jskit-catalog/test-budget";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
@@ -75,8 +75,11 @@ test("the full server suite loads the host path guard and the skipped disk flush
   const flush = `--import=${new URL("../../tooling/test-skip-disk-flush.mjs", import.meta.url).href}`;
   const blocking = `--import=${new URL("../../tooling/test-report-blocking-stdout.mjs", import.meta.url).href}`;
   const { args, env } = serverTestRun({ [BUDGET_VARIABLE]: "3", NODE_OPTIONS: "--no-warnings" });
-  // The guard's entry names the run's TMPDIR, which a command a test starts with a TMPDIR of its own still counts.
-  const runTemp = `${guard}?run-tmpdir=${encodeURIComponent(os.tmpdir())}`;
+  // The guard's entry names the run's TMPDIR, which a command a test starts with a TMPDIR of its own still counts, and
+  // the Vibe64 state no test may change: the account's (this process's own environment) and the run home's.
+  const states = [...new Set([...accountStateRoots(process.env), ...accountStateRoots({ HOME: env.HOME })])];
+  const runTemp = `${guard}?run-tmpdir=${encodeURIComponent(os.tmpdir())}` +
+    states.map((root) => `&state-root=${encodeURIComponent(root)}`).join("");
   assert.equal(env.NODE_OPTIONS, `--no-warnings ${runTemp} ${flush} ${blocking}`);
   assert.ok(args.includes("--test-concurrency=3"));
   assert.equal(args.at(-1), "tests/server/*.test.js");

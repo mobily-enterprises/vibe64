@@ -2,6 +2,9 @@
 // on a person's own computer and must never change system locations: a write,
 // a program started from one, or a command run inside one throws instead.
 // Reading stays allowed (tests read /etc/passwd and find Homebrew tools).
+// Nor may they change the account's own Vibe64 state (STATE_ROOTS), the one
+// thing a runner that lets its tests change system locations still guards
+// (scope=state in this module's address: Online's runners).
 // Child Node processes inherit the guard through NODE_OPTIONS; a child started
 // with an environment rebuilt from scratch, and Playwright browser tests, run
 // without it, but the command that starts such a child is still checked here.
@@ -40,6 +43,17 @@ const OWN_NODE_FOLDER = path.dirname(process.execPath);
 // A host may name them through links (its release's pack folder, or each browser's own folder) to where they really
 // are, which is where Playwright starts them from, so the folder, its real place and each browser's real place count.
 const OWN_BROWSERS = browserFolders(process.env.PLAYWRIGHT_BROWSERS_PATH).filter(ownable);
+// The account's own Vibe64 state: its projects' session records, sign-ins and settings, which a test that names no
+// state root of its own reaches through HOME, XDG_STATE_HOME or VIBE64_SYSTEM_ROOT (7 and 8 Dec 2026: test runs in a
+// workspace's session wrote session records of their throwaway projects into the workspace's real
+// ~/.local/state/vibe64/projects). The guard finds the account's from its passwd home, which a runner's own HOME does
+// not change; the runner names the rest in this module's address (state-root: withHostPathGuard and
+// withStateRootGuard in tooling/run-targeted-tests.mjs, from the environment it was started with). A folder below the
+// tests' own TMPDIR, the run's or their checkout stays theirs.
+const STATE_ROOTS = Object.freeze([...new Set([...passwdStateRoots(),
+  ...GUARD_ADDRESS.getAll("state-root").filter((root) => path.isAbsolute(root)).map((root) => path.resolve(root))])]);
+// A runner whose tests may change system locations (Online's) loads the guard for the account's state alone.
+const STATE_ONLY = GUARD_ADDRESS.get("scope") === "state";
 // Functions that change a path, with the argument indexes of the paths they change.
 const WRITES = Object.freeze({
   appendFile: [0], chmod: [0], chown: [0], copyFile: [1], cp: [1], createWriteStream: [0], lchmod: [0],
@@ -52,6 +66,14 @@ const GUARDED = Symbol.for("vibe64.testHostPathGuard");
 /** A folder may be the tests' own unless it is a system root or holds one (/ and /var hold /var/lib). */
 function ownable(root) {
   return Boolean(root) && !SYSTEM_ROOTS.some((system) => system === root || system.startsWith(`${root === "/" ? "" : root}/`));
+}
+
+function passwdStateRoots() {
+  let home = "";
+  try { home = os.userInfo().homedir; } catch { home = ""; }
+  if (!home || !path.isAbsolute(home)) return [];
+  return [path.join(home, ".local", "state", "vibe64"), path.join(home, "Library", "Application Support", "Vibe64"),
+    path.join(home, "vibe64", ".vibe64-demon")].map((root) => path.resolve(root));
 }
 
 function runTempRoot(named) {
@@ -79,12 +101,23 @@ function pathText(value) {
 
 function systemPathOf(value) {
   const text = pathText(value);
-  if (!text || text.includes("\0")) return "";
+  if (STATE_ONLY || !text || text.includes("\0")) return "";
   const resolved = path.resolve(text);
   const inside = (root) => resolved === root || resolved.startsWith(`${root}/`);
   const own = root => ownable(root) && inside(root);
   return SYSTEM_ROOTS.some(inside) && !inside(OWN_RUNTIME_ROOT) && !own(OWN_TEMP_ROOT) &&
     !(RUN_TEMP_ROOT && own(RUN_TEMP_ROOT)) && !own(OWN_CHECKOUT) ? resolved : "";
+}
+
+/** The path, when it is in the account's own Vibe64 state and not below the tests' own folders. */
+function statePathOf(value) {
+  const text = pathText(value);
+  if (!text || text.includes("\0")) return "";
+  const resolved = path.resolve(text);
+  const inside = (root) => Boolean(root) && (resolved === root || resolved.startsWith(`${root}/`));
+  // A folder of the tests' own that is a state root or holds one (a TMPDIR of the account's home) is not theirs there.
+  const own = (root) => inside(root) && !STATE_ROOTS.some((state) => state === root || state.startsWith(`${root}/`));
+  return STATE_ROOTS.some(inside) && !own(OWN_TEMP_ROOT) && !own(RUN_TEMP_ROOT) && !own(OWN_CHECKOUT) ? resolved : "";
 }
 
 // Each refusal says what the test did in the system location and where tests may do it instead.
@@ -94,7 +127,9 @@ const REFUSALS = Object.freeze({
     "Tests start only the Node running them and programs below their TMPDIR or their own checkout."],
   cwd: ["ran a command inside a system location", "Tests run commands only below their TMPDIR or their own checkout."],
   env: ["loaded an env file from a system location",
-    "It would configure the test as that machine: give the test its own file below TMPDIR."]
+    "It would configure the test as that machine: give the test its own file below TMPDIR."],
+  state: ["changed the account's own Vibe64 state",
+    "Tests keep Vibe64 state below their TMPDIR: give the code under test its own roots (systemRoot, projectRuntimeRoot)."]
 });
 
 function refuse(systemPath, operation, kind) {
@@ -119,6 +154,8 @@ function guardFunction(original, operation, check) {
 
 function checkWrite(args, operation) {
   for (const index of WRITES[operation.replace(/Sync$/u, "")]) {
+    const statePath = statePathOf(args[index]);
+    if (statePath) refuse(statePath, operation, "state");
     const systemPath = systemPathOf(args[index]);
     if (systemPath) refuse(systemPath, operation, "change");
   }
@@ -130,7 +167,10 @@ function opensForWriting(flags) {
 }
 
 function checkOpen(args, operation) {
-  const systemPath = opensForWriting(args[1]) && systemPathOf(args[0]);
+  if (!opensForWriting(args[1])) return;
+  const statePath = statePathOf(args[0]);
+  if (statePath) refuse(statePath, operation, "state");
+  const systemPath = systemPathOf(args[0]);
   if (systemPath) refuse(systemPath, operation, "change");
 }
 
@@ -167,19 +207,21 @@ if (!globalThis[GUARDED]) {
   globalThis[GUARDED] = true;
   guardFs(fs);
   guardFs(fs.promises);
-  for (const name of CHILD_PROCESS_FUNCTIONS) {
-    childProcess[name] = guardFunction(childProcess[name], name, checkChildProcess);
+  if (!STATE_ONLY) {
+    for (const name of CHILD_PROCESS_FUNCTIONS) {
+      childProcess[name] = guardFunction(childProcess[name], name, checkChildProcess);
+    }
+    // An env file from a system location would configure tests as that machine.
+    process.loadEnvFile = guardFunction(process.loadEnvFile, "loadEnvFile", (args, operation) => {
+      const systemPath = systemPathOf(args[0] ?? ".env");
+      if (systemPath) refuse(systemPath, operation, "env");
+    });
   }
-  // An env file from a system location would configure tests as that machine.
-  process.loadEnvFile = guardFunction(process.loadEnvFile, "loadEnvFile", (args, operation) => {
-    const systemPath = systemPathOf(args[0] ?? ".env");
-    if (systemPath) refuse(systemPath, operation, "env");
-  });
   syncBuiltinESMExports();
   // Nor the person's own live session state: a test that names no session
   // state root keeps its agent helpers and uploads in a private temporary one,
   // which the process that chose it removes when it exits.
-  if (!process.env.VIBE64_CODEX_ATTACHMENTS_ROOT) {
+  if (!STATE_ONLY && !process.env.VIBE64_CODEX_ATTACHMENTS_ROOT) {
     const testStateRoot = path.join(os.tmpdir(), `vibe64-test-${process.pid}`);
     process.env.VIBE64_CODEX_ATTACHMENTS_ROOT = path.join(testStateRoot, "attachments");
     process.on("exit", () => fs.rmSync(testStateRoot, { force: true, recursive: true }));
