@@ -59,6 +59,10 @@ test("canonical repository pushes are guarded and copy the old ref to backup sto
       defaultBranch: "main",
       repositoryPath: canonicalPath
     }), root);
+    // No Git starts maintenance in either repository: a push's would be ended with its command (gitUpkeep.js).
+    for (const repository of [canonicalPath, backupPath]) {
+      assert.equal(await run("git", ["--git-dir", repository, "config", "--local", "maintenance.auto"], root), "false");
+    }
     await runScript(canonicalRepositoryInstallRefScript({
       repositoryPath: canonicalPath,
       sourceRef: "refs/heads/main",
@@ -207,6 +211,9 @@ test("GitHub mirror refresh creates and advances a disposable bare mirror", asyn
       run(command, args, root)
     ]);
     const firstMirrorCommit = await run("git", ["--git-dir", mirrorPath, "rev-parse", "refs/heads/trunk"], root);
+    // Its clone starts no maintenance of its own, and neither does a refresh's fetch (gitUpkeep.js).
+    assert.equal(await run("git", ["--git-dir", mirrorPath, "config", "--local", "maintenance.auto"], root), "false");
+    await run("git", ["--git-dir", mirrorPath, "config", "--local", "--unset", "maintenance.auto"], root);
 
     await writeFile(path.join(sourceRoot, "value.txt"), "updated\n", "utf8");
     await run("git", ["add", "value.txt"], sourceRoot);
@@ -220,6 +227,8 @@ test("GitHub mirror refresh creates and advances a disposable bare mirror", asyn
 
     assert.notEqual(await run("git", ["--git-dir", mirrorPath, "rev-parse", "refs/heads/trunk"], root), firstMirrorCommit);
     assert.equal(await run("git", ["--git-dir", mirrorPath, "symbolic-ref", "HEAD"], root), "refs/heads/trunk");
+    assert.equal(await run("git", ["--git-dir", mirrorPath, "config", "--local", "maintenance.auto"], root), "false",
+      "a mirror made before the setting gets it on its next refresh");
   });
 });
 

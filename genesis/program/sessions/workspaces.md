@@ -195,7 +195,11 @@ the reason (`kept_head_on_default`, `kept_head_detached`,
 `kept_session_branch_not_checked_out`, `kept_unpublished_commits`, `absent`,
 `git_failed`). A failed step never fails creation. Save, Update and version
 history read recorded commits and explicit remote refs, never that local branch.
-Each connected copy gets the same treatment when it is made.
+Each connected copy gets the same treatment when it is made. Every session
+source and connected copy is cloned with `maintenance.auto=false` in its own
+config, so no Git there starts the detached maintenance whose ended runs left
+locks behind; Vibe64 runs that upkeep itself when it makes the source and after
+each Save and Update (Review and publish session work, Git upkeep).
 
 Session sources created earlier still had that copy. The one-time
 `20261030-cloned-default-branch` state upgrade gives them the same treatment:

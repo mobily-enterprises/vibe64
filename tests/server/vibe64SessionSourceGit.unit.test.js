@@ -26,6 +26,7 @@ import {
 import {
   withTemporaryRoot
 } from "./vibe64TestHelpers.js";
+import { MANY_PACKS, addPacks, packCount } from "./gitPackTestHelpers.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -607,7 +608,9 @@ test("GitHub mirror acceleration handles cold, warm, stale, and non-main session
     await assertOnlySessionBranch(coldResult.sourcePath, cold.metadata, initialCommit);
     await assertOnlySessionBranch(warmResult.sourcePath, warm.metadata, initialCommit);
     await assertOnlySessionBranch(staleResult.sourcePath, stale.metadata, advancedCommit);
+    assert.equal(await git(root, ["--git-dir", stale.project.githubMirrorPath, "config", "--local", "maintenance.auto"]), "false");
     for (const result of [coldResult, warmResult, staleResult]) {
+      assert.equal(await git(result.sourcePath, ["config", "--local", "maintenance.auto"]), "false");
       await assert.rejects(
         () => access(path.join(result.sourcePath, ".git", "objects", "info", "alternates")),
         { code: "ENOENT" }
@@ -973,6 +976,7 @@ test("Vibe64-only sessions clone the canonical bare repository without a namespa
       assert.equal(result.commit, canonicalCommit);
       assert.equal(await git(result.sourcePath, ["rev-parse", "HEAD"]), canonicalCommit);
       assert.equal(await git(result.sourcePath, ["remote", "get-url", "origin"]), canonicalRoot);
+      assert.equal(await git(result.sourcePath, ["config", "--local", "maintenance.auto"]), "false");
       assert.equal(context.metadata.source_cache_attempted, "no");
       assert.equal(context.metadata.source_cache_kind, "none");
       assert.equal(context.metadata.source_cache_reference, "not_used");
@@ -1144,6 +1148,31 @@ test("Vibe64 creates a Git baseline for a new unversioned project", async () => 
     assert.equal(await git(context.runtime.projectContextRoot, ["status", "--porcelain"]), "");
     assert.equal(await git(result.sourcePath, ["show", "HEAD:README.md"]), "New project");
     await assertOnlySessionBranch(result.sourcePath, context.metadata, result.commit);
+    // The repository Vibe64 made in the project's folder starts no maintenance of its own (gitUpkeep.js).
+    assert.equal(await git(context.runtime.projectContextRoot, ["config", "--local", "maintenance.auto"]), "false");
+  });
+});
+
+// Git starts its maintenance detached after a commit, and Vibe64 ends what a command leaves running: a run ended that
+// way left a lock that made every later commit add a whole pack (gitUpkeep.js). A session's source starts none; Vibe64
+// runs it itself.
+test("a session source starts no Git maintenance of its own: a plain commit among many packs repacks nothing", async () => {
+  await withTemporaryRoot(async (root) => {
+    const context = sourceContext(root, "maintenance-session");
+    await createProject(context.runtime.projectContextRoot);
+    const result = await createSessionSource({ ...context, runCommand: directCommand });
+    await addPacks(result.sourcePath);
+    const gitDir = path.join(result.sourcePath, ".git");
+    const before = await packCount(gitDir);
+    assert.ok(before >= MANY_PACKS);
+
+    await writeFile(path.join(result.sourcePath, "app.txt"), "changed\n", "utf8");
+    // In the foreground, so maintenance Git would start ends before the commit does.
+    await git(result.sourcePath, ["-c", "maintenance.autoDetach=false", "-c", "user.name=Vibe64 Test",
+      "-c", "user.email=vibe64@example.test", "commit", "-am", "changed"]);
+
+    assert.equal(await packCount(gitDir), before, "the commit's Git started no maintenance");
+    assert.equal(await git(result.sourcePath, ["config", "--local", "maintenance.auto"]), "false");
   });
 });
 

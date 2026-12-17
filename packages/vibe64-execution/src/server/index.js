@@ -105,10 +105,17 @@ export {
 } from "./shellText.js";
 export {
   GITHUB_MIRROR_REFRESH_SCRIPT,
+  canonicalRepositoryBackupPath,
   canonicalRepositoryInitializeScript,
   canonicalRepositoryInstallRefScript,
   githubMirrorRefreshInvocation
 } from "./repositoryStorage.js";
+export {
+  GIT_CLONE_MAINTENANCE_OFF_ARGS,
+  GIT_MAINTENANCE_OFF_CONFIG_ARGS,
+  clearStaleGitLocks,
+  upkeepGitRepository
+} from "./gitUpkeep.js";
 export {
   envRecord,
   normalizeText,

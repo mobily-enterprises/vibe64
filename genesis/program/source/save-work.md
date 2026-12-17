@@ -88,6 +88,9 @@ Git commands.
 - `src/components/studio/Vibe64DashboardShell.vue`
 
 - `packages/vibe64-execution/src/server/gitTurnCheckpoint.js`
+- `packages/vibe64-execution/src/server/gitUpkeep.js`
+- `packages/vibe64-execution/src/server/repositoryStorage.js`
+- `packages/vibe64-terminals/src/server/sessionRepositoryUpkeep.js`
 
 - `packages/vibe64-core/src/server/projectRepository.js`
 - `packages/vibe64-project/src/server/repositoryBranches.js`
@@ -1251,6 +1254,53 @@ Push of that upstream stay with the original folder.
   one `git diff-tree`), or null for a session's first checkpoint or more than 100.
 - `packages/vibe64-project/src/server/projectSourceMutationLock.js` serializes
   canonical source mutations across processes.
+- Git upkeep. Git starts `git maintenance run --auto` after a commit, fetch or
+  push, detached by default, and Vibe64 ends what a command leaves running when
+  the command ends. Git 2.54's geometric repack writes a whole-repository pack
+  and then writes the multi-pack index; a run ended that way left
+  `objects/pack/multi-pack-index.lock`, every later run failed on it before
+  deleting the old packs, and each commit added a full pack (one workspace's
+  repository reached 216 packs, 43 GB). So every repository Vibe64 makes or
+  owns has `maintenance.auto=false` in its own config and no Git starts
+  maintenance there, the AI's included: session sources and connected copies
+  (`git clone --config` in `cloneCanonicalSource` and the local-source clone),
+  a local folder Vibe64 itself runs `git init` in, the canonical repository and
+  its `backups.git` (`canonicalRepositoryInitializeScript`), the GitHub mirror
+  (its clone, and each refresh for one made before), and the initial project's
+  temporary repository (`gitUpkeep.js`'s `GIT_CLONE_MAINTENANCE_OFF_ARGS` and
+  `GIT_MAINTENANCE_OFF_CONFIG_ARGS`, the one place that names the setting).
+  Vibe64 runs the upkeep itself (`upkeepSessionRepositories` in
+  `sessionRepositoryUpkeep.js`) once a Save, an Update, their recoveries or
+  the pull-request Save has answered (`upkeepAfterSessionWork` in
+  `serviceSessionWork.js`), and once a session's source is made, in the
+  session's source, its connected copies, and the project's canonical
+  repository with its backups or its GitHub mirror. The answer never waits for
+  it: it is the editor's own tracked work (`createRepositoryUpkeep`, through
+  `state.trackShutdownWork`), one run per repository at a time (a repository
+  whose upkeep runs is skipped), and it takes no project lock, so no Save
+  waits for it: Git's own locks keep maintenance safe beside other Git
+  commands. The server's stop ends it at once: `close()` in
+  `serviceShutdown.js` aborts `state.shutdownSignal` before it waits for the
+  tracked work, and that signal stops upkeep's running Git (the command's
+  `signal`) and the repositories not reached yet, so a planned restart or a
+  release never waits for a repack; the lock a stopped Git leaves is cleared by
+  the next upkeep, since nothing else maintains these repositories. For each repository `upkeepGitRepository` sets the
+  setting again (so repositories made before get it), removes the pack locks
+  and `gc.pid` a dead run left (`clearStaleGitLocks`) only while no process
+  may hold them (`lockHolder`): none has a file inside the Git folder open, and
+  no Git process (its `comm` or `exe` is `git` or `git-*`) works inside the Git
+  folder or work tree. A shell, an AI, a Preview or the helper waiting for a
+  Save, working in the work tree, holds no Git lock. `/proc` is injectable for
+  tests; another account's processes are not readable and do not count. Then
+  it runs `git -c maintenance.autoDetach=false maintenance run --auto` in the
+  foreground, each Git command a finite job of the session whose capture waits
+  for what it leaves running, bounded only against a hang while the server
+  runs (an hour, `GIT_UPKEEP_HANG_MS`). While a lock stays, maintenance does
+  not run, since it would write another whole pack it could not replace. A failure is logged
+  (`vibe64.git_upkeep.failed`, or `vibe64.git_upkeep.locks_held` naming the
+  process) and never reaches the work it followed; the next one tries again
+  (`tests/server/gitUpkeep.unit.test.js`, `gitUpkeepSave.integration.test.js`,
+  `vibe64SessionSourceGit.unit.test.js`, `repositoryStorage.unit.test.js`).
 - `scopedSessionWorkCommand()` assigns one semantic operation identity plus
   project and session ownership to repository operations. Inspection and update
   checks enter the managed host once through `runSessionWorkOperation()`. Save

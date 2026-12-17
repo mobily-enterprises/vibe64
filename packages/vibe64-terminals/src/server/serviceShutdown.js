@@ -48,6 +48,12 @@ function createServiceShutdown({
   plannedRestart = NO_PLANNED_RESTART
 }) {
   let shutdownStop = null;
+  // The server's shutdown signal: discarded background AI work (session naming) and Git's upkeep stop on it.
+  const stopBackgroundWork = () => {
+    if (!state.shutdownSignal.signal.aborted) {
+      state.shutdownSignal.abort(Object.assign(new Error("Vibe64 is stopping."), { code: "vibe64_server_stopping" }));
+    }
+  };
   let shutdownBegun = null;
   let plannedStop = null;
 
@@ -81,6 +87,8 @@ function createServiceShutdown({
     plannedRestart.close();
     state.lifecycle.closing = true;
     if (state.lifecycle.goalLimitReset) state.lifecycle.goalLimitReset.close();
+    // Work that only keeps things up (Git's upkeep) stops here, so the wait below waits only for its stop.
+    stopBackgroundWork();
     await Promise.allSettled(state.shutdownWork);
     const [agentClose, outputTargetClose] = await Promise.allSettled([
       Promise.resolve().then(() => invalidateAgentRuntimes({
@@ -126,7 +134,7 @@ function createServiceShutdown({
       const begun = beginShutdown();
       shutdownStop ||= (async () => {
         state.lifecycle.closing = true;
-        state.shutdownSignal.abort(Object.assign(new Error("Vibe64 is stopping."), { code: "vibe64_server_stopping" }));
+        stopBackgroundWork();
         const routing = await Promise.allSettled([assistantRouting.close(), sessionConversations.close(), sessionNaming.close()]);
         await Promise.allSettled(state.shutdownWork);
         const [native] = await Promise.allSettled([sessionAgent.invalidateRuntimes(input, {

@@ -15,6 +15,7 @@ import { createAssistantRoutingPlanFinish } from "../../packages/vibe64-terminal
 import { manageWorkPlan, readPlanFinish, readPlanState, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { planWaiting } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { createServiceAgentConversations } from "../../packages/vibe64-terminals/src/server/serviceAgentConversations.js";
+import { createServiceState } from "../../packages/vibe64-terminals/src/server/serviceState.js";
 import { createServiceSessionWork } from "../../packages/vibe64-terminals/src/server/serviceSessionWork.js";
 import { commandRunner, git } from "./connectedCopiesTestHelpers.js";
 import { withSessionWorkOperationsInProcess } from "./sessionWorkOperationsInProcess.js";
@@ -106,7 +107,7 @@ async function sessionWithPlans(t) {
     project,
     sessionAccess: { sessionContext: async (_sessionId, input) => ({ runtime: input.runtime || runtime, session: input.session || session }) },
     sessionAgent: {},
-    state: {},
+    state: createServiceState({ readClaudeAccountStatus: async () => ({ loggedIn: false }) }),
     workspacePreparation: {},
     workspaceSetup: {}
   });

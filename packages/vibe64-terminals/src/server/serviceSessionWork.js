@@ -48,6 +48,8 @@ import {
 } from "./sessionSaveCommitMessage.js";
 import { recordSessionGitCommandActor as writeSessionGitCommandActor } from "./sessionGitCommandActor.js";
 import { createSessionSource as createManagedSessionSource } from "./sessionSource.js";
+import { createRepositoryUpkeep } from "./sessionRepositoryUpkeep.js";
+import { runVibe64Command } from "@local/vibe64-execution/server";
 import { GENESIS_DERIVED_ARTIFACT_PATHS } from "@local/vibe64-genesis/server";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { VIBE64_SESSION_STATUS, assertValidVibe64SessionId } from "@local/vibe64-runtime/server/sessionStore";
@@ -254,6 +256,40 @@ async function waitForRunningPreparation(workspacePreparation, sessionId, contex
 }
 
 /**
+ * What the upkeep of a session's new source runs on: the session opens on repositories kept up, its new source and the
+ * project's canonical repository or mirror, with the runner that made the source.
+ * @param {ProjectService} project
+ * @param {{ runCommand?: Function, session?: object }} input createSessionSource's input
+ * @param {string} sourcePath
+ */
+async function newSourceUpkeep(project, input, sourcePath) {
+  return {
+    project: await project.readCurrentProject(),
+    runCommand: input.runCommand || runVibe64Command,
+    session: input.session || {},
+    sourcePath
+  };
+}
+
+/**
+ * Answers `work`'s result once it has finished, and then starts Git's upkeep of the session's repositories
+ * (sessionRepositoryUpkeep.js) with the session's own Git runner: the editor's tracked work, which the answer never
+ * waits for, and which holds no project lock.
+ * @param {{ project: ProjectService, sessionWorkExecution: Function, upkeep: { start: Function } }} dependencies
+ * @param {string} sessionId
+ * @param {{ vibe64User?: object | null }} input
+ * @param {Promise<object>} work
+ */
+async function upkeepAfterSessionWork({ project, sessionWorkExecution, upkeep }, sessionId, input, work) {
+  const result = await work;
+  upkeep.start(sessionId, async () => {
+    const { execution, session } = await sessionWorkExecution(sessionId, { vibe64User: input.vibe64User || null }, "git-upkeep");
+    return { project: await project.readCurrentProject(), runCommand: execution.runCommand, session };
+  });
+  return result;
+}
+
+/**
  * A session's work in its repository and its connected copies: the work execution, saving and its
  * recovery, updates, pull requests, the session source and its exclusive reads, and the Git command
  * actor.
@@ -285,6 +321,8 @@ function createServiceSessionWork({
   const nameSave = (prepared, options) => nameSessionSave(prepared, { ...options, agent: sessionAgent, logger });
 
   const logCacheMaintenance = (operationId, sessionId) => cacheMaintenanceLog(logger, operationId, sessionId);
+  const upkeep = createRepositoryUpkeep({ logger, state });
+  const upkeepAfter = (sessionId, input, work) => upkeepAfterSessionWork({ project, sessionWorkExecution, upkeep }, sessionId, input, work);
   const recordSessionSaveMessage = (sessionId, input) =>
     recordSaveMessageWithTrees({ codexGitCommand, env, project, sessionAccess, sessionWorkExecution }, sessionId, input);
 
@@ -537,12 +575,8 @@ function createServiceSessionWork({
   }
 
   async function createSessionSource(input = {}) {
-    return project.runProjectSourceExclusive(async () => {
-      const source = await createManagedSessionSource({
-        ...input,
-        env,
-        project: await project.readCurrentProject()
-      });
+    const created = await project.runProjectSourceExclusive(async () => {
+      const source = await createManagedSessionSource({ ...input, env, project: await project.readCurrentProject() });
       if (input.session?.metadata?.github_pull_request) {
         const session = input.session.metadata.renewed_from
           ? await input.store.readSessionForRenewal(input.session.sessionId)
@@ -563,6 +597,8 @@ function createServiceSessionWork({
       }
       return source;
     }, { operation: "session-source-create" });
+    upkeep.start(input.session?.sessionId, () => newSourceUpkeep(project, input, created.sourcePath));
+    return created;
   }
 
   async function recordSessionGitCommandActor(sessionId, input = {}) {
@@ -599,7 +635,7 @@ function createServiceSessionWork({
     const admission = { operation: "save-session-work", whileAssistantWorks: true };
     const save = (context) => saveSessionWorkInsideWrite(sessionId, input, context);
     // Refused while a planned restart is near; otherwise its record names this Save while it runs.
-    return withCrucialOperation("save", { sessionId }, () => runSessionRepositoryWrite(sessionId, input, admission, save));
+    return upkeepAfter(sessionId, input, withCrucialOperation("save", { sessionId }, () => runSessionRepositoryWrite(sessionId, input, admission, save)));
   }
 
   async function runSessionSourceReadExclusive(sessionId, operation) {
@@ -643,7 +679,7 @@ function createServiceSessionWork({
         "vibe64_session_pull_request_input_invalid"
       );
     }
-    return runSessionRepositoryWrite(sessionId, input, { operation: "create-pull-request" }, async (context) => {
+    return upkeepAfter(sessionId, input, runSessionRepositoryWrite(sessionId, input, { operation: "create-pull-request" }, async (context) => {
       const { runtime } = context;
       let session = context.session;
       const projectRecord = await project.readCurrentProject();
@@ -699,7 +735,7 @@ function createServiceSessionWork({
       source = await project.publishSessionPullRequest(source, input);
       await runtime.store.writeMetadataValue(sessionId, "github_pull_request", JSON.stringify(source));
       return { ok: true, pullRequest: source, saveCommit: saved.saveCommit };
-    });
+    }));
   }
 
   /**
@@ -709,7 +745,7 @@ function createServiceSessionWork({
   async function updateSessionWork(sessionId, input = {}) {
     const { onRepositoryWriteAcquired = doNothing, signal = null } = input;
     // Refused while a planned restart is near; otherwise its record names this Update while it runs.
-    return withCrucialOperation("update", { sessionId }, () => runSessionRepositoryWrite(sessionId, {
+    return upkeepAfter(sessionId, input, withCrucialOperation("update", { sessionId }, () => runSessionRepositoryWrite(sessionId, {
       ...input,
       async onRepositoryWriteAcquired() {
         throwIfUpdateCancelled(signal);
@@ -764,14 +800,14 @@ function createServiceSessionWork({
         logDerivedArtifactsKept(logger, updated, "update", input.operationId, sessionId);
         return connected.length ? { ...updated, connected } : updated;
       });
-    }));
+    })));
   }
 
   /**
    * Recovers an interrupted Update: first the copy it was applying, then the session's own repository.
    */
   async function recoverSessionWorkUpdate(sessionId, input = {}) {
-    return runSessionRepositoryWrite(sessionId, input, { operation: "recover-session-update" }, async (context) => {
+    return upkeepAfter(sessionId, input, runSessionRepositoryWrite(sessionId, input, { operation: "recover-session-update" }, async (context) => {
       await waitForRunningPreparation(workspacePreparation, sessionId, context, input);
       const { execution, runtime, session } = await sessionWorkExecution(sessionId, context, "session-update-recovery", { createsCommits: true });
       const recoveryInput = {
@@ -788,7 +824,7 @@ function createServiceSessionWork({
         runCommand: execution.runCommand
       });
       return connected ? { ...recovered, connected: [connected] } : recovered;
-    });
+    }));
   }
 
   /**
@@ -797,7 +833,7 @@ function createServiceSessionWork({
    */
   async function recoverSessionWorkSave(sessionId, input = {}) {
     const admission = { operation: "recover-session-save", whileAssistantWorks: true };
-    return runSessionRepositoryWrite(sessionId, input, admission, async ({ runtime, session }) => {
+    return upkeepAfter(sessionId, input, runSessionRepositoryWrite(sessionId, input, admission, async ({ runtime, session }) => {
       const projectRecord = await project.readCurrentProject();
       const runProjectSourceExclusive = project.runProjectSourceExclusive.bind(project);
       const connected = await recoverConnectedCopySaves({
@@ -824,7 +860,7 @@ function createServiceSessionWork({
         return { connected, ok: true, operationId: input.recovery?.operationId, reconciled: true, recovered: true, status: "saved" };
       }
       return connected.length ? { ...recovered, connected } : recovered;
-    });
+    }));
   }
 
   /**

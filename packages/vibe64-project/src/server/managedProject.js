@@ -15,6 +15,7 @@ import {
 import {
   canonicalRepositoryInitializeScript,
   canonicalRepositoryInstallRefScript,
+  GIT_MAINTENANCE_OFF_CONFIG_ARGS,
   gitFailureError,
   runVibe64Command
 } from "@local/vibe64-execution/server";
@@ -178,6 +179,12 @@ async function materializeInitialProject({
   const allowedRoots = [sourceRoot, runtimeRoot];
   try {
     await runGit(["init", `--initial-branch=${branch}`], {
+      allowedRoots,
+      cwd: sourceRoot,
+      runCommand
+    });
+    // Its commit below starts no maintenance (gitUpkeep.js).
+    await runGit([...GIT_MAINTENANCE_OFF_CONFIG_ARGS], {
       allowedRoots,
       cwd: sourceRoot,
       runCommand

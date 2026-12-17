@@ -110,7 +110,11 @@ identity checks and atomic rollback remain with their original owners. Private
 creation obtains its exact root through Core rather than a catalogue-path guess.
 The same initializer also creates an empty canonical repository for a runtime
 root (`createEmptyCanonicalRepository`), so a host that fills canonical storage
-from existing history uses this one owner instead of its own copy.
+from existing history uses this one owner instead of its own copy. The
+canonical repository, its `backups.git` and the initial project's temporary
+repository have `maintenance.auto=false` in their own config: no Git, a push's
+included, starts maintenance there, and Vibe64 runs it itself after each Save
+and Update (Review and publish session work, Git upkeep).
 
 The same preparation coordinator enters this Core scope around its original
 exercise effect block, inside the already-held non-reentrant learner barrier.

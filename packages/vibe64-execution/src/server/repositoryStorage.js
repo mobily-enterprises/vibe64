@@ -1,6 +1,11 @@
 import path from "node:path";
 
 import {
+  GIT_CLONE_MAINTENANCE_OFF_ARGS,
+  GIT_MAINTENANCE_OFF_CONFIG_ARGS,
+  gitMaintenanceOffScriptLine
+} from "./gitUpkeep.js";
+import {
   shellQuote
 } from "./shellText.js";
 
@@ -149,7 +154,7 @@ if [ ! -d "$mirror_path" ]; then
     rm -rf "$staging_root"
   }
   trap cleanup_github_mirror_staging EXIT
-  git clone --bare "$remote_url" "$staging_root/repository.git"
+  git clone --bare ${GIT_CLONE_MAINTENANCE_OFF_ARGS.join(" ")} "$remote_url" "$staging_root/repository.git"
   mv "$staging_root/repository.git" "$mirror_path"
   rmdir "$staging_root"
   staging_root=
@@ -158,6 +163,8 @@ if [ ! -d "$mirror_path" ]; then
   exit 0
 fi
 
+# No Git starts maintenance here; Vibe64 runs it itself (gitUpkeep.js). A mirror made before that gets it now.
+git --git-dir "$mirror_path" ${GIT_MAINTENANCE_OFF_CONFIG_ARGS.join(" ")}
 if git --git-dir "$mirror_path" remote get-url origin >/dev/null 2>&1; then
   git --git-dir "$mirror_path" remote set-url origin "$remote_url"
 else
@@ -259,6 +266,9 @@ function canonicalRepositoryInitializeScript({
     "initialize_bare_repository \"$CANONICAL_REPOSITORY_PATH\" 'Canonical repository'",
     "initialize_bare_repository \"$CANONICAL_BACKUP_PATH\" 'Canonical repository backup'",
     "git --git-dir \"$CANONICAL_REPOSITORY_PATH\" symbolic-ref HEAD \"refs/heads/$CANONICAL_DEFAULT_BRANCH\"",
+    // No Git, a push's included, starts maintenance in either repository; Vibe64 runs it itself (gitUpkeep.js).
+    gitMaintenanceOffScriptLine("CANONICAL_REPOSITORY_PATH"),
+    gitMaintenanceOffScriptLine("CANONICAL_BACKUP_PATH"),
     "git --git-dir \"$CANONICAL_REPOSITORY_PATH\" config core.logAllRefUpdates always",
     "git --git-dir \"$CANONICAL_REPOSITORY_PATH\" config gc.reflogExpire never",
     "git --git-dir \"$CANONICAL_REPOSITORY_PATH\" config gc.reflogExpireUnreachable never",
@@ -398,6 +408,7 @@ const __testables = Object.freeze({ CANONICAL_REPOSITORY_PUSH_OPTION, canonicalR
 
 export {
   GITHUB_MIRROR_REFRESH_SCRIPT,
+  canonicalRepositoryBackupPath,
   canonicalRepositoryInitializeScript,
   canonicalRepositoryInstallRefScript,
   githubMirrorRefreshInvocation,

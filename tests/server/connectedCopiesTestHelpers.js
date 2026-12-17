@@ -16,7 +16,7 @@ import { planCompositionPins, recordCompositionPins } from "../../packages/vibe6
 import { prepareConnectedCopies } from "../../packages/vibe64-terminals/src/server/sessionConnectedCopies.js";
 import { createServiceSessionWork } from "../../packages/vibe64-terminals/src/server/serviceSessionWork.js";
 import { createServiceSessionWorkInspection } from "../../packages/vibe64-terminals/src/server/serviceSessionWorkInspection.js";
-import { createWritesWhileAssistantWorks } from "../../packages/vibe64-terminals/src/server/writesWhileAssistantWorks.js";
+import { createServiceState } from "../../packages/vibe64-terminals/src/server/serviceState.js";
 import { endChildInput } from "./childInputTestHelpers.js";
 import { withSessionWorkOperationsInProcess } from "./sessionWorkOperationsInProcess.js";
 
@@ -61,7 +61,12 @@ function commandRunner(request = {}) {
  */
 async function fixture(t, { sessionWorkChild = false } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-connected-copies-"));
-  t.after(() => rm(root, { force: true, recursive: true }));
+  // The service's own work after a Save or Update has answered (its Git upkeep) ends before its folders go.
+  const state = createServiceState({ readClaudeAccountStatus: async () => ({ loggedIn: false }) });
+  t.after(async () => {
+    await Promise.allSettled(state.shutdownWork);
+    await rm(root, { force: true, recursive: true });
+  });
   const githubConfig = path.join(root, "github.gitconfig");
   const plainConfig = path.join(root, "plain.gitconfig");
   await writeFile(githubConfig, `[url "${path.join(root, "github")}/"]\n\tinsteadOf = https://github.com/\n`);
@@ -95,6 +100,7 @@ async function fixture(t, { sessionWorkChild = false } = {}) {
     recordCommits: (commits) => recordSessionConnectedCopyCommits(store, SESSION_ID, commits),
     root,
     session,
+    state,
     store,
     writeCopies: async (copies) => { session.metadata.connected_copies = serializeSessionConnectedCopies(copies); }
   };
@@ -215,7 +221,7 @@ async function sessionService(f, {
     project,
     sessionAccess,
     sessionAgent: {},
-    state: { lifecycle: { closing: false }, writesWhileAssistantWorks: createWritesWhileAssistantWorks() },
+    state: f.state,
     workspacePreparation: workspacePreparation || { invalidateWorkspaceSetup, waitForRunningPreparation: async () => false },
     workspaceSetup: { connectedSaveRunner, isRunning: () => false }
   });

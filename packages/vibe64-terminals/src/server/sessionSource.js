@@ -20,7 +20,12 @@ import {
   SESSION_SOURCE_PATH_AUTHORITY_MANAGED
 } from "@local/vibe64-core/server/sessionSourcePath";
 import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
-import { githubMirrorRefreshInvocation, runVibe64Command } from "@local/vibe64-execution/server";
+import {
+  GIT_CLONE_MAINTENANCE_OFF_ARGS,
+  GIT_MAINTENANCE_OFF_CONFIG_ARGS,
+  githubMirrorRefreshInvocation,
+  runVibe64Command
+} from "@local/vibe64-execution/server";
 import {
   githubSourceCommandOptions,
   optionalGitOutput,
@@ -42,6 +47,8 @@ async function ensureLocalProjectBaseline(standaloneSourceRoot = "", commandOpti
   const gitDirectory = await optionalGitOutput(standaloneSourceRoot, ["rev-parse", "--git-dir"], roots, commandOptions);
   if (!gitDirectory) {
     await runGit(standaloneSourceRoot, ["init", "--initial-branch=main"], roots, commandOptions);
+    // A repository Vibe64 makes starts no maintenance of its own (gitUpkeep.js).
+    await runGit(standaloneSourceRoot, [...GIT_MAINTENANCE_OFF_CONFIG_ARGS], roots, commandOptions);
   }
   let branch = await optionalGitOutput(standaloneSourceRoot, ["branch", "--show-current"], roots, commandOptions) || "main";
   let commit = await optionalGitOutput(standaloneSourceRoot, ["rev-parse", "--verify", "HEAD"], roots, commandOptions);
@@ -224,6 +231,8 @@ async function cloneCanonicalSource({
   const clone = (cloneReferenceRoot = "") => runGit(preparationRoot, [
     "clone",
     "--no-hardlinks",
+    // No Git starts maintenance in a session's copy; Vibe64 runs it itself (gitUpkeep.js).
+    ...GIT_CLONE_MAINTENANCE_OFF_ARGS,
     ...(cloneReferenceRoot ? ["--reference", cloneReferenceRoot] : []),
     "--single-branch",
     "--branch", branch,
@@ -545,6 +554,7 @@ async function createSessionSource({
     await runGit(sourceParent, [
       "clone",
       "--no-hardlinks",
+      ...GIT_CLONE_MAINTENANCE_OFF_ARGS,
       "--single-branch",
       "--branch", baseline.branch,
       standaloneSourceRoot,
