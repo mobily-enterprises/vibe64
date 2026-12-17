@@ -167,9 +167,16 @@ async function prepareSessionWorkSaveMessageDirect({
       "vibe64_session_save_no_changes"
     );
   }
+  // The messages of the session's own commits since its saved version, oldest first and whole: with no recorded
+  // message, Save's commit carries them (until 16 Dec 2026 it named the work from its files and dropped them all).
+  const log = await gitOutput(runCommand, context, [
+    "log", "--reverse", "--no-merges", "--format=%B%x1e", `${checkpoint.baseCommit}..${checkpoint.sessionHead}`
+  ], { commandOptions, project });
+  const ownMessages = log.split("\x1e").map(message => message.trim()).filter(Boolean).join("\n\n");
   return {
     changes,
-    checkpoint
+    checkpoint,
+    ownMessages
   };
 }
 

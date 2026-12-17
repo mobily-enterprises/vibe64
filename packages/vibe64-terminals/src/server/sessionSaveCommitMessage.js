@@ -300,7 +300,8 @@ async function generateSessionSaveCommitMessage({ agent, agentContext = {}, chan
 }
 
 /**
- * The version name for one Save: the assistant's, or a checkpoint-based one when naming is unavailable.
+ * The version name for one Save without a recorded message: the session's own commits' messages, oldest first and
+ * whole, when it made commits of its own; else the assistant's, or a checkpoint-based one when naming is unavailable.
  * @param {{ changes: object, checkpoint: { checkpointTree: string } }} prepared
  * @param {object} options
  * @param {SessionAgentManager} options.agent
@@ -311,6 +312,7 @@ async function generateSessionSaveCommitMessage({ agent, agentContext = {}, chan
  * @param {string} options.sessionId
  */
 async function nameSessionSave(prepared, { agent, agentContext, logger, onProgress = doNothing, operationId, sessionId }) {
+  if (prepared.ownMessages) return { executionProfile: null, subject: prepared.ownMessages };
   try {
     return await generateSessionSaveCommitMessage({
       agent,

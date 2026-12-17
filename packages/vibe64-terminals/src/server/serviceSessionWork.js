@@ -183,6 +183,13 @@ async function recordSaveMessageWithTrees({ codexGitCommand, env, project, sessi
   }));
 }
 
+/** What Save says as it names its commit: the message it was given, the session's own commits' or one it writes. */
+function namingProgress(commitMessage, ownMessages, older) {
+  if (commitMessage) return "Using the commit message this Save was given.";
+  if (ownMessages) return "Using this session's own commit messages.";
+  return `${older ? `${RECORDED_MESSAGE_OLDER} ` : ""}Writing a concise name for this work.`;
+}
+
 /**
  * A completed plan Vibe64 archived, after its final check or as the person closed it, is finished: Genesis declares
  * finished the pass or passes its request ran, if it ran any, and commits that record alone in the session's source
@@ -390,9 +397,7 @@ function createServiceSessionWork({
         checkpointCommit: saveMessageInput.checkpoint.checkpointCommit,
         checkpointTree: saveMessageInput.checkpoint.checkpointTree,
         kind: "message",
-        message: commitMessage
-          ? "Using the commit message this Save was given."
-          : `${story.older ? `${RECORDED_MESSAGE_OLDER} ` : ""}Writing a concise name for this work.`,
+        message: namingProgress(commitMessage, saveMessageInput.ownMessages, story.older),
         sessionHead: saveMessageInput.checkpoint.sessionHead,
         stage: "message-writing"
       });

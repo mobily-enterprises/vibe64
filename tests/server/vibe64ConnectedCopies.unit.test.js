@@ -622,6 +622,60 @@ test("a Save of the session and a copy gives both commits the message the sessio
   assert.equal(f.session.metadata.session_save_message, undefined, "the message is spent once saved");
 });
 
+/** Commits `file` in `folder` with `message`, as a session's AI commits its own work. */
+async function commitOwn(folder, file, message) {
+  await writeFile(path.join(folder, file), `${file}\n`);
+  await git(folder, ["add", file]);
+  await git(folder, ["commit", "-m", message]);
+}
+
+// With no message recorded, Save's commit is the session's own commits' messages, oldest first and whole, in every
+// repository it commits: until 16 Dec 2026 Save named it from the changed files and threw some 120 commits' messages
+// away, `Public:` lines and all.
+test("a Save with no recorded message keeps the messages of the session's own commits, oldest first, whole", async (t) => {
+  const f = await fixture(t);
+  const library = await githubRepository(f, "library");
+  await prepare(f, ["library"]);
+  const service = await sessionService(f);
+  const first = "Fix the caller's retry\n\nCause: no options.\n\nPublic: Fix the caller's retry";
+  const second = "Name the retry's limit";
+  await commitOwn(f.session.sourcePath, "one.txt", first);
+  await commitOwn(f.session.sourcePath, "two.txt", second);
+  await writeFile(path.join(f.session.sourcePath, "unsaved.txt"), "work not yet committed\n");
+  await commitOwn(copyPath(f, "library"), "lib.txt", "Give the library a retry limit");
+
+  const saved = await service.work.saveSessionWork(SESSION_ID, { destinationReview: service.destinationReview, operationId: "save-1" });
+
+  assert.equal(saved.status, "saved");
+  assert.equal(await git(service.own.bare, ["log", "-1", "--format=%B", saved.saveCommit]), `${first}\n\n${second}`);
+  assert.equal(await git(library.bare, ["log", "-1", "--format=%B", saved.connected[0].saveCommit]), "Give the library a retry limit");
+});
+
+test("a recorded message wins over the session's own commits' messages", async (t) => {
+  const f = await fixture(t);
+  await prepare(f, []);
+  const service = await sessionService(f);
+  await commitOwn(f.session.sourcePath, "one.txt", "A message the recorded one replaces");
+  const story = "Give the retry a limit\n\nCause: it retried forever.";
+  await service.work.recordSessionSaveMessage(SESSION_ID, { message: story });
+
+  const saved = await service.work.saveSessionWork(SESSION_ID, { destinationReview: service.destinationReview, operationId: "save-1" });
+
+  assert.equal(await git(service.own.bare, ["log", "-1", "--format=%B", saved.saveCommit]), story);
+});
+
+test("a Save with no recorded message and no commits of the session's own is named for its changes", async (t) => {
+  const f = await fixture(t);
+  await prepare(f, []);
+  const service = await sessionService(f);
+  await writeFile(path.join(f.session.sourcePath, "own.txt"), "own work\n");
+
+  const saved = await service.work.saveSessionWork(SESSION_ID, { destinationReview: service.destinationReview, operationId: "save-1" });
+
+  // The Helper names it; with no Helper here, Save's own fallback name does.
+  assert.match(await git(service.own.bare, ["log", "-1", "--format=%B", saved.saveCommit]), /^Save work [0-9a-f]{12}$/u);
+});
+
 // The message covers every repository Save commits: a copy edited after it was recorded makes it older than the work
 // in the copy and in the session's own repository alike, so Save names both commits itself.
 test("a Save after a copy changed since the AI recorded its message uses it in neither repository", async (t) => {
