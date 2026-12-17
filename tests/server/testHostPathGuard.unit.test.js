@@ -255,7 +255,7 @@ test("the guard refuses a test's change to the account's own Vibe64 state, where
     sibling: "ENOENT"
   };
   assert.deepEqual(run(""), { ...refused, system: "test changed a system location: /etc/codex/vibe64-guard-proof-missing/file (writeFileSync). Tests change files only below their TMPDIR or their own checkout." });
-  // The state scope alone (Online's runners) refuses the same state, and leaves system locations to the project.
+  // The state scope alone (a host project's runners) refuses the same state, and leaves system locations to the project.
   const stateOnly = run("scope=state&");
   assert.deepEqual({ ...stateOnly, system: stateOnly.system === "ENOENT" || stateOnly.system === "EACCES" }, { ...refused, system: true });
 });
@@ -279,7 +279,7 @@ try { fs.writeFileSync(${JSON.stringify(path.join(own, "file"))}, ""); console.l
 
 // The runner names the account's state roots in the guard's entry, from the environment it was started with, and the
 // run home's own, which every test that names no state root would share: the tests' processes no longer see either.
-test("the runner names the account's and the run home's Vibe64 state to the guard, and Online's runs get its state scope", () => {
+test("the runner names the account's and the run home's Vibe64 state to the guard, and a host project's runs get its state scope", () => {
   const account = { HOME: "/home/person", XDG_STATE_HOME: "/home/person/.state", VIBE64_SYSTEM_ROOT: "/srv/vibe64/system",
     VIBE64_PROJECTS_ROOT: "/srv/vibe64/projects" };
   assert.deepEqual(accountStateRoots(account), ["/srv/vibe64/system", "/srv/vibe64/projects/.vibe64-demon",
@@ -290,7 +290,7 @@ test("the runner names the account's and the run home's Vibe64 state to the guar
   const whole = named(withHostPathGuard({ TMPDIR: "/tmp/run", HOME: "/tmp/run/vibe64-test-home-1" }, account).NODE_OPTIONS);
   assert.deepEqual(whole.getAll("state-root"), [...accountStateRoots(account), "/tmp/run/vibe64-test-home-1/.local/state/vibe64"]);
   assert.equal(whole.get("scope"), null);
-  // Online's runs: the guard's state scope, without the account's own system root or XDG state folder.
+  // A host project's runs: the guard's state scope, without the account's own system root or XDG state folder.
   const online = withStateRootGuard({ ...account, NODE_OPTIONS: "--no-warnings", PATH: "/bin" }, account);
   assert.deepEqual([online.VIBE64_SYSTEM_ROOT, online.XDG_STATE_HOME, online.PATH, online.HOME], [undefined, undefined, "/bin", "/home/person"]);
   assert.equal(named(online.NODE_OPTIONS).get("scope"), "state");

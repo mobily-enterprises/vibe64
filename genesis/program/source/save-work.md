@@ -104,6 +104,7 @@ Git commands.
 - `packages/vibe64-runtime/src/server/sessionRecords.js`
 - `packages/vibe64-runtime/src/server/agentWriteLock.js`
 - `packages/vibe64-terminals/src/server/serviceSessionWork.js`
+- `packages/vibe64-terminals/src/server/sessionAuthorityMove.js`
 - `packages/vibe64-terminals/src/server/serviceSessionWorkInspection.js`
 - `packages/vibe64-terminals/src/server/sessionSaveCommitMessage.js`
 - `packages/vibe64-terminals/src/server/assistantHelperTurn.js`
@@ -693,7 +694,17 @@ source reads still wait). While the
 main chat's turn is open the Save confirmation says "The AI is still working.
 Save now, including its unfinished changes?" and its button reads Save now; that
 confirmation is the only gate. The write lock and the project source lock still
-make each operation exclusive. A write that runs while the AI works holds the
+make each operation exclusive. Save, Update and their recoveries read the project
+before they wait for its source lock, so each takes it through
+`sourceExclusiveOnSessionAuthority` (`sessionAuthorityMove.js`): when the
+project's repository moved meanwhile (a host's move from Vibe64 Git to GitHub,
+which holds the same lock), the work is refused under the lock before any Git
+reads the old repository ("This project's repository changed while this work
+waited for it...", `vibe64_session_repository_moved`), and runs again on the new
+one. The move itself points each open session at GitHub with
+`moveOpenSessionsToGithub` in the same file: the session's `repository_mode`,
+`source_remote_url` and cached update check, and its checkout's `origin`, put
+back as they were if the host's move then fails. A write that runs while the AI works holds the
 agent-write lock through the service state's `writesWhileAssistantWorks`
 (`writesWhileAssistantWorks.js`): routing never makes Stop or a steer wait for it,
 and the write lets the lock go only once their lock-free work is done (see Direct

@@ -4,7 +4,7 @@
 // Reading stays allowed (tests read /etc/passwd and find Homebrew tools).
 // Nor may they change the account's own Vibe64 state (STATE_ROOTS), the one
 // thing a runner that lets its tests change system locations still guards
-// (scope=state in this module's address: Online's runners).
+// (scope=state in this module's address: a host project's runners).
 // Child Node processes inherit the guard through NODE_OPTIONS; a child started
 // with an environment rebuilt from scratch, and Playwright browser tests, run
 // without it, but the command that starts such a child is still checked here.
@@ -52,7 +52,7 @@ const OWN_BROWSERS = browserFolders(process.env.PLAYWRIGHT_BROWSERS_PATH).filter
 // tests' own TMPDIR, the run's or their checkout stays theirs.
 const STATE_ROOTS = Object.freeze([...new Set([...passwdStateRoots(),
   ...GUARD_ADDRESS.getAll("state-root").filter((root) => path.isAbsolute(root)).map((root) => path.resolve(root))])]);
-// A runner whose tests may change system locations (Online's) loads the guard for the account's state alone.
+// A runner whose tests may change system locations (a host project's) loads the guard for the account's state alone.
 const STATE_ONLY = GUARD_ADDRESS.get("scope") === "state";
 // Functions that change a path, with the argument indexes of the paths they change.
 const WRITES = Object.freeze({

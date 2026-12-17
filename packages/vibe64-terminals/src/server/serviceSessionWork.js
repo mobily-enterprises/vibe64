@@ -47,6 +47,7 @@ import {
   sessionSaveMessage
 } from "./sessionSaveCommitMessage.js";
 import { recordSessionGitCommandActor as writeSessionGitCommandActor } from "./sessionGitCommandActor.js";
+import { sourceExclusiveOnSessionAuthority } from "./sessionAuthorityMove.js";
 import { createSessionSource as createManagedSessionSource } from "./sessionSource.js";
 import { createRepositoryUpkeep } from "./sessionRepositoryUpkeep.js";
 import { runVibe64Command } from "@local/vibe64-execution/server";
@@ -366,7 +367,7 @@ function createServiceSessionWork({
     })).unsaved === true;
     let ownUnsaved = await ownWork();
     if (ownUnsaved) await assertWorkflow();
-    const runProjectSourceExclusive = project.runProjectSourceExclusive.bind(project);
+    const runProjectSourceExclusive = sourceExclusiveOnSessionAuthority(project, projectRecord, session);
     const operations = connectedCopyOperations({ codexGitCommand, env, runtime, session }, {
       createsCommits: true,
       reason: "session-save",
@@ -757,7 +758,7 @@ function createServiceSessionWork({
       return carryPlanMarkOverUpdate({ runtime, session }, async () => {
         const projectRecord = await project.readCurrentProject();
         const beforeSourceChange = () => workspacePreparation.invalidateWorkspaceSetup(context, { sourceChange: true });
-        const runProjectSourceExclusive = project.runProjectSourceExclusive.bind(project);
+        const runProjectSourceExclusive = sourceExclusiveOnSessionAuthority(project, projectRecord, session);
         const copies = sessionConnectedCopies(session);
         if (copies.length) {
           await (input.onProgress || doNothing)({ kind: "connected", message: "Updating connected repositories.", stage: "connected-updating" });
@@ -810,11 +811,12 @@ function createServiceSessionWork({
     return upkeepAfter(sessionId, input, runSessionRepositoryWrite(sessionId, input, { operation: "recover-session-update" }, async (context) => {
       await waitForRunningPreparation(workspacePreparation, sessionId, context, input);
       const { execution, runtime, session } = await sessionWorkExecution(sessionId, context, "session-update-recovery", { createsCommits: true });
+      const projectRecord = await project.readCurrentProject();
       const recoveryInput = {
         beforeSourceChange: () => workspacePreparation.invalidateWorkspaceSetup(context, { sourceChange: true }),
-        project: await project.readCurrentProject(),
+        project: projectRecord,
         recovery: input.recovery || {},
-        runProjectSourceExclusive: project.runProjectSourceExclusive.bind(project),
+        runProjectSourceExclusive: sourceExclusiveOnSessionAuthority(project, projectRecord, session),
         session
       };
       const connected = await recoverConnectedUpdate({ ...recoveryInput, codexGitCommand, env, runtime });
@@ -835,7 +837,7 @@ function createServiceSessionWork({
     const admission = { operation: "recover-session-save", whileAssistantWorks: true };
     return upkeepAfter(sessionId, input, runSessionRepositoryWrite(sessionId, input, admission, async ({ runtime, session }) => {
       const projectRecord = await project.readCurrentProject();
-      const runProjectSourceExclusive = project.runProjectSourceExclusive.bind(project);
+      const runProjectSourceExclusive = sourceExclusiveOnSessionAuthority(project, projectRecord, session);
       const connected = await recoverConnectedCopySaves({
         copies: sessionConnectedCopies(session),
         ...connectedCopyOperations({ codexGitCommand, env, runtime, session }),

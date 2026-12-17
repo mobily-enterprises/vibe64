@@ -55,6 +55,7 @@
     "./server/planOnFlagUpgrade": "./src/server/planOnFlagUpgrade.js",
     "./server/archivedClosingChatsUpgrade": "./src/server/archivedClosingChatsUpgrade.js",
     "./server/sessionWorkTasks": "./src/server/sessionWorkTasks.js",
+    "./server/sessionAuthorityMove": "./src/server/sessionAuthorityMove.js",
     "./server/sessionRenewalHandover": "./src/server/sessionRenewalHandover.js",
     "./server/problemReportHost": "./src/server/problemReport/problemReportHost.js",
     "./shared/problemConsents": "./src/shared/problemConsents.js",

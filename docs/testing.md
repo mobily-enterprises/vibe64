@@ -111,7 +111,7 @@ the files given (`tests/server/testCommand.unit.test.js` refuses one that does).
   home's own `.local/state/vibe64`, which a test naming no state root would
   share with every other file. A test gives the code under test its own roots
   (`explicitSystemRoot`, `projectRuntimeRoot` inside `withTemporaryRoot`,
-  `env: {}` with its own `home`). Online's runs load the same guard in its
+  `env: {}` with its own `home`). A host project's runs load the same guard in its
   state scope alone (`withStateRootGuard`, `scope=state`).
 - `tooling/test-skip-disk-flush.mjs`, in every server test process and each
   Node child it starts: a durable write's flush (fsync, fdatasync) still checks

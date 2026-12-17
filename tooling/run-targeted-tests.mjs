@@ -27,7 +27,7 @@ export function withPreload(env, moduleUrl) {
 // The entry also names the Vibe64 state roots the guard refuses every test to change (accountStateRoots): the account's,
 // from `account`, the environment the runner was started with, and the run home's own (withRunHome), the default a test
 // that names no state root of its own would share with every other file of the run.
-// An entry of the guard's state scope alone (withStateRootGuard, inherited from an Online test that runs public's tests)
+// An entry of the guard's state scope alone (withStateRootGuard, inherited from a host project's test that runs these tests)
 // gives way to the whole guard.
 export function withHostPathGuard(env = process.env, account = process.env) {
   const stateOnly = new RegExp(`(?:^|\\s)--import=${RegExp.escape(`${HOST_PATH_GUARD}?scope=state`)}\\S*`, "gu");
@@ -60,7 +60,7 @@ function stateRootParameters(account, env) {
 }
 
 // For a project whose tests may change system locations, which loads the guard only for the account's own Vibe64
-// state (Online's runners): the guard's state scope, with the account's state roots. Its tests run without the
+// state (a host project's runners): the guard's state scope, with the account's state roots. Its tests run without the
 // account's VIBE64_SYSTEM_ROOT and XDG_STATE_HOME, so a state root a test does not name follows HOME, as in
 // withRunHome (a test that sets its own HOME keeps its state there), and one that still reaches the account's is
 // refused by the guard, naming the path.
