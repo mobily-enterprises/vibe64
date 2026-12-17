@@ -391,7 +391,12 @@ async function inspectPostgresSchema(knex, connection = {}) {
     .map((record) => [toText(record.table_id), toText(record.partition_parent_id)]));
   for (const table of tables) {
     let root = null;
-    for (let id = parents.get(table.physicalId); byId.has(id); id = parents.get(id)) root = byId.get(id);
+    // Each table once, so no answer, however wrong, loops forever.
+    const seen = new Set([table.physicalId]);
+    for (let id = parents.get(table.physicalId); byId.has(id) && !seen.has(id); id = parents.get(id)) {
+      seen.add(id);
+      root = byId.get(id);
+    }
     if (root) table.partitionOf = root.qualifiedName;
   }
 
