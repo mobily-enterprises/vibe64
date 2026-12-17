@@ -29,7 +29,7 @@ const RAISE_PROBLEM_USAGE = [
  * @param {string} controlFilePath
  */
 function raiseProblemCommandSource(controlEnvironmentName, controlFilePath) {
-  return `#!/usr/bin/env node
+  return `#!/usr/bin/env -S node --
 import { readFileSync } from "node:fs";
 import http from "node:http";
 

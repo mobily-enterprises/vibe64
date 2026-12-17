@@ -154,7 +154,7 @@ function agentPlaywrightCommandSource({
   managedPreviewPath = "",
   runtimeRoot = ""
 } = {}) {
-  return `#!/usr/bin/env node
+  return `#!/usr/bin/env -S node --
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";

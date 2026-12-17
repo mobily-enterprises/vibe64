@@ -9,7 +9,7 @@ import { MANUAL_PROOF_FORM } from "../shared/assistantWorkPlan.js";
  * @param {string} controlFilePath
  */
 function planCommandSource(controlEnvironmentName, controlFilePath) {
-  return `#!/usr/bin/env node
+  return `#!/usr/bin/env -S node --
 import { readFileSync } from "node:fs";
 import http from "node:http";
 

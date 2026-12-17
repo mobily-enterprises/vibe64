@@ -181,6 +181,12 @@ async function readGitCommandSession(project, sessionId = "") {
   };
 }
 
+function locationCheckTimedOut() {
+  return Object.assign(new Error(
+    "The check of where this Git command acts ran out of its time budget, so Vibe64 refused the command and ran nothing. Run it again."
+  ), { code: "vibe64_codex_git_command_place_timed_out" });
+}
+
 function normalizeHostCwd(cwd = "", actor = {}) {
   const normalizedCwd = normalizeText(cwd);
   if (!normalizedCwd) {
@@ -517,10 +523,16 @@ function createCodexGitCommandService({
           env: forwardedGitEnv(input.env),
           places,
           probeCache,
-          runPlainGit: async (probeArgs, probeEnv) => runWithinBudget({
-            ...plainGitRequest({ args: probeArgs, env: probeEnv }),
-            allowedRoots: await cwdRoots()
-          })
+          runPlainGit: async (probeArgs, probeEnv) => {
+            const checked = await runWithinBudget({
+              ...plainGitRequest({ args: probeArgs, env: probeEnv }),
+              allowedRoots: await cwdRoots()
+            });
+            // A check of where the command acts that ran out of time vouches for nothing: the command is refused, never
+            // placed as if Git found no repository or remote there.
+            if (checked?.timedOut === true) throw locationCheckTimedOut();
+            return checked;
+          }
         })
         : await placeGithubCommand(places, commandCwd);
     } catch (error) {

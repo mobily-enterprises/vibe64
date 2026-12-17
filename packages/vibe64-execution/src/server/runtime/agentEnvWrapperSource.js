@@ -8,7 +8,7 @@ function agentEnvWrapperSource({
   contractVersion = "1",
   controlFilePath = ""
 } = {}) {
-  return `#!/usr/bin/env node
+  return `#!/usr/bin/env -S node --
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";

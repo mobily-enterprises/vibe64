@@ -104,7 +104,7 @@ function validateCommand(parsed = {}) {
 
 /** @param {string} controlFilePath the session's database control file (agentControlIdentity.js) */
 function commandWrapperSource(controlFilePath) {
-  return `#!/usr/bin/env node
+  return `#!/usr/bin/env -S node --
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";

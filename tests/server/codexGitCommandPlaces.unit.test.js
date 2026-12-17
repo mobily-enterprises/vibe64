@@ -346,6 +346,37 @@ test("a command budget already spent runs no probe of the temporary folder", asy
   }));
 });
 
+// The checks of where a temporary-folder command acts (what Git finds there, the remotes it reaches) run in the
+// command's budget. One that runs out of time vouches for nothing, so the command is refused, never placed without it.
+test("a temporary-folder command whose location check runs out of its time budget is refused and runs nothing", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const session = sessionSource(root, "places-check-budget");
+    const temp = sessionTempPath(session.metadata.source_path);
+    const work = path.join(temp, "work");
+    await mkdir(session.metadata.source_path, { recursive: true });
+    await mkdir(work, { recursive: true });
+    const timedOut = { ok: false, exitCode: 1, timedOut: true, code: "vibe64_command_capture_timed_out", stdout: "" };
+    const probed = { ok: true, exitCode: 0, stdout: `${work}/.git\n${work}/.git\nfalse\n${work}\n` };
+    const outcome = async (args, { commandBudgetMs, answer }) => {
+      const service = serviceForSession(session, { commandBudgetMs, runGatewayCommand: async (request) => answer(request.args) });
+      const result = await service.run({ args, command: "git", cwd: work, runsLocally: true, sessionId: session.sessionId });
+      return {
+        code: result.code,
+        commandSubmitted: result.diagnostic?.commandSubmitted,
+        local: result.local !== undefined,
+        says: /check of where this Git command acts ran out of its time budget/u.test(result.error || "")
+      };
+    };
+    const refused = { code: "vibe64_codex_git_command_place_timed_out", commandSubmitted: false, local: false, says: true };
+    // The budget already spent before the probe, a probe the gateway timed out, and a remote listing it timed out.
+    assert.deepEqual([
+      await outcome(["status"], { commandBudgetMs: 1, answer: () => { throw new Error("A spent budget runs nothing."); } }),
+      await outcome(["status"], { answer: () => timedOut }),
+      await outcome(["fetch"], { answer: (args) => args.includes("rev-parse") ? probed : timedOut })
+    ], [refused, refused, refused]);
+  }));
+});
+
 test("in a connected copy the AI's remote listing, credential helper and vibe64-github are refused as the copy's remote", async () => {
   await withTemporaryRoot(async (root) => {
     const session = githubSession(root);

@@ -88,7 +88,7 @@ function refuseUnreadSecretInput({ operation, positionals, options, label, stdin
  * @param {string} controlFilePath
  */
 function secretCommandSource(controlEnvironmentName, controlFilePath) {
-  return `#!/usr/bin/env node
+  return `#!/usr/bin/env -S node --
 import { readFileSync } from "node:fs";
 import http from "node:http";
 

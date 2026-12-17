@@ -85,8 +85,10 @@ function controlFileHostPath(options) {
 /** @param {string} controlFilePath */
 function wrapperScriptSource(controlFilePath) {
   // CommonJS, with child_process loaded only when Git runs as a child: every AI git call starts this script, and an
-  // ES module start cost it more.
-  return `#!/usr/bin/env node
+  // ES module start cost it more. Node reads --env-file and --env-file-if-exists anywhere on its command line before a
+  // "--", the script's own arguments too (gh secret set --env-file): the "--" before the script keeps every argument
+  // gh's or Git's, and env -S (GNU coreutils 8.30+, macOS) splits the line Linux passes as one word.
+  return `#!/usr/bin/env -S node --
 "use strict";
 const { fstatSync, readFileSync } = require("node:fs");
 const net = require("node:net");

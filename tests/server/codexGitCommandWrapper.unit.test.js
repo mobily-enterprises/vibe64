@@ -243,9 +243,6 @@ test("vibe64-github never reads stdin, and gh sends a regular file given as stdi
 test("gh reads a piped stdin only for a command that takes its input, and git only for fetch --stdin", async () => {
   await withTemporaryRoot(async (root) => {
     const { calls, env, wrapper } = await prepareWrappers(root, "pipe-stdin-session");
-    // Node reads --env-file from the whole command line, the wrapper's own arguments too, and stops when the file is
-    // missing.
-    await writeFile(path.join(root, "values.env"), "");
     for (const [command, args] of [
       ["gh", ["api", "--input=-", "repos/o/r/issues"]],
       ["gh", ["api", "-F", "body=@-", "repos/o/r/issues"]],
@@ -275,6 +272,38 @@ test("gh reads a piped stdin only for a command that takes its input, and git on
       assert.equal(result.exitCode, 0, result.stderr);
       assert.equal(result.fallbackEndedInput, false, `gh ${args.join(" ")} waited for its stdin`);
       assert.equal(calls.at(-1).inputBase64, "");
+    }
+  });
+});
+
+test("--env-file and --env-file-if-exists among the arguments reach the command untouched, and Node never reads the file", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { calls, env, wrapper } = await prepareWrappers(root, "env-file-session", () => ({ ok: true, exitCode: 4, stdout: "set" }));
+    delete env.GIT_DIR;
+    delete env.NODE_OPTIONS;
+    const missing = path.join(root, "missing.env");
+    const marker = path.join(root, "loaded");
+    const loader = path.join(root, "loader.cjs");
+    await writeFile(loader, `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "loaded");\n`);
+    const values = path.join(root, "values.env");
+    await writeFile(values, `GIT_DIR=${path.join(root, "from-env-file")}\nNODE_OPTIONS=--require=${loader}\n`);
+    for (const [index, args] of [
+      ["secret", "set", "NAME", "--env-file", missing],
+      ["secret", "set", "NAME", `--env-file=${missing}`],
+      ["secret", "set", "NAME", `--env-file-if-exists=${missing}`],
+      ["secret", "set", "NAME", "--env-file", values],
+      ["secret", "set", "NAME", `--env-file=${values}`],
+      ["secret", "set", "NAME", `--env-file-if-exists=${values}`]
+    ].entries()) {
+      const result = await runWrapper(wrapper("gh"), args, { cwd: root, env });
+      assert.equal(result.exitCode, 4, `${args.join(" ")}: ${result.stderr}`);
+      assert.equal(result.stdout, "set");
+      assert.equal(result.stderr, "");
+      assert.equal(calls.length, index + 1, "the command was sent once");
+      assert.equal(calls.at(-1).command, "gh");
+      assert.deepEqual(calls.at(-1).args, args);
+      assert.equal(calls.at(-1).env.GIT_DIR, undefined, "the file's variables are not the wrapper's");
+      await assert.rejects(stat(marker), { code: "ENOENT" }, "the file's NODE_OPTIONS did not run in the wrapper");
     }
   });
 });

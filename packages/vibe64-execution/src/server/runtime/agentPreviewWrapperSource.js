@@ -62,7 +62,7 @@ function agentPreviewWrapperSource({
   managedNodePath = "",
   workerScriptPath = ""
 } = {}) {
-  return `#!/usr/bin/env node
+  return `#!/usr/bin/env -S node --
 import crypto from "node:crypto";
 import { readFileSync } from "node:fs";
 import http from "node:http";

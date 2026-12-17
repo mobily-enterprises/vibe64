@@ -224,7 +224,7 @@ async function streamHelperGroup({ commandService, fields, response, sessionId }
  */
 function helperGroupClientSource(controlFilePath, groups) {
   const help = Object.fromEntries(groups.map(({ name, help: text }) => [name, text.endsWith("\n") ? text : `${text}\n`]));
-  return `#!/usr/bin/env node
+  return `#!/usr/bin/env -S node --
 import { readFileSync } from "node:fs";
 import http from "node:http";
 

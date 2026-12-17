@@ -191,7 +191,7 @@ function agentPreviewBrowserWorkerSource({
   playwrightProjectRoot = "",
   suspendAfterMs = 30_000
 } = {}) {
-  return `#!/usr/bin/env node
+  return `#!/usr/bin/env -S node --
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import http from "node:http";

@@ -131,7 +131,7 @@ async function createCommandRun(wrapperHostDir, commandId, command) {
 }
 
 function commandWrapperSource() {
-  return `#!/usr/bin/env node
+  return `#!/usr/bin/env -S node --
 import http from "node:http";
 import path from "node:path";
 import process from "node:process";
@@ -207,7 +207,7 @@ process.exit(Number.isInteger(payload.exitCode) ? payload.exitCode : (payload.ok
 
 /** @param {string} controlFilePath the session control file (agentControlIdentity.js), never the shell-execution token's */
 function sessionRenameCommandSource(controlFilePath) {
-  return `#!/usr/bin/env node
+  return `#!/usr/bin/env -S node --
 import { readFileSync } from "node:fs";
 import http from "node:http";
 

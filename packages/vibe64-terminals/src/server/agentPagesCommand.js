@@ -158,7 +158,7 @@ function validateCommand(parsed) {
 
 /** @param {string} controlFilePath the session's pages control file (agentControlIdentity.js) */
 function commandWrapperSource(controlFilePath) {
-  return `#!/usr/bin/env node
+  return `#!/usr/bin/env -S node --
 import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
