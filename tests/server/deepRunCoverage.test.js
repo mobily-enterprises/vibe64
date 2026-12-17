@@ -50,13 +50,14 @@ const git = async (root, args) => execFileSync("git", ["-C", root, ...args], { e
 async function fixture(t, { files = FILES, unmeasured = [], plan = PLAN, leavesOut = false } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-deep-run-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const source = path.join(root, "source");
+  const sessionId = "deep-run-session";
+  // A managed session's source, as the session readers accept one.
+  const source = path.join(root, "sessions", "active", sessionId, "source");
   for (const [name, text] of Object.entries(files)) {
     await mkdir(path.dirname(path.join(source, name)), { recursive: true });
     await writeFile(path.join(source, name), text);
   }
   execFileSync("git", ["init", "-q", source]);
-  const sessionId = "deep-run-session";
   const context = { session: { sessionId }, runtime: { store: {
     paths: () => ({ sessionRoot: path.join(root, sessionId), conversationsRoot: path.join(root, sessionId, "conversations") })
   } } };
@@ -71,7 +72,11 @@ async function fixture(t, { files = FILES, unmeasured = [], plan = PLAN, leavesO
     transcripts: async () => transcripts,
     requestText: "Run every pass deeply.",
     git,
-    ...(leavesOut ? { leavesOut: (request, scope) => deepRunLeavesOut({ sourceRoot: source, connectedRoots: [], request, scope }) } : {})
+    ...(leavesOut ? { leavesOut: (request, scope) => deepRunLeavesOut({
+      session: { sessionId, metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: source } },
+      request,
+      scope
+    }) } : {})
   };
   let calls = 0;
   // One recorded tool call in a Claude Code transcript: the call, then its result as the model received it.

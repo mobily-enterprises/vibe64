@@ -6,6 +6,7 @@ import { listGenesisPasses, listGenesisProjectTests } from "@local/vibe64-genesi
 import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { sessionReadCoverage, sessionTranscripts } from "./readCoverage/sessionReadCoverage.js";
+import { listSessionPasses } from "./planPasses.js";
 
 /**
  * Whether `request` is one of the Review pass's deep runs, as Genesis words them: a run it offers (the whole app, or
@@ -26,15 +27,15 @@ function isReviewRun(review, request, scope) {
  * What a deep run's inventory leaves out: for the Review pass, the files each repository declares as tests (Genesis
  * 1.10.54 judges tests in the Test pass and leaves them out of Review's deep inventory), each connected copy's under its
  * own `../connected/<name>/` prefix; nothing for any other pass's run, and nothing a repository does not declare.
- * @param {{ sourceRoot: string, connectedRoots: string[], request: string, scope: { kind: string, commit?: string },
+ * @param {{ session: { metadata?: Record<string, string> }, request: string, scope: { kind: string, commit?: string },
  *   listPasses?: typeof listGenesisPasses, listTests?: typeof listGenesisProjectTests }} run
  * @returns {Promise<string[]>}
  */
-async function deepRunLeavesOut({
-  sourceRoot, connectedRoots, request, scope, listPasses = listGenesisPasses,
-  listTests = listGenesisProjectTests
-}) {
-  const { passes } = await listPasses({ projectRoot: sourceRoot, connectedRoots, rootMode: "directory" });
+async function deepRunLeavesOut({ session, request, scope, listPasses = listGenesisPasses, listTests = listGenesisProjectTests }) {
+  // The session's passes as every listing of them reads them (planPasses.js), its connected copies included.
+  const { passes } = await listSessionPasses(listPasses, session);
+  const sourceRoot = sessionSourcePath(session);
+  const connectedRoots = sessionConnectedRoots(session);
   if (!isReviewRun(passes.find((pass) => pass.id === "review"), request, scope)) return [];
   const leftOut = [];
   for (const root of [sourceRoot, ...connectedRoots]) {
@@ -58,7 +59,7 @@ function deepRunSources(session, homes, sessionRoot, request = null) {
   return {
     sourceRoot,
     connectedRoots,
-    leavesOut: (request, scope) => deepRunLeavesOut({ sourceRoot, connectedRoots, request, scope }),
+    leavesOut: (request, scope) => deepRunLeavesOut({ session, request, scope }),
     requestText: [request?.input?.displayMessage, request?.input?.message, ...(request?.steering || []).map((entry) => entry?.text)]
       .filter((text) => typeof text === "string").join("\n"),
     transcripts: () => sessionTranscripts(session, homes),
