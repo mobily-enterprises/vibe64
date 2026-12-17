@@ -820,6 +820,36 @@ for (const role of ["senior", "junior"]) test(`in Auto, a ${role} review without
   assert.deepEqual(f.saves, [0]);
 });
 
+// 16 Dec 2026: a compaction replaced an Auto turn's opening message with the model's summary, and the turn ended
+// without the outcome it was told to report. After an engine compacts a running turn, its chat's routing hands back
+// the same outcome instructions the turn opened with, from the saved request, for a plan's turn and a request without
+// a plan alike; nothing once the request has ended, and nothing for a turn that only answers.
+test("after a compaction, a plan's running turn and an ordinary request get their outcome instructions back", async t => {
+  const outcome = /Auto workflow stage: implementation\.[\s\S]*vibe64-helper plan outcome/u;
+  const plan = await savingFixture(t, { mode: "auto" });
+  await execute(plan);
+  const planText = await plan.service.afterCompaction("session-1");
+  assert.match(planText, outcome);
+  assert.ok(plan.sends[0].input.message.includes(planText), "the same text the turn opened with");
+  await finish(plan, "continue");
+  assert.match(await plan.service.afterCompaction("session-1"), outcome, "the plan's next turn too");
+
+  const ordinary = await savingFixture(t, { mode: "auto" }, { readyPlan: false });
+  await ordinary.service.send("session-1", request, ordinary.context);
+  const text = await ordinary.service.afterCompaction("session-1");
+  assert.match(text, outcome);
+  assert.ok(ordinary.sends[0].input.message.includes(text));
+  await finish(ordinary, "handoff", { involved: false });
+  assert.equal(ordinary.state().status, "complete");
+  assert.equal(await ordinary.service.afterCompaction("session-1"), "", "an ended request gets nothing");
+
+  const answer = await savingFixture(t, { mode: "auto" }, { readyPlan: false });
+  answer.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "junior", reason: "conversation" }) });
+  await answer.service.send("session-1", { ...request, messageId: "question", message: "What does this do?" }, answer.context);
+  assert.equal(answer.state().status, "working");
+  assert.equal(await answer.service.afterCompaction("session-1"), "", "a turn that only answers reports no outcome");
+});
+
 test("with automatic save off, finished work is not saved", async t => {
   const f = await savingFixture(t, { mode: "senior", autoSave: false }, { readyPlan: false });
   await f.service.send("session-1", request, f.context);

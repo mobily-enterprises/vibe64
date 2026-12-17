@@ -80,6 +80,8 @@ import {
  * @param {() => SessionAgentManager} dependencies.getAssistantManager
  * @param {ListAssistantConnections} dependencies.listConnections
  * @param {RuntimeLogger} dependencies.logger
+ * @param {(chat: { sessionId: string }) => Promise<string>} dependencies.afterCompaction what OpenCode steers back into a
+ *   session's running Main turn once it has compacted it
  * @param {typeof prepareAgentSessionCommandEnvironment} [dependencies.prepareCommandEnvironment]
  * @param {ProjectService} dependencies.project
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
@@ -103,6 +105,7 @@ function createOpenCodeSessionRegistration({
   createServerProcess = createOpenCodeServerProcess,
   env,
   getAssistantManager,
+  afterCompaction,
   listConnections,
   logger,
   prepareCommandEnvironment = prepareAgentSessionCommandEnvironment,
@@ -124,6 +127,9 @@ function createOpenCodeSessionRegistration({
     publishConversation
   );
   const sharedRuntime = createOpenCodeSharedRuntime({
+    // A Main turn's application names its session (mainConversationMessages.js, openCodeLifecyclePreparation.js).
+    afterCompaction: ({ conversationId }) => afterCompaction({ sessionId: conversationId }),
+    logger,
     onStop: details => {
       vibe64SessionDebugLog("server.opencode.shared-process.stop", details);
       logOperationalEvent(logger, /failed|lost/u.test(details.reason) ? "warn" : "info", {

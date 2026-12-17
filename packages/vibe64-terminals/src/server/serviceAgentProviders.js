@@ -44,6 +44,8 @@ function codexToolHomeSourceFromEnv(env) {
  * @param {object} dependencies.codexTerminalController a host's Codex terminal settings
  * @param {ServiceCommandServices} dependencies.commands
  * @param {ContinueGoalAfterAccountChange} dependencies.continueGoalAfterAccountChange
+ * @param {(chat: { sessionId: string, conversationId?: string }) => Promise<string>} dependencies.afterCompaction the text
+ *   each engine steers back into a chat's running turn once it has compacted it ("" for none)
  * @param {RuntimeEnv} dependencies.env
  * @param {RuntimeLogger} dependencies.logger
  * @param {object} dependencies.opencodeTerminalController a host's OpenCode terminal settings
@@ -63,6 +65,7 @@ function createServiceAgentProviders({
   codexTerminalController,
   commands,
   continueGoalAfterAccountChange,
+  afterCompaction,
   env,
   logger,
   opencodeTerminalController,
@@ -129,6 +132,7 @@ function createServiceAgentProviders({
     publishSessionChanged: publishAgentSessionChanged,
     publishConversation,
     continueGoalAfterAccountChange,
+    afterCompaction,
     runNativeDetachedConversation,
     trackShutdownWork: state.trackShutdownWork,
     runtimeProfile
@@ -176,6 +180,7 @@ function createServiceAgentProviders({
     project,
     publishSessionChanged: publishAgentSessionChanged,
     publishConversation,
+    afterCompaction,
     resolveConnection: (context) => context?.modelProviderId === CUSTOM_AI_PROVIDER_ID
       ? openCodeCustomConnection() : state.assistantRuntime.resolveConnection(context),
     runNativeDetachedConversation,
@@ -184,6 +189,7 @@ function createServiceAgentProviders({
   const sessionAttachments = createSessionAttachments({ project, env, logger });
   const claudeProvider = createClaudeConversationHost({
     env,
+    afterCompaction,
     project,
     logger,
     publishSessionChanged: publishAgentSessionChanged,

@@ -82,6 +82,8 @@ function createClaudeConversationHost({
   env,
   project,
   logger,
+  // What Claude steers back into a chat's running turn once it has compacted it ("" for none).
+  afterCompaction = async () => "",
   publishSessionChanged: publishApplicationSessionChanged,
   publishConversation,
   runNativeDetachedConversation,
@@ -153,6 +155,9 @@ function createClaudeConversationHost({
     });
   const conversations = createClaudeConversationOwner({
     configRoot,
+    logger,
+    // Claude names the native conversation it compacted: Main chat's, or a temporary chat's, of its session.
+    afterCompaction: ({ conversationId }) => compactedChat(conversationId),
     createError: claudeConversationError,
     disconnectedMessage: "Claude was interrupted when Vibe64 disconnected.",
     store: nativeStorage,
@@ -193,6 +198,15 @@ function createClaudeConversationHost({
       return runWithProjectRequestContext(entry.context.projectContext || {}, () => publishTurnEvent(entry, event));
     }
   });
+  /** The chat whose native Claude conversation `conversationId` compacted, asked for its running turn's text. */
+  function compactedChat(conversationId) {
+    const entry = [...conversations.entries.values()].find(candidate => candidate.id === conversationId);
+    const sessionId = entry?.context?.sessionId || "";
+    if (!sessionId || entry.profile || entry.renewal) return "";
+    if (entry.main) return afterCompaction({ sessionId });
+    const chat = entry.context.routingConversationId || "";
+    return chat ? afterCompaction({ sessionId, conversationId: chat }) : "";
+  }
   const accounts = createClaudeConversationAccounts({
     owner: conversations,
     configRoot,

@@ -244,7 +244,7 @@ process.once("exit", () => {
   for (const root of fixtureRoots) rmSync(root, { recursive: true, force: true });
 });
 
-async function fixture(t, { scopedConversations = false } = {}) {
+async function fixture(t, { scopedConversations = false, afterCompaction } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-claude-provider-test-"));
   fixtureRoots.add(root);
   const owners = [];
@@ -320,6 +320,7 @@ async function fixture(t, { scopedConversations = false } = {}) {
     project: { readCurrentProject: async () => ({ sourceRoot: workdir }) },
     accountStatus: async () => behavior.account,
     credentialHome: { home: root }, recordGitActor: async () => ({ ok: true }), connectionStatus: async () => true,
+    ...(afterCompaction ? { afterCompaction } : {}),
     createProcess: async (options) => {
       // interrupts: Claude's interrupt controls the process received (a person's Stop ends the turn
       // with one and keeps the process; stopped says whether the process itself was stopped).
@@ -660,6 +661,36 @@ test("Claude compaction status is scoped to the active conversation and clears a
   await nextEvent({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["Provider unavailable"] });
   await (await f.open()).wait();
   assert.equal((await state()).turn.phase, "");
+});
+
+// 16 Dec 2026: a compaction dropped an Auto turn's outcome instructions, and the turn ended without reporting.
+test("Claude steers Main chat's afterCompaction text into the same running turn as a host note, and nothing when empty", async (t) => {
+  const asked = [];
+  const answers = ["Auto workflow stage: implementation. Report the outcome with vibe64-helper plan outcome.", ""];
+  const f = await fixture(t, { afterCompaction: async details => { asked.push(details); return answers.shift(); } });
+  const sent = [];
+  f.behavior.afterSend = (_native, message) => { sent.push(message); };
+  await f.provider.sendMessage(f.context, { message: "Work", messageId: "compact-note-work" });
+  const { id: turnId } = (await f.provider.sessionState(f.context)).turn;
+  const event = f.processes[0].options.onEvent;
+  const before = sent.length;
+  const until = async (done, what) => {
+    for (const deadline = Date.now() + 5000; !done();) {
+      if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
+      await new Promise(resolve => setTimeout(resolve, 2));
+    }
+  };
+  await event({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto" } });
+  await until(() => sent.length > before, "the host note");
+  assert.deepEqual(asked, [{ sessionId: "test" }], "Main chat is asked by its session alone");
+  assert.deepEqual(sent.slice(before), ["[Note from the application, not from the person]\n"
+    + "Auto workflow stage: implementation. Report the outcome with vibe64-helper plan outcome."]);
+  const turn = (await f.provider.sessionState(f.context)).turn;
+  assert.deepEqual([turn.active, turn.id, f.processes.length], [true, turnId, 1], "the note joined the same running turn");
+  await event({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto" } });
+  await until(() => asked.length === 2, "the second afterCompaction");
+  for (let tick = 0; tick < 20; tick++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sent.length, before + 1, "an empty answer steers nothing");
 });
 
 // A Stop keeps the process when Claude ends the turn on its interrupt. When Claude does not (here it

@@ -288,18 +288,16 @@ function routingOutcomeInstructions(request, metadata) {
     : "";
 }
 /**
- * What the main chat's engine gets back after it compacts its context (16 Dec 2026: a compaction replaced an Auto
- * turn's opening message with the model's summary, and the turn ended without the outcome it was told to report): the
- * outcome instructions of its running request, rebuilt from the saved record as its delivery built them. "" when no
- * request runs, when it gets none, and for another conversation of the session (a temporary chat's engine), whose
- * routing record is its own.
- * @param {Record<string, string>} metadata the session's metadata
- * @param {string} conversationId the native conversation that compacted
+ * What an engine steers back into a running turn once it has compacted that turn's context (JSKIT's afterCompaction;
+ * 16 Dec 2026: a compaction replaced an Auto turn's opening message with the model's summary, and the turn ended
+ * without the outcome it was told to report): the outcome instructions of the chat's running request, rebuilt from its
+ * saved record as its delivery built them, or "" when no request of this chat runs or it gets none. Never a guess.
+ * @param {object | null} request the chat's saved routing request
+ * @param {Record<string, string>} metadata the chat's metadata
  */
-function compactionOutcomeInstructions(metadata, conversationId) {
-  if (!conversationId || conversationId !== metadata.agent_identity_conversation_id) return "";
-  const request = parseRequest(metadata[STATE_KEY]);
-  return request?.status === "working" ? routingOutcomeInstructions(request, metadata) : "";
+function compactionOutcomeInstructions(request, metadata) {
+  return request?.status === "working" && request.delivery === "accepted" && !request.stopped
+    ? routingOutcomeInstructions(request, metadata) : "";
 }
 function parseRequest(value) {
   const request = value ? JSON.parse(value) : null;

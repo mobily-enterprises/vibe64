@@ -81,7 +81,7 @@ import {
   wrapperHostPath
 } from "./agentSessionCommandRun.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
-import { assistantPlanRole, compactionOutcomeInstructions } from "./assistantRoutingRequests.js";
+import { assistantPlanRole } from "./assistantRoutingRequests.js";
 import { sessionSourceState } from "./planSourceChanges.js";
 import { handPlanOver, refusedPlanChange } from "./assistantPlanHandoff.js";
 import { handActionOver } from "./assistantActHandoff.js";
@@ -131,7 +131,6 @@ const commandServers = createSessionCommandServers({
     "/agent-session-command/secret": controlRoute("manageSecrets"),
     "/agent-session-command/coverage": controlRoute("readSessionCoverage"),
     "/agent-session-command/read-hook": controlRoute("recordAgentRead"),
-    "/agent-session-command/compaction-hook": controlRoute("restoreAfterCompaction"),
     "/agent-session-command/reply": controlRoute("replyToSteer"),
     [HELPER_GROUP_ROUTE]: { handle: streamHelperGroup, token: "controlToken" },
     "/agent-session-command/run": {
@@ -618,9 +617,6 @@ function createAgentSessionCommandService({
     })
   }));
 
-  // The engine's hook after it compacts its context: what the compaction took out of the running turn's opening message.
-  const restoreAfterCompaction = (sessionId, input = {}) => runInSessionProject(sessionId, async ({ store }) =>
-    ({ ok: true, additionalContext: compactionOutcomeInstructions(await store.readMetadata(sessionId), toText(input.event?.session_id)) }));
   // vibe64-helper reply: the AI's answer to a message the person sent while it worked, shown in the chat.
   const replyToSteer = createAgentReplyCommand({ runInSessionProject, requestTurn, publishSessionChanged });
 
@@ -821,7 +817,6 @@ function createAgentSessionCommandService({
     manageSecrets,
     readSessionCoverage,
     recordAgentRead,
-    restoreAfterCompaction,
     replyToSteer,
     run,
     summarizeTurnCommands: repeats.summarize,

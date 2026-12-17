@@ -358,6 +358,8 @@ function createService({
     codexTerminalController,
     commands,
     continueGoalAfterAccountChange: (sessionId, input) => goals.continueGoalAfterAccountChange(sessionId, input),
+    afterCompaction: ({ sessionId, conversationId: id }) => // the chat's own record: Main's, or a temporary one
+      (id ? sessionConversations : assistantRouting).afterCompaction(sessionId, { conversationId: id }),
     env,
     logger,
     opencodeTerminalController,

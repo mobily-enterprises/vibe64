@@ -14,7 +14,7 @@ import { createAssistantRoutingGoals } from "./assistantRoutingGoals.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { NO_WRITES_WHILE_ASSISTANT_WORKS } from "./writesWhileAssistantWorks.js";
 import { NO_SERVER_RUN } from "./turnInterruptions.js";
-import { worksInParallel } from "./assistantRoutingRequests.js";
+import { compactionOutcomeInstructions, read, worksInParallel } from "./assistantRoutingRequests.js";
 import { withSteerReplyRequest } from "./steerReplies.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
@@ -208,7 +208,17 @@ function createAssistantRouting({
     prepareSelection
   });
 
+  /**
+   * The text an engine steers back into this chat's running turn after compacting it (compactionOutcomeInstructions),
+   * read through this routing's own open: Main's session, or a temporary chat's own record (options.conversationId).
+   */
+  async function afterCompaction(sessionId, options = {}) {
+    const context = await open(sessionId, options);
+    return compactionOutcomeInstructions(await read(context.runtime.store, sessionId), context.session.metadata);
+  }
+
   return Object.freeze({
+    afterCompaction,
     send: admission.send,
     cancel: cancellation.cancel,
     stop: cancellation.stop,

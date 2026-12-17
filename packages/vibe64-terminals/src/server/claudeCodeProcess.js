@@ -38,24 +38,14 @@ function claudeFlagSettings({ toolFree = false, effort = "", providerEnv, termin
   });
   // Every Read and Bash call, a helper agent's too, with what it returned: the reads it proves are recorded as they
   // happen (Terminals' readCoverage/readCoverageHooks.js), never read back from Claude Code's own transcript format.
-  const sessionHook = { type: "command", timeout: 30, command: [process.execPath, hookScript, "claude"].map(shellQuote).join(" ") };
-  const readHook = { matcher: "Read|Bash", hooks: [sessionHook] };
-  // After a compaction, which replaces the turn's opening message with the model's summary, the running routing
-  // request's outcome instructions come back as the SessionStart hook's additionalContext (compactionOutcomeInstructions).
-  const compactHook = { matcher: "compact", hooks: [sessionHook] };
+  const readHook = { matcher: "Read|Bash", hooks: [{ type: "command", timeout: 30, command: [process.execPath, hookScript, "claude"].map(shellQuote).join(" ") }] };
   // Vibe64 supplies its Git workflow; avoid the native startup status snapshot.
   // Native Bash edit diffs need private GIT_DIR snapshots, which managed Git
   // cannot honour; when they fail Claude watches the whole tree, node_modules
   // included, exhausting the workspace user's shared inotify budget.
   return {
     ...native,
-    ...(!toolFree ? {
-      hooks: {
-        ...native.hooks,
-        PostToolUse: [...(native.hooks?.PostToolUse || []), readHook],
-        SessionStart: [...(native.hooks?.SessionStart || []), compactHook]
-      }
-    } : {}),
+    ...(!toolFree ? { hooks: { ...native.hooks, PostToolUse: [...(native.hooks?.PostToolUse || []), readHook] } } : {}),
     includeGitInstructions: false,
     bashEditDiffEnabled: false,
     ...(!terminal ? { permissions: { deny: ["ScheduleWakeup"] } } : {})

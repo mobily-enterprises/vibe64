@@ -138,6 +138,14 @@ function createSessionConversations({
     }, `An interrupted AI task: ${outcome}.`);
   }
 
+  /**
+   * What a temporary chat's engine steers back into its running turn after compacting it, read from the chat's own
+   * routing record (options.conversationId).
+   */
+  function afterCompaction(sessionId, options) {
+    return chatTurns.routing.afterCompaction(sessionId, options);
+  }
+
   /** How the server before this one ended, for an AI task it left working (vibe64-ai-tasks' runner). */
   function previousServerEnd() {
     return run.previousEnd();
@@ -166,7 +174,8 @@ function createSessionConversations({
     retireTemporaryConversations: chatLifecycle.retireTemporaryConversations,
     finishInterruptedCloses: chatLifecycle.finishInterruptedCloses,
     finishInterruptedClosesBeforeArchive: chatLifecycle.finishInterruptedClosesBeforeArchive,
-    afterTemporaryTurn: chatLifecycle.afterTemporaryTurn
+    afterTemporaryTurn: chatLifecycle.afterTemporaryTurn,
+    afterCompaction
   });
 }
 

@@ -176,6 +176,8 @@ const CODEX_APP_SERVER_DAEMON_WELLBEING_MS = 15000;
  * @param {ProjectService} dependencies.project
  * @param {PublishNativeConversation} dependencies.publishConversation
  * @param {ContinueGoalAfterAccountChange} dependencies.continueGoalAfterAccountChange
+ * @param {(chat: { sessionId: string }) => Promise<string>} dependencies.afterCompaction what Codex steers back into a
+ *   session's running Main turn once it has compacted it
  * @param {ConversationRuntime["runNativeDetachedConversation"]} dependencies.runNativeDetachedConversation
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {TrackShutdownWork} dependencies.trackShutdownWork
@@ -204,6 +206,7 @@ function createCodexSessionRegistration({
   project,
   publishConversation,
   continueGoalAfterAccountChange,
+  afterCompaction,
   runNativeDetachedConversation,
   publishSessionChanged,
   trackShutdownWork,
@@ -334,6 +337,9 @@ function createCodexSessionRegistration({
   const checkpointCodexAppServerTurn = createCodexSessionTurnCheckpoint({ project, publishSessionChanged, trackShutdownWork });
   const codexAppServerRunOwner = createCodexAppServerRunOwner({
     namespace: codexTerminalNamespace,
+    // Codex names the session whose Main turn it compacted.
+    afterCompaction: ({ conversationId }) => afterCompaction({ sessionId: conversationId }),
+    logger,
     normalizeRunState: normalizeVibe64AgentRunState,
     debugLog: (event, details) => vibe64SessionDebugLog(`server.codexTerminal.${event}`, details),
     debugError: vibe64SessionDebugError,

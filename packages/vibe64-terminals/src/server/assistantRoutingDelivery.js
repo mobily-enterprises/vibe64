@@ -299,7 +299,7 @@ function createAssistantRoutingDelivery({
     // message's last paragraphs: the whole-project checks carry their own, and the plan's Review and Deslop gets them
     // before its request.
     // The texts that promise the plan's final check follow the chat's "Run full test suite after plan" switch. After a
-    // compaction the engine's hook gets the same outcome instructions back (compactionOutcomeInstructions).
+    // compaction the engine steers the same outcome instructions back in (assistantRouting.js afterCompaction).
     const fullTestSuite = runsFullTestSuite(context.session.metadata);
     const outcomeInstructions = routingOutcomeInstructions(state, context.session.metadata);
     const planInstructions = includePlanInstructions

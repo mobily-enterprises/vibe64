@@ -418,6 +418,79 @@ for (const replay of [false, true]) {
   });
 }
 
+// 16 Dec 2026: a compaction dropped an Auto turn's outcome instructions, and the turn ended without reporting.
+test("OpenCode steers Main chat's afterCompaction text into the same running turn as a host note, and nothing when empty", { timeout: 10_000 }, async (t) => {
+  const asked = [];
+  const answers = ["Auto workflow stage: implementation. Report the outcome with vibe64-helper plan outcome.", ""];
+  const response = { pending: true, text: "Working" };
+  const subscribers = new Set();
+  const harness = await controllerHarness({ assistantResponses: [response, response],
+    async *events(id, { onReady, signal }) {
+      const queue = [];
+      let wake = Promise.withResolvers();
+      const subscriber = { id, push(event) { queue.push(event); wake.resolve(); } };
+      subscribers.add(subscriber);
+      signal?.addEventListener("abort", () => wake.resolve(), { once: true });
+      try {
+        onReady?.();
+        while (!signal?.aborted) {
+          await wake.promise;
+          wake = Promise.withResolvers();
+          while (queue.length) yield queue.shift();
+        }
+      } finally { subscribers.delete(subscriber); }
+    },
+    // The note joins the native history beside the person's still-running input, as prompt_async does.
+    beforePrompt({ input }) {
+      if (input.delivery !== "steer") return;
+      const created = Date.now();
+      response.messages = [
+        { id: harness.promptCalls[0].input.id, type: "user", text: "Work", time: { created } },
+        { id: "msg_assistant", type: "assistant", text: "Working", time: { created: created + 1 } },
+        { id: input.id, type: "user", text: input.prompt.text, time: { created: created + 2 } }
+      ];
+    }
+  });
+  harness.controllerOptions.afterCompaction = async (details) => { asked.push(details); return answers.shift(); };
+  const controller = harness.createController();
+  t.after(async () => {
+    await controller.closeAllForProject();
+    await harness.controller.closeAllForProject();
+    await rm(harness.root, { force: true, recursive: true });
+  });
+  const until = async (done, what) => {
+    for (const deadline = Date.now() + 5000; !done();) {
+      if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
+      await new Promise(resolve => setTimeout(resolve, 2));
+    }
+  };
+  await controller.sendMessage("session-1", { message: "Work", messageId: "compact-note-work" });
+  const { id: turnId } = (await controller.sessionState("session-1")).turn;
+  const nativeId = harness.session.metadata.opencode_conversation_id;
+  const compacted = () => {
+    for (const subscriber of subscribers) if (subscriber.id === nativeId) {
+      subscriber.push({ data: { type: "session.compacted", properties: { sessionID: nativeId, trigger: "auto" } } });
+    }
+  };
+  await until(() => [...subscribers].some(subscriber => subscriber.id === nativeId), "the turn's event connection");
+  compacted();
+  await until(() => asked.length === 1, "Vibe64's afterCompaction");
+  assert.deepEqual(asked, [{ sessionId: "session-1" }], "Main chat is asked by its session alone");
+  await until(() => harness.promptCalls.length === 2, "the host note");
+  const note = harness.promptCalls[1];
+  assert.equal(note.id, nativeId, "the note goes to the same native session");
+  assert.equal(note.input.delivery, "steer");
+  assert.equal(note.input.prompt.text, "[Note from the application, not from the person]\n"
+    + "Auto workflow stage: implementation. Report the outcome with vibe64-helper plan outcome.");
+  const turn = (await controller.sessionState("session-1")).turn;
+  assert.deepEqual([turn.active, turn.id], [true, turnId], "the note joined the same running turn");
+  compacted();
+  await until(() => asked.length === 2, "the second afterCompaction");
+  for (let tick = 0; tick < 20; tick++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(harness.promptCalls.length, 2, "an empty answer steers nothing");
+  await controller.interruptTurn("session-1");
+});
+
 test("OpenCode Stop settles a stalled turn after native abort without waiting for a final answer", async (t) => {
   const harness = await controllerHarness({ assistantResponses: [{ pending: true, text: "" }] });
   t.after(async () => {

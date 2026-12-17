@@ -1870,7 +1870,6 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/projectMessage.js`
 
 - `tests/server/agentSessionCommand.unit.test.js`
-- `tests/server/compactionOutcomeInstructions.unit.test.js`
 
 - `tests/client/useVibe64AssistantAccessCache.vitest.js`
 
@@ -4029,15 +4028,20 @@ A turn's outcome instructions are one text from one function
 [assistantRoutingRequests.js](../../../packages/vibe64-terminals/src/server/assistantRoutingRequests.js)),
 which delivery puts in the turn's opening message. An engine that compacts its
 context mid-turn replaces that message with its own summary (16 Dec 2026: an Auto
-implementation turn then ended without its outcome), so Claude Code's
-`SessionStart` hook for `compact` (`agentSessionCommandHook.js claude`, set in
-`claudeFlagSettings`) asks the session control's `compaction-hook` route, which
-returns the same text rebuilt from the saved request (`compactionOutcomeInstructions`)
-as the hook's `additionalContext`: only while the request is working, only for
-the main chat's conversation (`agent_identity_conversation_id`), and nothing for a
-turn delivery gave none. Codex and OpenCode get nothing back yet: JSKIT starts
-Codex with only its PreToolUse and PostToolUse hooks, and Vibe64's OpenCode
-plugin does not use OpenCode's compaction hook.
+implementation turn then ended without its outcome), so each engine owner JSKIT
+runs (Claude's, Codex's and OpenCode's) gets one `afterCompaction` callback from
+`serviceAgentProviders.js`: once it has compacted a running turn, it asks the
+chat's routing (`afterCompaction` of
+[assistantRouting.js](../../../packages/vibe64-terminals/src/server/assistantRouting.js),
+read through that routing's own `open`: Main's session, or a temporary chat's own
+record) and JSKIT steers the text back into the same turn as a host note. The text
+(`compactionOutcomeInstructions`) is the same one rebuilt from the saved request,
+and nothing while no request of that chat is working and accepted, or for a turn
+delivery gave none. Claude names the native conversation, which
+`claudeConversationHost.js` maps to Main or its temporary chat; Codex names the
+session; an OpenCode Main turn's `application.conversationId` is its session. JSKIT
+reports no compaction of a Codex or OpenCode temporary chat, which never gets
+outcome instructions anyway (Auto is Main chat's only).
 
 The admitted agent uses the existing authenticated session-helper socket's
 `plan read` and `plan outcome` operations. The read supplies exact request/turn/stage

@@ -488,6 +488,8 @@ function createOpenCodeMainMessagePreparation({
         onPromptRejected: () => onPromptRejected()
       },
       application: {
+        // The id OpenCode's afterCompaction names this Main turn by: its session.
+        conversationId: context.sessionId,
         writeRun: (turn, state, error) => writeRun(context, turn, state, error),
         monitor: messageMonitorProjection(context),
         async prepare() {
@@ -594,6 +596,7 @@ function createOpenCodeMainMessagePreparation({
       key: prepared.key,
       input: prepared.input,
       application: {
+        conversationId: prepared.application.conversationId,
         writeRun: prepared.application.writeRun,
         monitor: prepared.application.monitor,
         async prepare({ overwrite, threadId }) {

@@ -2155,6 +2155,7 @@ async function withAgentMessageController(operation, {
     codexAppServerProviderOptions: { systemRoot: path.join(temporaryRoot, "system") },
     codexAppServerDaemonWellbeingMs: 60_000,
     logger: { warn: (event) => captures.onDiagnostic?.(event) },
+    afterCompaction: async (chat) => captures.afterCompaction?.(chat) ?? "",
     publishSessionChanged: async (sessionId, event) => captures.onSessionChanged?.(sessionId, event),
     ...(bindConversation ? { publishConversation: event => captures.onConversationChanged?.(event) } : {}),
     codexToolHomeRequired: false,
@@ -2787,6 +2788,31 @@ test("Codex compaction phase follows native items and clears on completion and i
     notify("item/completed", successorId);
     await waitForSessionValue(readPhase, (phase) => phase === "", "successor completion");
     assert.equal((await controller.terminalState(sessionId)).codexAgentTurn.turnId, successorId);
+  });
+});
+
+// 16 Dec 2026: a compaction dropped an Auto turn's outcome instructions and it ended without reporting.
+test("Codex steers Vibe64's afterCompaction note into the compacted Main turn, and nothing for an empty answer", async () => {
+  await withAgentMessageController(async ({ captures, controller, sessionId }) => {
+    assert.equal((await controller.sendMessage(sessionId, { message: "Work", messageId: "after-compaction-note" })).ok, true);
+    const { threadId, turnId } = captures.provider;
+    const steersBefore = captures.steers.length;
+    const calls = [];
+    const answers = ["", "Finish by reporting the outcome."];
+    captures.afterCompaction = (chat) => { calls.push(chat); return answers[calls.length - 1]; };
+    const compact = (itemId) => emitCodexNotification(captures.subscribers, {
+      method: "item/completed", params: { threadId, turnId, item: { id: itemId, type: "contextCompaction" } }
+    });
+    compact("compact-empty");
+    await waitForSessionValue(async () => calls.length, (count) => count === 1, "the empty afterCompaction answer");
+    compact("compact-note");
+    await waitForSessionValue(async () => captures.steers.length, (count) => count > steersBefore, "the steered note");
+    assert.deepEqual(calls, [{ sessionId }, { sessionId }]);
+    const steers = captures.steers.slice(steersBefore);
+    assert.equal(steers.length, 1, "the empty answer steers nothing");
+    assert.equal(steers[0].threadId, threadId);
+    assert.equal(steers[0].turnId, turnId, "the note is steered into the compacted turn");
+    assert.equal(steers[0].message, "[Note from the application, not from the person]\nFinish by reporting the outcome.");
   });
 });
 

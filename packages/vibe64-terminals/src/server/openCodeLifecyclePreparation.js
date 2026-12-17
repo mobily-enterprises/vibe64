@@ -223,6 +223,8 @@ function createOpenCodeLifecyclePreparation({
       session: () => upstreamSessionOptions(context),
       get observation() {
         return {
+          // The id OpenCode's afterCompaction names this Main turn by: its session.
+          conversationId: context.sessionId,
           writeRun: (turn, state, error) => writeRun(context, turn, state, error),
           monitor: messageMonitorProjection(context),
           get fallbackTurnId() {
