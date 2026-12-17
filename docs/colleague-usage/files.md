@@ -165,7 +165,12 @@ if it keeps an older modification date. Download, or copy to Project Dropzone,
 anything you want to keep. This folder does not snapshot your project
 automatically. Archiving or renewing a session puts that session's turn
 checkpoints here, as `session-checkpoints-<session name>-<session id>.bundle`
-(see [Archive a session](session-archive.md)); they expire the same way. Workspace upgrade recovery copies are kept separately and do not
+(see [Archive a session](session-archive.md)); they expire the same way. Where
+the host saves them, the AI conversation that **Zap context** or **Renew** left
+behind is here too, compressed into one file,
+`ai-history-<session id>-<date>-<time>.tar.zst` (see
+[Renew a session](session-renewal.md#when-the-ai-conversation-gets-too-large)),
+and expires the same way. Workspace upgrade recovery copies are kept separately and do not
 appear here. Symbolic links are not shown or cleaned automatically.
 
 **Session Dropzone** belongs to one session and disappears when that session is

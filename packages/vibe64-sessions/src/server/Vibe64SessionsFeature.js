@@ -17,6 +17,7 @@ import { createRepositoryUpdates } from "./repositoryUpdates.js";
 import { createService } from "./service.js";
 import { stopSessionWork } from "./sessionShutdown.js";
 import { SESSION_ARCHIVE_PREPARATION_TOKEN, assertArchivePreparation, prepareNothingForArchive } from "./sessionArchive.js";
+import { SESSION_CONVERSATION_SIZE_TOKEN, assertConversationSizeMeasure, measureNothing } from "./conversationSize.js";
 import {
   SESSION_RENEWAL_ACTOR_RESOLVER_TOKEN,
   assertRenewalActorResolver,
@@ -43,6 +44,7 @@ import { isLocalhostCheckBypassEnabled } from "@local/vibe64-core/server/localho
 /** @typedef {import("@local/vibe64-source-editor/server/types").SourceEditorService} SourceEditorService */
 /** @typedef {import("@local/vibe64-terminals/server/types").TerminalsService} TerminalsService */
 /** @typedef {import("./types.js").SessionArchivePreparation} SessionArchivePreparation */
+/** @typedef {import("./types.js").ConversationSizeMeasure} ConversationSizeMeasure */
 /** @typedef {import("./types.js").RenewalActorResolver} RenewalActorResolver */
 
 // Each runtime's core slot registration, released at its shutdown. A feature's outputs hold only its declared
@@ -62,10 +64,11 @@ const Vibe64SessionsFeature = defineFeature({
     sourceEditor: "vibe64.source-editor",
     terminals: "vibe64.terminals"
   },
-  // A composed host's preparation of each archive, and its people's resolver
-  // for renewals that continue without them.
+  // A composed host's preparation of each archive, its measure of a session's AI conversation, and its people's
+  // resolver for renewals that continue without them.
   optional: {
     archivePreparation: SESSION_ARCHIVE_PREPARATION_TOKEN,
+    conversationSize: SESSION_CONVERSATION_SIZE_TOKEN,
     renewalActorResolver: SESSION_RENEWAL_ACTOR_RESOLVER_TOKEN
   },
   provides: {
@@ -75,6 +78,7 @@ const Vibe64SessionsFeature = defineFeature({
    * @param {object} capabilities
    * @param {AccountsService} capabilities.accounts
    * @param {SessionArchivePreparation | null} capabilities.archivePreparation
+   * @param {ConversationSizeMeasure | null} capabilities.conversationSize
    * @param {RuntimeEnv} capabilities.env
    * @param {RuntimeEvents} capabilities.events
    * @param {RuntimeHttp} capabilities.http
@@ -88,6 +92,7 @@ const Vibe64SessionsFeature = defineFeature({
   setup({
     accounts,
     archivePreparation,
+    conversationSize,
     env,
     events,
     http,
@@ -98,6 +103,7 @@ const Vibe64SessionsFeature = defineFeature({
     terminals
   }, { actionCatalogue }) {
     assertArchivePreparation(archivePreparation);
+    assertConversationSizeMeasure(conversationSize);
     assertRenewalActorResolver(renewalActorResolver);
     const localhostCheckBypassed = isLocalhostCheckBypassEnabled({ env });
     const sessionPresence = createSessionPresenceService({
@@ -111,6 +117,7 @@ const Vibe64SessionsFeature = defineFeature({
     const sessions = createService({
       actions: actionCatalogue,
       archivePreparation: archivePreparation ?? prepareNothingForArchive,
+      conversationSize: conversationSize ?? measureNothing,
       initializeModelRouting: (input) => accounts.initializeModelRouting(input),
       localhostCheckBypassed,
       logger,

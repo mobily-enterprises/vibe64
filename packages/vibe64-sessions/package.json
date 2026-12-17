@@ -7,6 +7,7 @@
   "exports": {
     "./shared/conversation": "./src/shared/conversationIdentity.js",
     "./shared/project-watch": "./src/shared/projectWatch.js",
+    "./server/conversationSize": "./src/server/conversationSize.js",
     "./server/sessionArchive": "./src/server/sessionArchive.js",
     "./server/sessionArchiveDisk": "./src/server/sessionArchiveDisk.js",
     "./server/sessionRenewalActors": "./src/server/sessionRenewalActors.js",

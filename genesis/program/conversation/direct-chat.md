@@ -63,7 +63,7 @@ waits: `sessions.sendMainChatMessage` runs each message id's delivery once in
 `@local/vibe64-core/server/heldWork`), and a send whose delivery has not
 settled within two seconds answers `{ ok: true, delivered: false, status:
 "queued", waitingFor }`, naming the stage it waits on (`project-open`,
-`workspace-preparation` or `assistant`). A second send of the same id while it
+`workspace-preparation`, `conversation-full` or `assistant`). A second send of the same id while it
 runs joins that delivery; once it ends, a later send delivers again (Retry
 after a refusal). The Main conversation's `inspectDelivery` answers a held
 message from that delivery (`pending` with `waitingFor`, then `accepted` or
@@ -92,6 +92,21 @@ warn when held or slower than a second, and `vibe64.agent_message.held` when it
 answers held. On 24 Nov 2026 a send waited inside its request for a
 workspace preparation after a restart and the hosted edge ended it after a
 minute ("Request failed with status 504."), although it was delivered once.
+
+A session's AI conversation (its native history) has fixed limits, the same for
+everyone (`conversationZap.js`'s `CONVERSATION_SIZE_WARNING_BYTES`, 1 GB, and
+`CONVERSATION_SIZE_BLOCK_BYTES`, 2 GB). Each delivery, once the workspace is
+prepared, passes `conversationSize.js`'s gate: it finds the native conversation
+the message would continue (none once Zap context's replacement is `ready`) and
+asks the host's measure, the optional `vibe64.sessions.conversation-size`
+capability, which answers from its own cached measurement (a standalone editor
+has none, `measureNothing`, and reads nothing). Past 1 GB the chat gets one
+warning per conversation (`conversation-size-warning-<engine>-<id>`); at 2 GB
+it gets the block notice once (`conversation-size-block-…`) and the delivery
+waits at stage `conversation-full`, whose words the page shows on the pending
+message, checking every two seconds until the conversation it would continue
+changes (Zap context) or measures below 2 GB, and is then sent. Shutdown
+refuses a waiting message unsent, as for preparation.
 
 Routing's admission section is the boundary of a definite rejection. A new
 message refused there, including a busy agent-write lock, an explicit Deslop
@@ -1857,6 +1872,8 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `tests/client/vibe64SteerReplies.vitest.js`
 - `packages/vibe64-sessions/src/server/mainChatApprovals.js`
 - `packages/vibe64-sessions/src/server/heldMessages.js`
+- `packages/vibe64-sessions/src/server/conversationSize.js`
+- `tests/server/conversationSizeLimit.unit.test.js`
 - `packages/vibe64-sessions/src/server/heldMessageRecords.js`
 - `src/lib/vibe64HeldMessage.js`
 - `src/composables/useVibe64MainChatApprovals.js`

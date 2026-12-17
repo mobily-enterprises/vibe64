@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { createMainConversationAuthority } from "../../packages/vibe64-sessions/src/server/mainConversationAuthority.js";
 import { createService } from "../../packages/vibe64-sessions/src/server/service.js";
+import { measureNothing } from "../../packages/vibe64-sessions/src/server/conversationSize.js";
 import { prepareNothingForArchive } from "../../packages/vibe64-sessions/src/server/sessionArchive.js";
 import { restoreStandaloneRenewalActor } from "../../packages/vibe64-sessions/src/server/sessionRenewalActors.js";
 import { createTerminalsSetupRunner } from "../../packages/vibe64-sessions/src/server/sessionWorkspaceSetup.js";
@@ -47,6 +48,7 @@ function createSessionsService(dependencies) {
   const terminals = withOperations(dependencies.terminals, NEUTRAL_TERMINAL_OPERATIONS);
   return createService({
     archivePreparation: prepareNothingForArchive,
+    conversationSize: measureNothing,
     localhostCheckBypassed: false,
     logger: silentLogger,
     publishProjectChanged: async () => null,

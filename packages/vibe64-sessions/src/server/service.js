@@ -58,6 +58,8 @@ function automaticUpdateStopped(update) {
  * @param {object} dependencies
  * @param {ActionCatalogue} dependencies.actions
  * @param {SessionArchivePreparation} dependencies.archivePreparation
+ * @param {import("./types.js").ConversationSizeMeasure} dependencies.conversationSize the host's measure of a
+ *   session's AI conversation, or measureNothing
  * @param {AccountsInitializeModelRouting} dependencies.initializeModelRouting
  * @param {boolean} dependencies.localhostCheckBypassed
  * @param {RuntimeLogger} dependencies.logger
@@ -73,6 +75,7 @@ function automaticUpdateStopped(update) {
 function createService({
   actions,
   archivePreparation,
+  conversationSize,
   initializeModelRouting,
   localhostCheckBypassed,
   logger,
@@ -143,6 +146,7 @@ function createService({
   });
   const authority = createMainConversationAuthority({ localhostCheckBypassed });
   const messages = createSessionMessages({
+    conversationSize,
     logger,
     mainBrowserAuthority: authority.mainBrowserAuthority,
     project,

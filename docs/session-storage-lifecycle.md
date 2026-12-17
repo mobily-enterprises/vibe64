@@ -67,6 +67,20 @@ removes the retained predecessor tree, the service publishes `session-archived`
 for that predecessor. Hosts can then schedule finalized-archive inspection.
 Neither archive path retroactively invokes preparation for historical archives.
 
+
+## A session's AI conversation size
+
+A host that can measure a session's AI conversation (its native history)
+provides the optional `vibe64.sessions.conversation-size` capability
+(`SESSION_CONVERSATION_SIZE_TOKEN` from `@local/vibe64-sessions/server/conversationSize`):
+an async function given one conversation's binding (`engineId`,
+`conversationId`, `workdir`, `modelProviderId`) that returns its bytes, or null
+when it has no measurement. It is called on each message's way, so it answers
+from its own cache and never reads the conversation's files then. Past 1 GB
+the chat warns once; at 2 GB the message waits, the chat saying why, until
+**Zap context** starts a fresh conversation, and is then sent. Without the
+capability nothing is measured and no message waits.
+
 ## Access to a finalized archive
 
 ```js

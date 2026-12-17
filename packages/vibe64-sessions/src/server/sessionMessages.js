@@ -4,6 +4,7 @@ import { currentProjectScopeKey, currentRequestIsPracticeProject } from "@local/
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { isAssistantRoutingOwner } from "@local/vibe64-runtime/shared/assistantRouting";
+import { createConversationSizeGate } from "./conversationSize.js";
 import { createHeldMessageRecords, HELD_MESSAGE_RESTARTED } from "./heldMessageRecords.js";
 import { createHeldMessages } from "./heldMessages.js";
 import { createMainChatApprovals } from "./mainChatApprovals.js";
@@ -52,6 +53,8 @@ async function untilPrepared(running, signal) {
  * the workspace owner's approval, an interrupted turn, and the integration
  * setup a turn asked for.
  * @param {object} dependencies
+ * @param {import("./types.js").ConversationSizeMeasure} dependencies.conversationSize the host's measure of
+ *   a session's AI conversation: past its limits a message is warned of, or waits for Zap context (conversationSize.js)
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  * @param {MainBrowserAuthority} dependencies.mainBrowserAuthority
  * @param {ProjectService} dependencies.project
@@ -62,6 +65,7 @@ async function untilPrepared(running, signal) {
  * @param {TerminalsService} dependencies.terminals
  */
 function createSessionMessages({
+  conversationSize,
   logger,
   mainBrowserAuthority,
   project,
@@ -79,6 +83,7 @@ function createSessionMessages({
     deliver: sendAgentMessage
   });
   const heldMessages = createHeldMessages({ logger, records: createHeldMessageRecords(project) });
+  const conversationSizeGate = createConversationSizeGate({ measure: conversationSize, publishSessionChanged });
   const heldContinuations = createHeldWork({ component: "vibe64.integration_continuation_resume", logger });
 
   /**
@@ -137,8 +142,10 @@ function createSessionMessages({
     const preparing = setupRunner.wait(sessionId);
     if (preparing) stage("workspace-preparation");
     await untilPrepared(preparing, options.signal || null);
-    stage("assistant");
     const runtime = await project.createRuntimeWithoutSource();
+    // A conversation at its size limit holds the message until Zap context starts a fresh one.
+    await conversationSizeGate.admit(sessionId, runtime, { stage, signal: options.signal || null, refusal: shutdownRefusal });
+    stage("assistant");
     vibe64SessionDebugLog("server.sessions.sendAgentMessage.dispatching", {
       durationMs: Date.now() - startedAt,
       messageId,

@@ -1,4 +1,5 @@
 import { normalizeObject, normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
+import { CONVERSATION_SIZE_BLOCK_WAITING } from "@local/vibe64-terminals/shared/conversationZap";
 import { workAnswerLost } from "@/lib/vibe64SessionWorkOutcome.js";
 
 // A Main chat send answers at once with the message held while its delivery waits (for the workspace preparation, the
@@ -10,6 +11,8 @@ import { workAnswerLost } from "@/lib/vibe64SessionWorkOutcome.js";
 const WAITING_LABELS = Object.freeze({
   "project-open": "Waiting for the project to open",
   "workspace-preparation": "Waiting for the workspace preparation to finish",
+  // The session's AI conversation reached its 2 GB limit: the message is sent once Zap context starts a fresh one.
+  "conversation-full": CONVERSATION_SIZE_BLOCK_WAITING,
   assistant: "Waiting for the assistant to start",
   received: "Waiting for the assistant to start",
   unconfirmed: "Checking whether the editor received this message"

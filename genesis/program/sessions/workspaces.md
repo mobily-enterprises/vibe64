@@ -804,6 +804,11 @@ resumption at a later durable phase, so the callback must be idempotent and hand
 already-removed source. Throwing or returning `ok: false` preserves the existing
 archive failure/retry behavior. Without it an archive prepares nothing and does not
 read the session for it; there is no maintenance policy.
+A host may also provide the optional `vibe64.sessions.conversation-size`
+capability (`SESSION_CONVERSATION_SIZE_TOKEN`, `conversationSize.js`): its
+measure of one native conversation's bytes, from its own cache, which holds a
+message at the conversation's 2 GB limit until Zap context (see the direct-chat
+Program). Without it Sessions measures nothing (`measureNothing`).
 Renewal invokes the same callback after predecessor shutdown and successor
 acknowledgement, before source/archive preparation. It supplies `renewal: true`
 and the existing renewal artifact reader/writer remains the persistence owner

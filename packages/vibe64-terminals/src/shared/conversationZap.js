@@ -51,4 +51,47 @@ function zapNotice(handover) {
   return zapNoticeText(zapHandoverTime(handover));
 }
 
-export { ZAP_HANDOVER_PREFIX, isZapHandover, zapHandover, zapHandoverTime, zapNotice, zapNoticeText };
+// A session's AI conversation (its native history) has fixed limits, the same for everyone and never scaled with the
+// disk or a plan (the owner, 17 Dec 2026): a warning at 1 GB and, at 2 GB, the next message waits for Zap context. A
+// host measures the conversation (vibe64-sessions' conversationSize.js); these are the words the chat shows.
+const GB = 1024 ** 3;
+const CONVERSATION_SIZE_WARNING_BYTES = GB;
+const CONVERSATION_SIZE_BLOCK_BYTES = 2 * GB;
+
+/**
+ * A conversation's size in the chat's words, in GB with one decimal.
+ * @param {number} bytes
+ */
+function conversationSizeText(bytes) {
+  return `${(Math.floor(bytes / GB * 10) / 10).toFixed(1)} GB`;
+}
+
+/**
+ * The chat's warning once the conversation passes 1 GB.
+ * @param {number} bytes the conversation's measured size
+ */
+function conversationSizeWarning(bytes) {
+  return `This session's AI conversation is ${conversationSizeText(bytes)}. At 2 GB you'll need to press **Zap context** ` +
+    "to go on. Zap context starts a fresh AI conversation (your chat and files stay) and saves the old one, compressed, " +
+    "in Project files → Project Backups for 14 days.";
+}
+
+// The chat's notice when a message waits at 2 GB; a waiting message shows the same words, plain.
+const CONVERSATION_SIZE_BLOCK = "This session's AI conversation has reached 2 GB, so your message waits. Press " +
+  "**Zap context** to start a fresh AI conversation; your message is sent right after. The old conversation is saved, " +
+  "compressed, in Project files → Project Backups, where you can download it for 14 days.";
+const CONVERSATION_SIZE_BLOCK_WAITING = CONVERSATION_SIZE_BLOCK.replaceAll("**", "");
+
+export {
+  CONVERSATION_SIZE_BLOCK,
+  CONVERSATION_SIZE_BLOCK_BYTES,
+  CONVERSATION_SIZE_BLOCK_WAITING,
+  CONVERSATION_SIZE_WARNING_BYTES,
+  ZAP_HANDOVER_PREFIX,
+  conversationSizeWarning,
+  isZapHandover,
+  zapHandover,
+  zapHandoverTime,
+  zapNotice,
+  zapNoticeText
+};

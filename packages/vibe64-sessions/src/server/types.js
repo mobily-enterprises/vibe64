@@ -34,6 +34,11 @@
  * `{ ok: false, error?, code? }` stops the archive.
  * @typedef {(context: { phase: string, renewal?: boolean, runtime: import("@local/vibe64-runtime/server/runtime").Vibe64SessionRuntime, session: object }) => Promise<unknown>} SessionArchivePreparation
  */
+/**
+ * A host's measurement of one native conversation, in bytes, from its own cache: null when it has none (the
+ * conversation then never waits). Called in the session's project context, with the conversation's binding.
+ * @typedef {(binding: { engineId: string, conversationId: string, workdir: string, modelProviderId: string }) => Promise<number | null>} ConversationSizeMeasure
+ */
 /** @typedef {(actor: object, context: { renewalId: string, sessionId: string, stage: string }) => Promise<object | null>} RenewalActorResolver */
 /**
  * How a persisted renewal's workflow input gets its person when the request's own person is not the persisted one.

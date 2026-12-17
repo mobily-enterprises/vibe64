@@ -26,6 +26,38 @@ that AI's own earlier conversation. Typing `/new` or `/clear` in the native
 terminal does not do this: the chat keeps resuming the conversation Vibe64
 recorded. Colleague can explain zap but does not start it.
 
+### When the AI conversation gets too large
+
+A session's AI conversation (the AI tool's own history of it) has fixed size
+limits, the same for everyone. Where the host measures it, the chat warns once
+it passes 1 GB: "This session's AI conversation is <size>. At 2 GB you'll need
+to press **Zap context** to go on. Zap context starts a fresh AI conversation
+(your chat and files stay) and saves the old one, compressed, in Project files →
+Project Backups for 14 days."
+
+At 2 GB your next message waits instead of reaching the AI. It stays in the chat
+as sending, and the chat says: "This session's AI conversation has reached 2 GB,
+so your message waits. Press **Zap context** to start a fresh AI conversation;
+your message is sent right after. The old conversation is saved, compressed, in
+Project files → Project Backups, where you can download it for 14 days." Open
+**Renew session** in the session header (or **Session actions** when the header
+is narrow) and choose **Zap context**: the waiting message is then sent, within
+a few seconds, to the fresh conversation. **Prepare handover** also starts
+fresh, in a new session: send your message again there. A message that waits when the editor
+restarts is not sent; **Retry** sends it. The size is measured every few minutes,
+so the warning or the wait can come one message after the conversation passed
+the limit. The same works with Claude, Codex and OpenCode. Colleague can explain
+this but does not zap for you.
+
+Where the host saves it, the conversation Zap context or Renew left behind is
+compressed into one file in **Dashboard → Project files → Project Backups**,
+`ai-history-<session id>-<date>-<time>.tar.zst`, with its readable chat
+(`.chat.jsonl`), the AI tool's complete export and its own files. It is saved
+after the fresh conversation's first message, once no AI tool is still writing
+to it, and only then is the original removed; the chat says "Saved the previous
+AI conversation to Project files → Project Backups (`ai-history-…`). It's kept
+14 days." Download it there before it expires.
+
 When you confirm, a chat or AI task whose **Close** did not finish (it shows as
 closing) finishes closing first, with its AI conversations, so none is left in
 the old session's archive. If that still fails, confirmation stops with **A chat
