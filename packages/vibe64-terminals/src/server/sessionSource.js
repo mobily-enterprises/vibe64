@@ -23,8 +23,8 @@ import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-ru
 import {
   GIT_CLONE_MAINTENANCE_OFF_ARGS,
   GIT_MAINTENANCE_OFF_CONFIG_ARGS,
-  githubMirrorRefreshInvocation,
-  runVibe64Command
+  runVibe64Command,
+  syncGithubMirror
 } from "@local/vibe64-execution/server";
 import {
   githubSourceCommandOptions,
@@ -129,6 +129,7 @@ function canonicalProjectSource(project = {}, standaloneSourceRoot = "") {
 }
 
 async function prepareGithubMirrorReference({
+  branch = "",
   commandOptions = {},
   mirrorPath = "",
   remoteUrl = ""
@@ -155,18 +156,20 @@ async function prepareGithubMirrorReference({
     await mkdir(runtimeRoot, {
       recursive: true
     });
-    const [command, ...args] = githubMirrorRefreshInvocation({
+    await syncGithubMirror({
+      branch,
       mirrorPath: resolvedMirrorPath,
-      remoteUrl
+      remoteUrl,
+      run: (command, args, { step }) => runSourceCommand(command, args, {
+        ...(step === "mirror" ? { runCommand: commandOptions.runCommand } : commandOptions),
+        allowedRoots: [runtimeRoot, mirrorParent, resolvedMirrorPath],
+        cwd: runtimeRoot
+      })
     });
-    await runSourceCommand(command, args, {
-      ...commandOptions,
-      allowedRoots: [runtimeRoot, mirrorParent, resolvedMirrorPath],
-      cwd: runtimeRoot
-    });
+    // "refreshed": the mirror holds GitHub's commit, whether it was refreshed now or already held it.
     outcome.refresh = "refreshed";
   } catch {
-    // The mirror is disposable acceleration. Authority remains the remote URL.
+    // The mirror only accelerates; the clone reads GitHub itself.
   }
 
   if (await githubMirrorCanReference({
@@ -513,6 +516,7 @@ async function createSessionSource({
       };
   const cache = canonical.mode === PROJECT_REPOSITORY_MODE_GITHUB
     ? await prepareGithubMirrorReference({
+      branch: canonical.branch,
       commandOptions: githubCommandOptions,
       mirrorPath: canonical.mirrorPath,
       remoteUrl: canonical.source
@@ -651,7 +655,6 @@ export {
   deleteClonedDefaultBranch,
   githubMirrorCanReference,
   githubSourceCommandOptions,
-  prepareGithubMirrorReference,
   removeClonedDefaultBranch,
   runGit
 };

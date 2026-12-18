@@ -404,13 +404,72 @@ function githubMirrorRefreshInvocation({
   ];
 }
 
+const GITHUB_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+// GitHub lists no commit for the branch.
+const GITHUB_BRANCH_MISSING = "vibe64_github_branch_missing";
+// The mirror could not be refreshed, or still lacks GitHub's commit after a refresh.
+const GITHUB_MIRROR_REFRESH_FAILED = "vibe64_github_mirror_refresh_failed";
+const GITHUB_MIRROR_LACKS_COMMIT = "vibe64_github_mirror_lacks_commit";
+
+/**
+ * Makes a GitHub project's mirror hold the commit GitHub's branch is on, and returns that commit. GitHub is the authority
+ * for what is latest; the mirror, a disposable local copy that often lags, only keeps objects, and is refreshed (which
+ * fetches only what it lacks) when it does not hold that commit from that remote. Every Vibe64 read of a GitHub
+ * project's branch through its mirror starts here.
+ * run(command, args, { step }) runs one command with the caller's own sign-in, folders and time limits, resolving to its
+ * standard output or throwing: step "github" asks GitHub, "mirror" reads the mirror, "refresh" refreshes it.
+ * A failure asking GitHub is run's own error; a branch GitHub lists no commit for, and a mirror that can't be made to
+ * hold the commit, throw these codes, the latter with GitHub's commit and run's error as its cause.
+ * @param {object} options
+ * @param {string} options.branch
+ * @param {string} options.mirrorPath
+ * @param {string} options.remoteUrl
+ * @param {(command: string, args: string[], options: { step: "github" | "mirror" | "refresh" }) => Promise<string>} options.run
+ * @returns {Promise<{ commit: string, mirrorPath: string, refreshed: boolean }>}
+ */
+async function syncGithubMirror({ branch = "", mirrorPath = "", remoteUrl = "", run }) {
+  const ref = `refs/heads/${branch}`;
+  const listed = await run("git", ["ls-remote", "--", remoteUrl, ref], { step: "github" });
+  const commit = String(listed).split("\n").map((line) => line.trim().split(/\s+/u))
+    .find(([, name]) => name === ref)?.[0] ?? "";
+  if (!GITHUB_COMMIT.test(commit)) {
+    throw Object.assign(new Error(`GitHub has no saved work on ${branch} yet.`), { code: GITHUB_BRANCH_MISSING });
+  }
+  const read = (args) => run("git", ["--git-dir", mirrorPath, ...args], { step: "mirror" });
+  const holds = async () => {
+    const [object, origin] = await Promise.all([
+      read(["cat-file", "-e", `${commit}^{commit}`]).then(() => true, () => false),
+      read(["remote", "get-url", "origin"]).then((url) => String(url).trim(), () => "")
+    ]);
+    return object && origin === remoteUrl;
+  };
+  if (await holds()) return { commit, mirrorPath, refreshed: false };
+  const [command, ...args] = githubMirrorRefreshInvocation({ mirrorPath, remoteUrl });
+  try {
+    await run(command, args, { step: "refresh" });
+  } catch (error) {
+    throw Object.assign(new Error(`Vibe64 couldn't refresh the project's GitHub mirror to ${commit}.`), {
+      cause: error, code: GITHUB_MIRROR_REFRESH_FAILED, commit
+    });
+  }
+  if (!(await holds())) {
+    throw Object.assign(new Error(`The project's GitHub mirror still lacks ${commit} after refreshing it; ${branch} `
+      + "may have changed on GitHub meanwhile."), { code: GITHUB_MIRROR_LACKS_COMMIT, commit });
+  }
+  return { commit, mirrorPath, refreshed: true };
+}
+
 const __testables = Object.freeze({ CANONICAL_REPOSITORY_PUSH_OPTION, canonicalRepositoryBackupPath });
 
 export {
+  GITHUB_BRANCH_MISSING,
+  GITHUB_MIRROR_LACKS_COMMIT,
+  GITHUB_MIRROR_REFRESH_FAILED,
   GITHUB_MIRROR_REFRESH_SCRIPT,
   canonicalRepositoryBackupPath,
   canonicalRepositoryInitializeScript,
   canonicalRepositoryInstallRefScript,
   githubMirrorRefreshInvocation,
+  syncGithubMirror,
   __testables
 };

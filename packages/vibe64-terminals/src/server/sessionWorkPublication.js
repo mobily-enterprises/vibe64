@@ -7,7 +7,12 @@ import {
   PROJECT_REPOSITORY_MODE_LOCAL_SOURCE,
   PROJECT_REPOSITORY_MODE_MANAGED_GIT
 } from "@local/vibe64-core/server/projectRepository";
-import { githubMirrorRefreshInvocation } from "@local/vibe64-execution/server/repositoryStorage";
+import {
+  GITHUB_BRANCH_MISSING,
+  GITHUB_MIRROR_LACKS_COMMIT,
+  GITHUB_MIRROR_REFRESH_FAILED,
+  syncGithubMirror
+} from "@local/vibe64-execution/server/repositoryStorage";
 import {
   git,
   gitOutput,
@@ -184,64 +189,49 @@ async function refreshVerifiedGithubMirror(
     );
   }
 
+  const commandSettings = { additionalAllowedRoots: [mirrorPath], commandOptions, project };
+  // Each command with Save's own GitHub sign-in, as Save's push and verification run; a failure throws its own code.
+  const run = async (command, args) => {
+    const result = command === "git"
+      ? await git(runCommand, context, args, { ...commandSettings, required: false })
+      : await saveCommand(runCommand, context, command, args, commandSettings);
+    if (result?.ok !== true) {
+      throw Object.assign(new Error(normalizeText(result?.stderr || result?.error) || `${command} failed.`), {
+        code: normalizeText(result?.code), commandFailed: true
+      });
+    }
+    return output(result);
+  };
+  let synced;
   try {
-    const [command, ...args] = githubMirrorRefreshInvocation({
-      mirrorPath,
-      remoteUrl: context.remoteUrl
-    });
-    const refresh = await saveCommand(runCommand, context, command, args, {
-      additionalAllowedRoots: [mirrorPath],
-      commandOptions,
-      project
-    });
-    if (refresh?.ok !== true) {
-      return retryable(
-        normalizeText(refresh?.code) || "vibe64_session_save_github_mirror_refresh_failed",
-        "refresh_failed"
-      );
+    // Save syncs after a push it made itself, so the mirror lacks the new commit and is refreshed.
+    synced = await syncGithubMirror({ branch: context.branch, mirrorPath, remoteUrl: context.remoteUrl, run });
+  } catch (error) {
+    if (error?.code === GITHUB_MIRROR_LACKS_COMMIT || error?.code === GITHUB_BRANCH_MISSING) {
+      return retryable("vibe64_session_save_github_mirror_verification_failed", "verification_failed");
     }
-    const localOptions = {
-      additionalAllowedRoots: [mirrorPath],
-      commandOptions,
-      project,
-      required: false
-    };
-    const [mirrorCommitResult, mirrorOriginResult] = await Promise.all([
-      git(runCommand, context, [
-        "--git-dir", mirrorPath,
-        "rev-parse", "--verify", `refs/heads/${context.branch}^{commit}`
-      ], localOptions),
-      git(runCommand, context, [
-        "--git-dir", mirrorPath,
-        "remote", "get-url", "origin"
-      ], localOptions)
-    ]);
-    const mirrorCommit = mirrorCommitResult?.ok === true ? output(mirrorCommitResult) : "";
-    const mirrorOrigin = mirrorOriginResult?.ok === true ? output(mirrorOriginResult) : "";
-    if (mirrorCommit !== verifiedCommit || mirrorOrigin !== context.remoteUrl) {
-      return {
-        ...retryable(
-          "vibe64_session_save_github_mirror_verification_failed",
-          "verification_failed"
-        ),
-        mirrorCommit
-      };
-    }
-    return {
-      attempted: true,
-      branch: context.branch,
-      kind: "github_mirror",
-      mirrorCommit,
-      retryable: false,
-      status: "current",
-      verifiedCommit
-    };
-  } catch {
-    return retryable(
-      "vibe64_session_save_github_mirror_refresh_failed",
-      "refresh_interrupted"
-    );
+    // A command that ran and failed (the refresh, or GitHub's answer to the mirror's ls-remote) is a failed refresh; one
+    // that never finished (its runner threw) is an interrupted one.
+    const failure = error?.code === GITHUB_MIRROR_REFRESH_FAILED ? error.cause : error;
+    return failure?.commandFailed === true
+      ? retryable(normalizeText(failure.code) || "vibe64_session_save_github_mirror_refresh_failed", "refresh_failed")
+      : retryable("vibe64_session_save_github_mirror_refresh_failed", "refresh_interrupted");
   }
+  if (synced.commit !== verifiedCommit) {
+    return {
+      ...retryable("vibe64_session_save_github_mirror_verification_failed", "verification_failed"),
+      mirrorCommit: synced.commit
+    };
+  }
+  return {
+    attempted: true,
+    branch: context.branch,
+    kind: "github_mirror",
+    mirrorCommit: synced.commit,
+    retryable: false,
+    status: "current",
+    verifiedCommit
+  };
 }
 
 async function reconcileSession(runCommand, context, {

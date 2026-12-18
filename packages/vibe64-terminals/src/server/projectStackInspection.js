@@ -2,9 +2,10 @@ import { lstat, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PROJECT_REPOSITORY_MODE_GITHUB, PROJECT_REPOSITORY_MODE_MANAGED_GIT } from "@local/vibe64-core/server/projectRepository";
 import { commandFailureMessage } from "@local/vibe64-core/server/commandFailureDetail";
-import { runVibe64Command } from "@local/vibe64-execution/server";
+import { GITHUB_BRANCH_MISSING, runVibe64Command, syncGithubMirror } from "@local/vibe64-execution/server";
 import { inspectGenesisStackComponents } from "@local/vibe64-genesis/server";
-import { canonicalProjectSource, githubSourceCommandOptions, prepareGithubMirrorReference } from "./sessionSource.js";
+import { canonicalProjectSource, githubMirrorCanReference, githubSourceCommandOptions } from "./sessionSource.js";
+import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
@@ -41,12 +42,12 @@ async function inspectCanonicalProjectStack({
   const roots = [scratch, ...(source.mode === PROJECT_REPOSITORY_MODE_MANAGED_GIT ? [source.source] : []),
     ...(source.mirrorPath ? [source.mirrorPath, path.dirname(source.mirrorPath)] : [])];
   async function git(args, options = {}) {
-    const { cwd = scratch, auth = {} } = options;
+    const { command = "git", cwd = scratch, auth = {}, timeout = 30_000 } = options;
     signal?.throwIfAborted();
     const result = await runCommand({
       actor: "daemon",
       ...auth,
-      command: "git",
+      command,
       args,
       cwd,
       allowedRoots: roots,
@@ -55,7 +56,7 @@ async function inspectCanonicalProjectStack({
       envPolicy: "project",
       purpose: auth.gitTransport ? "github" : "source",
       runtimes: auth.gitTransport === "github-https" ? ["git", "gh"] : ["git"],
-      timeout: 30_000,
+      timeout,
       maxBuffer: MAX_INPUT_BYTES + 4096,
       signal
     });
@@ -71,41 +72,35 @@ async function inspectCanonicalProjectStack({
     let commit;
     if (source.mode === PROJECT_REPOSITORY_MODE_GITHUB) {
       const auth = await githubSourceCommandOptions(vibe64User, env, { runCommand });
-      const reference = await prepareGithubMirrorReference({
-        mirrorPath: source.mirrorPath,
+      const mirrorPath = toText(source.mirrorPath);
+      if (mirrorPath) await mkdir(path.dirname(path.dirname(mirrorPath)), { recursive: true });
+      // Remote verification is mandatory even when every object is cached: GitHub names the commit, the mirror only
+      // keeps objects (syncGithubMirror).
+      const synced = await syncGithubMirror({
+        branch: source.branch,
+        mirrorPath,
         remoteUrl: source.remoteUrl,
-        commandOptions: { ...auth, runCommand }
+        run: (command, args, { step }) => {
+          if (step === "refresh" && !mirrorPath) throw new Error("The project has no GitHub mirror to refresh.");
+          return git(args, step === "mirror" ? {} : { auth, command, timeout: step === "refresh" ? 60_000 : 30_000 });
+        }
+      }).catch((error) => {
+        if (error?.code === GITHUB_BRANCH_MISSING) {
+          throw inspectionError("vibe64_stack_repository_authority_invalid", "The configured GitHub branch could not be verified.");
+        }
+        // A mirror that can't serve leaves GitHub's commit, read below without it.
+        if (error?.commit) return { commit: error.commit, mirrorPath: "" };
+        throw error;
       });
-      // Remote verification is mandatory even when every object is cached.
-      const remote = await git(["ls-remote", "--exit-code", "--", source.remoteUrl, `refs/heads/${source.branch}`], { auth });
-      const lines = remote.trim().split("\n");
-      const [objectId, ref] = lines[0].split(/\s+/u);
-      if (lines.length !== 1 || !/^[a-f0-9]{40,64}$/u.test(objectId) || ref !== `refs/heads/${source.branch}`) {
-        throw inspectionError("vibe64_stack_repository_authority_invalid", "The configured GitHub branch could not be verified.");
-      }
-      commit = objectId;
-      repositoryPath = reference.referenceRoot;
+      commit = synced.commit;
+      repositoryPath = synced.mirrorPath && await githubMirrorCanReference({
+        mirrorPath: synced.mirrorPath, remoteUrl: source.remoteUrl, runCommand
+      }) ? synced.mirrorPath : "";
       if (!repositoryPath) {
+        // Inspection works while the mirror can't be refreshed: it fetches exactly GitHub's commit into scratch. A force
+        // push between verification and fetch fails without fallback.
         repositoryPath = path.join(scratch, "repository.git");
         await git(["init", "--bare", "--template=", repositoryPath]);
-      }
-      // Fetch the exact verified object into the cache if refresh did not supply
-      // it. A force push between verification and fetch fails without fallback.
-      const object = await runCommand({
-        actor: "daemon",
-        command: "git",
-        args: ["--git-dir", repositoryPath, "cat-file", "-e", `${commit}^{commit}`],
-        cwd: scratch,
-        allowedRoots: roots,
-        gitSafeDirectories: roots,
-        envPolicy: "project",
-        purpose: "source",
-        runtimes: ["git"],
-        mode: "capture",
-        timeout: 30_000,
-        signal
-      });
-      if (object?.ok !== true) {
         await git(["--git-dir", repositoryPath, "fetch", "--no-tags", "--depth=1", "--", source.remoteUrl, commit], { auth });
       }
     } else {

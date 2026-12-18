@@ -104,11 +104,15 @@ export {
   stableHash
 } from "./shellText.js";
 export {
+  GITHUB_BRANCH_MISSING,
+  GITHUB_MIRROR_LACKS_COMMIT,
+  GITHUB_MIRROR_REFRESH_FAILED,
   GITHUB_MIRROR_REFRESH_SCRIPT,
   canonicalRepositoryBackupPath,
   canonicalRepositoryInitializeScript,
   canonicalRepositoryInstallRefScript,
-  githubMirrorRefreshInvocation
+  githubMirrorRefreshInvocation,
+  syncGithubMirror
 } from "./repositoryStorage.js";
 export {
   GIT_CLONE_MAINTENANCE_OFF_ARGS,

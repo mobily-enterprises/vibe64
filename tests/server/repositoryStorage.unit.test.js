@@ -10,7 +10,8 @@ import {
   __testables,
   canonicalRepositoryInitializeScript,
   canonicalRepositoryInstallRefScript,
-  githubMirrorRefreshInvocation
+  githubMirrorRefreshInvocation,
+  syncGithubMirror
 } from "../../packages/vibe64-execution/src/server/repositoryStorage.js";
 import {
   withSystemGitConfigWithoutHooks,
@@ -229,6 +230,53 @@ test("GitHub mirror refresh creates and advances a disposable bare mirror", asyn
     assert.equal(await run("git", ["--git-dir", mirrorPath, "symbolic-ref", "HEAD"], root), "refs/heads/trunk");
     assert.equal(await run("git", ["--git-dir", mirrorPath, "config", "--local", "maintenance.auto"], root), "false",
       "a mirror made before the setting gets it on its next refresh");
+  });
+});
+
+test("syncing the GitHub mirror takes GitHub's commit, refreshes only a mirror that lacks it, and refuses one it can't refresh", async () => {
+  await withTemporaryRoot(async (root) => {
+    const remoteUrl = path.join(root, "remote.git");
+    const sourceRoot = path.join(root, "source");
+    const mirrorPath = path.join(root, "github-mirror", "repository.git");
+    await run("git", ["init", "--bare", "--initial-branch=main", remoteUrl], root);
+    await createRepositoryWithCommit(sourceRoot);
+    await run("git", ["remote", "add", "origin", remoteUrl], sourceRoot);
+    const push = async (contents) => {
+      await writeFile(path.join(sourceRoot, "value.txt"), contents, "utf8");
+      await run("git", ["commit", "--allow-empty", "-am", contents], sourceRoot);
+      await run("git", ["push", "origin", "HEAD:refs/heads/main"], sourceRoot);
+      return run("git", ["rev-parse", "HEAD"], sourceRoot);
+    };
+    const steps = [];
+    const sync = (refuseRefresh = false) => syncGithubMirror({ branch: "main", mirrorPath, remoteUrl, run: (command, args, { step }) => {
+      steps.push(step);
+      if (step === "refresh" && refuseRefresh) return Promise.reject(Object.assign(new Error("refused"), { code: "test_refused" }));
+      return run(command, args, root);
+    } });
+
+    // No mirror yet: it is made, holding GitHub's commit.
+    const first = await push("one\n");
+    assert.deepEqual(await sync(), { commit: first, mirrorPath, refreshed: true });
+    // A mirror that holds GitHub's commit downloads nothing.
+    steps.length = 0;
+    assert.deepEqual(await sync(), { commit: first, mirrorPath, refreshed: false });
+    assert.deepEqual(steps, ["github", "mirror", "mirror"]);
+    // A lagging mirror is refreshed and gives GitHub's commit, never its own older one.
+    const second = await push("two\n");
+    assert.equal(await run("git", ["--git-dir", mirrorPath, "rev-parse", "refs/heads/main"], root), first);
+    assert.deepEqual(await sync(), { commit: second, mirrorPath, refreshed: true });
+    assert.equal(await run("git", ["--git-dir", mirrorPath, "rev-parse", "refs/heads/main"], root), second);
+    // A mirror that can't be refreshed refuses, naming GitHub's commit, with the refresh's own failure as its cause.
+    const third = await push("three\n");
+    await assert.rejects(sync(true), (error) => error.code === "vibe64_github_mirror_refresh_failed" &&
+      error.commit === third && error.cause?.code === "test_refused" && error.message.includes(third));
+    // A branch GitHub has no commit for is refused before the mirror is read.
+    steps.length = 0;
+    await assert.rejects(syncGithubMirror({ branch: "absent", mirrorPath, remoteUrl, run: (command, args, { step }) => {
+      steps.push(step);
+      return run(command, args, root);
+    } }), { code: "vibe64_github_branch_missing" });
+    assert.deepEqual(steps, ["github"]);
   });
 });
 
