@@ -57,6 +57,7 @@ that turn without dropping either half. No saved history is rewritten.
 - `packages/vibe64-runtime/src/server/sessionLocks.js`
 - `packages/vibe64-runtime/src/server/sessionWorktreeArchive.js`
 - `packages/vibe64-runtime/src/server/sessionTempFolder.js`
+- `packages/vibe64-runtime/src/server/unusedFiles.js`
 - `packages/vibe64-runtime/src/server/connectedRepositoryCopiesUpgrade.js`
 - `packages/vibe64-runtime/src/server/sessionTempFolderUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261124-session-temp-folders.js`
@@ -242,9 +243,12 @@ folder, `v64s-` and 12 hex digits of the session folder's path in the editor's
 own TMPDIR (`sessionTempPath`, `sessionTempFolder.js`), is the TMPDIR of the
 AI's commands, made on its first shell command. Nothing in it outlives a day
 unused, whatever made it (a compile cache, a build's scratch files):
-`expireSessionTempFiles` removes a regular file whose modification and access
-times are both over a day old and which no process of the account holds open,
-then empty folders, never following a link; a host runs it hourly. It is short whatever the
+`expireSessionTempFiles` applies `unusedFiles.js`'s `expireUnusedFiles`, the
+rule a host's shared caches follow too: a regular file whose modification and
+access times are both over a day old and which no process of the account holds
+open goes, then empty folders, never following a link; a top-level folder
+holding a program (an executable file) is one installation, kept whole while
+anything in it was used and removed whole once nothing was. A host runs it hourly. It is short whatever the
 workspace, project and session are named, so a Unix socket a command makes
 below it fits 107 bytes; a TMPDIR too long for that stops the AI at its start
 and each command (`vibe64_session_temp_folder_too_long`), naming the longest
