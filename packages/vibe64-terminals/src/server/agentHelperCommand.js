@@ -24,6 +24,7 @@ const VIBE64_HELPER_GROUPS = Object.freeze([
   ["browser", "Use the browser the person lent to this session (only while it is lent)"],
   [SERVICES_GROUP_NAME, SERVICES_GROUP_SUMMARY],
   ["plan", "Read and maintain the current plan and archived plans"],
+  ["passes", "A live page of this session's pass or Master pass"],
   ["coverage", "Which files this session's agents read in full, partly or not at all, at a commit or in the working tree"],
   ["raise-problem", "Raise a problem this session can't fix itself (the platform, a managed service, access) with the host"],
   ["secret", "Ask the person for a private value (a password, token or key) kept in a file, never the chat"],

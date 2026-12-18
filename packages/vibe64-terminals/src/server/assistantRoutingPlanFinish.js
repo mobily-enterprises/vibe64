@@ -4,6 +4,8 @@ import { rememberAfterPlanBase } from "./afterPlanBase.js";
 import { assistantAutoSaveNotice } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { automaticSaveWait } from "./automaticSaveWait.js";
 import { endWithPlan, noticeKey, read, savesAutomatically, wasPlanStep } from "./assistantRoutingRequests.js";
+import { endedMasterPass, masterPassRecordNote } from "./masterPassRecord.js";
+import { vibe64Error } from "@local/vibe64-core/server/core";
 
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
@@ -34,8 +36,13 @@ function passFinishedNote(finish) {
  *   save of the finished work, answering with its chat note.
  * @param {(context: object, archivedPlan: object) => Promise<{ recorded: string[], commit: string | null,
  *   error?: string } | null>} dependencies.finishPlanPass declares finished the pass the archived plan ran, if any
+ * @param {(context: object, masterPass: { messageId: string, request: string }) => Promise<object | null>}
+ *   dependencies.finishMasterPass records in its passes what an ended Master pass request did (masterPassRecord.js)
+ * @param {{ warn: Function }} dependencies.logger
  */
-function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, finishPlanPass }) {
+function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, finishPlanPass, finishMasterPass, logger }) {
+  // Master pass requests whose record is being made now: one at a time each, however many saves end them.
+  const recording = new Set();
   /**
    * Archives the completed plan once its work is finished, with a notice and a plan change; a plan
    * that cannot be archived leaves the request waiting with the reason.
@@ -135,7 +142,49 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, f
     await records.save(context, state);
   }
 
+  /**
+   * An ended Master pass request (endedMasterPass): Genesis records what it did in its passes, once, and the chat says
+   * what was recorded, or why not, with Retry when Genesis failed. Never fails its caller; a failure is logged.
+   * @returns {Promise<object | null>} the finish, or null when another call is making it
+   */
+  async function masterPassEnded(context, state) {
+    if (!endedMasterPass(state) || recording.has(state.messageId)) return null;
+    recording.add(state.messageId);
+    try {
+      const request = String(state.input?.message || "");
+      const finish = await finishMasterPass({ ...context, vibe64User: state.submittedBy || null }, { messageId: state.messageId, request });
+      if (finish && !finish.again) {
+        await records.writeNotice(context, state, {
+          messageId: `assistant-master-pass-recorded:${noticeKey(state)}:${Date.now()}`,
+          text: masterPassRecordNote(finish, state)
+        });
+      }
+      return finish;
+    } catch (error) {
+      logger.warn({ sessionId: context.session.sessionId, error: error?.message }, "An ended Master pass could not be recorded.");
+      return null;
+    } finally {
+      recording.delete(state.messageId);
+    }
+  }
+
+  /**
+   * The person's Retry of an ended Master pass's record that failed: the session's request, as it is now, recorded again.
+   * @param {object} context the session's context
+   */
+  async function retryMasterPassRecord(context) {
+    const state = await read(context.runtime.store, context.session.sessionId);
+    if (!endedMasterPass(state)) {
+      throw vibe64Error("This session's request is no ended Master pass: there is nothing to record.", "vibe64_master_pass_record_none", { status: 409 });
+    }
+    const finish = await masterPassEnded(context, state);
+    if (!finish) throw vibe64Error("The Master pass's record is being made now.", "vibe64_master_pass_record_running", { status: 409 });
+    return { ...finish, note: masterPassRecordNote(finish, state) };
+  }
+
   return Object.freeze({
+    masterPassEnded,
+    retryMasterPassRecord,
     archiveCompletedPlan,
     finishPlan,
     saveFinished,

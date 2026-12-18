@@ -93,10 +93,12 @@ const {
   generatePrompt,
   indexCodebase,
   initialize,
+  inspectChanges,
   inspectCollaboration,
   inspectDerivedArtifacts,
   inspectEngineering,
   inspectEnvironment,
+  inspectPassRun,
   inspectPasses,
   inspectProject,
   inspectProjectFormat,
@@ -573,6 +575,40 @@ async function listGenesisProjectTests(options) {
 }
 
 /**
+ * What a deep run since a commit reads, as Genesis lists it (`inspect changes --since <commit> [--pass review]`): each
+ * changed source file's changed lines with their context, as ranges, and the share of the project's source lines they
+ * change; `fallback` when that share reaches Genesis's threshold, and the run then covers the whole app instead. The
+ * review's list leaves out the project's declared test files, as its run does.
+ * @param {{ projectRoot: string, since: string, pass?: string | null }} options
+ * @returns {Promise<{ files: { path: string, ranges: { start: number, end: number }[] }[], fallback: boolean,
+ *   share: number }>}
+ */
+async function listGenesisProjectChanges({ projectRoot, since, pass = null }) {
+  const result = await inspectGenesis(inspectChanges, { projectRoot, rootMode: "directory", since, ...(pass ? { pass } : {}) });
+  const range = (entry) => Number.isInteger(entry?.start) && Number.isInteger(entry?.end) && entry.start >= 1 && entry.end >= entry.start;
+  if (!Array.isArray(result?.files) || typeof result.fallback !== "boolean" || typeof result.share !== "number" ||
+    !result.files.every((file) => normalizeText(file?.path) && Array.isArray(file.ranges) && file.ranges.every(range))) {
+    throw new Error("Genesis did not list the changed ranges since that commit.");
+  }
+  return {
+    files: result.files.map((file) => ({ path: file.path, ranges: file.ranges.map(({ start, end }) => ({ start, end })) })),
+    fallback: result.fallback,
+    share: result.share
+  };
+}
+
+/**
+ * A pass or Master pass's run status, as Genesis folds it from the run's log in the project's Git directory
+ * (`inspect run`, schema genesis.pass-run.v1): `{ state: "none" }` while nothing is logged.
+ * @param {{ projectRoot: string, run?: string }} options run: master-pass (the default) or a pass id
+ */
+async function inspectGenesisPassRun({ projectRoot, run = "master-pass" }) {
+  const result = await inspectGenesis(inspectPassRun, { projectRoot, rootMode: "directory", run });
+  if (typeof result?.state !== "string") throw new Error("Genesis did not say how the pass run stands.");
+  return result;
+}
+
+/**
  * Declares finished the pass or passes a completed plan ran, as Vibe64 does when it archives the plan: Genesis's
  * `passes done --request <the plan's request> --commit`. Genesis alone decides from the request which passes it ran;
  * it records them in the project's pass record and commits the record files alone ("Pass finished: ..."), with the
@@ -833,6 +869,8 @@ export {
   inspectGenesisAgentIntegrations,
   inspectGenesisSkills,
   listGenesisPasses,
+  inspectGenesisPassRun,
+  listGenesisProjectChanges,
   listGenesisProjectTests,
   recordGenesisPassFinished,
   listGenesisStackPieces,

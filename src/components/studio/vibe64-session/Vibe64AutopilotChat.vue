@@ -26,6 +26,7 @@
     @edit-turn="editOptimisticMessage"
     @load-more="loadMoreChatTurns"
     @open-plan-history="workPlanViewer?.showPlan('history')"
+    @retry-master-pass-record="retryMasterPassRecord"
     @open-integration="openIntegrationRequest"
     @open-page="showOpenedPage"
     @integration-action="runIntegrationRequest"
@@ -317,6 +318,8 @@ import Vibe64ComposerDelivery from "./Vibe64ComposerDelivery.vue";
 import Vibe64MainChatApprovals from "./Vibe64MainChatApprovals.vue";
 import Vibe64TemporaryAiWorkspace from "@/components/studio/vibe64-session/Vibe64TemporaryAiWorkspace.vue";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
+import { vibe64SessionPath } from "@/lib/vibe64SessionRequestConfig.js";
+import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { NO_SESSION_CHECKS, VIBE64_SESSION_CHECKS_KEY } from "@/lib/vibe64SessionChecks.js";
 import { chatTurnsWithPlanState } from "@/lib/vibe64ChatDelivery.js";
 import { useVibe64MainChatPromptHints } from "@/composables/useVibe64MainChatPromptHints.js";
@@ -531,6 +534,20 @@ async function pressNextStepSecondary(kind) {
   else await stopNextStep();
 }
 const STOP_REFUSED = "It did not stop. Try Stop again.";
+/**
+ * The chat's Retry on an ended Master pass whose record in its passes Genesis failed to make: the server records it
+ * again and the chat says what was recorded; a refusal shows beside the chat.
+ */
+async function retryMasterPassRecord() {
+  const path = vibe64SessionPath(readRefOrGetterValue(props.sessionsApiPath), sessionId.value, "/master-pass/record-retry");
+  try {
+    const result = await getHttpWebClient().request(path, { method: "POST", body: {} });
+    if (result?.ok === false) throw new Error(result.error || "The Master pass could not be recorded.");
+    routingFeedback.success();
+  } catch (error) {
+    routingFeedback.error(error, error.message);
+  }
+}
 /**
  * The next step's Stop: while an answer runs, the composer's own Stop (requestAgentInterrupt), which stops it and what
  * would start after it; otherwise the stop the waiting work's Stop has always used. Both are the server's one Stop.

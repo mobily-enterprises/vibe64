@@ -51,7 +51,8 @@ import { sourceExclusiveOnSessionAuthority } from "./sessionAuthorityMove.js";
 import { createSessionSource as createManagedSessionSource } from "./sessionSource.js";
 import { createRepositoryUpkeep } from "./sessionRepositoryUpkeep.js";
 import { runVibe64Command } from "@local/vibe64-execution/server";
-import { GENESIS_DERIVED_ARTIFACT_PATHS } from "@local/vibe64-genesis/server";
+import { GENESIS_DERIVED_ARTIFACT_PATHS, inspectGenesisPassRun } from "@local/vibe64-genesis/server";
+import { recordMasterPass } from "./masterPassRecord.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { VIBE64_SESSION_STATUS, assertValidVibe64SessionId } from "@local/vibe64-runtime/server/sessionStore";
 import { sessionIsClosing } from "@local/vibe64-runtime/server/sessionLifecycle";
@@ -214,31 +215,65 @@ async function finishPlanPass({ project, sessionWorkExecution }, context, archiv
   let finish = { recorded: [], commit: null };
   if (archivedPlan.request) {
     try {
-      finish = await project.runProjectSourceExclusive(async () => {
-        const { execution, runtime, session } = await sessionWorkExecution(context.session.sessionId, context, "pass-finished", {
-          createsCommits: true
-        });
-        const projectRecord = await project.readCurrentProject();
-        // The message the session's AI recorded for the work, while it describes it, says what the pass's commit holds.
-        const story = await recordedPassSaveMessage(runtime.store, session.sessionId, () => ownSaveWork(execution, projectRecord, session));
-        const recorded = await runSessionWorkOperation({
-          commandOptions: execution.commandOptions,
-          context: repositoryContext(session, projectRecord),
-          input: { message: story?.message || "", request: archivedPlan.request },
-          label: "Recording the finished pass",
-          operation: "pass-finished",
-          project: projectRecord,
-          runCommand: execution.runCommand
-        });
-        if (recorded.commit) await story?.spend();
-        return recorded;
-      }, { operation: "pass-finished" });
+      finish = await recordSessionPasses({ project, sessionWorkExecution }, context, archivedPlan.request);
     } catch (error) {
       finish = { recorded: [], commit: null, error: normalizeText(error?.message) || "Genesis could not record the finished pass." };
     }
   }
   await recordPlanFinish(context, archivedPlan.id, finish);
   return finish;
+}
+
+/**
+ * Genesis declares finished the passes `request` ran, in a record commit of its own in the session's source, under the
+ * project's source lock, with the session's recorded Save message as its story, which is spent once used.
+ * @returns {Promise<{ recorded: string[], commit: string | null }>}
+ */
+function recordSessionPasses({ project, sessionWorkExecution }, context, request) {
+  return project.runProjectSourceExclusive(async () => {
+    const { execution, runtime, session } = await sessionWorkExecution(context.session.sessionId, context, "pass-finished", {
+      createsCommits: true
+    });
+    const projectRecord = await project.readCurrentProject();
+    // The message the session's AI recorded for the work, while it describes it, says what the pass's commit holds.
+    const story = await recordedPassSaveMessage(runtime.store, session.sessionId, () => ownSaveWork(execution, projectRecord, session));
+    const recorded = await runSessionWorkOperation({
+      commandOptions: execution.commandOptions,
+      context: repositoryContext(session, projectRecord),
+      input: { message: story?.message || "", request },
+      label: "Recording the finished pass",
+      operation: "pass-finished",
+      project: projectRecord,
+      runCommand: execution.runCommand
+    });
+    if (recorded.commit) await story?.spend();
+    return recorded;
+  }, { operation: "pass-finished" });
+}
+
+/**
+ * What declares passes finished in a session: a completed plan's, once archived, and an ended Master pass request's.
+ * @param {{ project: object, sessionWorkExecution: Function }} dependencies
+ */
+function passFinishers(dependencies) {
+  return {
+    finishArchivedPlan: (context, plan) => finishPlanPass(dependencies, context, plan),
+    finishEndedMasterPass: (context, masterPass) => finishMasterPass(dependencies, context, masterPass)
+  };
+}
+
+/**
+ * An ended Master pass request's record in its passes (masterPassRecord.js), from the Master pass's run log in the
+ * session's source.
+ * @param {{ messageId: string, request: string }} masterPass
+ */
+function finishMasterPass({ project, sessionWorkExecution, inspectRun = inspectGenesisPassRun }, context, masterPass) {
+  return recordMasterPass({
+    readFinish: (id) => readPlanFinish(context, id),
+    writeFinish: (id, finish) => recordPlanFinish(context, id, finish),
+    inspectRun: () => inspectRun({ projectRoot: sessionSourcePath(context.session), run: "master-pass" }),
+    record: (request) => recordSessionPasses({ project, sessionWorkExecution }, context, request)
+  }, masterPass);
 }
 
 /**
@@ -654,7 +689,6 @@ function createServiceSessionWork({
     });
   }
 
-  const finishArchivedPlan = (context, plan) => finishPlanPass({ project, sessionWorkExecution }, context, plan);
   async function saveSessionWork(sessionId, input = {}) {
     const admission = { operation: "save-session-work", whileAssistantWorks: true };
     const save = (context) => saveSessionWorkInsideWrite(sessionId, input, context);
@@ -915,7 +949,7 @@ function createServiceSessionWork({
   return Object.freeze({
     createSessionPullRequest,
     createSessionSource,
-    finishArchivedPlan,
+    ...passFinishers({ project, sessionWorkExecution }),
     recordSessionGitCommandActor,
     recordSessionSaveMessage,
     recoverSessionWorkSave,

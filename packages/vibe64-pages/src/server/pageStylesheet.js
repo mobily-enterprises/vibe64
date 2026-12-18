@@ -190,7 +190,8 @@ tr:last-child > td { border-bottom: 0; }
 th { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--v64-on-surface-muted); }
 th.v64-num, td.v64-num { text-align: right; }
 .v64-scroll { overflow-x: auto; margin: 0 0 16px; }
-.v64-scroll > table { margin: 0; }
+/* A scrolling table keeps its words whole and scrolls sideways, rather than breaking them to fit a phone. */
+.v64-scroll > table { margin: 0; overflow-wrap: normal; }
 
 /* Charts: inline SVG at its own size, shrinking to fit a phone; its text follows the page. */
 .v64-chart { display: block; max-width: 100%; height: auto; margin: 0 0 16px; color: var(--v64-on-surface-muted); }

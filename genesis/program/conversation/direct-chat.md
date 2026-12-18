@@ -1957,6 +1957,8 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/readCoverage/sourceGit.js`
 - `packages/vibe64-terminals/src/server/deepRunCoverage.js`
 - `packages/vibe64-terminals/src/server/deepRunSources.js`
+- `packages/vibe64-terminals/src/server/passRunPage.js`
+- `packages/vibe64-terminals/src/server/masterPassRecord.js`
 - `packages/vibe64-terminals/src/server/assistantPlanProgressUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261008-plan-progress.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261010-assistant-workflow.js`
@@ -2862,6 +2864,51 @@ Accept as is (`work-plan/accept-part`, no assistant tool) records the reason in
 the run's record and in Progress under "Accepted as is". The agent's plan read
 and the viewer get each part's counts (files, read in full, missing) as
 `deepRun`.
+
+A run since a commit reads the changed lines with their context, as Genesis
+lists them (`inspect changes --since <commit>`, with `--pass review` for a
+Review run, which leaves out its declared tests; `listGenesisProjectChanges`,
+`deepRunChanges`): its inventory is one `path:start-end` entry per changed
+range, each hunk widened by Genesis's ten lines of context, and its parts name
+those ranges, never a folder (vibe64_deep_run_inventory_mismatch names the range
+form); a part may also name a whole file, or a range of one, of the project's
+own source outside the changes, to read beside them. A range counts once read coverage's `linesRead` (the current lines its
+matching reads received, as joined runs) covers its first line to its last, the
+last cut at the file's end. When Genesis says the changes reach half the
+project's source lines (`fallback`), the run covers the whole app and its parts
+name whole files, as a whole-app run's do. The record is `schemaVersion: 2`,
+with `fallback` and `share`; a version 1 record still gates its whole files.
+
+The pass-run page (`passRunPage.js`, `vibe64-helper passes page [--run <id>]`,
+a group the session command serves) shows a pass or Master pass as it runs,
+from Genesis's run status (`inspect run`, `inspectGenesisPassRun`, schema
+`genesis.pass-run.v1`): it publishes a Vibe64 page from `passRunPage/index.html`
+and the status as `data.json` once for each run (the Master pass's, or the pass
+`--run` names), keeps their ids in the session's metadata (`pass_run_pages`, by
+run), and afterwards replaces only their data. The status lives in the session's
+Git directory, which a page's scheduled refresh never sees, so the session
+updates it: after each saved agent plan change that carries a `Deep run:` line,
+each existing page with its own run, never waited for, at most every 30 seconds;
+a change inside them is sent by one update once they pass.
+
+An ended Master pass is recorded in its passes (`masterPassRecord.js`): the
+owner's rule is that interrupting a Master pass saves what it did. However a
+`master-pass` request ends (finished, stopped, failed, its plan archived, a new
+request replacing it), the routing save that marks it `complete`
+(`assistantRoutingRecords.js`) starts `masterPassEnded`
+(`assistantRoutingPlanFinish.js`), never waited for, one at a time per request.
+It reads the Master pass's run log, which Genesis's own Master pass starts, and
+records only when the log names this request: with no log, or another run's, it
+records nothing and says why, since Genesis would otherwise record every pass at
+HEAD. Otherwise Genesis's `passes done --request <the request> --commit` records
+each pass that settled at the commit it had seen through, in a record commit Save
+keeps (`recordSessionPasses`, the Git work a completed plan's pass shares). The
+outcome is kept beside the plan archive's finishes, keyed by the request, so it
+is recorded once; the chat's note says what was recorded, and a failure's note
+carries Retry (`#vibe64-master-pass-record-retry`, `POST
+/sessions/:sessionId/master-pass/record-retry`, action
+`vibe64.terminals.master-pass.record-retry`, no assistant tool), which records
+it again.
 
 Read coverage (`readCoverage/`). For any of a session's files (paths or
 globs from its source's root; a name that is a file is that file, as

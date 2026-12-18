@@ -925,6 +925,11 @@ keeps what Genesis did, so no plan is asked twice; the message the session's AI 
 describes it, becomes the record commit's message with Genesis's line last), and Save ends a commit of its own on the
 saved branch at each such record (`saveSegments` in `sessionWorkSave.js`), as Update keeps each one a commit of its own
 on the newer saved version (`keptPassRecords` in `sessionWorkUpdate.js`; both read them with `sessionPassRecords.js`).
+However a Master pass request ends (finished, stopped, failed, its plan archived, a new request replacing it), it has
+Genesis record each pass that settled at the commit it had seen through, by the same record commit, only from a run log
+that names that request (`masterPassRecord.js`, `finishEndedMasterPass`), with the chat's note and its Retry. It serves
+`vibe64-helper passes page`, a Vibe64 page per run of Genesis's run status that the session publishes and keeps up to
+date as a deep run's plan changes (`passRunPage.js`); the pages themselves stay the Pages subsystem's.
 
 ### Source
 - Directory `packages/vibe64-terminals`
@@ -1227,7 +1232,10 @@ It is Vibe64's one reader of Genesis's passes and their committed record of runs
 (`recordGenesisPassFinished`, Genesis's `passes done --request <request>
 --commit`): when Vibe64 archives a completed plan, Genesis decides from the
 plan's own request which pass it ran, if any, records it and commits that
-record alone.
+record alone. It also reads, for a deep run since a commit, Genesis's changed
+ranges with their context and whether the run falls back to the whole app
+(`listGenesisProjectChanges`, `inspect changes`), and a pass or Master pass's
+run status from its log (`inspectGenesisPassRun`, `inspect run`).
 The boundary validates Connected development declarations with the existing
 Workspace setup command grammar. It returns an exact recipe identity; it does
 not allocate source, run treatment commands or certify source consumption.

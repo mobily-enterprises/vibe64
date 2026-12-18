@@ -10,6 +10,9 @@ import NextStep from "../../src/components/studio/vibe64-session/Vibe64NextStep.
 // composer's other parts stubbed, and its next step rendered from what the chat passes it. The shell's error runtime,
 // which shows the snackbar, is the app's, as the shell provides it.
 const feedback = { report: vi.fn(() => ({})), dismiss: vi.fn() };
+// The app's HTTP client, as the chat's Retry of an ended Master pass's record posts through it.
+const httpRequest = vi.hoisted(() => vi.fn());
+vi.mock("@jskit-ai/http-web/client/lib/httpClient", () => ({ getHttpWebClient: () => ({ request: httpRequest }) }));
 vi.mock("@jskit-ai/assistant-core/client/conversation", () => ({
   AssistantQuestionInputs: { render: () => null }, AssistantComposerSupport: { render: () => null }
 }));
@@ -148,4 +151,17 @@ it("the next step's Stop is the composer's own Stop while an answer runs, else t
   await chat.state().pressNextStepSecondary("stop");
   expect(chat.state().routingActionError).toBe("It did not stop. Try Stop again.");
   expect(feedback.report).toHaveBeenCalledWith(expect.objectContaining({ message: "It did not stop. Try Stop again.", channel: "snackbar" }));
+});
+
+it("Retry of an ended Master pass's record posts to the session's route, and a refusal shows beside the chat", async () => {
+  const chat = await mountChat({ sessionId: ref("shop-session") });
+  chat.props.sessionsApiPath = "/api/vibe64/sessions";
+  httpRequest.mockResolvedValueOnce({ ok: true, recorded: ["review"] });
+  await chat.state().retryMasterPassRecord();
+  expect(httpRequest).toHaveBeenLastCalledWith("/api/vibe64/sessions/shop-session/master-pass/record-retry", { method: "POST", body: {} });
+  expect(chat.state().routingActionError).toBe("");
+  httpRequest.mockResolvedValueOnce({ ok: false, error: "The Master pass's record is being made now." });
+  await chat.state().retryMasterPassRecord();
+  expect(chat.state().routingActionError).toBe("The Master pass's record is being made now.");
+  expect(feedback.report).toHaveBeenCalledWith(expect.objectContaining({ message: "The Master pass's record is being made now.", severity: "error" }));
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -47,7 +47,7 @@ const PLAN = [
 const git = async (root, args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
 
 // leavesOut: the session's real choice of what a run leaves out, asked of Genesis (deepRunSources.js).
-async function fixture(t, { files = FILES, unmeasured = [], plan = PLAN, leavesOut = false } = {}) {
+async function fixture(t, { files = FILES, unmeasured = [], plan = PLAN, leavesOut = false, requestText = "Run every pass deeply.", changes = null } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-deep-run-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const sessionId = "deep-run-session";
@@ -70,8 +70,9 @@ async function fixture(t, { files = FILES, unmeasured = [], plan = PLAN, leavesO
     sourceRoot: source,
     connectedRoots: [],
     transcripts: async () => transcripts,
-    requestText: "Run every pass deeply.",
+    requestText,
     git,
+    ...(changes ? { changes: async () => changes } : {}),
     ...(leavesOut ? { leavesOut: (request, scope) => deepRunLeavesOut({
       session: { sessionId, metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: source } },
       request,
@@ -112,7 +113,7 @@ async function fixture(t, { files = FILES, unmeasured = [], plan = PLAN, leavesO
     { agent: true, deepRun: async () => sources });
   };
   const tick = (part, mark = "~", role = "junior") => agent("write", role, {
-    text: PLAN.replace(`- [ ] Part ${part}:`, `- [${mark}] Part ${part}:`)
+    text: plan.replace(`- [ ] Part ${part}:`, `- [${mark}] Part ${part}:`)
   });
   const status = () => readDeepRunStatus(context, async () => sources);
   return { root, source, context, sources, main, read, bash, helper, agent, tick, status, transcripts };
@@ -383,4 +384,76 @@ test("Claude Code: a conversation's transcript and its helper agents', a Workflo
     helpers: [path.join(project, id, "subagents", "agent-a.jsonl"), path.join(project, id, "subagents", "agent-b.jsonl"),
       path.join(project, id, "subagents", "workflows", "wf_1", "agent-c.jsonl")]
   });
+});
+
+// A run since a commit reads the changed lines with their context, as Genesis lists them (`inspect changes`): its parts
+// name each range as `path:start-end`, and a part is ticked once every line of each of its ranges was read.
+const SINCE = "1234567abcdef";
+const SINCE_REQUEST = `Review deeply: the changes since commit ${SINCE}, judged against the whole app.`;
+const SINCE_CHANGES = {
+  files: [
+    { path: "src/client/app.js", ranges: [{ start: 1, end: 12 }, { start: 30, end: 40 }] },
+    { path: "src/server/orders.js", ranges: [{ start: 1, end: 3 }] }
+  ],
+  fallback: false,
+  share: 0.05
+};
+const sincePlan = (files1, files2 = "`src/server/orders.js:1-3`") => [
+  "# Review the changes deeply", "", `Deep run: ${SINCE_REQUEST}`, "",
+  "- [ ] Part 1: client changes", `  Files: ${files1}`,
+  "- [ ] Part 2: server changes", `  Files: ${files2}`,
+  "- [ ] Cross-check against the whole app", ""
+].join("\n");
+
+test("a run since a commit ticks a part once every line of each of its changed ranges was read, naming the unread ranges", async (t) => {
+  const f = await fixture(t, { plan: sincePlan("`src/client/app.js:1-12`, `src/client/app.js:30-40`"), requestText: `Run ${SINCE_REQUEST}`,
+    changes: SINCE_CHANGES });
+  await f.read("src/client/app.js", { start: 1, limit: 12 });
+  await f.read("src/client/app.js", { start: 30, limit: 5 });
+  await assert.rejects(f.tick(1), (error) => {
+    assert.equal(error.code, "vibe64_deep_run_unread");
+    assert.match(error.message, /“Part 1: client changes”: 1 of 2 range\(s\) not read with every line: `src\/client\/app\.js:30-40`/u);
+    return true;
+  });
+  await f.read("src/client/app.js", { start: 35, limit: 6 });
+  await f.tick(1);
+  const [client, server] = (await f.status()).parts;
+  assert.deepEqual([client.files, client.readInFull, client.missing], [2, 2, 0]);
+  assert.deepEqual(server.missingFiles, ["src/server/orders.js:1-3"]);
+});
+
+test("a run since a commit refuses parts that name a folder or leave a changed range out, naming the range form", async (t) => {
+  await assert.rejects(fixture(t, { plan: sincePlan("`src/client/`"), requestText: `Run ${SINCE_REQUEST}`, changes: SINCE_CHANGES }),
+    (error) => error.code === "vibe64_deep_run_inventory_mismatch" && /`path:start-end`/u.test(error.message) && /`src\/client\/`/u.test(error.message));
+  await assert.rejects(fixture(t, { plan: sincePlan("`src/client/app.js:1-12`"), requestText: `Run ${SINCE_REQUEST}`, changes: SINCE_CHANGES }),
+    (error) => error.code === "vibe64_deep_run_inventory_mismatch" && /changed ranges exactly/u.test(error.message) &&
+      /`src\/client\/app\.js:30-40`/u.test(error.message));
+});
+
+test("a deep-run record written before ranges (version 1) still gates its plan's whole files", async (t) => {
+  const f = await fixture(t);
+  const recordFile = (await readdir(f.root, { recursive: true })).find((name) => name.endsWith("deep-run.json"));
+  const record = JSON.parse(await readFile(path.join(f.root, recordFile), "utf8"));
+  assert.equal(record.schemaVersion, 2);
+  const { fallback: _fallback, share: _share, ...older } = record;
+  await writeFile(path.join(f.root, recordFile), JSON.stringify({ ...older, schemaVersion: 1 }) + "\n");
+  await f.read("src/server/orders.js");
+  await f.read("README.md");
+  await assert.rejects(f.tick(1), /1 of 3 file\(s\) not read in full: `src\/server\/users\.js`/u);
+  await f.read("src/server/users.js");
+  await f.tick(1);
+});
+
+test("a run since a commit cuts a range at its file's end and lets a part read a range of a file outside its changes", async (t) => {
+  const changes = { files: [{ path: "src/server/orders.js", ranges: [{ start: 1, end: 20 }] }], fallback: false, share: 0.01 };
+  const plan = [
+    "# Review the changes deeply", "", `Deep run: ${SINCE_REQUEST}`, "",
+    "- [ ] Part 1: orders and the users it reads", "  Files: `src/server/orders.js:1-20`, `src/server/users.js:1-1`",
+    "- [ ] Cross-check against the whole app", ""
+  ].join("\n");
+  const f = await fixture(t, { plan, requestText: `Run ${SINCE_REQUEST}`, changes });
+  await f.read("src/server/orders.js");
+  await assert.rejects(f.tick(1), /1 of 2 range\(s\) not read with every line: `src\/server\/users\.js:1-1`/u);
+  await f.read("src/server/users.js");
+  await f.tick(1);
 });

@@ -47,6 +47,7 @@ import {
   ACTION_RECORD_PREVIEW_DIAGNOSTIC,
   ACTION_RESTORE_WORK_PLAN,
   ACTION_ACCEPT_DEEP_RUN_PART,
+  ACTION_RETRY_MASTER_PASS_RECORD,
   ACTION_READ_COVERAGE,
   ACTION_SELECT_PREVIEW_IDENTITY,
   ACTION_START_AGENT_TERMINAL,
@@ -244,6 +245,11 @@ function registerRoutes(http, { fastify, localhostCheckBypassed, projectContext,
     actionId: ACTION_READ_COVERAGE,
     buildInput: (request) => ({ ...requestQuery(request), ...sessionInput(request) }),
     summary: "Which files the session's agents read in full, partly or not at all, at a commit or in the working tree."
+  });
+  routes.actionRoute("POST", "/sessions/:sessionId/master-pass/record-retry", {
+    actionId: ACTION_RETRY_MASTER_PASS_RECORD,
+    buildInput: (request) => sessionInput(request),
+    summary: "Record again in its passes what the session's ended Master pass did, after Genesis failed to."
   });
   routes.actionRoute("POST", "/sessions/:sessionId/work-plan/accept-part", {
     actionId: ACTION_ACCEPT_DEEP_RUN_PART,

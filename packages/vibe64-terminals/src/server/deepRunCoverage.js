@@ -15,7 +15,7 @@ import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { planError } from "./assistantWorkPlanFiles.js";
 import { assignPartFiles, parseDeepRunPlan, partKey } from "./deepRunParts.js";
-import { deepRunInventory, projectSourceFile } from "./deepRunInventory.js";
+import { deepRunInventory, parseRangeEntry, projectSourceFile } from "./deepRunInventory.js";
 import { createReadCoverage, markerCursors } from "./readCoverage/readCoverage.js";
 
 const RECORD_NAME = "deep-run.json";
@@ -28,7 +28,8 @@ async function readRecord(directory) {
   const text = await readFile(recordPath(directory), "utf8").catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error));
   if (text === null) return null;
   const record = JSON.parse(text);
-  if (record?.schemaVersion !== 1 || !Array.isArray(record.inventory)) {
+  // Version 1 names whole files only; version 2 also holds a run since a commit's changed ranges and its fallback.
+  if (![1, 2].includes(record?.schemaVersion) || !Array.isArray(record.inventory)) {
     throw planError("The deep run's record is invalid. Inspect it before continuing.", "vibe64_deep_run_record_invalid");
   }
   return record;
@@ -91,16 +92,17 @@ async function startRecord(plan, sources, coverage) {
   const startedAt = new Date().toISOString();
   const marker = await coverage.mark();
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     request: plan.request,
     scope: plan.scope,
     startedAt,
-    inventory: await deepRunInventory({
+    ...await deepRunInventory({
       sourceRoot: sources.sourceRoot,
       connectedRoots: sources.connectedRoots,
       scope: plan.scope,
       git: sources.git,
-      leaveOut: sources.leavesOut ? await sources.leavesOut(plan.request, plan.scope) : []
+      leaveOut: sources.leavesOut ? await sources.leavesOut(plan.request, plan.scope) : [],
+      changes: sources.changes ? () => sources.changes(plan.request, plan.scope) : undefined
     }),
     window: { marker },
     // For release 26, which reads its own cursors: the run starts at the marker, with no reads of its own.
@@ -110,12 +112,28 @@ async function startRecord(plan, sources, coverage) {
   };
 }
 
+/** Whether the record's inventory is a run since a commit's changed ranges (not its fallback to the whole app). */
+const ranged = (record) => record.scope.kind === "since" && record.inventory.some((entry) => parseRangeEntry(entry));
+
 /** Each part's files, refused unless the parts cover the inventory exactly. */
 async function partFiles(plan, record, sources) {
   const outside = new Map();
+  if (ranged(record)) {
+    const folders = plan.parts.flatMap((part) => part.names).filter((name) => name.endsWith("/"));
+    if (folders.length) {
+      throw planError(
+        `This deep run reads the changes since commit ${record.scope.commit}: its parts name each changed range as ` +
+          "`path:start-end`, as Genesis's `inspect changes` lists it, never a folder: " +
+          `${named([...new Set(folders)])}. Nothing changed.`,
+        "vibe64_deep_run_inventory_mismatch",
+        { folders: folders.length }
+      );
+    }
+  }
   if (record.scope.kind === "since") {
     const names = plan.parts.flatMap((part) => part.names).filter((name) => !name.endsWith("/") && !record.inventory.includes(name));
-    for (const name of new Set(names)) outside.set(name, await projectSourceFile(sources.sourceRoot, name));
+    // A whole file, or a range of one, outside the changes: extra reading beside them, of the project's own source.
+    for (const name of new Set(names)) outside.set(name, await projectSourceFile(sources.sourceRoot, parseRangeEntry(name)?.path ?? name));
   }
   const assigned = assignPartFiles(plan.parts, record.inventory, { allowed: (name) => outside.get(name) === true });
   const problems = [
@@ -127,9 +145,13 @@ async function partFiles(plan, record, sources) {
   if (!plan.parts.length) problems.unshift("it has no parts: checklist items with an indented `Files:` line");
   if (problems.length) {
     throw planError(
-      `This deep run's parts must cover its inventory of ${record.inventory.length} files exactly: ${problems.join("; ")}. ` +
+      (ranged(record)
+        ? `This deep run's parts must cover its ${record.inventory.length} changed ranges exactly: ${problems.join("; ")}. ` +
+        "Give each part an indented `Files:` line of backticked ranges, `path:start-end` as Genesis's `inspect changes` " +
+        "lists them. Nothing changed."
+        : `This deep run's parts must cover its inventory of ${record.inventory.length} files exactly: ${problems.join("; ")}. ` +
         "Give each part an indented `Files:` line of backticked paths (a folder ends with `/`; the most specific name " +
-        "wins). Nothing changed.",
+        "wins). Nothing changed."),
       "vibe64_deep_run_inventory_mismatch",
       { missing: assigned.missing.length, invented: assigned.invented.length, doubled: assigned.doubled.length }
     );
@@ -144,19 +166,29 @@ async function partFiles(plan, record, sources) {
  */
 async function partCounts(plan, files, record, coverage) {
   const all = [...new Set([...files.values()].flat())];
-  const covered = await coverage.read({ files: all, since: runWindow(record), agents: { briefIncludes: record.request } });
-  const full = new Set(covered.files.filter((file) => file.status === "full").map((file) => file.path));
-  // A file the run deleted has nothing left to read: it is never missing.
-  const present = new Set(covered.files.filter((file) => file.exists).map((file) => file.path));
+  const paths = [...new Set(all.map((entry) => parseRangeEntry(entry)?.path ?? entry))];
+  const covered = await coverage.read({ files: paths, since: runWindow(record), agents: { briefIncludes: record.request } });
+  const byPath = new Map(covered.files.map((file) => [file.path, file]));
+  // A file the run deleted has nothing left to read: it is never missing. A range counts once every line of it, as the
+  // file is now (a range past its end ends there), was read; a whole file once it was read in full.
+  const read = (entry) => {
+    const range = parseRangeEntry(entry);
+    const file = byPath.get(range ? range.path : entry);
+    if (!file?.exists) return true;
+    if (!range) return file.status === "full";
+    const end = Math.min(range.end, file.lines);
+    return (file.linesRead || []).some(([start, last]) => start <= range.start && last >= end) || range.start > end;
+  };
   const parts = plan.parts.map((part) => {
     const list = files.get(part);
-    const missing = list.filter((file) => present.has(file) && !full.has(file));
+    const missing = list.filter((entry) => !read(entry));
     const accepted = record.accepted.find((entry) => entry.key === acceptanceKey(list)) || null;
     return {
       item: part.item,
       title: part.title,
       mark: part.mark,
       files: list.length,
+      ranges: list.some((entry) => parseRangeEntry(entry) !== null),
       readInFull: list.length - missing.length,
       missing: missing.length,
       missingFiles: missing,
@@ -180,11 +212,12 @@ function unmeasuredReason(covered) {
  * @param {object[]} parts partCounts rows
  */
 function unreadRefusal(parts, covered) {
-  const lines = parts.map((part) => `“${part.title}”: ${part.missing} of ${part.files} file(s) not read in full: ${named(part.missingFiles)}`);
+  const lines = parts.map((part) => `“${part.title}”: ${part.missing} of ${part.files} ${part.ranges ? "range(s) not read with every line" : "file(s) not read in full"}: ${named(part.missingFiles)}`);
   return planError(
-    `A deep run's part is ticked only once every one of its files is read in full, which Vibe64 checks from the ` +
-      `agents' recorded tool calls. ${lines.join("; ")}.${unmeasuredReason(covered)} Read each file whole (Read to its ` +
-      "last line, or cat, nl -ba or sed -n ranges that join up); grep, rg, head and searches never count, and a file " +
+    `A deep run's part is ticked only once every one of its files, or every line of each of its changed ranges ` +
+      "(`path:start-end`), is read, which Vibe64 checks from the agents' recorded tool calls. " +
+      `${lines.join("; ")}.${unmeasuredReason(covered)} Read each file whole, and each range from its first line to its ` +
+      "last (Read, or cat, nl -ba or sed -n ranges that join up); grep, rg, head and searches never count, and a file " +
       "changed since its read is read again. A part too big to read is split into smaller parts, never searched. Only " +
       "the person can accept a part as it is, from the plan. Nothing changed.",
     "vibe64_deep_run_unread",
@@ -201,6 +234,8 @@ function unreadRefusal(parts, covered) {
  * @property {string} [requestText] what the person asked for in the running request
  * @property {(request: string, scope: object) => Promise<string[]>} [leavesOut] the files the run's pass leaves out of its
  *   inventory (deepRunSources' deepRunLeavesOut: a Review run's declared test files)
+ * @property {(request: string, scope: object) => Promise<object>} [changes] a run since a commit's changed ranges, as
+ *   Genesis lists them (deepRunSources' deepRunChanges)
  * @property {(root: string, args: string[]) => Promise<string>} [git]
  * @property {{ read: Function, mark: Function }} [coverage] the session's read coverage; without it, one kept beside the
  *   plan over `transcripts`

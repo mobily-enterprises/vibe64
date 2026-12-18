@@ -117,7 +117,8 @@ test("a registered built-in group is listed once, prints its own help and runs t
 
   // The package registers it after the terminals service was made, as its feature's setup does.
   f.hostSlots.registerBuiltInHelperCommandGroup(browserGroup());
-  assert.deepEqual(f.service.helperGroups.map(({ name }) => name), ["services", "browser"]);
+  // passes is served by the session command itself, as services is.
+  assert.deepEqual(f.service.helperGroups.map(({ name }) => name), ["services", "passes", "browser"]);
   const helper = await f.prepare();
   const listed = await helper(["--help"]);
   assert.equal(listed.code, 0, listed.stderr);

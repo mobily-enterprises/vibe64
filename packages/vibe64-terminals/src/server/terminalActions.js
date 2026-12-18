@@ -70,6 +70,7 @@ const ACTION_READ_WORK_PLAN = "vibe64.terminals.work-plan.read";
 const ACTION_ARCHIVE_WORK_PLAN = "vibe64.terminals.work-plan.archive";
 const ACTION_RESTORE_WORK_PLAN = "vibe64.terminals.work-plan.restore";
 const ACTION_ACCEPT_DEEP_RUN_PART = "vibe64.terminals.work-plan.accept-part";
+const ACTION_RETRY_MASTER_PASS_RECORD = "vibe64.terminals.master-pass.record-retry";
 const ACTION_READ_COVERAGE = "vibe64.terminals.read-coverage.read";
 const ACTION_PREPARE_AGENT_SESSION = "vibe64.terminals.agent-session.prepare";
 const ACTION_READ_AGENT_ATTACHMENT = "vibe64.terminals.agent-attachment.read";
@@ -312,6 +313,14 @@ function createTerminalActions({ terminals }) {
       input: workPlanAcceptPartInputValidator,
       extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
       execute: (input) => terminals.acceptSessionDeepRunPart(input.sessionId, input)
+    }),
+    // The person's Retry of an ended Master pass's record in its passes: no assistant has this tool.
+    Object.freeze({
+      ...VIBE64_COMMAND,
+      id: ACTION_RETRY_MASTER_PASS_RECORD,
+      input: sessionInputValidator,
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
+      execute: (input) => terminals.retrySessionMasterPassRecord(input.sessionId)
     }),
     Object.freeze({
       ...VIBE64_COMMAND,
@@ -639,6 +648,7 @@ export {
   ACTION_RECORD_PREVIEW_DIAGNOSTIC,
   ACTION_RESTORE_WORK_PLAN,
   ACTION_ACCEPT_DEEP_RUN_PART,
+  ACTION_RETRY_MASTER_PASS_RECORD,
   ACTION_READ_COVERAGE,
   ACTION_SELECT_PREVIEW_IDENTITY,
   ACTION_START_AGENT_TERMINAL,

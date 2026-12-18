@@ -296,6 +296,7 @@ POST /api/app/:slug/vibe64/sessions/:sessionId/integrations/n8n/discovery public
 POST /api/app/:slug/vibe64/sessions/:sessionId/main-chat-approvals/:approvalId/approve public app - vibe64.sessions.main-chat-approvals.approve
 POST /api/app/:slug/vibe64/sessions/:sessionId/main-chat-approvals/:approvalId/decline public app - vibe64.sessions.main-chat-approvals.decline
 POST /api/app/:slug/vibe64/sessions/:sessionId/main-chat-approvals/:approvalId/withdraw public app - vibe64.sessions.main-chat-approvals.withdraw
+POST /api/app/:slug/vibe64/sessions/:sessionId/master-pass/record-retry public app - vibe64.terminals.master-pass.record-retry
 POST /api/app/:slug/vibe64/sessions/:sessionId/output-runs public app - vibe64.terminals.output-target.start
 POST /api/app/:slug/vibe64/sessions/:sessionId/output-runs/:terminalSessionId/stop public app - vibe64.terminals.output-target.stop
 POST /api/app/:slug/vibe64/sessions/:sessionId/output-runs/open public app - vibe64.terminals.output-target.open

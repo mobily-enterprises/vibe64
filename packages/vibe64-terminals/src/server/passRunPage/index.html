@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Passes</title>
+<link rel="stylesheet" href="_vibe64/page.css">
+</head>
+<body class="v64-wide">
+<header class="v64-header">
+  <h1 id="title">Passes</h1>
+  <p class="v64-subtitle" id="subtitle">Loading…</p>
+</header>
+<div id="empty" class="v64-callout" hidden><p>No run logged yet: the page fills in once a pass or Master pass logs its start.</p></div>
+<div id="run" hidden>
+  <ul class="v64-tiles" id="tiles"></ul>
+  <div id="questions"></div>
+  <section class="v64-section">
+    <h2 class="v64-section-title">Passes <span id="passes-summary"></span></h2>
+    <ul class="v64-cards" id="passes"></ul>
+  </section>
+  <section class="v64-section" id="catchups-section">
+    <h2 class="v64-section-title">Catch-ups <span id="catchups-summary"></span></h2>
+    <div class="v64-scroll"><table id="catchups"></table></div>
+  </section>
+  <section class="v64-section" id="bounces-section">
+    <h2 class="v64-section-title">Passes undoing each other</h2>
+    <div class="v64-scroll"><table id="bounces"></table></div>
+  </section>
+  <section class="v64-section">
+    <h2 class="v64-section-title">Changes <span id="changes-summary"></span></h2>
+    <div class="v64-scroll"><table id="changes"></table></div>
+  </section>
+  <section class="v64-section">
+    <h2 class="v64-section-title">Whole test suite</h2>
+    <p id="whole-suite" class="v64-muted"></p>
+  </section>
+</div>
+<script>
+  const PILLS = { "to-do": "later", running: "running", "catching-up": "running", settled: "done", questions: "attention",
+    skipped: "neutral", finished: "done", stopped: "error", "waiting-for-person": "attention" };
+  const element = (tag, attributes = {}, ...children) => {
+    const node = document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    for (const child of children) node.append(child instanceof Node ? child : document.createTextNode(String(child ?? "")));
+    return node;
+  };
+  // A state as words: waiting-for-person reads "waiting for person".
+  const words = (state) => String(state || "unknown").replaceAll("-", " ");
+  const pill = (state) => element("span", { class: `v64-pill v64-pill--${PILLS[state] || "neutral"}` }, words(state));
+  const short = (commit) => (commit && (commit.short || String(commit.id || commit).slice(0, 7))) || "—";
+  const when = (iso) => (iso ? new Date(iso).toLocaleString() : "—");
+  const row = (cells, header = false) => element("tr", {}, ...cells.map((cell) => element(header ? "th" : "td", {}, cell)));
+  const fill = (table, head, rows) => {
+    table.replaceChildren(row(head, true), ...rows.map((cells) => row(cells)));
+    return rows.length;
+  };
+
+  fetch("data.json").then((response) => response.json()).then((data) => {
+    document.querySelector("#title").textContent = data.run === "master-pass" ? "Master pass" : `Pass: ${data.run || "—"}`;
+    document.querySelector("#subtitle").textContent = `Updated ${when(data.generatedAt)}`;
+    if (!data.state || data.state === "none") {
+      document.querySelector("#empty").hidden = false;
+      return;
+    }
+    document.querySelector("#run").hidden = false;
+    const passes = data.passes || [];
+    const settled = passes.filter((pass) => pass.state === "settled").length;
+    // Open questions only: an answered one has its answer.
+    const questions = passes.flatMap((pass) => (pass.questions || []).filter((question) => !question.answer)
+      .map((question) => ({ pass: pass.title || pass.id, question })));
+    const step = data.step ? `${data.step.pass} · ${data.step.kind}${data.step.round ? ` round ${data.step.round}` : ""}` : "no step running";
+    document.querySelector("#subtitle").textContent =
+      `${data.request || ""} · started ${when(data.startedAt)} at ${short(data.startCommit)} · now ${step} · updated ${when(data.generatedAt)}`;
+    document.querySelector("#tiles").replaceChildren(
+      element("li", { class: `v64-tile v64-tile--${PILLS[data.state] || "neutral"}` }, element("b", {}, words(data.state)), element("span", {}, "Run")),
+      element("li", { class: "v64-tile v64-tile--done" }, element("b", {}, `${settled} / ${passes.length}`), element("span", {}, "Passes settled")),
+      element("li", { class: "v64-tile v64-tile--running" }, element("b", {}, (data.catchUps || []).length), element("span", {}, "Catch-up rounds")),
+      element("li", { class: "v64-tile v64-tile--neutral" }, element("b", {}, (data.changes || []).length), element("span", {}, "Changes")),
+      element("li", { class: `v64-tile v64-tile--${questions.length ? "attention" : "neutral"}` }, element("b", {}, questions.length), element("span", {}, "Questions"))
+    );
+    document.querySelector("#questions").replaceChildren(...questions.map(({ pass, question }) =>
+      element("div", { class: "v64-callout v64-callout--attention" }, element("p", {}, element("b", {}, `${pass}: `), question.text))));
+    document.querySelector("#passes-summary").textContent = `${settled} of ${passes.length} settled`;
+    document.querySelector("#passes").replaceChildren(...passes.map((pass) => {
+      const behind = !pass.seenThrough ? "not settled yet"
+        : pass.behindBy?.commits ? `${pass.behindBy.commits} commits, ${pass.behindBy.lines} lines behind` : "up to date";
+      const runs = (pass.runs || []).map((run) => element("li", {},
+        element("b", {}, `${run.kind}${run.round ? ` round ${run.round}` : ""}: `),
+        `${short(run.from)} → ${short(run.to)}, ${run.itemsDone ?? 0} of ${run.itemsTotal ?? "?"} items, ${run.findings ?? 0} findings, ${run.fixes ?? 0} fixes`));
+      return element("li", {},
+        element("div", { class: "v64-card-head" }, element("span", { class: "v64-card-title" }, pass.title || pass.id), pill(pass.state)),
+        element("p", { class: "v64-card-meta" }, `Seen through ${short(pass.seenThrough)} · recorded ${short(pass.recordedCommit)} · ${behind}`),
+        element("ul", {}, ...runs));
+    }));
+    const catchUps = data.catchUps || [];
+    document.querySelector("#catchups-summary").textContent = `${catchUps.length} rounds`;
+    document.querySelector("#catchups-section").hidden = !fill(document.querySelector("#catchups"), ["After", "Round", "Passes", "Changed", "Ended"],
+      catchUps.map((entry) => [entry.after, entry.round, (entry.passes || []).join(", "), entry.changed ? "yes" : "no", when(entry.endedAt)]));
+    document.querySelector("#bounces-section").hidden = !fill(document.querySelector("#bounces"), ["Passes", "Files", "Question", "At"],
+      (data.bounces || []).map((entry) => [(entry.passes || []).join(" ↔ "), (entry.files || []).map((file) => file.path || file).join(", "), entry.question, when(entry.at)]));
+    const changes = data.changes || [];
+    document.querySelector("#changes-summary").textContent = `${changes.length} commits`;
+    fill(document.querySelector("#changes"), ["Commit", "Subject", "Pass", "Run", "Files"],
+      changes.map((change) => [short(change.commit), change.subject, change.pass,
+        passes.find((pass) => pass.id === change.pass)?.runs?.[change.run]?.kind || "—", (change.files || []).map((file) => file.path || file).join(", ")]));
+    const suite = data.wholeSuite;
+    document.querySelector("#whole-suite").textContent = !suite ? "Not asked yet."
+      : !suite.asked ? "Not asked." : suite.result || (suite.answer ? `Answered: ${suite.answer}` : "Asked, no answer yet.");
+  });
+</script>
+</body>
+</html>

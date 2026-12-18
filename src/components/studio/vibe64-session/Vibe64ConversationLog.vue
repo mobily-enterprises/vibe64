@@ -267,6 +267,7 @@ const emit = defineEmits([
   // A page card's Open: the page shows beside the chat.
   "open-page",
   "open-plan-history",
+  "retry-master-pass-record",
   "reload",
   "resend-turn"
 ]);
@@ -337,9 +338,10 @@ const adapter = computed(() => ({
     edit: (id) => emit("edit-turn", id),
     // File links open in Files through the app's file link handler (useVibe64FileLinks).
     openLink(payload) {
-      if (payload.href !== "#vibe64-plan-history") return;
+      const events = { "#vibe64-plan-history": "open-plan-history", "#vibe64-master-pass-record-retry": "retry-master-pass-record" };
+      if (!events[payload.href]) return;
       payload.event.preventDefault();
-      emit("open-plan-history");
+      emit(events[payload.href]);
     }
   }
 }));

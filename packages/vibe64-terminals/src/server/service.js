@@ -203,6 +203,21 @@ function agentAttachmentSurface(agentConversations) {
 }
 
 /**
+ * How a session's passes are declared finished, for the routing and the person's own archive: a completed plan's pass
+ * once Vibe64 archives it, however a Master pass request ends what it did, and the person's Retry of a Master pass's
+ * record that failed. sessionWork is made after the routing, so it is read at each call.
+ * @param {() => { finishArchivedPlan: Function, finishEndedMasterPass: Function }} sessionWork
+ * @param {{ retryMasterPassRecord: Function } | null} [routing]
+ */
+function passFinishing(sessionWork, routing = null) {
+  return {
+    finishPlanPass: (context, archivedPlan) => sessionWork().finishArchivedPlan(context, archivedPlan),
+    finishMasterPass: (context, masterPass) => sessionWork().finishEndedMasterPass(context, masterPass),
+    ...(routing ? { retryMasterPassRecord: routing.retryMasterPassRecord } : {})
+  };
+}
+
+/**
  * @param {object} dependencies
  * @param {ActionCatalogue} dependencies.actions
  * @param {object} [dependencies.codexTerminalController] a host's Codex terminal settings
@@ -457,8 +472,7 @@ function createService({
      */
     // readable-check: allow optional-call - cycle: vibe64.sessions requires vibe64.terminals
     onPlanCompleted: (sessionId, input) => state.slots.planCompleted?.(sessionId, input) || "",
-    // Main chat's completed plan, once archived, has the pass it ran declared finished (sessionWork is made below).
-    finishPlanPass: (context, archivedPlan) => sessionWork.finishArchivedPlan(context, archivedPlan),
+    ...passFinishing(() => sessionWork),
     // The sessions owner chooses the AI of a session that has none, at its first message, as it does a new session's.
     // readable-check: allow optional-call - cycle: vibe64.sessions requires vibe64.terminals
     resolveSessionStart: async (input, options) => await state.slots.sessionStart?.(input, options) || null,
@@ -584,7 +598,7 @@ function createService({
     sessionAttachments,
     workspaceSetup,
     planEnded: assistantRouting.planEnded,
-    finishPlanPass: (context, archivedPlan) => sessionWork.finishArchivedPlan(context, archivedPlan),
+    ...passFinishing(() => sessionWork, assistantRouting),
     settleGoal: goals.applyAgentGoalReadResult
   });
   const sessionWork = createServiceSessionWork({
@@ -761,6 +775,7 @@ function createService({
     archiveSessionWorkPlan: agentConversations.archiveSessionWorkPlan,
     restoreSessionWorkPlan: agentConversations.restoreSessionWorkPlan,
     acceptSessionDeepRunPart: agentConversations.acceptSessionDeepRunPart,
+    retrySessionMasterPassRecord: agentConversations.retrySessionMasterPassRecord,
     readSessionReadCoverage: agentConversations.readSessionReadCoverage,
     ensureAgentSession,
     prepareAgentSession: createHeldAgentSessionPreparation({ ensureAgentSession, putFirst, logger }),

@@ -75,7 +75,9 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       ["GET", "/sessions/:sessionId/read-coverage", "read-coverage.read", "readSessionReadCoverage", { files: "src/*.js", at: "HEAD" }],
       ["POST", "/sessions/:sessionId/work-plan/accept-part", "work-plan.accept-part", "acceptSessionDeepRunPart",
         { item: 1, reason: "Generated code.", expectedRevision: "a".repeat(64), expectedProgressRevision: "" }],
-      ["POST", "/sessions/:sessionId/agent-session", "agent-session.prepare", "prepareAgentSession", { onScreen: true }]
+      ["POST", "/sessions/:sessionId/agent-session", "agent-session.prepare", "prepareAgentSession", { onScreen: true }],
+      // Only the person's Retry records an ended Master pass again: not an assistant tool.
+      ["POST", "/sessions/:sessionId/master-pass/record-retry", "master-pass.record-retry", "retrySessionMasterPassRecord", {}]
     ];
     for (const [prefix, suffix, read, close, write] of [
       ["output-terminal", "/sessions/:sessionId/output-runs/:terminalSessionId/terminal", "readOutputTargetTerminal", "closeOutputTargetTerminal"],
@@ -114,7 +116,7 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       "agent-terminal.control.key", "agent-terminal.control.snapshot", "agent-terminal.control.text", "agent-terminal.read",
       "agent-terminal.start", "global-terminal.close", "global-terminal.control.check-text", "global-terminal.control.key",
       "global-terminal.control.snapshot", "global-terminal.control.text", "global-terminal.read", "global-terminal.start",
-      "global-terminal.status", "main-goal.block", "main-goal.pause", "main-goal.resume", "output-result.read",
+      "global-terminal.status", "main-goal.block", "main-goal.pause", "main-goal.resume", "master-pass.record-retry", "output-result.read",
       "output-target.open", "output-target.start", "output-target.stop", "output-terminal.close",
       "output-terminal.read", "outputs.read", "pass-recommendation.change", "passes.read", "preview-diagnostics.record", "preview-identity.select",
       "project-runtime.close", "project-runtime.open", "prompt-hints.cancel", "prompt-hints.generate", "read-coverage.read",

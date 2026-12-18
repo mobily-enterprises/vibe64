@@ -29,6 +29,11 @@ function followNoCompletedPlan() {
   return "";
 }
 
+/** Without a host that records passes, an ended Master pass records nothing. */
+async function finishNoMasterPass() {
+  return null;
+}
+
 /**
  * A sibling chat's routing declares no pass finished when it archives its completed plan: passes run in Main chat,
  * whose routing does (finishPlanPass).
@@ -68,6 +73,8 @@ async function chooseNoSessionStart() {
  * @param {(sessionId: string, details: object) => unknown} [dependencies.onPlanCompleted]
  * @param {(context: object, archivedPlan: object) => Promise<object | null>} [dependencies.finishPlanPass] Declares
  *   finished the pass a completed plan ran, once Vibe64 archives it (serviceSessionWork.js's finishArchivedPlan).
+ * @param {(context: object, masterPass: { messageId: string, request: string }) => Promise<object | null>} [dependencies.finishMasterPass]
+ *   Records in its passes what an ended Master pass request did (serviceSessionWork.js's finishEndedMasterPass).
  * @param {(input: object, options: { session: object, vibe64User: object | null }) => Promise<{ assistantSelection: object } | null>} [dependencies.resolveSessionStart]
  *   The sessions owner's choice of a new session's AI, which the first message of a session with none records.
  * @param {typeof listGenesisPasses} [dependencies.listPasses] The passes Genesis offers for a
@@ -95,6 +102,7 @@ function createAssistantRouting({
   onTiming = doNothing,
   onPlanCompleted = followNoCompletedPlan,
   finishPlanPass = finishNoPlanPass,
+  finishMasterPass = finishNoMasterPass,
   resolveSessionStart = chooseNoSessionStart,
   listPasses = listGenesisPasses,
   serverRun = NO_SERVER_RUN,
@@ -128,7 +136,9 @@ function createAssistantRouting({
     routingState,
     agent,
     publish,
-    listPasses
+    listPasses,
+    // An ended Master pass's request has what it did recorded in its passes (planFinish, made below).
+    onMasterPassEnded: (context, state) => planFinish.masterPassEnded(context, state)
   });
   const decisions = createAssistantRoutingDecisions({
     records,
@@ -162,7 +172,7 @@ function createAssistantRouting({
     logger
   });
   // How a plan finishes, one owner for a turn's end and the person's Continue alike.
-  const planFinish = createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, finishPlanPass });
+  const planFinish = createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, finishPlanPass, finishMasterPass, logger });
   const admission = createAssistantRoutingAdmission({
     routingState,
     records,
@@ -235,6 +245,7 @@ function createAssistantRouting({
     reconcile: outcomes.reconcile,
     stopUnrecovered: outcomes.stopUnrecovered,
     planEnded: planFinish.planEnded,
+    retryMasterPassRecord: planFinish.retryMasterPassRecord,
     close: admission.close
   });
 }

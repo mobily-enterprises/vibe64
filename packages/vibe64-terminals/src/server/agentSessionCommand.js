@@ -32,6 +32,7 @@ import { vibe64Error } from "@local/vibe64-core/server/core";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { vibe64ErrorResponse, vibe64StatusCode } from "@local/vibe64-core/server/serverResponses";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
+import { NO_PASS_RUN_PAGES } from "./passRunPage.js";
 import {
   agentControlFilePath,
   endVibe64Execution,
@@ -189,6 +190,9 @@ function agentCommandResult(execution, exitCode, output) {
   return { execution, exitCode, ok, output, stderr: ok ? "" : output, stdout: ok ? output : "" };
 }
 
+/** Whether a plan command writes a deep run's plan, whose session's pass-run page then follows it. */
+const deepRunPlanChange = (input) => ["new", "write"].includes(input.operation) && /^\s*Deep run:/mu.test(String(input.text || ""));
+
 /**
  * @param {object} dependencies
  * @param {(request: object) => Promise<object>} dependencies.listProjectSessions
@@ -263,7 +267,8 @@ function createAgentSessionCommandService({
   now = Date.now,
   databaseServerScan = {},
   commandTimeoutMs = AGENT_SESSION_COMMAND_TIMEOUT_MS,
-  deepRunHomes = { claudeConfigRoot: () => "", codexHome: "" }
+  deepRunHomes = { claudeConfigRoot: () => "", codexHome: "" },
+  passRunPages = NO_PASS_RUN_PAGES
 }) {
   const projectBinding = createAgentCommandProjectBinding(project, {
     sessionRequired: ["Vibe64 session command binding is incomplete.", "vibe64_agent_session_command_binding_required"],
@@ -570,6 +575,9 @@ function createAgentSessionCommandService({
           if (!String(error?.code || "").startsWith("vibe64_assistant_plan_start_")) throw error;
         });
       }
+      // A deep run's plan change updates the session's pass-run page, when it has one, at most every 30 s; never waited on.
+      const runSession = deepRunPlanChange(input) && { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId };
+      if (runSession) void passRunPages.refreshSoon({ sessionId, sourceRoot: sessionSourcePath(runSession) });
       if (input.operation === "new") await rememberAfterPlanBase(store, { ...descriptor, sessionId });
       if (input.operation === "reopen") await rememberAfterPlanBase(store, { ...descriptor, sessionId }, { onlyWhenUnset: true });
       if (!["read", "history"].includes(input.operation)) await publishSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice || "" } });

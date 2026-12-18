@@ -66,6 +66,8 @@ function ephemeralInput(input = {}) {
  * @param {(context: object, archivedPlan: object) => Promise<{ commit: string | null, error?: string } | null>}
  *   dependencies.finishPlanPass Declares finished the pass a completed plan the person archives ran, if it ran one
  *   (serviceSessionWork.js's finishArchivedPlan).
+ * @param {(context: object) => Promise<object>} dependencies.retryMasterPassRecord records again in its passes what
+ *   the session's ended Master pass did, after Genesis failed (assistantRoutingPlanFinish.js).
  * @param {(sessionId: string, context: object, result: object) => Promise<object>} dependencies.settleGoal Brings the
  *   session's routed goal pin to what a read of its native goal says (serviceGoals.js's applyAgentGoalReadResult).
  */
@@ -80,6 +82,7 @@ function createServiceAgentConversations({
   sessionAttachments,
   workspaceSetup,
   planEnded,
+  retryMasterPassRecord,
   finishPlanPass,
   settleGoal
 }) {
@@ -495,6 +498,15 @@ function createServiceAgentConversations({
     });
   }
 
+  /** The person's Retry of an ended Master pass's record in its passes, which Genesis failed to make. */
+  function retrySessionMasterPassRecord(sessionId) {
+    return vibe64Result(async () => {
+      const context = await assistantContext.assistantSessionOptions(sessionId);
+      const finish = await retryMasterPassRecord(context);
+      return { ok: true, sessionId, recorded: finish.recorded, commit: finish.commit, note: finish.note };
+    });
+  }
+
   function archiveSessionWorkPlan(sessionId, input) {
     return changeSessionWorkPlan(sessionId, "archive", input);
   }
@@ -613,6 +625,7 @@ function createServiceAgentConversations({
     resolveEphemeralAgentExecutionProfile,
     restoreSessionWorkPlan,
     acceptSessionDeepRunPart,
+    retrySessionMasterPassRecord,
     readSessionReadCoverage,
     retireAgentConversationHistory,
     runDetachedAgentChatTurn,

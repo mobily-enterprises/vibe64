@@ -2,7 +2,7 @@
 // the session's read coverage, which says what its agents received, and what the person asked for in the running
 // request, and what a Review run leaves out.
 import path from "node:path";
-import { listGenesisPasses, listGenesisProjectTests } from "@local/vibe64-genesis/server";
+import { listGenesisPasses, listGenesisProjectChanges, listGenesisProjectTests } from "@local/vibe64-genesis/server";
 import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { sessionReadCoverage, sessionTranscripts } from "./readCoverage/sessionReadCoverage.js";
@@ -23,6 +23,12 @@ function isReviewRun(review, request, scope) {
   return scope.kind === "since" && typeof sinceBase === "string" && sinceBase.replace("{base}", scope.commit).toLowerCase() === asked;
 }
 
+/** Whether the plan's request is a run of the session's Review pass, as Genesis lists the session's passes. */
+async function sessionReviewRun(listPasses, session, request, scope) {
+  const { passes } = await listSessionPasses(listPasses, session);
+  return isReviewRun(passes.find((pass) => pass.id === "review"), request, scope);
+}
+
 /**
  * What a deep run's inventory leaves out: for the Review pass, the files each repository declares as tests (Genesis
  * 1.10.54 judges tests in the Test pass and leaves them out of Review's deep inventory), each connected copy's under its
@@ -33,10 +39,9 @@ function isReviewRun(review, request, scope) {
  */
 async function deepRunLeavesOut({ session, request, scope, listPasses = listGenesisPasses, listTests = listGenesisProjectTests }) {
   // The session's passes as every listing of them reads them (planPasses.js), its connected copies included.
-  const { passes } = await listSessionPasses(listPasses, session);
+  if (!await sessionReviewRun(listPasses, session, request, scope)) return [];
   const sourceRoot = sessionSourcePath(session);
   const connectedRoots = sessionConnectedRoots(session);
-  if (!isReviewRun(passes.find((pass) => pass.id === "review"), request, scope)) return [];
   const leftOut = [];
   for (const root of [sourceRoot, ...connectedRoots]) {
     const prefix = root === sourceRoot ? "" : path.relative(sourceRoot, root).split(path.sep).join("/");
@@ -44,6 +49,17 @@ async function deepRunLeavesOut({ session, request, scope, listPasses = listGene
     for (const file of files) leftOut.push(prefix ? path.posix.join(prefix, file) : file);
   }
   return leftOut;
+}
+
+/**
+ * What a deep run since a commit reads: Genesis's list of the changed ranges in the session's source since its commit,
+ * the review's without the project's declared test files, as Genesis lists the review's.
+ * @param {{ session: { metadata?: Record<string, string> }, request: string, scope: { kind: string, commit?: string },
+ *   listPasses?: typeof listGenesisPasses, listChanges?: typeof listGenesisProjectChanges }} run
+ */
+async function deepRunChanges({ session, request, scope, listPasses = listGenesisPasses, listChanges = listGenesisProjectChanges }) {
+  const review = await sessionReviewRun(listPasses, session, request, scope);
+  return listChanges({ projectRoot: sessionSourcePath(session), since: scope.commit, pass: review ? "review" : null });
 }
 
 /**
@@ -60,6 +76,7 @@ function deepRunSources(session, homes, sessionRoot, request = null) {
     sourceRoot,
     connectedRoots,
     leavesOut: (request, scope) => deepRunLeavesOut({ session, request, scope }),
+    changes: (request, scope) => deepRunChanges({ session, request, scope }),
     requestText: [request?.input?.displayMessage, request?.input?.message, ...(request?.steering || []).map((entry) => entry?.text)]
       .filter((text) => typeof text === "string").join("\n"),
     transcripts: () => sessionTranscripts(session, homes),
@@ -67,4 +84,4 @@ function deepRunSources(session, homes, sessionRoot, request = null) {
   };
 }
 
-export { deepRunLeavesOut, deepRunSources };
+export { deepRunChanges, deepRunLeavesOut, deepRunSources };

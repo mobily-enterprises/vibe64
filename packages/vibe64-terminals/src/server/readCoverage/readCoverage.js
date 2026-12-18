@@ -125,6 +125,17 @@ async function queryFiles(target, files) {
   return [...new Set(names)];
 }
 
+/** The lines read as joined runs, `[[start, end], ...]` in order: what a range of the file is judged against. */
+function lineRuns(received) {
+  const runs = [];
+  for (const line of [...received].sort((a, b) => a - b)) {
+    const last = runs.at(-1);
+    if (last && line === last[1] + 1) last[1] = line;
+    else runs.push([line, line]);
+  }
+  return runs;
+}
+
 /**
  * One file's coverage from the reads that count: each read's evidence and whether it matches the file at the target.
  * @param {{ lines: (name: string) => Promise<string[] | null> }} target
@@ -134,7 +145,7 @@ async function queryFiles(target, files) {
 async function fileCoverage(target, name, reads) {
   // At a commit, a file no read reached needs no blob: it is there or not.
   if (!reads.length && target.has) {
-    return { path: name, exists: target.has(name), lines: null, status: "none", linesReceived: 0, staleReads: 0, reads: [] };
+    return { path: name, exists: target.has(name), lines: null, status: "none", linesReceived: 0, linesRead: [], staleReads: 0, reads: [] };
   }
   const lines = await target.lines(name);
   const evidence = reads.map((read) => ({
@@ -158,6 +169,7 @@ async function fileCoverage(target, name, reads) {
     lines: lines ? lines.length : null,
     status: inFull ? "full" : lines && evidence.length ? "partial" : "none",
     linesReceived: received.size,
+    linesRead: lineRuns(received),
     staleReads: evidence.filter((read) => !read.matches).length,
     reads: evidence.slice(-READS_SHOWN)
   };

@@ -100,7 +100,24 @@ test("says which files were received in full, partly or not at all, with each re
   assert.equal(files["src/b.js"].linesReceived, 15);
   assert.equal(files["src/b.js"].reads.length, 2);
   assert.equal(files["src/c.js"].status, "none");
-  assert.deepEqual(files["src/missing.js"], { path: "src/missing.js", exists: false, lines: null, status: "none", linesReceived: 0, staleReads: 0, reads: [] });
+  assert.deepEqual(files["src/missing.js"], { path: "src/missing.js", exists: false, lines: null, status: "none", linesReceived: 0, linesRead: [], staleReads: 0, reads: [] });
+});
+
+// A deep run since a commit names changed ranges (`path:start-end`), and a range counts once every line of it was read:
+// a file says exactly which of its current lines its matching reads received, as joined runs of lines.
+test("says which of a file's current lines were read, as joined runs, and a stale read gives none", async (t) => {
+  const f = await fixture(t);
+  await f.read("src/b.js", { start: 1, limit: 10 });
+  await f.read("src/b.js", { start: 8, limit: 5 });
+  await f.read("src/b.js", { start: 21, limit: 3 });
+  await f.read("src/b.js", { start: 24, limit: 2 });
+  const b = byPath(await f.coverage.read({ files: ["src/b.js"] }))["src/b.js"];
+  assert.equal(b.status, "partial");
+  assert.deepEqual(b.linesRead, [[1, 12], [21, 25]]);
+  assert.equal(b.linesReceived, 17);
+  await f.read("src/a.js");
+  await writeFile(path.join(f.source, "src/a.js"), "const a = 10;\nconst b = 2;\nconst c = 3;\n");
+  assert.deepEqual(byPath(await f.coverage.read({ files: ["src/a.js"] }))["src/a.js"].linesRead, []);
 });
 
 test("a read keeps its evidence after the file changes, and says it no longer matches", async (t) => {

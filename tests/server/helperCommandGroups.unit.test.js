@@ -24,7 +24,7 @@ import { Vibe64TerminalsFeature } from "../../packages/vibe64-terminals/src/serv
 // Without a host, vibe64-helper is exactly its own groups.
 
 const PUBLIC_GROUPS = ["preview", "playwright", "env", "staging", "database", "github", "pages", "session", "reply", "browser", "services",
-  "plan", "raise-problem", "secret", "training", "spec"];
+  "plan", "passes", "raise-problem", "secret", "training", "spec"];
 // vibe64-helper --help with no host groups.
 const OWN_HELP = `Usage: vibe64-helper <group> [arguments]
 
@@ -41,6 +41,7 @@ Groups:
   browser      Use the browser the person lent to this session (only while it is lent)
   services     The project's servers: state, logs, restart, stop, start, and its database connections and locks
   plan         Read and maintain the current plan and archived plans
+  passes       A live page of this session's pass or Master pass
   coverage     Which files this session's agents read in full, partly or not at all, at a commit or in the working tree
   raise-problem Raise a problem this session can't fix itself (the platform, a managed service, access) with the host
   secret       Ask the person for a private value (a password, token or key) kept in a file, never the chat

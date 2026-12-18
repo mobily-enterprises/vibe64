@@ -4,7 +4,9 @@ import { VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore
 import { listProjectSessions, readProjectPreview, sendProjectMessage } from "./projectMessage.js";
 import { createAgentEnvCommandService } from "./agentEnvCommand.js";
 import { createAgentDatabaseCommandService } from "./agentDatabaseCommand.js";
-import { createAgentPagesCommandService } from "./agentPagesCommand.js";
+import { inspectGenesisPassRun } from "@local/vibe64-genesis/server";
+import { createAgentPagesCommandService, pageAuthor } from "./agentPagesCommand.js";
+import { createPassesCommandGroup, createPassRunPages } from "./passRunPage.js";
 import { createAgentPreviewCommandService } from "./agentPreviewCommand.js";
 import { createAgentSessionCommandService } from "./agentSessionCommand.js";
 import { createServicesCommandGroup } from "./agentServicesCommand.js";
@@ -178,8 +180,18 @@ function createServiceCommandServices({
     readProblemReports: () => state.slots.problemReports,
     logger
   });
+  // vibe64-helper passes: the session's pass-run page, which a deep run's plan change also updates.
+  const passRunPages = createPassRunPages({
+    readPages: () => state.slots.pagesProvider,
+    inspectRun: inspectGenesisPassRun,
+    storeFor: (sessionId) => project.createSessionStore({ sessionId }),
+    pageAuthor,
+    logger
+  });
+  const passesGroup = createPassesCommandGroup(passRunPages);
   const agentSessionCommand = createAgentSessionCommandService({
     deepRunHomes,
+    passRunPages,
     retryWorkspaceSetup: sessionId => workspacePreparation.prepareWorkspaceSetup(sessionId, {
       publish: true,
       retry: true
@@ -248,6 +260,7 @@ function createServiceCommandServices({
     // read at each call, since they register after the terminals service is made; then the host's own groups.
     readHelperCommandGroups: () => [
       servicesGroup,
+      passesGroup,
       ...state.slots.builtInHelperCommandGroups,
       ...(helperCommandGroups ?? NO_HELPER_COMMAND_GROUPS)
     ],

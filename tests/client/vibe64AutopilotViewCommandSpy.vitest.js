@@ -1229,6 +1229,19 @@ it("opens native plan history from its system-message link without treating it a
   } finally { f.app.unmount(); }
 });
 
+it("records an ended Master pass again from its note's Retry link, without treating it as source or changing chat", () => {
+  const f = mountMainConversationLog();
+  try {
+    const preventDefault = vi.fn();
+    const original = [...f.props.turns];
+    f.state.adapter.value.actions.openLink({ href: "#vibe64-master-pass-record-retry", event: { preventDefault } });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(f.emit).toHaveBeenCalledWith("retry-master-pass-record");
+    expect(f.emit).not.toHaveBeenCalledWith("open-source-file", expect.anything());
+    expect(f.props.turns).toEqual(original);
+  } finally { f.app.unmount(); }
+});
+
 const connectionRowMessages = {
   disconnected: "Connection lost. Reconnecting automatically.",
   failed: "Connection interrupted.",

@@ -161,6 +161,20 @@ full, partly or not at all, as they are in the working tree or at a commit
 reads. It sees only this session's recorded conversations: reads in another
 session, or in a conversation an AI tool no longer keeps, are not counted.
 
+A run since the last one (or since a commit you name) reads only what changed:
+Genesis lists each changed piece of a file with ten lines around it, and each
+part names those pieces as `path:start-end`. A piece counts once every line of
+it was read. When the changes reach half of the app's code, the run covers the
+whole app instead, file by file, and says so.
+
+To watch a pass or Master pass as it runs, ask the AI to run
+`vibe64-helper passes page`: it publishes a page everyone on the project can
+open, with each pass's state, how far behind it is, its catch-ups, passes
+undoing each other's changes, every change with its pass and files, and any open
+question. `--run <pass>` gives one pass a page of its own. Once a page exists,
+Vibe64 updates it as the run's plan changes, at most every 30 seconds; a change
+made sooner shows once the 30 seconds pass.
+
 To see where a deep run stands, open the plan (the document button beside the
 usage percentage). Above **Plan** and **Progress**, **Deep run** shows the
 inventory's size and, for each part, **Files**, **Read in full** and
@@ -207,6 +221,15 @@ A plan that ends before it completes (you archive it while it is being built,
 or while it waits for you or is paused there) records nothing, and saving
 partway through a pass records nothing either: a Save while the pass's plan is
 still being built, checking, waiting for you or paused saves the work so far, as any Save does, and the pass stays unfinished.
+
+A Master pass is different: however it ends (it finishes, you stop it, it
+fails, its plan is archived unfinished, or a new request replaces it), Vibe64
+has Genesis record what it did in each pass that had settled, at the commit
+that pass had seen through, in a record commit of its own that Save keeps; the
+passes that had not settled keep their earlier records. The chat says which
+passes were recorded. If the Master pass logged no run, or its log is another
+run's, nothing is recorded and the chat says why. If Genesis can't record it,
+the note says why and offers **Retry**.
 
 ### Save keeps the pass's work as a commit of its own
 

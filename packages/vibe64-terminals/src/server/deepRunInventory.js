@@ -2,7 +2,8 @@
 // shows in the session's source and in each connected copy (tracked, and untracked but not ignored), named from the
 // source's root (`../connected/<name>/<file>` for a copy), as Genesis sizes a deep run: without Genesis's own files,
 // lockfiles, links and binary files, which are not source an agent reads line by line. A run since a commit covers the
-// files changed or added since that commit that still exist.
+// changed lines with their context, as Genesis lists them: one `path:start-end` entry for each range; when Genesis says
+// the changes reach its share of the source (`fallback`), the run covers the whole app instead.
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { sourceGit } from "./readCoverage/sourceGit.js";
@@ -42,23 +43,50 @@ async function keepText(root, prefix, files) {
 
 const nulList = (stdout) => stdout.split("\0").filter(Boolean);
 
+/** A changed range as an inventory names it. @param {string} file @param {{ start: number, end: number }} range */
+const rangeEntry = (file, { start, end }) => `${file}:${start}-${end}`;
+const RANGE_ENTRY = /^(.+):(\d+)-(\d+)$/u;
+
 /**
- * The run's inventory, sorted.
- * @param {{ sourceRoot: string, connectedRoots?: string[], scope: { kind: "whole" } | { kind: "since", commit: string },
- *   leaveOut?: string[], git?: (root: string, args: string[]) => Promise<string> }} options leaveOut: files the run's pass
- *   leaves out, named as the inventory names them (a Review run's declared test files)
- * @returns {Promise<string[]>}
+ * A `path:start-end` entry's parts, or null for an entry that names a whole file.
+ * @param {string} entry
+ * @returns {{ path: string, start: number, end: number } | null}
  */
-async function deepRunInventory({ sourceRoot, connectedRoots = [], scope, leaveOut = [], git = sourceGit }) {
-  const left = new Set(leaveOut);
-  return (await listedInventory({ sourceRoot, connectedRoots, scope, git })).filter((file) => !left.has(file));
+function parseRangeEntry(entry) {
+  const match = RANGE_ENTRY.exec(entry);
+  if (!match) return null;
+  const [start, end] = [Number(match[2]), Number(match[3])];
+  return start >= 1 && end >= start ? { path: match[1], start, end } : null;
 }
 
-async function listedInventory({ sourceRoot, connectedRoots, scope, git }) {
+/**
+ * The run's inventory, sorted: for a run since a commit, the changed ranges Genesis lists (`changes`), or the whole
+ * app's files when Genesis says the run falls back to it.
+ * @param {{ sourceRoot: string, connectedRoots?: string[], scope: { kind: "whole" } | { kind: "since", commit: string },
+ *   leaveOut?: string[], changes?: () => Promise<{ files: { path: string, ranges: object[] }[], fallback: boolean,
+ *   share: number }>, git?: (root: string, args: string[]) => Promise<string> }} options leaveOut: files the run's pass
+ *   leaves out, named as the inventory names them (a Review run's declared test files); changes: Genesis's list of a
+ *   since run's changed ranges (deepRunSources' deepRunChanges)
+ * @returns {Promise<{ inventory: string[], fallback: boolean, share: number | null }>}
+ */
+async function deepRunInventory({ sourceRoot, connectedRoots = [], scope, leaveOut = [], changes, git = sourceGit }) {
+  const left = new Set(leaveOut);
   if (scope.kind === "since") {
-    const changed = nulList(await git(sourceRoot, ["diff", "--name-only", "-z", scope.commit, "--"])).filter(sourcePath);
-    return (await keepText(sourceRoot, "", changed)).sort();
+    if (typeof changes !== "function") throw new Error("A deep run since a commit reads Genesis's list of its changed ranges.");
+    const listed = await changes();
+    if (!listed.fallback) {
+      const inventory = listed.files.filter((file) => !left.has(file.path))
+        .flatMap((file) => file.ranges.map((range) => rangeEntry(file.path, range)));
+      return { inventory, fallback: false, share: listed.share };
+    }
+    const files = await wholeInventory({ sourceRoot, connectedRoots, git });
+    return { inventory: files.filter((file) => !left.has(file)), fallback: true, share: listed.share };
   }
+  const files = await wholeInventory({ sourceRoot, connectedRoots, git });
+  return { inventory: files.filter((file) => !left.has(file)), fallback: false, share: null };
+}
+
+async function wholeInventory({ sourceRoot, connectedRoots, git }) {
   const files = [];
   for (const root of [sourceRoot, ...connectedRoots]) {
     const [listed, deleted] = await Promise.all([
@@ -85,4 +113,4 @@ async function projectSourceFile(sourceRoot, name) {
   return textFile(path.join(sourceRoot, normalized));
 }
 
-export { deepRunInventory, projectSourceFile };
+export { deepRunInventory, parseRangeEntry, projectSourceFile };

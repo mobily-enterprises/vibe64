@@ -19,6 +19,7 @@ import { ASSISTANT_PLAN_CHANGE_MESSAGE, ASSISTANT_PLAN_HANDOFF_MESSAGE } from ".
 import { ASSISTANT_ACT_HANDOFF_MESSAGE } from "./assistantActHandoff.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { conversationActorMetadata } from "./conversationActor.js";
+import { endedMasterPass } from "./masterPassRecord.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -33,12 +34,15 @@ import { conversationActorMetadata } from "./conversationActor.js";
  * @param {PublishSessionChanged} dependencies.publish
  * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} dependencies.listPasses The passes Genesis
  *   offers for the session's source, read when the plan's Review and Deslop is prepared, for Genesis's two requests.
+ * @param {(context: object, state: object) => Promise<unknown>} dependencies.onMasterPassEnded has an ended Master pass's
+ *   work recorded in its passes; started, never waited for, once the request is saved as ended
  */
 function createAssistantRoutingRecords({
   routingState,
   agent,
   publish,
-  listPasses
+  listPasses,
+  onMasterPassEnded
 }) {
   function mark(messageId, stage) {
     const timing = routingState.timings.get(messageId);
@@ -58,6 +62,9 @@ function createAssistantRoutingRecords({
     }
     const written = await context.runtime.store.writeMetadataValue(sessionId, STATE_KEY, JSON.stringify(state));
     await announce(context, state, written?.revision);
+    // However a Master pass ends (finished, stopped, failed, archived, replaced), what it did is recorded in its passes:
+    // started here, where every end is saved, and never waited for, since the record takes the project's source lock.
+    if (endedMasterPass(state)) void onMasterPassEnded(context, state);
   }
   /**
    * A save changes only the request, which its change carries. In the main chat, with the session revision that
