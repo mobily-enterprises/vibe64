@@ -13,7 +13,7 @@ import { CLIENT_BUILD_META_NAME } from "@jskit-ai/kernel/shared/support/clientBu
 // composition links them, which is where a build's directory could reach its output. Each build reads only this
 // test's own snapshot, taken once: the copies are clones of one copy of the app, and the packages they link to are one
 // copy beside them. Built from the live public/ tree, which the suite's other files run beside, two builds of the same
-// source once differed (Online Verify 50304462006: 5eed9901e8e569d5 / 99dfda63e916b699).
+// source once differed in a CI run (5eed9901e8e569d5 / 99dfda63e916b699).
 const run = promisify(execFile);
 const sourceRoot = fileURLToPath(new URL("../../", import.meta.url));
 const NOT_BUILT_FROM = new Set(["node_modules", "dist", ".git", "tests"]);
