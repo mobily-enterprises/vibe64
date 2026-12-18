@@ -76,3 +76,19 @@ test("an idle session's repositories are kept up on request; a session at work i
   assert.ok(await packCount(gitDir) <= 2, `packs left: ${await packCount(gitDir)}`);
   assert.equal(await git(alpha.sourcePath, ["rev-list", "--count", tip]), String(MANY_PACKS));
 });
+
+// Vibe64 records whose GitHub sign-in a session's commands use when someone sends it a message; a session nobody has
+// messaged yet has none, and the hourly pass showed it as "could not check these files safely"
+// (vibe64_session_git_command_actor_missing). Upkeep's Git is local and needs no one's sign-in.
+test("an idle session nobody has messaged yet is kept up too: upkeep needs no person's GitHub sign-in", async (t) => {
+  const p = await twoSessions(t, {
+    sessionWorkSaveContext: async () => ({ code: "vibe64_session_git_command_actor_missing", error: "No one has sent this session a message yet.", ok: false })
+  });
+  const { alpha } = p.sessions;
+  await addPacks(alpha.sourcePath);
+  const ran = await bounded(p.terminals.upkeepIdleSessionRepositories("alpha", { runtime: p.runtime }), "alpha's upkeep");
+  assert.equal(ran.status, "ran");
+  const source = ran.repositories.find(repository => repository.repositoryPath === alpha.sourcePath);
+  assert.equal(source?.maintenance, "ran", source?.error?.message);
+  assert.ok(await packCount(path.join(alpha.sourcePath, ".git")) <= 2, "its packs were merged");
+});

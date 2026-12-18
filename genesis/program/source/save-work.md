@@ -1284,7 +1284,9 @@ Push of that upstream stay with the original folder.
   repack left (`objects/pack/tmp_*`, `.tmp-*-pack*`, `objects/bitmap-ref-tips_*`
   an hour old) and prunes unreachable objects older than two weeks.
   `upkeepIdleSessionRepositories` runs it for a session at a host's request
-  when no agent run, Save or Update is going.
+  when no agent run, Save or Update is going, with the plain local runner: its
+  Git reaches no remote, so it needs no person's GitHub sign-in, and a session
+  nobody has messaged yet is kept up too.
   Vibe64 runs the upkeep itself (`upkeepSessionRepositories` in
   `sessionRepositoryUpkeep.js`) once a Save, an Update, their recoveries or
   the pull-request Save has answered (`upkeepAfterSessionWork` in

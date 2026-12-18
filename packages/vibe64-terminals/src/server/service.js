@@ -176,27 +176,19 @@ function serviceProviderUsage({ state, codexProviderConnections, logger, fetchPr
 }
 
 /**
- * The service's sweep of a session's plan-check copies no running item check owns (planItemChecks.js), for a host's
- * upkeep: (sessionId, { runtime?, session? }) answers { removed: [{ path, bytes }], kept: [{ path, reason }],
- * errors: [{ path, error }] }, the caller's runtime and session used when given, else fresh reads.
- * @param {import("./types.js").ServiceSessionAccess} sessionAccess
- */
-function planCheckCopiesSweep(sessionAccess) {
-  return async (sessionId, options = {}) => {
-    const { session } = await sessionAccess.sessionContext(sessionId, options);
-    return session ? sweepPlanCheckCopies(session) : { removed: [], kept: [], errors: [] };
-  };
-}
-
-/**
- * A host's periodic upkeep of a session: the sweep of its plan-check copies (planCheckCopiesSweep), and Git's upkeep
- * of its repositories while it is idle (serviceSessionWork.js's upkeepIdleSessionRepositories).
+ * A host's periodic upkeep of a session: the sweep of its plan-check copies no running item check owns
+ * (planItemChecks.js), whose (sessionId, { runtime?, session? }) answers { removed: [{ path, bytes }],
+ * kept: [{ path, reason }], errors: [{ path, error }] } with the caller's runtime and session when given, else fresh
+ * reads; and Git's upkeep of its repositories while it is idle (serviceSessionWork.js's upkeepIdleSessionRepositories).
  * @param {import("./types.js").ServiceSessionAccess} sessionAccess
  * @param {{ upkeepIdleSessionRepositories: Function }} sessionWork
  */
 function sessionUpkeep(sessionAccess, sessionWork) {
   return {
-    sweepPlanCheckCopies: planCheckCopiesSweep(sessionAccess),
+    async sweepPlanCheckCopies(sessionId, options = {}) {
+      const { session } = await sessionAccess.sessionContext(sessionId, options);
+      return session ? sweepPlanCheckCopies(session) : { removed: [], kept: [], errors: [] };
+    },
     upkeepIdleSessionRepositories: sessionWork.upkeepIdleSessionRepositories
   };
 }

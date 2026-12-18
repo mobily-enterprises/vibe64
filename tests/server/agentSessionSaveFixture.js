@@ -60,7 +60,7 @@ async function bounded(work, waitingFor) {
  * @param {{ first?: string, sessionAgent?: object }} [options] the first session's id (the second is beta), and the
  *   agent the terminals' Save asks to name its commit (none answers by default, so Save names it from its checkpoint)
  */
-async function twoSessions(t, { first = "alpha", sessionAgent = {} } = {}) {
+async function twoSessions(t, { first = "alpha", sessionAgent = {}, sessionWorkSaveContext } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-agent-session-save-"));
   // The service's own work after a Save or Update has answered (its Git upkeep) ends before its folders go.
   const state = createServiceState({ readClaudeAccountStatus: async () => ({ loggedIn: false }) });
@@ -141,7 +141,8 @@ async function twoSessions(t, { first = "alpha", sessionAgent = {} } = {}) {
     runProjectSourceExclusive: operation => operation()
   };
   const sessionAccess = createServiceSessionAccess({ logger: silentLogger, project, publishSessionChanged: {} });
-  const codexGitCommand = { sessionWorkSaveContext: async () => ({ commandOptions: {}, runCommand: commandRunner }) };
+  // The Git command execution of the person who last sent each session a message; a test without one gives its own.
+  const codexGitCommand = { sessionWorkSaveContext: sessionWorkSaveContext || (async () => ({ commandOptions: {}, runCommand: commandRunner })) };
   const terminalWork = createServiceSessionWork({
     agentConversations: {},
     codexGitCommand,

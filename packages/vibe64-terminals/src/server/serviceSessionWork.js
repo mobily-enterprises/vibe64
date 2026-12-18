@@ -295,17 +295,17 @@ async function upkeepAfterSessionWork({ project, sessionWorkExecution, upkeep },
  * Update: it takes the session's agent-write lock without waiting, which every Save, Update and repository write holds
  * for its whole run, and runs only when it gets it and no agent run is active. The lock goes once the upkeep is admitted:
  * like the upkeep after a Save, it runs beside later work, kept safe by Git's own locks (sessionRepositoryUpkeep.js).
+ * Its Git is local (no transport, as the daemon), so it runs with the plain runner, as a new source's upkeep does,
+ * never asking for the person whose GitHub sign-in a session's commands use: a session nobody has messaged has none.
  * Its (sessionId, { runtime? }) answers `{ status: "busy", repositories: [] }`, or `{ status: "ran", repositories }`,
  * each upkeepSessionRepositories result (`{ repositoryPath, maintenance, cleanup }`, or `{ repositoryPath, error }`).
- * @param {{ project: ProjectService, sessionAccess: ServiceSessionAccess, sessionWorkExecution: Function,
- *   upkeep: { start: Function } }} dependencies
+ * @param {{ project: ProjectService, sessionAccess: ServiceSessionAccess, upkeep: { start: Function } }} dependencies
  */
-function idleSessionUpkeep({ project, sessionAccess, sessionWorkExecution, upkeep }) {
+function idleSessionUpkeep({ project, sessionAccess, upkeep }) {
   return async (sessionId, input = {}) => {
-    const admitted = await sessionAccess.runMainAgentWrite(sessionId, { runtime: input.runtime }, async (context) => {
-      if (!context.session || sessionIsClosing(context.session) || sessionHasActiveAgentRun(context.session)) return null;
-      const { execution, session } = await sessionWorkExecution(sessionId, { ...context, vibe64User: null }, "git-upkeep");
-      return { project: await project.readCurrentProject(), runCommand: execution.runCommand, session };
+    const admitted = await sessionAccess.runMainAgentWrite(sessionId, { runtime: input.runtime }, async ({ session }) => {
+      if (!session || sessionIsClosing(session) || sessionHasActiveAgentRun(session)) return null;
+      return { project: await project.readCurrentProject(), runCommand: runVibe64Command, session };
     }, { operation: "idle-git-upkeep" });
     if (!admitted || admitted.ok === false) return { status: "busy", repositories: [] };
     return { status: "ran", repositories: await upkeep.start(sessionId, async () => admitted) };
@@ -346,7 +346,7 @@ function createServiceSessionWork({
   const logCacheMaintenance = (operationId, sessionId) => cacheMaintenanceLog(logger, operationId, sessionId);
   const upkeep = createRepositoryUpkeep({ logger, state });
   const upkeepAfter = (sessionId, input, work) => upkeepAfterSessionWork({ project, sessionWorkExecution, upkeep }, sessionId, input, work);
-  const upkeepIdleSessionRepositories = idleSessionUpkeep({ project, sessionAccess, sessionWorkExecution, upkeep });
+  const upkeepIdleSessionRepositories = idleSessionUpkeep({ project, sessionAccess, upkeep });
   const recordSessionSaveMessage = (sessionId, input) =>
     recordSaveMessageWithTrees({ codexGitCommand, env, project, sessionAccess, sessionWorkExecution }, sessionId, input);
 

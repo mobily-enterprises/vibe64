@@ -171,9 +171,9 @@ async function upkeepGitRepository({ procRoot = "/proc", repositoryPath, runGit 
   const [gitDir, bare] = String(described.stdout || described.output || "").trim().split(/\r?\n/u);
   const configured = await runGit([...GIT_MAINTENANCE_OFF_CONFIG_ARGS], { cwd });
   if (configured?.ok !== true) throw upkeepError(configured, "turn automatic maintenance off");
-  const locks = await clearStaleGitLocks({ gitDir, procRoot, worktree: bare === "true" ? "" : repositoryPath });
-  if (locks.left.length) return { gitDir, locks, maintenance: "held" };
   const worktree = bare === "true" ? "" : repositoryPath;
+  const locks = await clearStaleGitLocks({ gitDir, procRoot, worktree });
+  if (locks.left.length) return { gitDir, locks, maintenance: "held" };
   const holder = await lockHolder({
     gitDir: await realpath(gitDir).catch(() => path.resolve(gitDir)),
     worktree: worktree && await realpath(worktree).catch(() => path.resolve(worktree))
