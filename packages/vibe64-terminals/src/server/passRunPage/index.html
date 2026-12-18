@@ -56,6 +56,7 @@
     return rows.length;
   };
 
+  // readable-check: allow no-raw-network - platform object: fetch of this published page's own data.json beside it, at the page's own address; a Vibe64 page runs sandboxed with only its own files, never as an app page, so JSKIT's HTTP client is not there
   fetch("data.json").then((response) => response.json()).then((data) => {
     document.querySelector("#title").textContent = data.run === "master-pass" ? "Master pass" : `Pass: ${data.run || "—"}`;
     document.querySelector("#subtitle").textContent = `Updated ${when(data.generatedAt)}`;
