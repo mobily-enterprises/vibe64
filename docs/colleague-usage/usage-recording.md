@@ -110,8 +110,8 @@ not available** with the command to run:
 
     node <vibe64>/packages/vibe64-usage-recording/runtime/php/build.mjs
 
-It needs `phpize` and `php-config` from your PHP's development package (for
-example `php8.3-dev`), `make` and a C compiler. Add
+It needs `php-config` and PHP's headers from your PHP's development package
+(for example `php8.3-dev`) and a C compiler. Add
 `--php-config=/path/to/php-config` to build for a PHP that is not first on
 PATH, and `--force` to rebuild. A build is reused for the same PHP version.
 When a Vibe64 update changes the recorder, the dialog asks for the command

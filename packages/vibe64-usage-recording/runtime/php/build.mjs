@@ -4,8 +4,8 @@
 //
 //   node build.mjs [--php-config=/path/to/php-config] [--force]
 //
-// It needs phpize and php-config (your PHP's development package, for example
-// php8.3-dev) plus make and a C compiler. Without --php-config it builds for
+// It needs php-config and PHP's headers (your PHP's development package, for
+// example php8.3-dev) plus a C compiler. Without --php-config it builds for
 // the php-config on PATH. A module already built for the same PHP API version
 // and source is reused unless --force is given.
 import { spawnSync } from "node:child_process";
@@ -26,7 +26,7 @@ import {
   phpUsageScanDirectory
 } from "./module.js";
 
-const DEVELOPMENT_PACKAGE_HINT = "Install your PHP's development package (for example php8.3-dev), which provides phpize and php-config.";
+const DEVELOPMENT_PACKAGE_HINT = "Install your PHP's development package (for example php8.3-dev), which provides php-config and PHP's headers.";
 
 function findOnPath(command, env) {
   for (const directory of String(env.PATH || "").split(path.delimiter).filter(Boolean)) {
@@ -54,29 +54,34 @@ function run(command, args, { cwd, env }) {
   return { ok: result.status === 0, output: `${result.stdout || ""}${result.stderr || ""}` };
 }
 
-function compile({ phpConfig, phpize, cacheRoot, env }) {
+// One compiler run with the flags phpize's build gives a shared extension: the
+// module is one C file, and configure's hundreds of checks only ever found the
+// same answers while taking most of the build's time.
+function compile({ phpConfig, compiler, cacheRoot, env }) {
+  const includes = run(phpConfig, ["--includes"], { env });
+  if (!includes.ok) {
+    throw new Error(`${phpConfig} --includes failed:\n${includes.output.trim()}`);
+  }
   fs.mkdirSync(cacheRoot, { recursive: true });
   const buildDirectory = fs.mkdtempSync(path.join(cacheRoot, ".build-"));
   try {
-    for (const name of PHP_EXTENSION_SOURCES) {
-      fs.copyFileSync(path.join(PHP_EXTENSION_DIRECTORY, name), path.join(buildDirectory, name));
-    }
-    const steps = [
-      [phpize, []],
-      ["./configure", ["--enable-vibe64-usage", `--with-php-config=${phpConfig}`]],
-      ["make", []]
+    const output = path.join(buildDirectory, PHP_USAGE_MODULE_NAME);
+    const args = [
+      "-shared", "-fPIC", "-O2", "-D_GNU_SOURCE", "-DCOMPILE_DL_VIBE64_USAGE",
+      ...includes.output.trim().split(/\s+/u),
+      // macOS resolves PHP's own symbols when PHP loads the module.
+      ...(process.platform === "darwin" ? ["-undefined", "dynamic_lookup"] : []),
+      "-o", output,
+      ...PHP_EXTENSION_SOURCES.filter((name) => name.endsWith(".c")).map((name) => path.join(PHP_EXTENSION_DIRECTORY, name))
     ];
-    let log = "";
-    for (const [command, args] of steps) {
-      const step = run(command, args, { cwd: buildDirectory, env });
-      log += `$ ${[command, ...args].join(" ")}\n${step.output}\n`;
-      if (!step.ok) {
-        const logPath = path.join(cacheRoot, "build.log");
-        fs.writeFileSync(logPath, log, "utf8");
-        throw new Error(`${path.basename(command)} failed. Full log: ${logPath}\n${step.output.trim().split("\n").slice(-15).join("\n")}`);
-      }
+    const [command, ...compilerArgs] = compiler;
+    const step = run(command, [...compilerArgs, ...args], { cwd: buildDirectory, env });
+    if (!step.ok) {
+      const logPath = path.join(cacheRoot, "build.log");
+      fs.writeFileSync(logPath, `$ ${[...compiler, ...args].join(" ")}\n${step.output}\n`, "utf8");
+      throw new Error(`${path.basename(command)} failed. Full log: ${logPath}\n${step.output.trim().split("\n").slice(-15).join("\n")}`);
     }
-    return fs.readFileSync(path.join(buildDirectory, "modules", PHP_USAGE_MODULE_NAME));
+    return fs.readFileSync(output);
   } finally {
     fs.rmSync(buildDirectory, { recursive: true, force: true });
   }
@@ -96,14 +101,12 @@ function buildPhpUsageModule({ phpConfig = "", force = false, env = process.env 
   if (!config) {
     throw new Error(`php-config was not found on PATH. ${DEVELOPMENT_PACKAGE_HINT}`);
   }
-  const besideConfig = path.join(path.dirname(config), path.basename(config).replace("php-config", "phpize"));
-  const phpize = fs.existsSync(besideConfig) ? besideConfig : findOnPath("phpize", env);
-  if (!phpize) {
-    throw new Error(`phpize was not found next to ${config} or on PATH. ${DEVELOPMENT_PACKAGE_HINT}`);
-  }
-  const compiler = String(env.CC || "").trim() || ["cc", "gcc", "clang"].find((name) => findOnPath(name, env));
-  if (!findOnPath("make", env) || !compiler) {
-    throw new Error("make and a C compiler are needed on PATH. Install them (for example build-essential).");
+  // CC may carry its own words, as make reads it ("ccache gcc").
+  const fromEnv = String(env.CC || "").trim().split(/\s+/u).filter(Boolean);
+  const found = ["cc", "gcc", "clang"].find((name) => findOnPath(name, env));
+  const compiler = fromEnv.length ? fromEnv : [found].filter(Boolean);
+  if (!compiler.length) {
+    throw new Error("A C compiler is needed on PATH. Install one (for example build-essential).");
   }
   const phpBinary = run(config, ["--php-binary"], { env: childEnv }).output.trim();
   const info = phpBinary ? run(phpBinary, ["-n", "-i"], { env: childEnv }) : null;
@@ -122,7 +125,7 @@ function buildPhpUsageModule({ phpConfig = "", force = false, env = process.env 
   const modulePath = phpUsageModulePath(phpApi, env);
   const cached = !force && fs.existsSync(modulePath);
   if (!cached) {
-    writeFileAtomicSync(modulePath, compile({ phpConfig: config, phpize, cacheRoot, env: childEnv }), { durable: false });
+    writeFileAtomicSync(modulePath, compile({ phpConfig: config, compiler, cacheRoot, env: childEnv }), { durable: false });
   }
   const check = run(phpBinary, ["-n", "-d", `extension=${modulePath}`, "-m"], { env: childEnv });
   if (!check.ok || !check.output.split("\n").includes("vibe64_usage")) {

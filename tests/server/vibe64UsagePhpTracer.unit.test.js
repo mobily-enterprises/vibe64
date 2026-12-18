@@ -39,7 +39,7 @@ function onPath(command) {
   });
 }
 
-// Building needs php-config and phpize (PHP's development package) on PATH.
+// Building needs php-config (PHP's development package) on PATH.
 const BUILD_SKIP = !onPath("php") ? "php is not on PATH" : !onPath("php-config") ? "php-config (PHP's development package) is not on PATH" : false;
 let build = null;
 let recordingCount = 0;
@@ -182,7 +182,7 @@ test("prepare says what to run while the module is not built", () => {
   const result = php.prepare({ recordingDirectory: SCRATCH, sourceRoot: FIXTURE, recordingId: "rec_abcdefghijklmnopqrst", targetKind: "web" });
   assert.equal(result.available, false);
   assert.match(result.reason, /runtime\/php\/build\.mjs/u);
-  assert.match(result.reason, /phpize/u);
+  assert.match(result.reason, /php-config and PHP's headers/u);
 });
 
 test("on a host whose PHP comes without its development files, prepare says recording isn't available there yet", (t) => {
@@ -196,7 +196,7 @@ test("on a host whose PHP comes without its development files, prepare says reco
   assert.deepEqual(prepare(), {
     available: false,
     reason: "PHP usage recording isn't available on this workspace yet: its PHP comes without the development files " +
-      "(phpize and php-config) the recording module is built with."
+      "(php-config and PHP's headers) the recording module is built with."
   });
   // Once the host's PHP has them, the module can be built there, and prepare says what to run.
   fs.writeFileSync(path.join(packs, "php", "bin", "php-config"), "#!/bin/sh\n", { mode: 0o755 });

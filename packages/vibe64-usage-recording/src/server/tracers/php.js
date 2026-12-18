@@ -120,12 +120,12 @@ function prepare() {
     return {
       available: false,
       reason: "PHP usage recording isn't available on this workspace yet: its PHP comes without the development files " +
-        "(phpize and php-config) the recording module is built with."
+        "(php-config and PHP's headers) the recording module is built with."
     };
   }
   return {
     available: false,
-    reason: `PHP recording needs its module built for this computer's PHP. Run \`${phpUsageBuildCommand()}\`; it needs phpize and php-config from your PHP's development package (for example php8.3-dev), make and a C compiler.`
+    reason: `PHP recording needs its module built for this computer's PHP. Run \`${phpUsageBuildCommand()}\`; it needs php-config and PHP's headers from your PHP's development package (for example php8.3-dev) and a C compiler.`
   };
 }
 

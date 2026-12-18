@@ -86,7 +86,7 @@ const PROCESS_STARTERS = new Map([
   ["packages/vibe64-usage-recording/runtime/php/build.mjs", {
     kind: NOT_THE_EDITOR,
     uses: 1,
-    why: "The build script a person runs (node build.mjs) to compile the PHP usage recorder with phpize and make."
+    why: "The build script a person runs (node build.mjs) to compile the PHP usage recorder with php-config and a C compiler."
   }]
 ]);
 const HOST_HELPER = "The execution helper, its own program, which the editor runs through sudo.";
