@@ -21,13 +21,16 @@ test("Vibe64's own start command starts it as production under the pinned JSKIT"
   // PORT=0: the server binds a free port itself and prints the address it serves, so no port is chosen here first.
   const namespace = `launcher-${process.pid}-${Date.now()}`;
   const inherited = { ...process.env };
+  // The CLI keeps its state where a person's does unless VIBE64_SELF_TARGET_SYSTEM_ROOT says VIBE64_SYSTEM_ROOT is its own
+  // (server/lib/runtimeEnv.js), so the test's state folder takes effect only with both.
   delete inherited.APP_ENV;
   delete inherited.NODE_ENV;
   const child = spawn(process.execPath, ["bin/server.js", "--no-open", project], {
     cwd: PUBLIC_ROOT,
     env: {
       ...inherited, PORT: "0", HOST: "127.0.0.1", VIBE64_LOG_LEVEL: "info",
-      VIBE64_SYSTEM_ROOT: path.join(root, "state"), VIBE64_RUNTIME_NAMESPACE: namespace, XDG_RUNTIME_DIR: runtimeDir
+      VIBE64_SYSTEM_ROOT: path.join(root, "state"), VIBE64_SELF_TARGET_SYSTEM_ROOT: "1",
+      VIBE64_RUNTIME_NAMESPACE: namespace, XDG_RUNTIME_DIR: runtimeDir
     },
     stdio: ["ignore", "pipe", "pipe"]
   });

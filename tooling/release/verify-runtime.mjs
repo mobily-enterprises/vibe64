@@ -102,9 +102,13 @@ async function verifyRuntime(appRoot, { serverEntry = "server.bundle.mjs" } = {}
     assert.equal(runner.SERVER_ENTRYPOINT, path.join(appRoot, "bin/server.js"));
     await server.close();
     server = null;
+    // The CLI takes VIBE64_SYSTEM_ROOT as its own only with VIBE64_SELF_TARGET_SYSTEM_ROOT (server/lib/runtimeEnv.js).
     cliProcess = spawn(process.execPath, [runner.SERVER_ENTRYPOINT, "--project", project, "--no-open"], {
       cwd: project,
-      env: { ...process.env, HOST: "127.0.0.1", PORT: new URL(address).port, VIBE64_SYSTEM_ROOT: path.join(root, "cli-state") },
+      env: {
+        ...process.env, HOST: "127.0.0.1", PORT: new URL(address).port,
+        VIBE64_SYSTEM_ROOT: path.join(root, "cli-state"), VIBE64_SELF_TARGET_SYSTEM_ROOT: "1"
+      },
       stdio: ["ignore", "pipe", "pipe"]
     });
     cliExit = new Promise(resolve => cliProcess.once("close", resolve));

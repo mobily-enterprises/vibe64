@@ -287,8 +287,8 @@ test("the runner names the account's and the run home's Vibe64 state to the guar
   assert.deepEqual(accountStateRoots({ HOME: "relative", XDG_STATE_HOME: " " }), []);
   const named = (options) => new URL(options.split(/\s+/u).find((option) => option.startsWith(`--import=${GUARD}`))
     .slice("--import=".length)).searchParams;
-  const whole = named(withHostPathGuard({ TMPDIR: "/tmp/run", HOME: "/tmp/run/vibe64-test-home-1" }, account).NODE_OPTIONS);
-  assert.deepEqual(whole.getAll("state-root"), [...accountStateRoots(account), "/tmp/run/vibe64-test-home-1/.local/state/vibe64"]);
+  const whole = named(withHostPathGuard({ TMPDIR: "/tmp/scratch", HOME: "/tmp/scratch/vibe64-test-home-1" }, account).NODE_OPTIONS);
+  assert.deepEqual(whole.getAll("state-root"), [...accountStateRoots(account), "/tmp/scratch/vibe64-test-home-1/.local/state/vibe64"]);
   assert.equal(whole.get("scope"), null);
   // A host project's runs: the guard's state scope, without the account's own system root or XDG state folder.
   const online = withStateRootGuard({ ...account, NODE_OPTIONS: "--no-warnings", PATH: "/bin" }, account);
@@ -296,7 +296,7 @@ test("the runner names the account's and the run home's Vibe64 state to the guar
   assert.equal(named(online.NODE_OPTIONS).get("scope"), "state");
   assert.deepEqual(named(online.NODE_OPTIONS).getAll("state-root"), accountStateRoots(account));
   // Public's runner started from such a run replaces the state scope with the whole guard.
-  const nested = withHostPathGuard({ NODE_OPTIONS: online.NODE_OPTIONS, TMPDIR: "/tmp/run" }, account).NODE_OPTIONS;
+  const nested = withHostPathGuard({ NODE_OPTIONS: online.NODE_OPTIONS, TMPDIR: "/tmp/scratch" }, account).NODE_OPTIONS;
   assert.equal(nested.match(/test-host-path-guard/gu).length, 1, nested);
   assert.match(nested, /^--no-warnings --import=\S+\?run-tmpdir=/u);
 });
