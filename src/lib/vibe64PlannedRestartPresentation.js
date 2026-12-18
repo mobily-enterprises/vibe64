@@ -49,43 +49,40 @@ function plannedRestartPausedLabel(active, nowMs) {
     : "Paused: this workspace is restarting now";
 }
 
-// How much of a stopped command the banner shows; the AI's resume note in that session's chat has all of it.
-const COMMAND_SHOWN_MAX = 60;
-
 /**
- * A stopped command as a short piece of code: whole when it fits, else cut at its last space within COMMAND_SHOWN_MAX
- * (without one, after its last character that is not part of a word), with an ellipsis, so no word is cut.
- * @param {string} command
+ * What the restart stopped, each session named once with what stopped there: its operations by name and its commands
+ * counted ("Save and 2 commands in “Checkout form”"), never quoted; the session's AI was told the commands themselves.
+ * @param {Array<{ label: string, command?: string, sessionName: string }>} stopped
  */
-function plannedRestartCommandText(command) {
-  const text = String(command || "").replace(/\s+/gu, " ").trim();
-  if (text.length <= COMMAND_SHOWN_MAX) return `\`${text}\``;
-  const head = text.slice(0, COMMAND_SHOWN_MAX + 1);
-  const space = head.lastIndexOf(" ");
-  const end = space > 0 ? space : head.search(/\W\w*$/u) + 1;
-  return `\`${head.slice(0, end > 0 ? end : COMMAND_SHOWN_MAX).trimEnd()}…\``;
+function plannedRestartStoppedText(stopped) {
+  const sessions = new Map();
+  for (const { label, command, sessionName } of stopped) {
+    const session = sessions.get(sessionName) || sessions.set(sessionName, { labels: [], commands: 0 }).get(sessionName);
+    if (command === undefined) session.labels.push(label);
+    else session.commands += 1;
+  }
+  return [...sessions].map(([sessionName, { labels, commands }]) => {
+    const counted = commands === 1 ? "a command" : commands > 1 ? `${commands} commands` : "";
+    const what = [...labels, counted].filter(Boolean).join(" and ");
+    return sessionName ? `${what} in “${sessionName}”` : what;
+  }).join("; ");
 }
 
 /**
  * The calm message once after the restart: when, that nothing was lost, the AI that picked up where it left off, what
- * else the restart stopped, each named after its session, and, when the update changed the page's code, that Reload
- * gets it.
+ * else the restart stopped, session by session, and, when the update changed the page's code, that Reload gets it.
  * @param {{ restartedAt: string, sessions: number,
  *   stopped: Array<{ label: string, command?: string, sessionName: string }> }} restarted a stopped command's label is
  *   "the command" and its `command` the command itself
  * @param {{ updated?: boolean }} [options] `updated`: the server serves another client build than the page runs
  */
 function plannedRestartAfterText(restarted, { updated = false } = {}) {
-  const stopped = restarted.stopped.map(({ label, command, sessionName }) => {
-    const what = command === undefined ? label : `${label} ${plannedRestartCommandText(command)}`;
-    return sessionName ? `in the session “${sessionName}”, ${what}` : what;
-  });
   const resumed = restarted.sessions === 1 ? "The AI that was working picked up where it left off."
-    : restarted.sessions > 1 ? `The AI in the ${restarted.sessions} sessions that were working picked up where it left off.` : "";
+    : restarted.sessions > 1 ? `The AI in ${restarted.sessions} sessions picked up where it left off.` : "";
   return [
     `Restarted for an update at ${plannedRestartClock(restarted.restartedAt)}. Nothing was lost.`,
     resumed,
-    stopped.length ? `Stopped then: ${stopped.join("; ")}.` : "",
+    restarted.stopped.length ? `Stopped then: ${plannedRestartStoppedText(restarted.stopped)}.` : "",
     updated ? "Reload to get the latest version." : ""
   ].filter(Boolean).join(" ");
 }

@@ -80,12 +80,12 @@ told and are simply ended by the restart.
 
 Once the workspace is back, every page shows a green message, once:
 
-> Restarted for an update at 07:40. Nothing was lost. The AI that was working
-> picked up where it left off. Stopped then: in the session “Checkout form”,
-> the command `npm test`.
+> Restarted for an update at 07:40. Nothing was lost. The AI in 2 sessions
+> picked up where it left off. Stopped then: 2 commands in “Checkout form”; a
+> command in “Logs”.
 
-A long command shows as its beginning, cut between words with an ellipsis;
-the AI's note in that session's chat has the whole command.
+It names each session once and counts its stopped commands; the AI's note in
+that session's chat names the commands themselves.
 
 The restart keeps where the work was. The AI in each session whose turn was
 running resumes by itself, once, as the person who sent the request, told what

@@ -48,33 +48,31 @@ describe("planned restart words", () => {
     expect(plannedRestartAfterText({ restartedAt: restartAt, sessions: 2, stopped: [
       { label: "the command", command: "npm test", sessionName: "Checkout form" },
       { label: "Save", sessionName: "" }
-    ] })).toBe("Restarted for an update at 07:40. Nothing was lost. The AI in the 2 sessions that were working picked up " +
-      "where it left off. Stopped then: in the session “Checkout form”, the command `npm test`; Save.");
+    ] })).toBe("Restarted for an update at 07:40. Nothing was lost. The AI in 2 sessions picked up where it left off. " +
+      "Stopped then: a command in “Checkout form”; Save.");
     expect(plannedRestartAfterText({ restartedAt: restartAt, sessions: 0, stopped: [] }))
       .toBe("Restarted for an update at 07:40. Nothing was lost.");
   });
 
-  // 29 Nov 2026, after the planned restart at 17:42: the banner gave a 200-character cut of a long command, mid-word,
-  // with its session's name glued to the end ("...echo "NO MESSA (passes)").
-  it("shows a stopped command as a short piece of code, cut between words, after the session it ran in", () => {
-    const command = 'f=/srv/example-app/tmp/session-link/to-agent; s=$(stat -c %Y "$f"); for i in $(seq 1 110); do ' +
-      '[ "$(stat -c %Y "$f")" != "$s" ] && { echo "MESSAGE:"; cat "$f"; exit 0; }; sleep 15; done; echo "NO MESSAGE"';
-    expect(plannedRestartAfterText({ restartedAt: restartAt, sessions: 1, stopped: [
-      { label: "the command", command, sessionName: "passes" }
-    ] }, { updated: true })).toBe("Restarted for an update at 07:40. Nothing was lost. The AI that was working picked up " +
-      "where it left off. Stopped then: in the session “passes”, the command " +
-      "`f=/srv/example-app/tmp/session-link/to-agent; s=$(stat -c %Y…`. Reload to get the latest version.");
-    // Several stay readable, each after its session; a command without a space to cut at ends after a non-word
-    // character, and one that fits is whole.
-    expect(plannedRestartAfterText({ restartedAt: restartAt, sessions: 2, stopped: [
-      { label: "the command", command, sessionName: "passes" },
-      { label: "the command", command: `/srv/${"a".repeat(30)}/${"b".repeat(30)}/run.sh`, sessionName: "Logs" },
-      { label: "the command", command: "npm   run\nbuild", sessionName: "" },
-      { label: "Save", sessionName: "Checkout form" }
-    ] })).toBe("Restarted for an update at 07:40. Nothing was lost. The AI in the 2 sessions that were working picked up " +
-      "where it left off. Stopped then: in the session “passes”, the command " +
-      "`f=/srv/example-app/tmp/session-link/to-agent; s=$(stat -c %Y…`; in the session “Logs”, the command " +
-      `\`/srv/${"a".repeat(30)}/…\`; the command \`npm run build\`; in the session “Checkout form”, Save.`);
+  // 18 Dec 2026: after the restart at 10:21 the banner quoted each stopped command, cut at 60 characters
+  // ("the command `sleep 20; id=$(gh run list --workflow Verify --limit 1…`"), session by session: too much to read in
+  // a banner. It names each session once with what stopped there, commands counted; the session's AI was told the
+  // commands themselves.
+  it("names each session once with what stopped there, counting its commands and quoting none", () => {
+    const text = plannedRestartAfterText({ restartedAt: restartAt, sessions: 2, stopped: [
+      { label: "the command", command: "sleep 20; id=$(gh run list --workflow Verify --limit 1)", sessionName: "Distinct scan" },
+      { label: "the command", command: "for i in $(seq 1 18); do gh run view 1; done", sessionName: "Distinct scan" },
+      { label: "the command", command: "cd public && npm test", sessionName: "preview and tests" },
+      { label: "Save", sessionName: "Checkout form" },
+      { label: "the command", command: "npm run build", sessionName: "Checkout form" },
+      { label: "the command", command: "npm run lint", sessionName: "" }
+    ] }, { updated: true });
+    expect(text).toBe("Restarted for an update at 07:40. Nothing was lost. The AI in 2 sessions picked up where it left " +
+      "off. Stopped then: 2 commands in “Distinct scan”; a command in “preview and tests”; Save and a command in " +
+      "“Checkout form”; a command. Reload to get the latest version.");
+    expect(text).not.toMatch(/`/u);
+    expect(plannedRestartAfterText({ restartedAt: restartAt, sessions: 1, stopped: [] }))
+      .toBe("Restarted for an update at 07:40. Nothing was lost. The AI that was working picked up where it left off.");
   });
 
   it("ends with the reload when the update changed the page's code", () => {

@@ -101,9 +101,9 @@ page's same one-second clock turns it to "This workspace is restarting now",
 that it will be back in a moment, and the paused controls to "Paused: this
 workspace is restarting now", with no new read. Once afterwards it shows a
 green "Restarted for an update at HH:MM. Nothing was lost." with what stopped,
-each after its session ("in the session “Checkout form”, the command `npm
-test`"), a long command as its first 60 characters or so, cut at a space with an
-ellipsis (the AI's resume note has all of it), **Dismiss**, and, when JSKIT
+each session named once with what stopped there, its commands counted and never
+quoted ("Save and 2 commands in “Checkout form”"; the AI's resume note names
+the commands), **Dismiss**, and, when JSKIT
 realtime's served client build differs from the page's, "Reload to get the
 latest version." with **Reload**. That offer is JSKIT's client update, which
 `src/error.js` routes into this banner (`src/lib/vibe64ClientUpdateOffer.js`), so
