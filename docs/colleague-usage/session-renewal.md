@@ -61,8 +61,8 @@ Where the host saves it, the conversation Zap context or Renew left behind is
 compressed into one file in **Dashboard → Project files → Project Backups**,
 `ai-history-<session id>-<date>-<time>.tar.zst`, with its readable chat
 (`.chat.jsonl`), the AI tool's complete export and its own files. It is saved
-after the fresh conversation's first message, once no AI tool is still writing
-to it, and only then is the original removed; the chat says "Saved the previous
+once the fresh conversation is ready, without waiting for your next message,
+when no AI tool can still write to it, and only then is the original removed; the chat says "Saved the previous
 AI conversation to Project files → Project Backups (`ai-history-…`). It's kept
 14 days." Download it there before it expires.
 

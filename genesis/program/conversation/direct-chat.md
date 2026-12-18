@@ -2395,8 +2395,11 @@ Native terminal/goal entry waits until the successor has accepted its briefing.
 
 Neutral storage operations enumerate saved bindings and native-only candidates
 within evidenced homes/directories, including CLI-created chats and forks. They
-retire finalized archived histories or accepted predecessors only after a host
-callback proves preservation and exclusive ownership. Provider owners check the
+retire finalized archived histories or replaced predecessors only after a host
+callback proves preservation and exclusive ownership. A predecessor counts as
+replaced once its replacement is ready (its process closed, its binding released
+and nothing sent to it again), before the next message accepts its successor;
+each retired binding carries when it was left behind (`leftAt`). Provider owners check the
 entire native deletion family; matching a directory does not establish ownership.
 Codex retirement uses JSKIT's existing provider owner for the complete native
 family, saved-directory, status and rollout-file checks before preservation and

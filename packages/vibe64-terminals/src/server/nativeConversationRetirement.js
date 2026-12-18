@@ -36,7 +36,11 @@ function conversationRecordBindings(metadata, record, mainBindings) {
 }
 
 /**
- * Saved main bindings and acknowledged replacements. An archived session from
+ * Saved main bindings and replaced conversations. A replaced conversation is retired from the moment its replacement
+ * is ready (Zap context, Renew's handover): JSKIT has then closed its process, released the session's binding to it and
+ * refuses to send it anything again, so it is left behind even before the next message reaches its successor (when JSKIT
+ * lists it in `retiredConversations`). Each retired binding says when it was left behind (`leftAt`): its acceptance, or,
+ * before that, when its replacement was prepared. An archived session from
  * `withArchivedSession` also carries its temporary chat and AI task records, and
  * their native conversations join it: none continues after the archive (a renewal
  * carries none to its fresh session), and their saved history stays in it. An
@@ -49,8 +53,21 @@ function nativeConversationBindings(session, options = {}) {
   const bindings = (state?.retiredConversations || []).map((binding) => ({
     ...binding,
     engineId: binding.assistantSelection.engineId,
+    leftAt: binding.acceptedAt,
     retired: true
   }));
+  const replacement = state?.replacement;
+  const previous = replacement?.status === "ready" ? replacement.previous : null;
+  if (previous?.conversationId && !bindings.some((entry) => entry.conversationId === previous.conversationId &&
+      entry.engineId === previous.assistantSelection.engineId)) {
+    bindings.push({
+      ...previous,
+      engineId: previous.assistantSelection.engineId,
+      operationId: replacement.operationId,
+      leftAt: replacement.preparedAt,
+      retired: true
+    });
+  }
   if (retiredOnly) return bindings;
 
   for (const [key, conversationId] of Object.entries(metadata)) {

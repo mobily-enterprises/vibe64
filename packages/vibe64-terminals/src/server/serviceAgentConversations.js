@@ -192,7 +192,8 @@ function createServiceAgentConversations({
       });
       if (!archived && result?.ok === true) {
         const state = JSON.parse(await runtime.store.readMetadataValue(sessionId, "assistant_changeover"));
-        state.retiredConversations = state.retiredConversations.filter((entry) =>
+        // A predecessor retired before the next message reached its successor is not listed there yet.
+        state.retiredConversations = (state.retiredConversations || []).filter((entry) =>
           entry.conversationId !== binding.conversationId || entry.assistantSelection.engineId !== binding.engineId);
         await runtime.store.writeMetadataValue(sessionId, "assistant_changeover", JSON.stringify(state));
       }

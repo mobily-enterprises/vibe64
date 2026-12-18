@@ -123,6 +123,25 @@ test("saved inventory separates main bindings from acknowledged predecessors and
     [["retired", "openai"], ["routed", "openai"], ["older", "zai-coding-plan"]]);
 });
 
+// 18 Dec 2026, whs2 on pass: a conversation zapped while its session had failed stayed on disk (25 GB) with nothing to
+// retire it: until the next message reached the successor it was in no binding list, as its binding was released.
+test("a replaced conversation is retired from the moment its replacement is ready, left at its preparation", () => {
+  const claude = { engineId: "claude", modelProviderId: "" };
+  const previous = { conversationId: "zapped", assistantSelection: claude, modelProviderId: "", workdir: "/source" };
+  const ready = { metadata: { assistant_changeover: JSON.stringify({ replacement: { operationId: "zap-2", engineId: "claude",
+    status: "ready", previous, preparedAt: "2026-12-18T03:28:00.000Z" }, retiredConversations: [{ ...previous,
+    conversationId: "accepted", operationId: "zap-1", acceptedAt: "2026-12-17T10:30:05.000Z" }] }) } };
+  assert.deepEqual(nativeConversationBindings(ready, { retiredOnly: true }).map((row) => [row.conversationId, row.leftAt, row.retired]),
+    [["accepted", "2026-12-17T10:30:05.000Z", true], ["zapped", "2026-12-18T03:28:00.000Z", true]]);
+  // An archive retires it too, though its binding was released.
+  assert.deepEqual(nativeConversationBindings({ ...ready, archived: true }).map((row) => row.conversationId), ["accepted", "zapped"]);
+  // A replacement still preparing leaves its conversation current; an accepted one lists it once.
+  const preparing = JSON.parse(ready.metadata.assistant_changeover);
+  preparing.replacement.status = "preparing";
+  assert.deepEqual(nativeConversationBindings({ metadata: { assistant_changeover: JSON.stringify(preparing) } }, { retiredOnly: true })
+    .map((row) => row.conversationId), ["accepted"]);
+});
+
 test("an archived session's temporary chats and AI tasks join its bindings in the main chat's directory and Codex home", () => {
   const codex = { engineId: "codex", modelId: "gpt" };
   const claudeId = "0b5b8c55-0000-4000-8000-000000000001";
