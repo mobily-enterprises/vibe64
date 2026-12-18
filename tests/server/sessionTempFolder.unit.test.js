@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, lutimes, mkdir, mkdtemp, open, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +9,7 @@ import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
 import { PROJECT_SLUG_MAX_LENGTH } from "@local/vibe64-core/shared/projectSlug";
 import {
   assertSessionTempRootFits,
+  expireSessionTempFiles,
   prepareSessionTempFolder,
   removeSessionTempFolder
 } from "@local/vibe64-runtime/server/sessionTempFolder";
@@ -320,4 +321,83 @@ test("the host helper gives a session's temporary folder only to the workspace's
     otherWorkspace, path.join(workspaceTemp, "v64s-0123456789ad")]) {
     assert.equal(cwd(refused), "", refused);
   }
+});
+
+// Whatever a session's commands cache in their TMPDIR (Node's compile cache, Python's, Go's, pip's...) goes once it has
+// gone unused for a day; what was written or read within the day, or is held open, stays; links are never followed.
+test("a session's temporary folder loses what went unused for a day, whatever made it, and keeps what is in use", async (t) => {
+  const root = await withRoot(t);
+  const day = 86_400_000;
+  const nowMs = Math.floor(Date.now() / 1000) * 1000;
+  const old = new Date(nowMs - 2 * day);
+  const recent = new Date(nowMs - 60_000);
+  const session = path.join(root, "v64s-0123456789ab");
+  const write = async (file, text, { atime = old, mtime = old } = {}) => {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, text);
+    await utimes(file, atime, mtime);
+  };
+  const aged = (folder) => utimes(folder, old, old);
+  const gone = async (target) => assert.equal(await lstat(target).then(() => true, () => false), false, `${target} is gone`);
+
+  // Node's compile cache entry and a non-Node cache (Go's build cache), both old, each alone in an old folder.
+  await write(path.join(session, "node-compile-cache/v22-x64/aaaa/entry"), "compiled");
+  await write(path.join(session, "go-build/3f/3f00-d"), "object");
+  // Python's bytecode in an old project copy, beside a fresh file in the same folder.
+  await write(path.join(session, "work/__pycache__/mod.cpython-312.pyc"), "bytecode");
+  await write(path.join(session, "work/fresh.txt"), "written now", { atime: recent, mtime: recent });
+  // Written long ago but read today: still in use.
+  await write(path.join(session, "pip/http/read-today"), "wheel", { atime: recent, mtime: old });
+  // An old link to an old file outside, and an old empty folder.
+  const outside = path.join(root, "outside/old-file");
+  await write(outside, "not the session's");
+  await symlink(outside, path.join(session, "pip/link"));
+  await lutimes(path.join(session, "pip/link"), old, old);
+  await mkdir(path.join(session, "empty/inner"), { recursive: true });
+  // A folder of the workspace's temporary folder that is not a session's is its producer's.
+  await write(path.join(root, "other/node-compile-cache/entry"), "someone else's");
+  for (const folder of ["node-compile-cache/v22-x64/aaaa", "node-compile-cache/v22-x64", "node-compile-cache", "go-build/3f",
+    "go-build", "work/__pycache__", "empty/inner", "empty"]) await aged(path.join(session, folder));
+
+  const preview = await expireSessionTempFiles({ temporaryRoot: root, dryRun: true });
+  assert.equal(preview.removed, 0);
+  assert.ok(preview.eligibleBytes > 0);
+  // Seen with lstat, which leaves its atime as it is (a read would make it recent again).
+  assert.ok((await lstat(path.join(session, "go-build/3f/3f00-d"))).isFile());
+
+  const result = await expireSessionTempFiles({ temporaryRoot: root });
+  assert.deepEqual(result.issues, []);
+  assert.equal(result.removed, preview.eligibleCount);
+  assert.equal(result.reclaimedBytes, preview.eligibleBytes);
+  assert.equal(result.retained, 2);
+  for (const removed of ["node-compile-cache", "go-build", "work/__pycache__", "empty"]) await gone(path.join(session, removed));
+  assert.equal(await readFile(path.join(session, "work/fresh.txt"), "utf8"), "written now");
+  assert.equal(await readFile(path.join(session, "pip/http/read-today"), "utf8"), "wheel");
+  assert.ok((await lstat(path.join(session, "pip/link"))).isSymbolicLink());
+  assert.equal(await readFile(outside, "utf8"), "not the session's");
+  assert.equal((await stat(outside)).mtimeMs, old.getTime());
+  assert.equal(await readFile(path.join(root, "other/node-compile-cache/entry"), "utf8"), "someone else's");
+  assert.ok((await lstat(session)).isDirectory(), "the session's folder itself stays");
+});
+
+test("a file held open in a session's temporary folder stays however old it is, and a linked session folder is not entered", async (t) => {
+  if (process.platform !== "linux") return t.skip("open files are read from /proc");
+  const root = await withRoot(t);
+  const old = new Date(Date.now() - 2 * 86_400_000);
+  const held = path.join(root, "v64s-0123456789ab/held");
+  await mkdir(path.dirname(held));
+  await writeFile(held, "open");
+  const handle = await open(held, "r");
+  t.after(() => handle.close());
+  await utimes(held, old, old);
+  const elsewhere = path.join(root, "elsewhere/old");
+  await mkdir(path.dirname(elsewhere));
+  await writeFile(elsewhere, "not a session's");
+  await utimes(elsewhere, old, old);
+  await symlink(path.dirname(elsewhere), path.join(root, "v64s-ba9876543210"));
+
+  const result = await expireSessionTempFiles({ temporaryRoot: root });
+  assert.deepEqual([result.removed, result.retained, result.issues], [0, 1, []]);
+  assert.equal(await readFile(held, "utf8"), "open");
+  assert.equal(await readFile(elsewhere, "utf8"), "not a session's");
 });

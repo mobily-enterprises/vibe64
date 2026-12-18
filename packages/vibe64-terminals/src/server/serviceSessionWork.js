@@ -291,6 +291,28 @@ async function upkeepAfterSessionWork({ project, sessionWorkExecution, upkeep },
 }
 
 /**
+ * The service's Git upkeep of an idle session's repositories, for a host's periodic pass rather than after a Save or
+ * Update: it takes the session's agent-write lock without waiting, which every Save, Update and repository write holds
+ * for its whole run, and runs only when it gets it and no agent run is active. The lock goes once the upkeep is admitted:
+ * like the upkeep after a Save, it runs beside later work, kept safe by Git's own locks (sessionRepositoryUpkeep.js).
+ * Its (sessionId, { runtime? }) answers `{ status: "busy", repositories: [] }`, or `{ status: "ran", repositories }`,
+ * each upkeepSessionRepositories result (`{ repositoryPath, maintenance, cleanup }`, or `{ repositoryPath, error }`).
+ * @param {{ project: ProjectService, sessionAccess: ServiceSessionAccess, sessionWorkExecution: Function,
+ *   upkeep: { start: Function } }} dependencies
+ */
+function idleSessionUpkeep({ project, sessionAccess, sessionWorkExecution, upkeep }) {
+  return async (sessionId, input = {}) => {
+    const admitted = await sessionAccess.runMainAgentWrite(sessionId, { runtime: input.runtime }, async (context) => {
+      if (!context.session || sessionIsClosing(context.session) || sessionHasActiveAgentRun(context.session)) return null;
+      const { execution, session } = await sessionWorkExecution(sessionId, { ...context, vibe64User: null }, "git-upkeep");
+      return { project: await project.readCurrentProject(), runCommand: execution.runCommand, session };
+    }, { operation: "idle-git-upkeep" });
+    if (!admitted || admitted.ok === false) return { status: "busy", repositories: [] };
+    return { status: "ran", repositories: await upkeep.start(sessionId, async () => admitted) };
+  };
+}
+
+/**
  * A session's work in its repository and its connected copies: the work execution, saving and its
  * recovery, updates, pull requests, the session source and its exclusive reads, and the Git command
  * actor.
@@ -324,6 +346,7 @@ function createServiceSessionWork({
   const logCacheMaintenance = (operationId, sessionId) => cacheMaintenanceLog(logger, operationId, sessionId);
   const upkeep = createRepositoryUpkeep({ logger, state });
   const upkeepAfter = (sessionId, input, work) => upkeepAfterSessionWork({ project, sessionWorkExecution, upkeep }, sessionId, input, work);
+  const upkeepIdleSessionRepositories = idleSessionUpkeep({ project, sessionAccess, sessionWorkExecution, upkeep });
   const recordSessionSaveMessage = (sessionId, input) =>
     recordSaveMessageWithTrees({ codexGitCommand, env, project, sessionAccess, sessionWorkExecution }, sessionId, input);
 
@@ -901,7 +924,8 @@ function createServiceSessionWork({
     runSessionSourceReadExclusive,
     saveSessionWork,
     sessionWorkExecution,
-    updateSessionWork
+    updateSessionWork,
+    upkeepIdleSessionRepositories
   });
 }
 

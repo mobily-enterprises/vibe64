@@ -9,7 +9,7 @@ import { throwIfAgentWriteBusy } from "@local/vibe64-runtime/server/agentWriteLo
 import { vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import { createPreviewDiagnosticRecorder } from "./previewDiagnostics.js";
 import { createAssistantRouting } from "./assistantRouting.js";
-import { NO_CHECK_RUNNER } from "./planItemChecks.js";
+import { NO_CHECK_RUNNER, sweepPlanCheckCopies } from "./planItemChecks.js";
 import { createTurnShellRuns } from "./wholeSuiteRuns.js";
 import { createSessionConversations } from "./sessionConversations.js";
 import { discardAssistantChangeoverMessage, requireCompletedConversationRewind, requireOwnDeliveryResult } from "./assistantChangeover.js";
@@ -173,6 +173,32 @@ function serviceProviderUsage({ state, codexProviderConnections, logger, fetchPr
     logger,
     fetchImpl: fetchProviderUsage
   });
+}
+
+/**
+ * The service's sweep of a session's plan-check copies no running item check owns (planItemChecks.js), for a host's
+ * upkeep: (sessionId, { runtime?, session? }) answers { removed: [{ path, bytes }], kept: [{ path, reason }],
+ * errors: [{ path, error }] }, the caller's runtime and session used when given, else fresh reads.
+ * @param {import("./types.js").ServiceSessionAccess} sessionAccess
+ */
+function planCheckCopiesSweep(sessionAccess) {
+  return async (sessionId, options = {}) => {
+    const { session } = await sessionAccess.sessionContext(sessionId, options);
+    return session ? sweepPlanCheckCopies(session) : { removed: [], kept: [], errors: [] };
+  };
+}
+
+/**
+ * A host's periodic upkeep of a session: the sweep of its plan-check copies (planCheckCopiesSweep), and Git's upkeep
+ * of its repositories while it is idle (serviceSessionWork.js's upkeepIdleSessionRepositories).
+ * @param {import("./types.js").ServiceSessionAccess} sessionAccess
+ * @param {{ upkeepIdleSessionRepositories: Function }} sessionWork
+ */
+function sessionUpkeep(sessionAccess, sessionWork) {
+  return {
+    sweepPlanCheckCopies: planCheckCopiesSweep(sessionAccess),
+    upkeepIdleSessionRepositories: sessionWork.upkeepIdleSessionRepositories
+  };
 }
 
 /**
@@ -614,7 +640,6 @@ function createService({
   const { ensureAgentSession, putFirst } = createRestartResumeQueue({ assistant, sessionAccess, serverRun });
   // Vibe64's note to Main chat's AI: Update and Save's, and the command services' note of a turn's repeated commands.
   const noteMainChat = createMainChatNote({ assistantContext, logger, sendAgentMessage: assistant.sendAgentMessage, sessionAgent });
-  const hostSlots = createServiceHostSlots({ state });
 
   const terminalControls = createTerminalControls({
     readAgentScreen: (sessionId, terminalSessionId, options) => terminals.readAgentTerminal(sessionId, terminalSessionId, options),
@@ -648,7 +673,7 @@ function createService({
     startTemporaryConversationTurn: assistant.startTemporaryConversationTurn,
     readClaudeAccountStatus,
     recordPreviewDiagnostic: terminals.recordPreviewDiagnostic,
-    ...hostSlotSurface(hostSlots),
+    ...hostSlotSurface(createServiceHostSlots({ state })),
     createSessionSource: sessionWork.createSessionSource,
     prepareWorkspaceSetup: workspacePreparation.prepareWorkspaceSetup,
     prepareRenewalWorkspaceSetup: workspacePreparation.prepareRenewalWorkspaceSetup,
@@ -789,6 +814,7 @@ function createService({
     readOutputResult: terminals.readOutputResult,
     removeOutputResultsForSession: terminals.removeOutputResultsForSession,
     removeSessionCommandHelpers: terminals.removeSessionCommandHelpers,
+    ...sessionUpkeep(sessionAccess, sessionWork),
     prepareSessionCommandEnvironment,
     selectPreviewIdentity: terminals.selectPreviewIdentity,
     verifyPreviewIdentity: terminals.verifyPreviewIdentity,

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { execFile } from "node:child_process";
 import path from "node:path";
@@ -10,7 +10,7 @@ import {
   readItemChecks, readWorkPlan, readWorkPlanPage, writeItemCheck, writePlanState
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import {
-  NO_CHECK_RUNNER, assertCheckRunner, namedCheckRecord, playwrightTestDir, recordNamedCheck, wholeCheckRefusal
+  NO_CHECK_RUNNER, assertCheckRunner, namedCheckRecord, playwrightTestDir, recordNamedCheck, sweepPlanCheckCopies, wholeCheckRefusal
 } from "../../packages/vibe64-terminals/src/server/planItemChecks.js";
 import { rememberAfterPlanBase } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
 
@@ -197,6 +197,73 @@ for (const recorded of [true, false]) {
     assert.equal((await inCopy("worktree", "list")).split("\n").length, 1, "the copy keeps no worktree");
   });
 }
+
+// A plan check's copy is removed in its check's own finally, so a restart, a crash or a killed process left it: on one
+// session, copies from earlier runs, real worktrees, in check-copies and in the source's .worktrees as before 8 Dec 2026.
+async function leftoverCopies(f) {
+  const git = async (...args) => (await promisify(execFile)("git", args, { cwd: f.source.source })).stdout.trim();
+  const checkCopies = path.join(path.dirname(f.source.source), "check-copies");
+  const leftovers = [path.join(checkCopies, "plan-check-0badc0de"), path.join(f.source.source, ".worktrees", "plan-check-1badc0de")];
+  for (const folder of leftovers) await git("worktree", "add", "--quiet", "--detach", folder, "HEAD");
+  const connected = `${leftovers[0]}-connected`;
+  await mkdir(path.join(connected, "lib"), { recursive: true });
+  await writeFile(path.join(connected, "lib", "lib.js"), "export const lib = {};\n");
+  // An agent's own worktree beside them, which is never Vibe64's.
+  const helper = path.join(f.source.source, ".worktrees", "helper");
+  await git("worktree", "add", "--quiet", "--detach", helper, "HEAD");
+  const worktrees = async () => (await git("worktree", "list", "--porcelain")).split("\n")
+    .filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length)).sort();
+  return { checkCopies, leftovers: [...leftovers, connected], helper, worktrees };
+}
+const exists = (folder) => stat(folder).then(() => true, () => false);
+
+test("a plan check's copy left by an earlier run is removed by the next check, old and new layouts, and never another .worktrees folder", async (t) => {
+  const { f, check } = await world(t, "`tests/form.test.js`", { onBase: ["tests/form.test.js"] });
+  const { checkCopies, leftovers, helper, worktrees } = await leftoverCopies(f);
+  assert.equal((await check(1)).check.passed, true);
+  for (const folder of leftovers) assert.equal(await exists(folder), false, `${folder} is removed`);
+  assert.deepEqual(await readdir(path.join(f.source.source, ".worktrees")), ["helper"]);
+  assert.deepEqual(await readdir(checkCopies), [], "the check's own copy is gone too");
+  assert.deepEqual(await worktrees(), [f.source.source, helper].sort(), "Git keeps no worktree of a removed copy");
+});
+
+test("the sweep removes leftover plan-check copies with their bytes, keeps the copy a running check owns, and never another .worktrees folder", async (t) => {
+  // The run before the change waits at a gate while the sweep runs: its copy is in use.
+  const inner = fakeRunner();
+  let open;
+  let reach;
+  const gate = new Promise((resolve) => { open = resolve; });
+  const reached = new Promise((resolve) => { reach = resolve; });
+  const runner = {
+    runs: inner.runs,
+    async runNamedFiles(request) {
+      if (request.red) {
+        reach(request.cwd);
+        await gate;
+      }
+      return inner.runNamedFiles(request);
+    },
+    runWhole: inner.runWhole
+  };
+  const { f, check } = await world(t, "`tests/form.test.js`", { runner, onBase: ["tests/form.test.js"] });
+  const running = check(1);
+  const inUse = await reached;
+  const { checkCopies, leftovers, helper, worktrees } = await leftoverCopies(f);
+  const swept = await sweepPlanCheckCopies(f.context.session);
+  assert.deepEqual(swept.errors, []);
+  assert.deepEqual(swept.removed.map((entry) => entry.path).sort(), [...leftovers].sort());
+  for (const entry of swept.removed) assert.ok(entry.bytes > 0, `${entry.path} says what it freed`);
+  assert.deepEqual(swept.kept.map((entry) => entry.path), [inUse], "the running check's copy is kept");
+  assert.equal(await exists(path.join(inUse, "form.js")), true);
+  assert.equal(await exists(helper), true, "an agent's own worktree is never touched");
+  assert.deepEqual(await worktrees(), [f.source.source, helper, inUse].sort());
+  open();
+  assert.equal((await running).check.passed, true);
+  assert.deepEqual(await worktrees(), [f.source.source, helper].sort());
+  // Nothing left: the sweep removes the empty check-copies folder too.
+  assert.deepEqual(await sweepPlanCheckCopies(f.context.session), { removed: [], kept: [], errors: [] });
+  assert.equal(await exists(checkCopies), false);
+});
 
 test("a test that passes before the change too proves nothing: the item stays Built and says so", async (t) => {
   const { f, check } = await world(t, "`tests/form.test.js`", { runner: fakeRunner({ always: true }), onBase: ["tests/form.test.js"] });

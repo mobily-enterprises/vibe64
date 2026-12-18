@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdir, open, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, open, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -240,5 +240,136 @@ test("the server's stop ends a running upkeep at once, and the next upkeep clear
     assert.ok(await packCount(gitDir) <= 2);
     await git(sourcePath, ["fsck", "--no-progress", "--no-dangling"]);
     assert.equal(await git(sourcePath, ["rev-list", "--count", tip]), String(MANY_PACKS));
+  });
+});
+
+const HOUR_MS = 60 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
+
+async function age(file, ms) {
+  const when = new Date(Date.now() - ms);
+  await utimes(file, when, when);
+}
+
+function looseObject(sourcePath, id) {
+  return path.join(sourcePath, ".git", "objects", id.slice(0, 2), id.slice(2));
+}
+
+/**
+ * A small source with what Git's own gc would have removed and maintenance's geometric repack leaves: a killed repack's
+ * partial pack, its `.tmp-<pid>-pack` files and ref snapshot (two hours old), one partial pack still being written, an
+ * unreachable loose object three weeks old and one an hour old, and a reachable loose object three weeks old.
+ */
+async function sourceWithLeftovers(root) {
+  const sourcePath = path.join(root, "source");
+  await mkdir(sourcePath, { recursive: true });
+  await git(sourcePath, ["init", "--initial-branch=main"]);
+  await writeFile(path.join(sourcePath, "app.txt"), "kept\n");
+  await git(sourcePath, ["add", "app.txt"]);
+  await git(sourcePath, ["-c", "maintenance.auto=false", "commit", "-m", "one"]);
+  const gitDir = path.join(sourcePath, ".git");
+  const packRoot = path.join(gitDir, "objects", "pack");
+  await mkdir(packRoot, { recursive: true });
+  const old = [
+    [path.join(packRoot, "tmp_pack_KmQ8Cx"), "partial pack\n"],
+    [path.join(packRoot, ".tmp-4242-pack-0123abcd.pack"), "partial geometric pack\n"],
+    [path.join(gitDir, "objects", "bitmap-ref-tips_jDkBpP"), "refs snapshot\n"]
+  ];
+  for (const [file, content] of old) {
+    await writeFile(file, content);
+    await age(file, 2 * HOUR_MS);
+  }
+  const writing = path.join(packRoot, "tmp_pack_Fresh1");
+  await writeFile(writing, "being written\n");
+  const reachable = looseObject(sourcePath, await git(sourcePath, ["rev-parse", "HEAD:app.txt"]));
+  await age(reachable, 21 * DAY_MS);
+  const hashed = async (content) => {
+    const written = execFileAsync("git", ["hash-object", "-w", "--stdin"], { cwd: sourcePath, encoding: "utf8" });
+    written.child.stdin.end(content);
+    return looseObject(sourcePath, (await written).stdout.trim());
+  };
+  const expired = await hashed("unreachable, past its grace\n");
+  await age(expired, 21 * DAY_MS);
+  const recent = await hashed("unreachable, within its grace\n");
+  await age(recent, HOUR_MS);
+  const leftovers = old.map(([file, content]) => ({ bytes: Buffer.byteLength(content), path: file }));
+  return { expired, gitDir, old: leftovers, reachable, recent, sourcePath, writing };
+}
+
+test("upkeep removes a killed repack's leftovers and unreachable objects past their grace, and keeps the rest", async () => {
+  await withTemporaryRoot(async (root) => {
+    const source = await sourceWithLeftovers(root);
+    const requests = [];
+    const runGit = (args, options) => {
+      requests.push(args);
+      return runCommand({ args, command: "git", cwd: options.cwd });
+    };
+
+    const result = await upkeepGitRepository({ repositoryPath: source.sourcePath, runGit });
+
+    assert.equal(result.maintenance, "ran");
+    assert.equal(result.cleanup.holder, null);
+    const byPath = (left, right) => left.path.localeCompare(right.path);
+    assert.deepEqual([...result.cleanup.leftovers].sort(byPath), [...source.old].sort(byPath));
+    for (const leftover of source.old) assert.equal(await exists(leftover.path), false, leftover.path);
+    assert.equal(await exists(source.writing), true, "a partial pack still being written stays");
+    assert.equal(await exists(source.expired), false, "an unreachable object past its grace is pruned");
+    assert.equal(await exists(source.recent), true, "an unreachable object within its grace stays");
+    assert.equal(await exists(source.reachable), true, "a reachable object stays, however old");
+    assert.equal(result.cleanup.pruned.count, 1);
+    assert.ok(result.cleanup.pruned.bytes > 0);
+    assert.ok(requests.some(args => args[0] === "prune" && args.includes("--expire=2.weeks.ago")));
+    await git(source.sourcePath, ["fsck", "--no-progress", "--no-dangling"]);
+    assert.equal(await git(source.sourcePath, ["show", "HEAD:app.txt"]), "kept");
+  });
+});
+
+test("nothing is cleaned while a process holds the repository: a held lock, or a Git with its partial pack open", async (t) => {
+  await withTemporaryRoot(async (root) => {
+    const source = await sourceWithLeftovers(root);
+    const requests = [];
+    const runGit = (args, options) => {
+      requests.push(args);
+      return runCommand({ args, command: "git", cwd: options.cwd });
+    };
+    const holdOpen = async (file) => {
+      const handle = await open(file, "a");
+      const holding = spawn("sleep", ["600"], { stdio: ["ignore", handle.fd, "ignore"] });
+      await handle.close();
+      const ended = once(holding, "exit");
+      t.after(() => holding.kill("SIGKILL"));
+      return async () => {
+        holding.kill("SIGKILL");
+        await ended;
+      };
+    };
+    const untouched = async () => {
+      for (const leftover of source.old) assert.equal(await exists(leftover.path), true, leftover.path);
+      assert.equal(await exists(source.expired), true);
+      assert.equal(requests.some(args => args[0] === "prune"), false);
+    };
+
+    // A lock a live process holds: maintenance waits, and so does every cleaning.
+    const lock = path.join(source.gitDir, "objects", "pack", "multi-pack-index.lock");
+    await writeFile(lock, "");
+    const releaseLock = await holdOpen(lock);
+    const held = await upkeepGitRepository({ repositoryPath: source.sourcePath, runGit });
+    assert.equal(held.maintenance, "held");
+    await untouched();
+    await releaseLock();
+    await rm(lock);
+
+    // No lock, but a process writing inside the Git folder: maintenance runs, nothing is removed.
+    const releasePack = await holdOpen(source.old[0].path);
+    const ran = await upkeepGitRepository({ repositoryPath: source.sourcePath, runGit });
+    assert.equal(ran.maintenance, "ran");
+    assert.ok(ran.cleanup.holder);
+    assert.deepEqual(ran.cleanup.leftovers, []);
+    await untouched();
+    await releasePack();
+
+    const cleaned = await upkeepGitRepository({ repositoryPath: source.sourcePath, runGit });
+    assert.equal(cleaned.cleanup.leftovers.length, source.old.length);
+    assert.equal(await exists(source.expired), false);
   });
 });

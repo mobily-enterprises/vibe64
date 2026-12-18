@@ -1280,6 +1280,11 @@ Push of that upstream stay with the original folder.
   (its clone, and each refresh for one made before), and the initial project's
   temporary repository (`gitUpkeep.js`'s `GIT_CLONE_MAINTENANCE_OFF_ARGS` and
   `GIT_MAINTENANCE_OFF_CONFIG_ARGS`, the one place that names the setting).
+  When no process holds the repository, the upkeep also removes what a killed
+  repack left (`objects/pack/tmp_*`, `.tmp-*-pack*`, `objects/bitmap-ref-tips_*`
+  an hour old) and prunes unreachable objects older than two weeks.
+  `upkeepIdleSessionRepositories` runs it for a session at a host's request
+  when no agent run, Save or Update is going.
   Vibe64 runs the upkeep itself (`upkeepSessionRepositories` in
   `sessionRepositoryUpkeep.js`) once a Save, an Update, their recoveries or
   the pull-request Save has answered (`upkeepAfterSessionWork` in

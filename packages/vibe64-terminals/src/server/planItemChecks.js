@@ -3,7 +3,8 @@
 // files` entry: namedFilesPlan, the runner's own listing first), on the host's check runner. An item that adds
 // behaviour runs red first: the same files on a worktree of the commit the plan's changes start from (the after-plan
 // base), in the session's folder beside its source (check-copies/<name>, sessionCheckCopiesPath), never inside the
-// project, and removed after, with the session's Stack so both runs
+// project, and removed after (a copy its check left, ended by a restart or a crash, goes with the next check or a host's
+// sweep, sweepPlanCheckCopies, never while a running check owns it), with the session's Stack so both runs
 // route alike, and the session's installed dependencies, never changed, where they must fail; a file new in the plan
 // fails there without a run. Green runs first, on the
 // session's tree. A red run that ran nothing says why on the item. Only that record makes the item "Built, tests pass";
@@ -14,7 +15,7 @@
 // The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
 // supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
 // (wholeCheckRefusal), and a named-files check that already passed on the same tree (namedCheckRecord).
-import { link, lstat, mkdir, readFile, readdir, readlink, stat, symlink } from "node:fs/promises";
+import { link, lstat, mkdir, readFile, readdir, readlink, rmdir, stat, symlink } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import {
@@ -357,15 +358,18 @@ function newPartFiles(green, current, based) {
  */
 async function withPreChangeWorktree(sourceRoot, base, files, run, readStack, starts = []) {
   const copies = sessionCheckCopiesPath(sourceRoot);
-  await mkdir(copies, { recursive: true });
   const folder = path.join(copies, `plan-check-${randomUUID().slice(0, 8)}`);
-  const added = await sourceGit(sourceRoot, ["worktree", "add", "--detach", folder, base]);
-  if (!added.ok) throw new Error(`Git could not make a worktree of ${base}: ${added.stdout}`.trim());
+  // Owned before anything is made, so no sweep (this check's own, another's, the host's hourly one) takes it.
+  const owned = ownCheckCopy(sourceRoot, folder);
   const connected = [];
-  // Only what the source holds: a runner's name for another checkout's file is that runner's to find.
-  const held = [];
-  for (const file of [...CURRENT_STACK, ...files]) if (await isSourceFile(sourceRoot, file)) held.push(file);
   try {
+    await sweepCheckCopies(sourceRoot, starts);
+    await mkdir(copies, { recursive: true });
+    const added = await sourceGit(sourceRoot, ["worktree", "add", "--detach", folder, base]);
+    if (!added.ok) throw new Error(`Git could not make a worktree of ${base}: ${added.stdout}`.trim());
+    // Only what the source holds: a runner's name for another checkout's file is that runner's to find.
+    const held = [];
+    for (const file of [...CURRENT_STACK, ...files]) if (await isSourceFile(sourceRoot, file)) held.push(file);
     // The base's own Verification, read before the session's Stack is put there.
     const based = await readStack(folder).then((checks) => checks.verification || [], () => null);
     for (const file of held) {
@@ -387,14 +391,159 @@ async function withPreChangeWorktree(sourceRoot, base, files, run, readStack, st
     const answer = await run(folder, based, connected.map(({ name, there }) => ({ name, path: there })));
     return dependencies && answer ? { ...answer, dependencies } : answer;
   } finally {
+    // What can't be removed now stays for the next sweep, which says why; the check's own answer is not lost to it.
+    const left = (promise) => promise.catch(() => null);
     for (const start of connected) {
-      await sourceGit(start.path, ["worktree", "remove", "--force", start.there]);
-      await sourceGit(start.path, ["worktree", "prune"]);
+      await left(removeWorktree(start.path, start.there));
+      await left(pruneWorktrees(start.path));
     }
-    await removeTree(`${folder}-connected`);
-    await sourceGit(sourceRoot, ["worktree", "remove", "--force", folder]);
-    await sourceGit(sourceRoot, ["worktree", "prune"]);
+    await left(removeWorktree(sourceRoot, `${folder}-connected`, { registered: false }));
+    await left(removeWorktree(sourceRoot, folder));
+    await left(pruneWorktrees(sourceRoot));
+    owned.release();
   }
+}
+
+// The copies a plan check makes: `plan-check-<8 hex>` and its `-connected` folder, in the session's check-copies (since
+// 8 Dec 2026), or inside the source's .worktrees before then. Only these names are Vibe64's in .worktrees: an agent's
+// own worktrees live there too.
+const PLAN_CHECK_COPY = /^plan-check-[0-9a-f]{8}(?:-connected)?$/u;
+const LEGACY_CHECK_COPIES_FOLDER = ".worktrees";
+// The copy folders each session's running item checks own, by the session's source: a sweep never takes one.
+// readable-check: allow no-process-state - per-process: the copies this process's running item checks made and own
+const ownedCheckCopies = new Map();
+
+/** Records `folder` (and its `-connected` folder) as owned by a running check of the session at `sourceRoot`. */
+function ownCheckCopy(sourceRoot, folder) {
+  const owned = ownedCheckCopies.get(sourceRoot) || new Set();
+  ownedCheckCopies.set(sourceRoot, owned.add(folder));
+  return {
+    release() {
+      owned.delete(folder);
+      if (owned.size === 0 && ownedCheckCopies.get(sourceRoot) === owned) ownedCheckCopies.delete(sourceRoot);
+    }
+  };
+}
+
+const isOwned = (sourceRoot, folder) => ownedCheckCopies.get(sourceRoot)?.has(folder.replace(/-connected$/u, "")) === true;
+
+/** The bytes a tree takes on disk, each file once, never following a link. */
+async function treeBytes(target) {
+  const seen = new Set();
+  const walk = async (entry) => {
+    const found = await lstat(entry).catch(() => null);
+    if (!found || seen.has(`${found.dev}:${found.ino}`)) return 0;
+    seen.add(`${found.dev}:${found.ino}`);
+    const own = Number.isInteger(found.blocks) ? found.blocks * 512 : found.size;
+    if (!found.isDirectory()) return own;
+    const names = await readdir(entry).catch(() => []);
+    let total = own;
+    for (const name of names) total += await walk(path.join(entry, name));
+    return total;
+  };
+  return walk(target);
+}
+
+/** The repository a linked worktree at `folder` belongs to, from its `.git` file; "" when it names none. */
+async function worktreeRepository(folder) {
+  const pointer = await readFile(path.join(folder, ".git"), "utf8").catch(() => "");
+  const gitdir = /^gitdir: (.+)$/mu.exec(pointer)?.[1]?.trim() || "";
+  const marker = `${path.sep}.git${path.sep}worktrees${path.sep}`;
+  const at = gitdir.lastIndexOf(marker);
+  return at > 0 ? gitdir.slice(0, at) : "";
+}
+
+/** `git worktree prune` in `repository`, throwing what Git said when it fails. */
+async function pruneWorktrees(repository) {
+  const pruned = await sourceGit(repository, ["worktree", "prune"]);
+  if (!pruned.ok) throw new Error(`git worktree prune failed in ${repository}: ${pruned.stdout}`.trim());
+}
+
+/**
+ * Removes the worktree `folder` of `repository` (`git worktree remove --force`), then whatever is left of it, throwing
+ * what each said when the folder can't be removed. A folder that is no registered worktree (`registered: false`, a
+ * `-connected` folder holding other repositories' worktrees) is removed as a tree.
+ */
+async function removeWorktree(repository, folder, { registered = true } = {}) {
+  const removed = registered ? await sourceGit(repository, ["worktree", "remove", "--force", folder]) : { ok: true };
+  try {
+    await removeTree(folder);
+  } catch (error) {
+    const git = removed.ok ? "" : `git worktree remove failed: ${removed.stdout}`.trim();
+    throw new Error([git, `the folder could not be removed: ${error?.message || error}`].filter(Boolean).join("; "));
+  }
+}
+
+/** The leftover plan-check copies of the session at `sourceRoot`, in its check-copies and its source's .worktrees. */
+async function planCheckCopies(sourceRoot) {
+  const copies = [];
+  for (const folder of [sessionCheckCopiesPath(sourceRoot), path.join(sourceRoot, LEGACY_CHECK_COPIES_FOLDER)]) {
+    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isDirectory() && PLAN_CHECK_COPY.test(entry.name)) copies.push(path.join(folder, entry.name));
+    }
+  }
+  return copies;
+}
+
+/**
+ * Removes the session's plan-check copies no running check owns (the sweep's work, sweepPlanCheckCopies), pruning
+ * the worktrees Git keeps of them in the source and in each repository a connected one was made of.
+ * @param {string} sourceRoot
+ * @param {{ path: string }[] | null} connectedCopies the session's connected copies, when known
+ */
+async function sweepCheckCopies(sourceRoot, connectedCopies) {
+  const result = { removed: [], kept: [], errors: [] };
+  if (!sourceRoot) return result;
+  const repositories = new Set([sourceRoot, ...(connectedCopies || []).map((copy) => copy.path)]);
+  for (const folder of await planCheckCopies(sourceRoot)) {
+    if (isOwned(sourceRoot, folder)) {
+      result.kept.push({ path: folder, reason: "a running item check uses it" });
+      continue;
+    }
+    const connected = folder.endsWith("-connected");
+    if (connected) {
+      for (const name of await readdir(folder).catch(() => [])) {
+        const repository = await worktreeRepository(path.join(folder, name));
+        if (repository) repositories.add(repository);
+      }
+    }
+    const bytes = await treeBytes(folder);
+    try {
+      await removeWorktree(sourceRoot, folder, { registered: !connected });
+      result.removed.push({ path: folder, bytes });
+    } catch (error) {
+      result.errors.push({ path: folder, error: error.message });
+    }
+  }
+  if (result.removed.length) {
+    for (const repository of repositories) {
+      if (!(await isFolder(repository))) continue;
+      await pruneWorktrees(repository).catch((error) => result.errors.push({ path: repository, error: error.message }));
+    }
+  }
+  const copies = sessionCheckCopiesPath(sourceRoot);
+  if ((await readdir(copies).catch(() => null))?.length === 0) {
+    await rmdir(copies).catch((error) => {
+      // Another check may have just made its copy there.
+      if (error?.code !== "ENOTEMPTY" && error?.code !== "ENOENT") result.errors.push({ path: copies, error: error.message });
+    });
+  }
+  return result;
+}
+
+/**
+ * Removes the session's plan-check copies that outlived their check (a restart, a crash or a killed process ends one
+ * before its own removal): each `check-copies/plan-check-*` and its `-connected` folder, and each older
+ * `<source>/.worktrees/plan-check-<8 hex>`, but never one a running item check owns, nor any other `.worktrees` folder.
+ * Each is removed as a worktree, then as a tree, then pruned from Git; what fails is reported, never ignored. An empty
+ * check-copies folder goes too.
+ * @param {{ sessionId: string, metadata?: Record<string, string> }} session
+ * @returns {Promise<{ removed: { path: string, bytes: number }[], kept: { path: string, reason: string }[],
+ *   errors: { path: string, error: string }[] }>}
+ */
+function sweepPlanCheckCopies(session) {
+  return sweepCheckCopies(sessionSourcePath(session), connectedCopiesOf(session));
 }
 
 /**
@@ -600,5 +749,6 @@ async function recordNamedCheck(context, session, check) {
 
 export {
   NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, connectedCopiesOf, namedCheckRecord, namedChecksPassed,
-  playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, redFailed, runNamed, treeIdentity, wholeCheckRefusal
+  playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, redFailed, runNamed, sweepPlanCheckCopies, treeIdentity,
+  wholeCheckRefusal
 };

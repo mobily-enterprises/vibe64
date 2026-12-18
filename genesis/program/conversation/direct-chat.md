@@ -3036,7 +3036,9 @@ the `after_plan_connected_bases` metadata `rememberAfterPlanBase` writes with th
 `vibe64.connections.lock.json` pin at the base; ticket #88, 14 Dec 2026: the red run used the copy with the change, so a
 connected repository's tests passed before the change too) with the copy's `node_modules` mirrored, given to the host's
 runner as `connected` and kept as `red.connected`), and records the run per item in the plan's
-`item-checks.json` with the tree's id (each checkout's content and installed
+`item-checks.json` with the tree's id. A copy a crash, a restart or a failed removal left is removed by
+`sweepPlanCheckCopies` (before each new copy, and on the host's request), never one a running check owns, and never
+another `.worktrees/` folder; (each checkout's content and installed
 dependencies: `treeIdentityOf` in `checkRecords.js`, the tree's part of a check's key). A named file the source holds and the base doesn't is new in the plan
 and counts as failing there without a run (`red.newOnBase`); so does a file whose Verification part (by label or
 command) the base's own Stack, read before the session's is put there, doesn't declare: the green run's parts show

@@ -445,10 +445,10 @@ test("mobilynet's stand-in holds an overview read asked since its version until 
   });
   const { version } = await (await read({})).json();
   assert.equal((await (await read({ since: "another", wait: "20" })).json()).version, version, "a version that differs is answered at once");
+  assert.equal(standIn.heldSeconds(), 0, "a version that differs is answered at once");
 
-  const started = Date.now();
   assert.equal((await (await read({ since: version, wait: "2" })).json()).version, version, "nothing changed: answered at its deadline");
-  assert.ok(Date.now() - started >= 2 * 20, "held for its two seconds");
+  assert.equal(standIn.heldSeconds(), 2, "held for its two seconds");
 
   const held = read({ since: version, wait: "20" });
   await until(() => standIn.holding() === 1);

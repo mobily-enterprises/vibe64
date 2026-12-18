@@ -80,7 +80,8 @@ import { createStandInSignRequests } from "./standIn/signRequests.js";
 // Every request is kept in order (`requests()`: its method, path, query, Idempotency-Key, JSON body or upload's
 // SHA-256, and the status and error code it got, none for a held read its asker ended), so a test can see what was
 // asked and of what. A project's overview read asked `since` its version and to `wait` is held as mobilynet holds it,
-// looked at again each of the stand-in's seconds (`secondMs` ms, a real one by default; `holding()` counts those held).
+// looked at again each of the stand-in's seconds (`secondMs` ms, a real one by default; `holding()` counts those held,
+// and `heldSeconds()` how many of its seconds the last read asked to `wait` was held, 0 for one answered at once).
 // STAND-IN ONLY: leases (`/v1/leases`) answer in the shape the engine asks mobilynet for (client.js), which mobilynet
 // has not built yet; idempotency keys are kept across the organisation, not per key; at a create or
 // scale-up the spending cap is asked before the quotas; there are no mobilynet machines, allow rules, webhooks or usage.
@@ -206,6 +207,7 @@ function createMobilynetStandIn({
   const events = [];
   const log = [];
   let holding = 0;
+  let lastHeldSeconds = 0;
 
   const failure = (status, code, message, details = null) => ({ status, body: { error: { code, message, details, requestId: nextId("req") } } });
   /** mobilynet's `422 validation_failed`, `Check <fields>.` with the field errors. @param {Record<string, string>} fieldErrors */
@@ -594,17 +596,21 @@ function createMobilynetStandIn({
    */
   async function heldFor(request, answered, signal) {
     const seconds = overview.waitOf(request, answered);
+    if (request.params.has("wait")) lastHeldSeconds = 0;
     if (seconds === 0) return answered;
     holding += 1;
+    let held = 0;
     try {
       let again = answered;
       for (let second = 0; second < seconds && again.status === 200 && again.body.version === answered.body.version; second += 1) {
         await secondOf(signal);
+        held += 1;
         again = answerOf(request);
       }
       return again;
     } finally {
       holding -= 1;
+      lastHeldSeconds = held;
     }
   }
 
@@ -716,7 +722,9 @@ function createMobilynetStandIn({
     /** Every request asked, in order. */
     requests: () => structuredClone(log),
     /** How many overview reads are held now, each waiting for a change. */
-    holding: () => holding
+    holding: () => holding,
+    /** How many of the stand-in's seconds the last overview read asked to `wait` was held: 0 when answered at once. */
+    heldSeconds: () => lastHeldSeconds
   });
 }
 

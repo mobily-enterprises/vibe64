@@ -174,7 +174,8 @@ async function twoSessions(t, { first = "alpha", sessionAgent = {} } = {}) {
     recoverSessionWorkUpdate: terminalWork.recoverSessionWorkUpdate,
     retireSessionWorkSave: terminalWork.retireSessionWorkSave,
     saveSessionWork: terminalWork.saveSessionWork,
-    updateSessionWork: terminalWork.updateSessionWork
+    updateSessionWork: terminalWork.updateSessionWork,
+    upkeepIdleSessionRepositories: terminalWork.upkeepIdleSessionRepositories
   };
   const workOperations = createSessionWorkOperations();
   const workspaceSetup = { prepareUpdatedWorkspace: async () => {} };

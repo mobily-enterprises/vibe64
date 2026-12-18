@@ -240,7 +240,11 @@ source as `connected.renewal-<id>`, restores it when the renewal fails and
 removes it once the predecessor's archive is published. The session's temporary
 folder, `v64s-` and 12 hex digits of the session folder's path in the editor's
 own TMPDIR (`sessionTempPath`, `sessionTempFolder.js`), is the TMPDIR of the
-AI's commands, made on its first shell command. It is short whatever the
+AI's commands, made on its first shell command. Nothing in it outlives a day
+unused, whatever made it (a compile cache, a build's scratch files):
+`expireSessionTempFiles` removes a regular file whose modification and access
+times are both over a day old and which no process of the account holds open,
+then empty folders, never following a link; a host runs it hourly. It is short whatever the
 workspace, project and session are named, so a Unix socket a command makes
 below it fits 107 bytes; a TMPDIR too long for that stops the AI at its start
 and each command (`vibe64_session_temp_folder_too_long`), naming the longest

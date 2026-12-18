@@ -5,6 +5,10 @@
 // reached 216 packs, 43 GB). So no Git starts maintenance in these repositories (`maintenance.auto=false` in each one's
 // own config, set where it is made and again by each upkeep), and Vibe64 runs it itself, in the foreground, as a job
 // that waits for it, once the locks a dead run left are gone.
+// Git's own gc also removed what a killed run leaves and what nothing reaches any more; maintenance's geometric repack
+// does neither, so Vibe64 does it too: a killed repack's partial packs and ref snapshots, and unreachable loose objects
+// past gc's two weeks of grace (`git prune`). A workspace's session source had kept 871 ref snapshots (93 MiB) and a
+// 7 MiB partial pack.
 import { lstat, readdir, readFile, readlink, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 
@@ -15,6 +19,18 @@ const GIT_CLONE_MAINTENANCE_OFF_ARGS = Object.freeze(["--config", `${GIT_AUTO_MA
 const GIT_MAINTENANCE_OFF_CONFIG_ARGS = Object.freeze(["config", GIT_AUTO_MAINTENANCE_KEY, "false"]);
 // Vibe64's own run: what Git's automatic maintenance would do now, in the foreground, so the job waits for it.
 const GIT_UPKEEP_ARGS = Object.freeze(["-c", "maintenance.autoDetach=false", "maintenance", "run", "--auto", "--quiet"]);
+// Unreachable loose objects go after the grace git's own gc gives them, so an object a running command has just
+// written and not yet referenced is never one of them.
+const GIT_PRUNE_ARGS = Object.freeze(["prune", "--expire=2.weeks.ago"]);
+const GIT_COUNT_OBJECTS_ARGS = Object.freeze(["count-objects", "-v"]);
+// A running repack writes its partial files for minutes, never an hour: older ones belong to a run that was killed.
+const GIT_LEFTOVER_AGE_MS = 60 * 60_000;
+// Where a repack writes before it renames, and the names it writes: `objects/pack/tmp_pack_*` (and git's other
+// `tmp_*` there), `objects/pack/.tmp-<pid>-pack*`, and the ref snapshot `objects/bitmap-ref-tips_*`.
+const GIT_LEFTOVER_PLACES = Object.freeze([
+  { folder: ["objects", "pack"], name: /^(?:tmp_|\.tmp-\d+-pack)/u },
+  { folder: ["objects"], name: /^bitmap-ref-tips_/u }
+]);
 
 /**
  * The shell line that writes the setting into the bare repository a shell variable names, for the repository scripts.
@@ -98,6 +114,35 @@ async function clearStaleGitLocks({ gitDir, worktree = "", procRoot = "/proc" })
   return { holder: null, left: [], removed: locks };
 }
 
+/**
+ * The partial files a killed repack left (GIT_LEFTOVER_PLACES), older than an hour, as `{ path, bytes }`. Only plain
+ * files: a link is never followed.
+ * @param {string} gitDir
+ * @param {number} now
+ */
+async function gitLeftovers(gitDir, now) {
+  const found = await Promise.all(GIT_LEFTOVER_PLACES.map(async ({ folder, name }) => {
+    const root = path.join(gitDir, ...folder);
+    // Kept: a repository without the folder has nothing left in it.
+    const names = (await readdir(root).catch(() => [])).filter(entry => name.test(entry));
+    const files = await Promise.all(names.map(async (entry) => {
+      const file = path.join(root, entry);
+      // Kept: a file another run renamed or removed meanwhile is not a leftover.
+      const stat = await lstat(file).catch(() => null);
+      if (!stat?.isFile() || now - stat.mtimeMs < GIT_LEFTOVER_AGE_MS) return null;
+      return { bytes: stat.size, path: file };
+    }));
+    return files.filter(Boolean);
+  }));
+  return found.flat();
+}
+
+function looseObjects(result) {
+  const fields = Object.fromEntries(String(result?.stdout || result?.output || "").split(/\r?\n/u)
+    .map(line => line.split(/:\s*/u)).filter(pair => pair.length === 2).map(([key, value]) => [key, Number(value) || 0]));
+  return { bytes: (fields.size || 0) * 1024, count: fields.count || 0 };
+}
+
 function upkeepError(result, step) {
   const detail = String(result?.stderr || result?.output || result?.error || "").trim();
   return Object.assign(new Error(`Git upkeep could not ${step}${detail ? `: ${detail}` : "."}`), {
@@ -108,7 +153,12 @@ function upkeepError(result, step) {
 /**
  * Git's upkeep of one repository Vibe64 owns: its own config turns automatic maintenance off, the locks a dead run
  * left go (clearStaleGitLocks), and then maintenance runs once in the foreground through `runGit`, the caller's job.
- * While a lock stays, maintenance does not run, since it would write a whole pack it could not then replace.
+ * While a lock stays, maintenance does not run, since it would write a whole pack it could not then replace, and
+ * nothing is cleaned. With no process holding the repository (lockHolder), a killed repack's leftovers older than an
+ * hour go first, and after maintenance the unreachable loose objects past their grace.
+ * Answers `{ gitDir, locks, maintenance, cleanup }`; `cleanup` (when maintenance ran) holds the process that kept the
+ * cleaning from running (`holder`), each leftover removed (`leftovers`: `{ path, bytes }`), and what `pruned` freed
+ * (`bytes`, `count` of objects). Maintenance's own tasks already expire rerere's old resolutions.
  * @param {object} input
  * @param {string} input.repositoryPath the work tree, or a bare repository
  * @param {(args: string[], options: { cwd: string }) => Promise<{ ok?: boolean }>} input.runGit
@@ -123,9 +173,28 @@ async function upkeepGitRepository({ procRoot = "/proc", repositoryPath, runGit 
   if (configured?.ok !== true) throw upkeepError(configured, "turn automatic maintenance off");
   const locks = await clearStaleGitLocks({ gitDir, procRoot, worktree: bare === "true" ? "" : repositoryPath });
   if (locks.left.length) return { gitDir, locks, maintenance: "held" };
+  const worktree = bare === "true" ? "" : repositoryPath;
+  const holder = await lockHolder({
+    gitDir: await realpath(gitDir).catch(() => path.resolve(gitDir)),
+    worktree: worktree && await realpath(worktree).catch(() => path.resolve(worktree))
+  }, { procRoot });
+  const leftovers = holder ? [] : await gitLeftovers(gitDir, Date.now());
+  await Promise.all(leftovers.map(leftover => rm(leftover.path, { force: true })));
   const maintained = await runGit([...GIT_UPKEEP_ARGS], { cwd });
   if (maintained?.ok !== true) throw upkeepError(maintained, "run maintenance");
-  return { gitDir, locks, maintenance: "ran" };
+  const cleanup = { holder, leftovers, pruned: { bytes: 0, count: 0 } };
+  if (holder) return { cleanup, gitDir, locks, maintenance: "ran" };
+  const counted = async () => {
+    const result = await runGit([...GIT_COUNT_OBJECTS_ARGS], { cwd });
+    if (result?.ok !== true) throw upkeepError(result, "count loose objects");
+    return looseObjects(result);
+  };
+  const before = await counted();
+  const pruned = await runGit([...GIT_PRUNE_ARGS], { cwd });
+  if (pruned?.ok !== true) throw upkeepError(pruned, "prune unreachable objects");
+  const after = await counted();
+  cleanup.pruned = { bytes: Math.max(0, before.bytes - after.bytes), count: Math.max(0, before.count - after.count) };
+  return { cleanup, gitDir, locks, maintenance: "ran" };
 }
 
 export {
