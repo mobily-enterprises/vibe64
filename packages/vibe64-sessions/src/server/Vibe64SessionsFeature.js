@@ -18,6 +18,7 @@ import { createService } from "./service.js";
 import { stopSessionWork } from "./sessionShutdown.js";
 import { SESSION_ARCHIVE_PREPARATION_TOKEN, assertArchivePreparation, prepareNothingForArchive } from "./sessionArchive.js";
 import { SESSION_CONVERSATION_SIZE_TOKEN, assertConversationSizeMeasure, measureNothing } from "./conversationSize.js";
+import { createConversationSizeWatch } from "./conversationSizeWatch.js";
 import {
   SESSION_RENEWAL_ACTOR_RESOLVER_TOKEN,
   assertRenewalActorResolver,
@@ -50,6 +51,8 @@ import { isLocalhostCheckBypassEnabled } from "@local/vibe64-core/server/localho
 // Each runtime's core slot registration, released at its shutdown. A feature's outputs hold only its declared
 // capabilities, so the release is kept beside the sessions service it belongs to.
 const slotReleases = new WeakMap();
+// Each sessions service's watch of working turns' conversation sizes, closed at shutdown.
+const conversationSizeWatches = new WeakMap();
 
 const Vibe64SessionsFeature = defineFeature({
   id: "vibe64.sessions",
@@ -134,6 +137,26 @@ const Vibe64SessionsFeature = defineFeature({
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.project
     project.setTemplateApplicationObserver(({ sessionId }) => sessions.prepareStarterWorkspace(sessionId));
     registerRoutes(http, { localhostCheckBypassed, projectContext: getStudioProjectContext() });
+    // A working turn stops once its AI conversation reaches 2 GB, between messages or not.
+    const conversationSizeWatch = createConversationSizeWatch({
+      measure: conversationSize ?? measureNothing,
+      project,
+      terminals,
+      publishSessionChanged: createSessionChangedPublisher({ events }),
+      logger
+    });
+    events.register({
+      id: "vibe64.sessions.conversation-size-watch",
+      matches: (event) => event?.type === "entity.changed" && event.entity === "session" &&
+        (TURN_ACTIVE_REASONS.has(event.realtime?.payload?.reason) || TURN_IDLE_REASONS.has(event.realtime?.payload?.reason)),
+      handle: (event) => {
+        const { projectSlug, reason, sessionId } = event.realtime.payload;
+        return TURN_ACTIVE_REASONS.has(reason)
+          ? conversationSizeWatch.turnActive({ projectSlug, sessionId })
+          : conversationSizeWatch.turnIdle({ projectSlug, sessionId });
+      }
+    });
+    conversationSizeWatches.set(sessions, conversationSizeWatch);
     return { sessions };
   },
   actions({ sessions }) {
@@ -163,6 +186,7 @@ const Vibe64SessionsFeature = defineFeature({
    */
   async shutdown({ project, terminals }, { outputs }) {
     slotReleases.get(outputs.sessions)();
+    conversationSizeWatches.get(outputs.sessions).close();
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.project
     project.setTemplateApplicationObserver(null);
     try {
@@ -186,6 +210,7 @@ const TURN_ACTIVE_REASONS = new Set([
   "codex-app-server-turn-active",
   "opencode-server-turn-active"
 ]);
+const TURN_IDLE_REASONS = new Set(["claude-stream-turn-idle", "codex-app-server-turn-idle", "opencode-server-turn-idle"]);
 
 // Browser pages watch the projects and sessions they show over realtime
 // (projectWatch.js); the project update probe runs while a page watches the

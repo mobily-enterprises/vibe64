@@ -439,7 +439,8 @@ async function syncGithubMirror({ branch = "", mirrorPath = "", remoteUrl = "", 
   const holds = async () => {
     const [object, origin] = await Promise.all([
       read(["cat-file", "-e", `${commit}^{commit}`]).then(() => true, () => false),
-      read(["remote", "get-url", "origin"]).then((url) => String(url).trim(), () => "")
+      // As stored, the string the refresh writes: `remote get-url` would rewrite it by Git's insteadOf rules.
+      read(["config", "--get", "remote.origin.url"]).then((url) => String(url).trim(), () => "")
     ]);
     return object && origin === remoteUrl;
   };

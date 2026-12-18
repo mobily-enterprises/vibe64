@@ -44,9 +44,17 @@ Project files → Project Backups, where you can download it for 14 days." Open
 is narrow) and choose **Zap context**: the waiting message is then sent, within
 a few seconds, to the fresh conversation. **Prepare handover** also starts
 fresh, in a new session: send your message again there. A message that waits when the editor
-restarts is not sent; **Retry** sends it. The size is measured every few minutes,
-so the warning or the wait can come one message after the conversation passed
-the limit. The same works with Claude, Codex and OpenCode. Colleague can explain
+restarts is not sent; **Retry** sends it. Between messages the size is measured
+every few minutes, so the warning or the wait can come one message after the
+conversation passed the limit.
+
+A turn that is still working is measured too: every minute, and whenever one of
+its helper agents starts or ends. When its conversation reaches 2 GB, the turn
+stops, with every helper agent and background command it runs, and any goal
+pauses. The chat says: "Stopped by Vibe64: this AI conversation reached 2 GB.
+Your files and chat are kept; press **Zap context** to continue in a fresh
+conversation." Your next message then waits as above. The same works with
+Claude, Codex and OpenCode. Colleague can explain
 this but does not zap for you.
 
 Where the host saves it, the conversation Zap context or Renew left behind is

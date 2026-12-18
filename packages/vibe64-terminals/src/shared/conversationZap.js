@@ -81,11 +81,15 @@ const CONVERSATION_SIZE_BLOCK = "This session's AI conversation has reached 2 GB
   "**Zap context** to start a fresh AI conversation; your message is sent right after. The old conversation is saved, " +
   "compressed, in Project files → Project Backups, where you can download it for 14 days.";
 const CONVERSATION_SIZE_BLOCK_WAITING = CONVERSATION_SIZE_BLOCK.replaceAll("**", "");
+// The chat's notice when a turn is stopped because its conversation reached 2 GB while it worked.
+const CONVERSATION_SIZE_STOPPED = "Stopped by Vibe64: this AI conversation reached 2 GB. Your files and chat are kept; " +
+  "press **Zap context** to continue in a fresh conversation.";
 
 export {
   CONVERSATION_SIZE_BLOCK,
   CONVERSATION_SIZE_BLOCK_BYTES,
   CONVERSATION_SIZE_BLOCK_WAITING,
+  CONVERSATION_SIZE_STOPPED,
   CONVERSATION_SIZE_WARNING_BYTES,
   ZAP_HANDOVER_PREFIX,
   conversationSizeWarning,

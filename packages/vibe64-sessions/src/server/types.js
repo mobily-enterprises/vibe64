@@ -36,8 +36,9 @@
  */
 /**
  * A host's measurement of one native conversation, in bytes, from its own cache: null when it has none (the
- * conversation then never waits). Called in the session's project context, with the conversation's binding.
- * @typedef {(binding: { engineId: string, conversationId: string, workdir: string, modelProviderId: string }) => Promise<number | null>} ConversationSizeMeasure
+ * conversation then never waits). Called in the session's project context, with the conversation's binding; `fresh`
+ * (a working turn's watch, conversationSizeWatch.js) waits for a new measurement.
+ * @typedef {(binding: { engineId: string, conversationId: string, workdir: string, modelProviderId: string }, options?: { fresh?: boolean }) => Promise<number | null>} ConversationSizeMeasure
  */
 /** @typedef {(actor: object, context: { renewalId: string, sessionId: string, stage: string }) => Promise<object | null>} RenewalActorResolver */
 /**

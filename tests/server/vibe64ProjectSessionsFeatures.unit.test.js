@@ -229,6 +229,7 @@ test("project and sessions register routes and captured actions during setup", a
   let sessionUpdate = null;
   let sessionSave = null;
   let sessionStart = null;
+  const eventHandlers = [];
   const sessionCatalogue = createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) });
   const sessionOutputs = await Vibe64SessionsFeature.setup({
     actionCatalogue: {
@@ -240,7 +241,10 @@ test("project and sessions register routes and captured actions during setup", a
     },
     env: {},
     events: {
-      async publish() {}
+      async publish() {},
+      register(handler) {
+        eventHandlers.push(handler);
+      }
     },
     http: {
       router: {
@@ -279,6 +283,11 @@ test("project and sessions register routes and captured actions during setup", a
     () => Vibe64SessionsFeature.setup({ renewalActorResolver: {} }, {}),
     /must be a function or null/u
   );
+  // A working turn's start, changes and end reach the conversation size watch (conversationSizeWatch.js).
+  const turnEvent = (reason) => ({ type: "entity.changed", entity: "session", realtime: { payload: { reason } } });
+  assert.deepEqual(eventHandlers.map(({ id }) => id), ["vibe64.sessions.conversation-size-watch"]);
+  assert.deepEqual(["claude-stream-turn-active", "codex-app-server-turn-idle", "session-agent-message-accepted"]
+    .map((reason) => eventHandlers[0].matches(turnEvent(reason))), [true, true, false]);
   assert.equal(sessionActions.length, 1);
   assert.equal(sessionActions[0].contributorId, "vibe64.sessions");
   assert.deepEqual(sessionActions[0].actions.map(({ id }) => id).sort(), [

@@ -1,0 +1,117 @@
+import { CONVERSATION_SIZE_BLOCK_BYTES, CONVERSATION_SIZE_STOPPED } from "@local/vibe64-terminals/shared/conversationZap";
+import { continuedConversation, measureNothing } from "./conversationSize.js";
+
+// A working turn's conversation is measured this often, and again whenever its turn changes (a helper agent starts or
+// ends), but at most once per CHANGE_CHECK_MS: one long turn with many helpers grew a conversation to 25 GB (17 Dec
+// 2026), while the size limit was checked only before each message.
+const CONVERSATION_SIZE_WATCH_MS = 60_000;
+const CHANGE_CHECK_MS = 10_000;
+// Stop rounds for background items: a stopped item's agent may have started another before it stopped.
+const BACKGROUND_STOP_ROUNDS = 3;
+
+/**
+ * Watches each session's working turn: once its AI conversation reaches 2 GB, the turn stops, with every background
+ * item it runs (helper agents, commands), so nothing writes to the conversation any more; the goal pauses, as at any
+ * Stop. The chat says why, and the next message waits for Zap context (conversationSize.js).
+ * @param {object} dependencies
+ * @param {import("./types.js").ConversationSizeMeasure} dependencies.measure the host's, or measureNothing
+ * @param {{ runInProjectContext: Function, createRuntimeWithoutSource: Function }} dependencies.project
+ * @param {{ interruptAgentTurn: Function, agentSessionState: Function, stopAgentBackgroundItem: Function }} dependencies.terminals
+ * @param {import("@local/vibe64-core/server/types").PublishSessionChanged} dependencies.publishSessionChanged
+ * @param {{ warn: Function }} dependencies.logger
+ * @param {() => number} [dependencies.now]
+ * @param {number} [dependencies.intervalMs]
+ * @param {{ setInterval: typeof setInterval, clearInterval: typeof clearInterval }} [dependencies.timers]
+ */
+function createConversationSizeWatch({
+  measure, project, terminals, publishSessionChanged, logger, now = Date.now, intervalMs = CONVERSATION_SIZE_WATCH_MS,
+  // The watch never keeps the server running by itself.
+  timers = { setInterval: (callback, ms) => setInterval(callback, ms).unref(), clearInterval }
+}) {
+  /** Each watched turn's session, by project and session: { timer, checkedAt, checking, stopped }. */
+  const watched = new Map();
+
+  async function stop(runtime, sessionId, conversation) {
+    const options = { runtime };
+    for (let round = 0; round < BACKGROUND_STOP_ROUNDS; round += 1) {
+      const items = (await terminals.agentSessionState(sessionId, options))?.turn?.backgroundItems || [];
+      if (!items.length) break;
+      for (const item of items) await terminals.stopAgentBackgroundItem(sessionId, { itemId: item.id }, options);
+    }
+    await terminals.interruptAgentTurn(sessionId, { reason: "conversation-size" }, options);
+    const turn = await runtime.store.writeConversationSystemMessage(sessionId, {
+      messageId: `conversation-size-stopped-${conversation.engineId}-${conversation.conversationId}`,
+      text: CONVERSATION_SIZE_STOPPED
+    });
+    await publishSessionChanged(sessionId, {
+      reason: "conversation-size",
+      ...(turn ? { payload: { conversationLogPatch: { type: "upsert-turn", turn } } } : {})
+    });
+  }
+
+  /** Measures the turn's conversation now, and stops the turn at 2 GB. */
+  async function check(watch, projectSlug, sessionId) {
+    await project.runInProjectContext(projectSlug, async () => {
+      const runtime = await project.createRuntimeWithoutSource();
+      const conversation = continuedConversation(await runtime.store.readSession(sessionId));
+      if (!conversation || !(await measure(conversation, { fresh: true }) >= CONVERSATION_SIZE_BLOCK_BYTES)) return;
+      // Stopped once: the stop's own changes to the turn are not measured again; its turn's end ends the watch.
+      watch.stopped = true;
+      timers.clearInterval(watch.timer);
+      await stop(runtime, sessionId, conversation);
+    });
+  }
+
+  function run(watch, projectSlug, sessionId) {
+    if (watch.checking) return watch.checking;
+    watch.checkedAt = now();
+    watch.checking = check(watch, projectSlug, sessionId).catch((error) => {
+      logger.warn(
+        { projectSlug, sessionId, code: error?.code, error: error?.message },
+        "A working turn's AI conversation size could not be checked; the next check tries again."
+      );
+    }).finally(() => {
+      watch.checking = null;
+    });
+    return watch.checking;
+  }
+
+  /**
+   * A session's turn started, or changed while it works: the first starts its watch, and a change is measured at once
+   * unless the last check was within CHANGE_CHECK_MS.
+   * @param {{ projectSlug: string, sessionId: string }} turn
+   */
+  function turnActive({ projectSlug, sessionId }) {
+    if (measure === measureNothing || !projectSlug || !sessionId) return null;
+    const key = JSON.stringify([projectSlug, sessionId]);
+    let watch = watched.get(key);
+    if (!watch) {
+      watch = { checkedAt: -Infinity, checking: null, timer: null, stopped: false };
+      watch.timer = timers.setInterval(() => run(watch, projectSlug, sessionId), intervalMs);
+      watched.set(key, watch);
+    }
+    if (watch.stopped) return null;
+    return now() - watch.checkedAt >= CHANGE_CHECK_MS ? run(watch, projectSlug, sessionId) : watch.checking;
+  }
+
+  /** @param {{ projectSlug: string, sessionId: string }} turn its session's turn ended: its watch ends */
+  function turnIdle({ projectSlug, sessionId }) {
+    const key = JSON.stringify([projectSlug, sessionId]);
+    const watch = watched.get(key);
+    if (watch) timers.clearInterval(watch.timer);
+    watched.delete(key);
+  }
+
+  function close() {
+    for (const watch of watched.values()) timers.clearInterval(watch.timer);
+    watched.clear();
+  }
+
+  return Object.freeze({
+    close,
+    turnActive,
+    turnIdle
+  });
+}
+
+export { CONVERSATION_SIZE_WATCH_MS, createConversationSizeWatch };
