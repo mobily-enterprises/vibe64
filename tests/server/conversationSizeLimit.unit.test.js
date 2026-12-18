@@ -96,7 +96,11 @@ for (const engineId of Object.keys(ENGINES)) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     assert.ok((await w.notices()).includes(BLOCK), "the chat says why the message waits");
-    await new Promise((resolve) => setTimeout(resolve, 2_100));
+    // A third measure means the gate's first re-check found the conversation still full and kept the message waiting.
+    for (let attempt = 0; attempt < 800 && w.measured.length < 3; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(w.measured.length >= 3, "the gate checks the conversation again while the message waits");
     assert.equal(settled, false, "the message waits while the conversation is at its limit");
     assert.deepEqual(w.delivered, []);
     await w.zap();

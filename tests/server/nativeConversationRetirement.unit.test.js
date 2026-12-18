@@ -315,7 +315,7 @@ test("OpenCode retirement does not recreate archived source or make inference an
   await assert.rejects(stat(workdir), { code: "ENOENT" });
 });
 
-test("OpenCode native export rejects incomplete pages, repeated history, caps and cancellation before deletion", async (t) => {
+test("OpenCode native export rejects incomplete pages and repeated history, outlasts the old page cap, and stops on cancellation before deletion", async (t) => {
   let deleted = false;
   let nextPage;
   let pageCalls = 0;
@@ -357,10 +357,17 @@ test("OpenCode native export rejects incomplete pages, repeated history, caps an
   await assert.rejects(retire(), /duplicate native message/);
   nextPage = (before) => ({ data: [message(before ? "msg_two" : "msg_one")], nextCursor: "repeat" });
   await assert.rejects(retire(), /repeated a native history cursor/);
+  // JSKIT assistant-core 0.2.157: OpenCode's export no longer stops at 20,000 messages ("A native history export of any
+  // size completes"), so a history past that many pages goes on exporting until cancellation ends it, before deletion.
+  const pastOldLimit = new AbortController();
   pageCalls = 0;
-  nextPage = () => ({ data: [message(`msg_${pageCalls}`)], nextCursor: `page-${pageCalls}` });
-  await assert.rejects(retire(), /page limit/);
-  assert.equal(pageCalls, 20_000);
+  nextPage = () => {
+    if (pageCalls > 20_000) pastOldLimit.abort();
+    return { data: [message(`msg_${pageCalls}`)], nextCursor: `page-${pageCalls}` };
+  };
+  await assert.rejects(retire({ signal: pastOldLimit.signal }), { name: "AbortError" });
+  assert.equal(pageCalls, 20_001);
+  assert.equal(deleted, false);
   const controller = new AbortController();
   pageCalls = 0;
   nextPage = () => ({ data: [message()], nextCursor: "unread" });

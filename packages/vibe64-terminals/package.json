@@ -138,7 +138,7 @@
     }
   },
   "dependencies": {
-    "@jskit-ai/jskit-catalog": "0.2.209",
+    "@jskit-ai/jskit-catalog": "0.2.213",
     "@jskit-ai/kernel": "0.2.58",
     "@jskit-ai/uploads-runtime": "0.2.58",
     "@local/vibe64-core": "0.1.0",
@@ -149,8 +149,8 @@
     "@local/studio-terminal-core": "0.1.0",
     "json-rest-schema": "^1.0.16",
     "strip-ansi": "^7.2.0",
-    "@jskit-ai/assistant-core": "0.2.155",
-    "@jskit-ai/assistant-runtime": "0.2.172",
+    "@jskit-ai/assistant-core": "0.2.157",
+    "@jskit-ai/assistant-runtime": "0.2.176",
     "@local/vibe64-usage-recording": "0.1.0"
   }
 }
