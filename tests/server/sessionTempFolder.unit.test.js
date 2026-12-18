@@ -401,3 +401,33 @@ test("a file held open in a session's temporary folder stays however old it is, 
   assert.equal(await readFile(held, "utf8"), "open");
   assert.equal(await readFile(elsewhere, "utf8"), "not a session's");
 });
+
+// A folder at the top of a session's temporary folder that holds a program is one installation (unusedFiles.js): a
+// downloaded tool never reads some of its own files even while it is used every day, so it stays whole while any file
+// in it was used today, and goes whole once nothing was, never file by file.
+test("a top-level folder holding a program is kept whole while any of its files was used today, and removed whole once none was", async (t) => {
+  const root = await withRoot(t);
+  const nowMs = Math.floor(Date.now() / 1000) * 1000;
+  const old = new Date(nowMs - 2 * 86_400_000);
+  const recent = new Date(nowMs - 60_000);
+  const session = path.join(root, "v64s-0123456789ab");
+  const write = async (file, { atime = old, mode = 0o644 } = {}) => {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "x", { mode });
+    await utimes(file, atime, old);
+  };
+  // A tool run today: its program read today, one of its files never read.
+  await write(path.join(session, "tool-today/bin/tool"), { atime: recent, mode: 0o755 });
+  await write(path.join(session, "tool-today/share/never-read.dat"));
+  // A tool nobody ran for days.
+  await write(path.join(session, "tool-idle/bin/tool"), { mode: 0o755 });
+  await write(path.join(session, "tool-idle/share/data.dat"));
+  for (const folder of ["tool-today/bin", "tool-today/share", "tool-today", "tool-idle/bin", "tool-idle/share", "tool-idle"]) {
+    await utimes(path.join(session, folder), old, old);
+  }
+
+  const result = await expireSessionTempFiles({ temporaryRoot: root });
+  assert.deepEqual(result.issues, []);
+  assert.equal(await readFile(path.join(session, "tool-today/share/never-read.dat"), "utf8"), "x", "kept whole while used today");
+  assert.equal(await exists(path.join(session, "tool-idle")), false, "removed whole once nothing in it was used");
+});
