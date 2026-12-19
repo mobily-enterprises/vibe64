@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -18,6 +19,7 @@ import { NO_SAVED_ENV_VALUE_LINKS } from "../../packages/vibe64-terminals/src/se
 import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { endChildInput } from "./childInputTestHelpers.js";
+import { AGENT_ENV_CONTROL_TIMEOUT_MS, agentEnvWrapperSource } from "../../packages/vibe64-execution/src/server/runtime/agentEnvWrapperSource.js";
 
 const {
   AGENT_ENV_COMMAND_NAME,
@@ -1063,6 +1065,49 @@ test("vibe64-helper staging status reaches the session's Env command socket", as
     assert.deepEqual(staging.state.stagingStatusReads, [{ actor: null, projectSlug: "demo" }]);
   } finally {
     await command.closeAllForSession(sessionId);
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+// 19 Dec 2026, a hosted Claude session: `vibe64-helper env set production JSKIT_STORAGE_DRIVER` printed "Managed Env
+// control is unavailable. Reconnect the assistant." though the control was there and made the change 14 s later (the
+// Production Env's history: added at 07:14:13.487): the wrapper gave up after 5 s, while a Production change reads the
+// project's saved work from GitHub first, and called its own wait running out "unavailable". It waits for a change
+// that long, and a wait that runs out says the outcome is unknown and how to see it, never that the control is gone.
+test("the agent Env wrapper waits for a slow change, and a wait that runs out says its outcome is unknown, not that the control is gone", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-env-wrapper-wait-"));
+  const socketPath = path.join(root, "control.sock");
+  let answer = null;
+  const server = createServer((request, response) => {
+    request.resume();
+    request.once("end", () => {
+      if (answer) setTimeout(() => response.end(JSON.stringify(answer)), 150);
+    });
+  });
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  const wrapper = path.join(root, "vibe64-env");
+  const env = {
+    ...process.env,
+    VIBE64_AGENT_ENV_COMMAND_SOCKET: socketPath,
+    VIBE64_AGENT_ENV_COMMAND_SESSION_ID: "slow-session",
+    VIBE64_AGENT_ENV_COMMAND_TOKEN: "token",
+    VIBE64_AGENT_ENV_COMMAND_GENERATION: "generation",
+    VIBE64_AGENT_ENV_COMMAND_CONTRACT_VERSION: "1"
+  };
+  try {
+    assert.ok(AGENT_ENV_CONTROL_TIMEOUT_MS >= 60_000, "a Production change's GitHub read takes longer than 5 s");
+    await writeFile(wrapper, agentEnvWrapperSource({ timeoutMs: 100 }));
+    await chmod(wrapper, 0o755);
+    const silent = await runWithInput(wrapper, ["set", "production", "SLOW"], { env, input: "s3" });
+    assert.equal(silent.code, 1);
+    assert.match(silent.stderr, /^vibe64_agent_control_timeout: .*outcome is unknown.*vibe64-helper env status production/u);
+    assert.doesNotMatch(silent.stderr, /control_unavailable|Reconnect/u);
+    answer = { ok: true, exitCode: 0, stdout: "Stored by Vibe64 outside Git; the value was not printed." };
+    await writeFile(wrapper, agentEnvWrapperSource({ timeoutMs: 1_000 }));
+    const slow = await runWithInput(wrapper, ["set", "production", "SLOW"], { env, input: "s3" });
+    assert.deepEqual([slow.code, slow.stdout.trim(), slow.stderr], [0, answer.stdout, ""]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
     await rm(root, { force: true, recursive: true });
   }
 });

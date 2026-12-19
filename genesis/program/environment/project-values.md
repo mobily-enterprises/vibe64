@@ -255,7 +255,12 @@ checkout is still found through Git.
 
 Project agents receive the managed `vibe64-helper env` command. It reads configuration
 metadata without exposing values and delegates explicit development mutations
-to the project Env service. A host may provide a Staging Env provider as the
+to the project Env service. Its wrapper waits up to two minutes for the editor's
+answer (`AGENT_ENV_CONTROL_TIMEOUT_MS`), since a Production change reads the
+project's saved work from GitHub first; a wait that runs out says the outcome is
+unknown and to check `env status` (`vibe64_agent_control_timeout`), and only a
+control socket that refuses or is missing says to reconnect
+(`vibe64_agent_control_unavailable`). A host may provide a Staging Env provider as the
 optional `vibe64.terminals.staging-environment` capability; public/local
 Vibe64 otherwise reports staging as unavailable. A host that deploys to
 production may provide its Production Env as the optional

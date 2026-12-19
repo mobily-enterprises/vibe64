@@ -1,12 +1,18 @@
 import { agentControlEnvironmentIdentitySource } from "./agentControlIdentity.js";
 
+// How long an Env command waits for the editor's answer. A Production change reads the project's saved work from
+// GitHub before it is made (14 s on a hosted workspace just after its editor restarted, 19 Dec 2026), so a wait of a
+// few seconds gave up on changes the editor then made.
+const AGENT_ENV_CONTROL_TIMEOUT_MS = 120_000;
+
 /**
- * @param {{ contractVersion?: string, controlFilePath?: string }} [options] controlFilePath: the session's Env control
- * file (agentControlIdentity.js)
+ * @param {{ contractVersion?: string, controlFilePath?: string, timeoutMs?: number }} [options] controlFilePath: the
+ * session's Env control file (agentControlIdentity.js); timeoutMs: how long a command waits for the editor's answer
  */
 function agentEnvWrapperSource({
   contractVersion = "1",
-  controlFilePath = ""
+  controlFilePath = "",
+  timeoutMs = AGENT_ENV_CONTROL_TIMEOUT_MS
 } = {}) {
   return `#!/usr/bin/env -S node --
 import { readFileSync } from "node:fs";
@@ -43,7 +49,7 @@ function requestSocket(body) {
       method: "POST",
       path: "/agent-env-command/run",
       socketPath,
-      timeout: 5000
+      timeout: ${Number(timeoutMs)}
     }, (response) => {
       let text = "";
       response.setEncoding("utf8");
@@ -107,6 +113,7 @@ if (activeContractVersion !== contractVersion) {
 
 const args = process.argv.slice(2);
 const command = args.find((arg) => !String(arg || "").startsWith("-")) || "";
+const scope = args.filter((arg) => !String(arg || "").startsWith("-"))[1] || "";
 const stdin = command === "set" ? await readStdin() : "";
 const response = await requestSocket({
   args,
@@ -115,7 +122,13 @@ const response = await requestSocket({
   stdin,
   token
 }).catch((error) => {
-  if (["ECONNREFUSED", "ENOENT", "ENOTSOCK", "ETIMEDOUT"].includes(String(error?.code || ""))) {
+  // The editor took the command but gave no answer in time: it may still have made its change.
+  if (String(error?.code || "") === "ETIMEDOUT") {
+    fail("vibe64_agent_control_timeout: Vibe64 gave no answer to this Env command within ${Math.ceil(Number(timeoutMs) / 1000)} s, so its " +
+      "outcome is unknown: a change may have been made. Run vibe64-helper env status" + (scope ? " " + scope : "") +
+      " to see before trying again.");
+  }
+  if (["ECONNREFUSED", "ENOENT", "ENOTSOCK"].includes(String(error?.code || ""))) {
     fail("vibe64_agent_control_unavailable: Managed Env control is unavailable. Reconnect the assistant.");
   }
   fail(error?.message || error);
@@ -127,5 +140,6 @@ process.exit(Number.isInteger(payload.exitCode) ? payload.exitCode : (payload.ok
 }
 
 export {
+  AGENT_ENV_CONTROL_TIMEOUT_MS,
   agentEnvWrapperSource
 };
