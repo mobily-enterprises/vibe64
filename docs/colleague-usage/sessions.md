@@ -224,11 +224,16 @@ in the temporary folder Vibe64 itself runs with (on a hosted workspace, the
 workspace's temporary folder). The AI's shell commands, and every program they
 start, get it as `TMPDIR`, so their throwaway files, and the Git repositories
 tests make, stay apart from every other session's. Commands can also run in it.
+On a host that runs each session's work in its own unit, the folder is also the
+session's `/tmp`: a program that writes to `/tmp` rather than `TMPDIR` writes
+into it too, and a path under `/tmp` that the AI's commands show means this
+session's folder. On your own computer `/tmp` stays the computer's own, shared
+with everything else, and only `TMPDIR` is the session's.
 Its path is short whatever the workspace, project and session are called, so
 the Unix sockets that tests and tools such as mobilynet's make below it fit the
 107 characters a socket's path can hold. Vibe64 makes it on the AI's first
 command, only for its own account and group, and empties it when the session is
-archived or renewed; nothing in it is saved or kept in the session's archive.
+archived, renewed or deleted; nothing in it is saved or kept in the session's archive.
 While the session is open, a hosted workspace removes every hour each file there
 that nothing has written or read for a day, whatever tool made it (Node's startup cache, Python's, Go's or
 any other), along with the folders that leaves empty; files in use stay.

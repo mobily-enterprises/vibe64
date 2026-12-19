@@ -443,6 +443,42 @@ test("the service places the AI's Git: the source's hot path reads no copies, --
   }));
 });
 
+// On a managed host a session's units see its temporary folder at /tmp: a folder the AI's Git names there is that
+// folder's, and its probe runs where the session's units run. Elsewhere /tmp is the machine's own, outside the session.
+test("on a managed host the AI's Git in /tmp is placed in the session's temporary folder, and elsewhere it is refused", async (t) => {
+  const { installVibe64ManagedExecutionProvider } = await import("../../packages/vibe64-execution/src/server/managedExecution.js");
+  await withTemporaryRoot(async (root) => withEditorTemp(async () => {
+    const session = sessionSource(root, "places-managed");
+    const source = session.metadata.source_path;
+    const temp = sessionTempPath(source);
+    await mkdir(source, { recursive: true });
+    await mkdir(path.join(temp, "repo"), { recursive: true });
+    const calls = [];
+    const service = serviceForSession(session, {
+      runGatewayCommand: async (request) => {
+        calls.push(request);
+        return { exitCode: 128, ok: false, stdout: "" };
+      }
+    });
+    const run = (args, cwd) => service.run({ args, command: "git", cwd, env: {}, runsLocally: true, sessionId: session.sessionId });
+
+    const unmanaged = await run(["status"], "/tmp/repo");
+    assert.equal(unmanaged.code, "vibe64_codex_git_command_cwd_invalid");
+    assert.equal((await run(["-C", "/tmp/repo", "status"], source)).code, "vibe64_codex_git_command_place_invalid");
+    assert.equal(calls.length, 0);
+
+    const release = installVibe64ManagedExecutionProvider({ runCommand: async () => ({ ok: false }), stopExecution: async () => ({ ok: true }) });
+    t.after(release);
+    const inTmp = await run(["status"], "/tmp/repo");
+    assert.equal(inTmp.ok, true, inTmp.error);
+    assert.deepEqual(inTmp.local.config.slice(0, 1), [["safe.directory", path.join(temp, "repo")]]);
+    assert.deepEqual([calls[0].cwd, calls[0].tempDirectory], [path.join(temp, "repo"), temp]);
+    const named = await run(["-C", "/tmp/repo", "status"], source);
+    assert.equal(named.ok, true, named.error);
+    assert.equal((await run(["status"], "/tmpx/repo")).code, "vibe64_codex_git_command_cwd_invalid");
+  }));
+});
+
 test("a command budget already spent runs no probe of the temporary folder", async () => {
   await withTemporaryRoot(async (root) => withEditorTemp(async () => {
     const session = sessionSource(root, "places-budget");

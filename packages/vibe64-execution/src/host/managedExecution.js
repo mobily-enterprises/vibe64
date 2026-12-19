@@ -315,6 +315,8 @@ function handleManagedExecutionOperation(payload = {}) {
     // Nor any other execution's receipt, its command and environment, or a service's private folder there
     // (executionReceiptLines); a staging account's receipts are its own, in root's folder.
     ...(stagingAccount ? [] : executionReceiptLines(owner, receiptRoot)).map((line) => `--property=${line}`),
+    // A session's processes see its own temporary folder as /tmp.
+    ...sessionTempUnitLines(sessionTemp).map((line) => `--property=${line}`),
     `--property=WorkingDirectory=${cwd}`,
     "--property=KillMode=control-group",
     `--property=ExitType=${managedExecutionExitType(kind, mode)}`,
@@ -352,6 +354,18 @@ function handleManagedExecutionOperation(payload = {}) {
     throw started.error;
   }
   process.exit(typeof started.status === "number" ? started.status : 1);
+}
+
+/**
+ * A session's unit sees its own temporary folder as /tmp, never the host's /tmp, which every session shared, in memory:
+ * what a program writes to /tmp itself is on disk, kept across restarts, removed with the session and swept by its day
+ * rule like the rest of the folder. Its TMPDIR keeps the folder's real path. A unit with no session folder (a staging
+ * account's, a person's) keeps its own /tmp. sessionTempDirectory checked the folder, so its path has no space, colon or
+ * backslash for systemd to read apart.
+ * @param {string} sessionTemp
+ */
+function sessionTempUnitLines(sessionTemp = "") {
+  return sessionTemp ? [`BindPaths=${sessionTemp}:/tmp`] : [];
 }
 
 // When an execution's unit ends. An agent's command is a detached job, and a job is a task: its unit ends when its
@@ -685,5 +699,6 @@ export {
   managedExecutionControllerLeaseName,
   managedExecutionDescription,
   managedExecutionExitType,
-  runManagedExecutionPayload
+  runManagedExecutionPayload,
+  sessionTempUnitLines
 };

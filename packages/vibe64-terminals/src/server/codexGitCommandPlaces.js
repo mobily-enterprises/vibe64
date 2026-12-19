@@ -16,7 +16,7 @@ import { lstat, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { pathInsideOrEqual } from "@local/vibe64-core/server/core";
-import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
+import { sessionPathFromUnit, sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
 import { GIT_READ_ONLY_OPERATIONS } from "./codexGitCommandOperations.js";
 import { parseGitInvocation } from "./gitInvocation.js";
 import { commandFailure } from "./commandFailure.js";
@@ -138,11 +138,16 @@ function subcommandArguments(values, start, valueOptions = new Set()) {
 
 /**
  * The session's places, read only as far as a command needs them: a command
- * that stays in the source reads no connected copies.
- * @param {{ readCopies: () => Promise<Array<{ name: string, path: string }>>, sourceRoot: string }} options
+ * that stays in the source reads no connected copies. Where the session's
+ * units see its temporary folder at /tmp (`tmpIsSessionTemp`, a managed
+ * host's), a path the command names under /tmp is that folder's (fromSession).
+ * @param {{ readCopies: () => Promise<Array<{ name: string, path: string }>>, sourceRoot: string,
+ *   tmpIsSessionTemp?: boolean }} options
  */
-function createSessionGitPlaces({ readCopies, sourceRoot }) {
+function createSessionGitPlaces({ readCopies, sourceRoot, tmpIsSessionTemp = false }) {
   const tempRoot = sessionTempPath(sourceRoot);
+  /** A path the session's command named, as this editor finds it. @param {string} given */
+  const fromSession = (given) => tmpIsSessionTemp ? sessionPathFromUnit(given, sourceRoot) : given;
   let source = null;
   let temp = null;
   let copies = null;
@@ -188,6 +193,7 @@ function createSessionGitPlaces({ readCopies, sourceRoot }) {
 
   return Object.freeze({
     discoveryCeilings,
+    fromSession,
     insideSource,
     placeOf,
     sourceRoot,
@@ -244,13 +250,15 @@ function mixedFailure(place, tempRoot) {
  * physical path: its repository (for init and clone, the one they make) and
  * the repositories clone copies from.
  */
-async function gitCommandLocations({ cwd, env, invocation, values }) {
+async function gitCommandLocations({ cwd, env, fromSession, invocation, values }) {
+  // Each path as the session names it: under /tmp, on a managed host, its temporary folder (fromSession).
+  const located = (base, given) => physicalPath(base, fromSession(given));
   let dir = cwd;
-  for (const given of invocation.chdirs) dir = await physicalPath(dir, given);
+  for (const given of invocation.chdirs) dir = await located(dir, given);
   const givenGitDir = invocation.gitDir ?? env.GIT_DIR ?? null;
   const givenWorkTree = invocation.workTree ?? env.GIT_WORK_TREE ?? null;
-  const gitDir = givenGitDir !== null ? await physicalPath(dir, givenGitDir) : invocation.bare ? dir : "";
-  const workTree = givenWorkTree !== null ? await physicalPath(dir, givenWorkTree) : "";
+  const gitDir = givenGitDir !== null ? await located(dir, givenGitDir) : invocation.bare ? dir : "";
+  const workTree = givenWorkTree !== null ? await located(dir, givenWorkTree) : "";
   const operation = invocation.operation;
   const { options, positionals } = subcommandArguments(values, invocation.operationIndex + 1, SUBCOMMAND_VALUE_OPTIONS[operation]);
   const named = (...names) => names.flatMap((name) => options.get(name) || []);
@@ -261,23 +269,24 @@ async function gitCommandLocations({ cwd, env, invocation, values }) {
   // unless it is bare, which the temporary folder's probe tells.
   if (gitDir && !workTree && !invocation.bare) reads.push(dir);
   if (operation === "init" && positionals[0] !== undefined) {
-    writes.push(await physicalPath(dir, positionals[0]), gitDir, workTree);
+    writes.push(await located(dir, positionals[0]), gitDir, workTree);
   } else if (operation === "clone") {
     const source = positionals[0] ?? "";
-    writes.push(await physicalPath(dir, positionals[1] ?? cloneDirectoryName(source)), gitDir, workTree);
+    writes.push(await located(dir, positionals[1] ?? cloneDirectoryName(source)), gitDir, workTree);
     const local = repositoryArgument(source).local;
-    if (local !== undefined && source) reads.push(await physicalPath(dir, local));
-    for (const reference of named("--reference", "--reference-if-able")) reads.push(await physicalPath(dir, reference));
+    if (local !== undefined && source) reads.push(await located(dir, local));
+    for (const reference of named("--reference", "--reference-if-able")) reads.push(await located(dir, reference));
   } else {
     (GIT_READ_ONLY_OPERATIONS.has(operation) ? reads : writes).push(...repositoryEntries);
   }
-  for (const separate of named("--separate-git-dir")) writes.push(await physicalPath(dir, separate));
+  for (const separate of named("--separate-git-dir")) writes.push(await located(dir, separate));
   return {
     dir,
     env: {
       ...(givenGitDir !== null ? { GIT_DIR: gitDir } : {}),
       ...(workTree ? { GIT_WORK_TREE: workTree } : {})
     },
+    located,
     named,
     positionals,
     reads: reads.filter(Boolean),
@@ -321,7 +330,7 @@ async function remoteLocations({ found, listRemotes, locations, operation }) {
   for (const url of urls) {
     const local = url ? repositoryArgument(url).local : undefined;
     if (local === undefined) continue;
-    for (const base of path.isAbsolute(local) ? [locations.dir] : bases) reached.push(await physicalPath(base, local));
+    for (const base of path.isAbsolute(local) ? [locations.dir] : bases) reached.push(await locations.located(base, local));
   }
   return { reached };
 }
@@ -380,7 +389,7 @@ async function placeGitCommand({ args, cwd, env, places, probeCache = null, remo
   const cwdPlace = await places.placeOf(cwd);
   if (cwdPlace.kind === "other") return { failure: outsideFailure(cwdPlace, places.tempRoot, { cwd: true }) };
   if (!explicit && cwdPlace.kind !== "temp") return { env: {}, place: cwdPlace };
-  const locations = await gitCommandLocations({ cwd, env, invocation, values });
+  const locations = await gitCommandLocations({ cwd, env, fromSession: places.fromSession, invocation, values });
   const classify = async (list) => Promise.all(list.map((location) => places.placeOf(location)));
   const writes = await classify(locations.writes);
   const reads = await classify(locations.reads);
@@ -399,7 +408,9 @@ async function placeGitCommand({ args, cwd, env, places, probeCache = null, remo
   // computer it reaches must stay in the session too.
   const globalArgs = values.slice(0, invocation.operationIndex);
   const lookupEnv = plainEnv(env, locations.env, { ceiling: await places.discoveryCeilings() });
-  const foundPaths = await probeRepository({ cwd, globalArgs, invocation, lookupEnv, probeCache, runPlainGit, writes });
+  // Git, run where the session's units run, names what it finds as the session sees it.
+  const foundPaths = (await probeRepository({ cwd, globalArgs, invocation, lookupEnv, probeCache, runPlainGit, writes }))
+    .map(places.fromSession);
   const found = await classify(foundPaths);
   const remotes = await remoteLocations({
     found: foundPaths,

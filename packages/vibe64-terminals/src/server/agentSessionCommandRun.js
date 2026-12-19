@@ -6,7 +6,8 @@ import path from "node:path";
 import { pathInsideOrEqual } from "@local/vibe64-core/server/core";
 import { openFileBeneath, readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { prepareSessionTempFolder } from "@local/vibe64-runtime/server/sessionTempFolder";
-import { agentControlIdentitySource } from "@local/vibe64-execution/server";
+import { agentControlIdentitySource, vibe64ManagedExecutionProvider } from "@local/vibe64-execution/server";
+import { sessionPathFromUnit } from "@local/vibe64-core/server/sessionSourcePath";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { commandLineFailure } from "./commandFailure.js";
@@ -395,11 +396,15 @@ function decodedCommand(value = "") {
  * Where an agent command runs: in the session's source or in its own
  * temporary folder, which this makes when missing and which is the command's
  * TMPDIR, so its throwaway files and repositories stay apart from every other
- * session's.
+ * session's. On a managed host the session's units see that folder at /tmp, so
+ * a folder there is the temporary folder's.
  * @param {string} cwd @param {string} sourceRoot
  */
 async function sessionCommandCwd(cwd = "", sourceRoot = "") {
-  const resolvedCwd = path.resolve(toText(cwd) || sourceRoot);
+  // Only a folder the session's process names is read as its unit sees it: the session's own source never is.
+  const givenCwd = toText(cwd);
+  const resolvedCwd = path.resolve(!givenCwd ? sourceRoot
+    : vibe64ManagedExecutionProvider() ? sessionPathFromUnit(givenCwd, sourceRoot) : givenCwd);
   let tempDirectory = "";
   try {
     tempDirectory = sourceRoot ? await prepareSessionTempFolder(sourceRoot) : "";

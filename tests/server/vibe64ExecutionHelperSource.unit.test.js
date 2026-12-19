@@ -27,6 +27,7 @@ import {
   stopManagedExecution,
   stopManagedExecutions
 } from "../../packages/vibe64-execution/src/host/executionState.js";
+import { sessionTempUnitLines } from "../../packages/vibe64-execution/src/host/managedExecution.js";
 import { consumeManagedExecutionRequestPayload, INPUT_LIMIT_BYTES } from "../../packages/vibe64-execution/src/host/helperPayload.js";
 import {
   STAGING_ACCOUNT_USERNAME_PREFIX,
@@ -1575,6 +1576,23 @@ test("every execution sees only its own receipt and every session's given values
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
   assert.doesNotMatch(args, /sessionSecretsLines/u);
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : executionReceiptLines\(owner, receiptRoot\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+});
+
+// A session's processes see its own temporary folder as /tmp: what a program writes to /tmp itself is on disk, removed
+// with the session, never in the host's shared /tmp. A staging account's unit, and one with no session folder (a
+// person's, or a command whose TMPDIR names none), keep their own. tests/server/sessionEscapesHost.unit.test.js
+// writes /tmp from two sessions on a real systemd.
+test("a session's unit sees its own temporary folder as /tmp; a staging account's and a unit with no session folder keep theirs", async () => {
+  const session = path.join(MANAGED_ROOT, "acme", "tmp", "v64s-0123456789ab");
+  assert.deepEqual(sessionTempUnitLines(session), [`BindPaths=${session}:/tmp`]);
+  assert.deepEqual(sessionTempUnitLines(""), []);
+  const source = await helperSource();
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  assert.match(args, /\.\.\.sessionTempUnitLines\(sessionTemp\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  assert.equal(args.match(/BindPaths=[^`"]*:\/tmp|sessionTempUnitLines/gu).length, 1);
+  // The unit's folder is the one root checked as the command's TMPDIR (sessionTempDirectory), and a staging account's
+  // is none.
+  assert.match(source, /const sessionTemp = stagingAccount \? "" : sessionTempDirectory\(env\.TMPDIR, targetUser, owner\.username\);/u);
 });
 
 // A managed service's unit gets back the one folder all its paths lie in, directly below the services folder: never

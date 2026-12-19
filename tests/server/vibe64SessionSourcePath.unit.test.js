@@ -7,7 +7,9 @@ import {
   SESSION_SOURCE_PATH_AUTHORITY_MANAGED,
   explicitPathIsManagedSessionSource,
   sessionHasSource,
-  sessionSourcePath
+  sessionPathFromUnit,
+  sessionSourcePath,
+  sessionTempPath
 } from "@local/vibe64-core/server/sessionSourcePath";
 
 const { explicitSessionSourcePath } = __testables;
@@ -201,4 +203,20 @@ test("session source path treats removed source metadata as authoritative", () =
   assert.equal(explicitSessionSourcePath(session), "");
   assert.equal(sessionSourcePath(session), "");
   assert.equal(sessionHasSource(session), false);
+});
+
+test("a session's path under /tmp is its temporary folder's, and no other path changes", () => {
+  const sourcePath = "/workspace/projects/app/sessions/active/session-1/source";
+  const tempPath = sessionTempPath(sourcePath);
+
+  assert.equal(sessionPathFromUnit("/tmp", sourcePath), tempPath);
+  assert.equal(sessionPathFromUnit("/tmp/", sourcePath), `${tempPath}/`);
+  assert.equal(sessionPathFromUnit("/tmp/a/b", sourcePath), `${tempPath}/a/b`);
+  // Each part after /tmp resolves from the folder as it does in the session's unit.
+  assert.equal(sessionPathFromUnit("/tmp/link/../x", sourcePath), `${tempPath}/link/../x`);
+  for (const other of ["/tmpx", "/tmpx/a", "/var/tmp/a", "tmp/a", "/tmp/..", "/tmp/../etc", sourcePath, ""]) {
+    assert.equal(sessionPathFromUnit(other, sourcePath), other);
+  }
+  // Without the session's source there is no folder to read it as.
+  assert.equal(sessionPathFromUnit("/tmp/a", ""), "/tmp/a");
 });

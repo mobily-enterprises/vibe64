@@ -241,7 +241,11 @@ source as `connected.renewal-<id>`, restores it when the renewal fails and
 removes it once the predecessor's archive is published. The session's temporary
 folder, `v64s-` and 12 hex digits of the session folder's path in the editor's
 own TMPDIR (`sessionTempPath`, `sessionTempFolder.js`), is the TMPDIR of the
-AI's commands, made on its first shell command. Nothing in it outlives a day
+AI's commands, made on its first shell command. A managed host also binds it
+at `/tmp` in every unit of the session (`BindPaths=<folder>:/tmp` in
+`managedExecution.js`, TMPDIR keeping its real path), and the editor reads a
+`/tmp` path such a session's process sends as that folder; with no units, as on
+a person's own computer, `/tmp` stays the machine's own. Nothing in it outlives a day
 unused, whatever made it (a compile cache, a build's scratch files):
 `expireSessionTempFiles` applies `unusedFiles.js`'s `expireUnusedFiles`, the
 rule a host's shared caches follow too: a regular file whose modification and

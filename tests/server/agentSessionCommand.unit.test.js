@@ -609,3 +609,36 @@ test("an ended execution is closed through the host's provider, and a provider w
     release();
   }
 });
+
+test("on a managed host a session command's folder under /tmp is its temporary folder; elsewhere /tmp is refused", async (t) => {
+  const { installVibe64ManagedExecutionProvider } = await import("../../packages/vibe64-execution/src/server/managedExecution.js");
+  const { sessionCommandCwd } = await import("../../packages/vibe64-terminals/src/server/agentSessionCommandRun.js");
+  // A short editor TMPDIR of its own under /tmp, as the test above keeps it, and the session's folder in it.
+  const editorTemp = await realpath(await mkdtemp("/tmp/v64-asc-"));
+  t.after(() => rm(editorTemp, { force: true, recursive: true }));
+  const previousTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = editorTemp;
+  t.after(() => {
+    if (previousTmpdir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmpdir;
+  });
+  const sourceRoot = path.join(editorTemp, "sessions", "active", "session-1", "source");
+  await mkdir(sourceRoot, { recursive: true });
+  const tempRoot = sessionTempPath(sourceRoot);
+
+  // A laptop: /tmp is the machine's own, which no session command runs in.
+  assert.equal((await sessionCommandCwd("/tmp/work", sourceRoot)).code, "vibe64_agent_session_command_cwd_invalid");
+
+  const release = installVibe64ManagedExecutionProvider({ runCommand: async () => ({ ok: false }), stopExecution: async () => ({ ok: true }) });
+  try {
+    const inTmp = await sessionCommandCwd("/tmp/work", sourceRoot);
+    assert.equal(inTmp.ok, true, inTmp.error);
+    assert.equal(inTmp.cwd, path.join(tempRoot, "work"));
+    assert.equal(inTmp.tempDirectory, tempRoot);
+    assert.equal((await sessionCommandCwd("/tmp", sourceRoot)).cwd, tempRoot);
+    assert.equal((await sessionCommandCwd("", sourceRoot)).cwd, sourceRoot);
+    assert.equal((await sessionCommandCwd("/tmpx", sourceRoot)).code, "vibe64_agent_session_command_cwd_invalid");
+  } finally {
+    release();
+  }
+});

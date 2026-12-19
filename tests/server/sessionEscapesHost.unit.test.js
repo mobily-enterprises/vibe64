@@ -817,6 +817,49 @@ test("an agent's command reads another session's folders and reaches its own con
   }, { ran: true, git: true, gh: true, helper: true, otherSource: true, otherTemp: true }, `${run.stdout}\n${run.stderr}`);
 });
 
+// A session's processes see its own temporary folder as /tmp (sessionTempUnitLines), never the host's /tmp, which every
+// session shared, in memory: what a program writes to /tmp itself is on disk, in that session's folder, so it outlives
+// the unit and an editor restart, and goes when archive removes the folder (removeSessionTempFolder).
+test("each session's /tmp is its own temporary folder, kept after its unit ends and gone with the folder", { skip }, (t) => {
+  const sessions = proofSessions(t);
+  const name = `x-${randomUUID()}`;
+  const inUnit = (session, script) => helper({ input: `${JSON.stringify(sessionRequest(script, {
+    TMPDIR: sessions.tempOf(session)
+  }))}\n` });
+  const write = (session) => inUnit(session, `printf %s ${quoted(`session-${session}-tmp`)} > /tmp/${name} && cat /tmp/${name}`);
+  const wroteA = write("a");
+  const wroteB = write("b");
+  // A later unit of each session reads what its own earlier unit left there.
+  const readA = inUnit("a", `cat /tmp/${name}`);
+  const readB = inUnit("b", `cat /tmp/${name}`);
+  const onDisk = (session) => {
+    const file = path.join(sessions.tempOf(session), name);
+    return existsSync(file) ? readFileSync(file, "utf8") : null;
+  };
+  assert.deepEqual({
+    wroteA: wroteA.stdout.trim(),
+    wroteB: wroteB.stdout.trim(),
+    readA: readA.stdout.trim(),
+    readB: readB.stdout.trim(),
+    onDiskA: onDisk("a"),
+    onDiskB: onDisk("b"),
+    hostTmp: existsSync(path.join("/tmp", name))
+  }, {
+    wroteA: "session-a-tmp",
+    wroteB: "session-b-tmp",
+    readA: "session-a-tmp",
+    readB: "session-b-tmp",
+    onDiskA: "session-a-tmp",
+    onDiskB: "session-b-tmp",
+    hostTmp: false
+  }, `${wroteA.stderr}\n${wroteB.stderr}\n${readA.stderr}\n${readB.stderr}`);
+
+  // Archive removes session A's folder, and what its /tmp held goes with it; session B's stays.
+  asEditor(`await removeSessionTempFolder(${JSON.stringify(sessions.sourceOf("a"))});`);
+  assert.deepEqual({ folderA: existsSync(sessions.tempOf("a")), onDiskA: onDisk("a"), onDiskB: onDisk("b") },
+    { folderA: false, onDiskA: null, onDiskB: "session-b-tmp" });
+});
+
 // The records the editor trusts to pick a person (whose GitHub sign-in a session's commands take, whom a routed
 // request and a goal act as, the owner's approvals) were in the session's own folder, which every session's AI writes
 // as the editor's own account: an AI could name another person and push with their sign-in. They are in the editor's

@@ -93,6 +93,26 @@ function sessionTempPath(sourcePath = "") {
   return path.join(sessionTempRoot(), `${SESSION_TEMP_FOLDER_PREFIX}${key}`);
 }
 
+// Where a session's processes see their temporary folder on a host whose units bind it there: never the machine's /tmp.
+const SESSION_UNIT_TEMP_PATH = "/tmp";
+
+/**
+ * A path a session's process sent, as the editor finds it: /tmp, or a path under it, is the session's temporary
+ * folder, which the session's units see at /tmp; any other path is returned as it is. Its prefix alone is replaced, so
+ * each part after it, a link or `..`, resolves from the folder as it does in the unit; one whose `..` climbs out of
+ * /tmp is not under it, and stays as it is. The caller maps only a session's path on a host whose units bind the
+ * folder there (a managed host's); elsewhere /tmp is the machine's own.
+ * @param {string} givenPath the path the session's process sent
+ * @param {string} sourcePath the session's managed source
+ */
+function sessionPathFromUnit(givenPath = "", sourcePath = "") {
+  const given = String(givenPath ?? "");
+  const tempPath = sessionTempPath(sourcePath);
+  const underTemp = given === SESSION_UNIT_TEMP_PATH || given.startsWith(`${SESSION_UNIT_TEMP_PATH}/`);
+  if (!tempPath || !underTemp || !pathInsideOrEqual(SESSION_UNIT_TEMP_PATH, path.resolve(given))) return given;
+  return `${tempPath}${given.slice(SESSION_UNIT_TEMP_PATH.length)}`;
+}
+
 // A session's copies of its project at other commits that Vibe64 makes for a check (a plan item's red run on the
 // commit the plan starts from), in its session folder beside its source: outside the project, so nothing that walks
 // the project's tree (its lint, its tests) ever reads one (E61, 8 Dec 2026: whs2's final check linted a copy left in
@@ -136,6 +156,7 @@ export {
   SESSION_TEMP_FOLDER_PREFIX,
   sessionCheckCopiesPath,
   sessionHasSource,
+  sessionPathFromUnit,
   sessionSourcePath,
   sessionTempPath,
   sessionTempRoot,

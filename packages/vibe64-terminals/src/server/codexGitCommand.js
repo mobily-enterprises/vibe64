@@ -3,7 +3,13 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isVibe64DebugLoggingEnabled } from "@local/vibe64-core/shared";
 
-import { normalizeText, resolveGithubHomeForStoredActor, resolveOsUser, runVibe64Command } from "@local/vibe64-execution/server";
+import {
+  normalizeText,
+  resolveGithubHomeForStoredActor,
+  resolveOsUser,
+  runVibe64Command,
+  vibe64ManagedExecutionProvider
+} from "@local/vibe64-execution/server";
 import {
   SESSION_GIT_COMMAND_ACTOR_METADATA_KEYS,
   sessionGitCommandActorFromMetadata,
@@ -486,12 +492,15 @@ function createCodexGitCommandService({
     }
     // A command runs by the place it acts on (its repository, not its working
     // directory alone): the source, a connected copy, or the session's own
-    // temporary folder, where it is plain local Git (codexGitCommandPlaces.js).
-    const commandCwd = path.resolve(normalizeHostCwd(input.cwd, actor));
+    // temporary folder, where it is plain local Git (codexGitCommandPlaces.js). On a managed host the session's units
+    // see that folder at /tmp, so a path the command names there is the folder's, and its checks run there too.
+    const tmpIsSessionTemp = Boolean(vibe64ManagedExecutionProvider());
     const places = createSessionGitPlaces({
       readCopies: () => readSessionCopies(project, session),
-      sourceRoot: path.resolve(actor.sourceRoot)
+      sourceRoot: path.resolve(actor.sourceRoot),
+      tmpIsSessionTemp
     });
+    const commandCwd = path.resolve(places.fromSession(normalizeHostCwd(input.cwd, actor)));
     const projectSlug = currentProjectSlug(project);
     const plainGitRequest = (request) => ({
       actor: "app",
@@ -510,7 +519,8 @@ function createCodexGitCommandService({
       project: { workspace: env.VIBE64_WORKSPACE || env.VIBE64_RUNTIME_NAMESPACE || "" },
       purpose: "codex",
       runtimes: ["git"],
-      session: { sessionId }
+      session: { sessionId },
+      ...(tmpIsSessionTemp ? { tempDirectory: places.tempRoot } : {})
     });
     // The root of the place the command runs from, which the gateway lets it start in.
     const cwdRoots = async () => [

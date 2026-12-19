@@ -362,7 +362,7 @@ test("a plan's next step refused because a turn that is not the person's runs le
   assert.equal(await stopMessage(g), BUSY);
 });
 
-// 19 Dec 2026, a Claude chat (mercbot-online): the implementing turn reported handoff and ended, then Claude Code
+// 19 Dec 2026, a Claude chat (shop): the implementing turn reported handoff and ended, then Claude Code
 // resumed that same turn by itself for a second (a background task's notice: "The old monitor has expired"), so the
 // plan's Review and Deslop, sent in that second, was refused (vibe64_assistant_routing_turn_active) and the plan waited
 // for the person: "the plan's next turn couldn't start". The plan's own turn, resumed by its engine, carries the plan
