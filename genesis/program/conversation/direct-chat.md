@@ -163,7 +163,10 @@ the request takes the person's turn as its own (`takePersonsTurn`, at every step
 a turn's end sends: the next stage, the Review and Deslop, Senior's change or
 the acting turn a hand-over starts, and the AI turn that runs the final check),
 and that turn's end without a report goes on with the step as prepared
-(`reportSteered`), the final check's turn starting again. A turn that ends so
+(`reportSteered`), the final check's turn starting again. The plan's own turn,
+which its engine resumed by itself after it ended (Claude Code answering a
+background task's notice), carries the step the same way (19 Dec 2026: such a
+resumed second left a plan's Review and Deslop refused and the plan waiting). A turn that ends so
 (`goesOn`: the person's own, or one whose report their steer made stale) moves
 no count of turns without progress, which only reports move (12 Dec 2026: Senior's change to a
 building plan had reported, the person's message 9 s later started a turn of its
@@ -3703,8 +3706,8 @@ confirmed outcome (`ended`, with `endedWithoutReport`'s words), the AI's `wait`
 progress (`stalled`), the person's Stop (`assistantRoutingCancellation.js`,
 `ended`: "you stopped the AI's turn"), a next turn that couldn't start
 (`ended`: "the plan's next turn couldn't start"; one whose message may have left
-waits for Check delivery instead, and one refused beside the person's own turn
-waits for that turn's end, `takePersonsTurn`), or an interruption (B2's
+waits for Check delivery instead, and one refused beside the person's own turn,
+or the plan's own turn its engine resumed, waits for that turn's end, `takePersonsTurn`), or an interruption (B2's
 `assistantRoutingInterruptions.js`, `interrupted`). Each ends the request, so
 nothing continues the plan but the person's next message.
 

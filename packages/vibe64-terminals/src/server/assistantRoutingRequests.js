@@ -100,8 +100,9 @@ function joinSteering(request, input, steeredTurnId, result, serverRunId) {
 
 /**
  * A plan's step its delivery refused (CONVERSATION_BUSY), never sent, while a turn of the person's own runs in this
- * chat: a steer of theirs that its engine started as a turn of its own (joinSteering). That turn carries the plan, as a
- * steer the plan's own turn took does (item 31; the owner: "A plan continues when a person speaks"): the request takes
+ * chat: a steer of theirs that its engine started as a turn of its own (joinSteering), or the plan's own turn, which
+ * its engine resumed by itself after it ended (Claude Code answering a background task's notice). That turn carries the
+ * plan, as a steer the plan's own turn took does (item 31; the owner: "A plan continues when a person speaks"): the request takes
  * it as its turn, and that turn's end without a report goes on with the step (reportSteered), as prepared, its stage
  * included. Nothing else starts, and the plan keeps its state. Any other refusal or running turn (a goal's, another
  * session's message's), or a request that works no plan, is left as it is, for its caller to settle as before.
@@ -118,7 +119,9 @@ async function takePersonsTurn({ agent, records, serverRun }, context, request, 
   }
   const turn = (await agent.sessionState(context.session.sessionId, context).catch(() => null))?.turn;
   const turnId = turn?.active === true ? String(turn.id || "") : "";
-  if (!turnId || !(request.steering || []).some((entry) => entry.turnId === turnId)) return false;
+  // The person's own turn, or the plan's own turn its engine resumed by itself after it ended (a background task's
+  // notice in Claude Code, 19 Dec 2026), never another's.
+  if (!turnId || (turnId !== request.turnId && !(request.steering || []).some((entry) => entry.turnId === turnId))) return false;
   Object.assign(request, { turnId, status: "working", delivery: "accepted", serverRunId: serverRun.id, reportSteered: turnId });
   // What the refused step prepared is sent afresh when the person's turn ends, from the conversation as it is then.
   for (const field of ["followup", "outcome", "error"]) delete request[field];

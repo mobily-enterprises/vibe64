@@ -361,3 +361,23 @@ test("a plan's next step refused because a turn that is not the person's runs le
   await g.service.afterTurn("session-1", end("turn-2"), g.context);
   assert.equal(await stopMessage(g), BUSY);
 });
+
+// 19 Dec 2026, a Claude chat (mercbot-online): the implementing turn reported handoff and ended, then Claude Code
+// resumed that same turn by itself for a second (a background task's notice: "The old monitor has expired"), so the
+// plan's Review and Deslop, sent in that second, was refused (vibe64_assistant_routing_turn_active) and the plan waited
+// for the person: "the plan's next turn couldn't start". The plan's own turn, resumed by its engine, carries the plan
+// as the person's own turn does: the step starts when it ends again.
+test("a plan's next step refused because its engine resumed the plan's own turn starts when that turn ends again", async (t) => {
+  const f = await building(t, { proven: true });
+  await reportOutcome(f, "handoff", { involved: true });
+  f.agent.sessionState = running("turn-1");
+  await f.service.afterTurn("session-1", end("turn-1"), f.context);
+  await carriedBy(f, "turn-1", 1, "review");
+  f.agent.sessionState = idle;
+  await f.service.afterTurn("session-1", end("turn-1"), f.context);
+  assert.equal(f.sends.length, 2, await stopMessage(f));
+  assert.equal(f.sends[1].input.displayMessage, "Senior reviews and deslops the plan's changes.");
+  assert.equal(await planState(f), "working");
+  await f.service.afterTurn("session-1", end("turn-1"), f.context);
+  assert.equal(f.sends.length, 2, "an end published again decides nothing twice");
+});
