@@ -71,6 +71,16 @@ test("a follow-up Vibe64 sends by itself is sent as Vibe64's, the person's own m
   assert.deepEqual({ ...person, ...conversationReviewActorMetadata({}) }, person);
 });
 
+// 19 Dec 2026: the person's answers to a waiting plan's questions carried the plan on into its Review and Deslop, and the
+// chat showed them as Vibe64's Status row: every turn routed as a review was reckoned the app's. A review is Vibe64's only
+// when Vibe64 sent it (its actorId "app"); the person's own message that a review runs on stays theirs.
+test("the person's own message that a plan's review runs on stays theirs", async () => {
+  const person = await conversationActorMetadata({ vibe64User: { username: "merc", displayName: "Merc" } });
+  const review = { assistantRouting: { requestedMode: "senior", resolvedMode: "review", reason: "review", parentMessageId: "" } };
+  assert.deepEqual({ ...person, ...conversationReviewActorMetadata(review) }, person);
+  assert.deepEqual(conversationReviewActorMetadata({ ...review, actorId: "app" }), { actorId: "app", actorDisplayName: "Vibe64" });
+});
+
 test("a finish report while an item is still - [ ] is refused in every mode, and nothing starts", async (t) => {
   for (const mode of ["auto", "senior", "junior"]) {
     const f = await fixture(t, { mode }, { readyPlan: false });

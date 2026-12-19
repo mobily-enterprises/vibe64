@@ -5795,8 +5795,10 @@ native sequence and terminal closure order remain intact.
 publication and resolves the namespace at that later position. Codex supplies
 its public event without `nativeGoal` while the common runtime receives the
 original event. `conversationActor.conversationActorMetadata` and
-`conversationReviewActorMetadata` own authenticated actor and Automatic review
-attribution; each native result caller retains its original metadata precedence.
+`conversationReviewActorMetadata` own authenticated actor and Vibe64's own
+attribution (a note, or a message Vibe64 sent by itself with `actorId: "app"`;
+a turn routed as a review stays the person's when their message started it);
+each native result caller retains its original metadata precedence.
 Its Codex receipt codecs, `codexDeliveredConversationMetadata` and
 `codexTerminalConversationMetadata`, preserve delivery-time saved-selection lookup
 and terminal echoes' latest UI actor. `sessionTurnCheckpoint` constructs the
