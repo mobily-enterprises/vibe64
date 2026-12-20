@@ -564,8 +564,7 @@ function useVibe64AutopilotView(props, emit, {
   });
 
   const delivery = useVibe64MainChatDelivery(props, emit, {
-    actorKey,
-    agentSteerable,
+    actorKey, agentActive, agentSteerable,
     approvalMode,
     composerAttachments,
     composerCanSubmit,
@@ -584,7 +583,6 @@ function useVibe64AutopilotView(props, emit, {
     routingRequest,
     sessionId
   });
-
 
   // The session tab pulses only while the agent really works: never for a message
   // still being sent, a stop, a Save, or a turn whose observation was lost.
@@ -675,6 +673,7 @@ function useVibe64AutopilotView(props, emit, {
     reloadChatPane: chatPane.reloadChatPane,
     // Message delivery
     cancelOptimisticMessage: delivery.cancelOptimisticMessage,
+    continueAfterStop: delivery.continueAfterStop,
     contextFullFailure: delivery.contextFullFailure,
     conversationFollowLatestKey: delivery.conversationFollowLatestKey,
     editOptimisticMessage: delivery.editOptimisticMessage,

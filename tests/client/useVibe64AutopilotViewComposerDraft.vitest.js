@@ -507,7 +507,10 @@ describe("useVibe64AutopilotView direct chat", () => {
 
   it("checks the exact receipt on Retry and clears a successfully delivered orphan without resending", async () => {
     const inspect = vi.fn().mockResolvedValue({ status: "accepted", messageId: "delivered" });
-    const { view, props } = await createViewWithProps({}, { runtimeOptions: { inspectConversationDelivery: inspect } });
+    // Its turn still runs: the AI has it, and nothing more is sent (a turn that ended goes on with Continue, below).
+    const { view, props } = await createViewWithProps({
+      session: { ...viewProps().session, agentSession: { turn: { active: true, id: "turn-1", state: "active" } } }
+    }, { runtimeOptions: { inspectConversationDelivery: inspect } });
     await vi.waitFor(() => expect(props.conversationRuntime.available.value).toBe(true));
     props.conversationRuntime.delivery.state.messages.push({ id: "delivered", text: "Hello?", payload: { message: "Hello?" }, status: "uncertain" });
     expect(view.chatTurns.value[0].system.delivery).toBeTruthy();
@@ -516,6 +519,61 @@ describe("useVibe64AutopilotView direct chat", () => {
     expect(props.sendAgentMessage).not.toHaveBeenCalled();
     expect(view.chatTurns.value[0].system?.delivery).toBeUndefined();
     expect(view.chatTurns.value[0].optimistic.status).toBe("accepted");
+  });
+
+  // forking-lift, 20 Dec 2026: Claude got a steer (its transcript queued and answered it), its acknowledgement was handled
+  // after the 30 s timer, the engine stopped the turn, and the message was left unconfirmed with a Retry that settled
+  // silently. Whatever ended the turn, and whatever the engine (the chat only reads the AI's receipt), one action goes on.
+  describe("after a turn ended with a message left unconfirmed", () => {
+    const stoppedView = async (status) => {
+      const inspect = vi.fn().mockResolvedValue({ status, messageId: "steer" });
+      const { view, props } = await createViewWithProps({}, { runtimeOptions: { inspectConversationDelivery: inspect } });
+      await vi.waitFor(() => expect(props.conversationRuntime.available.value).toBe(true));
+      props.conversationRuntime.delivery.state.messages.push({ id: "steer", text: "Also check the footer.",
+        payload: { message: "Also check the footer." }, status: "uncertain" });
+      return { view, props, inspect };
+    };
+    const sent = (props) => props.sendAgentMessage.mock.calls.map(([input]) => input.message);
+
+    it("Continue settles a message the AI got and carries the conversation on, once", async () => {
+      const { view, props } = await stoppedView("accepted");
+      await expect(view.continueAfterStop()).resolves.toEqual({ ok: true });
+      expect(sent(props)).toEqual(["Continue."]);
+      expect(view.chatTurns.value.find((turn) => turn.optimistic?.id === "steer")?.optimistic.status).toBe("accepted");
+    });
+
+    // The owner's live case: the composer was refilled with the same words, so the page refused Send and Retry stayed on
+    // the unconfirmed path, and nothing reached the server until they pressed Cancel on their own message.
+    it("with the same words back in the composer, Send is held, and Continue alone goes on and frees the composer", async () => {
+      const { view, props, inspect } = await stoppedView("accepted");
+      view.composerDraft.value = "Also check the footer.";
+      await nextTick();
+      expect(view.composerCanSubmit.value).toBe(false);
+      await expect(view.continueAfterStop()).resolves.toEqual({ ok: true });
+      expect(inspect).toHaveBeenCalledOnce();
+      expect(sent(props)).toEqual(["Continue."]);
+      await vi.waitFor(() => expect(view.composerCanSubmit.value).toBe(true));
+    });
+
+    it("Retry on a message the AI got carries the conversation on instead of settling with nothing running", async () => {
+      const { view, props } = await stoppedView("accepted");
+      await expect(view.resendOptimisticMessage("steer")).resolves.toBe(true);
+      expect(sent(props)).toEqual(["Continue."]);
+    });
+
+    it("Continue sends again a message the AI provably never got, and that send goes on", async () => {
+      const { view, props } = await stoppedView("not-sent");
+      await expect(view.continueAfterStop()).resolves.toEqual({ ok: true, resent: "steer" });
+      expect(sent(props)).toEqual(["Also check the footer."]);
+    });
+
+    it("Continue says why when the AI's receipt still can't tell, and sends nothing", async () => {
+      const { view, props } = await stoppedView("unknown");
+      const result = await view.continueAfterStop();
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(/can't confirm whether the AI got your message\. Retry on it checks again; Cancel drops it/u);
+      expect(props.sendAgentMessage).not.toHaveBeenCalled();
+    });
   });
 
   it("keeps delivery usable when browser session storage is blocked", async () => {

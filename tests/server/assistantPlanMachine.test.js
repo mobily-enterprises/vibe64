@@ -784,7 +784,8 @@ test("a hand-over to Senior that couldn't start ends its request saying why; the
   assert.deepEqual(fields(f.state(), ["status", "delivery", "stage", "resumeImplementation"]),
     { status: "complete", delivery: "pending", stage: "planning", resumeImplementation: true });
   assert.equal(f.state().error, "Wait for the current turn to finish before sending a new request.", "it says why it ended");
-  assert.equal(assistantNextStep({ request: f.state() }).primary, null, "nothing continues it");
+  // Nothing continues it by itself: the person's Continue is its one way on (the never-stuck rule), as their message is.
+  assert.equal(assistantNextStep({ request: f.state() }).primary?.kind, "continue", "only the person's Continue goes on");
   const sent = f.sends.length;
   await f.service.send("session-1", message("m-2", "Also keep the old label."), f.context);
   assert.equal(f.sends.length, sent + 1, "the message reached the AI");

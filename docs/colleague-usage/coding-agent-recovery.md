@@ -58,8 +58,22 @@ resumed: sign in to the AI account again in AI Accounts.** after a sign-out;
 **Not resumed: the AI account reached its usage limit.** at a usage limit). The
 entry stays after a reload and every member of the session sees it. The
 request ended: in Main chat the next step above the message box says **Stopped
-before it finished.** with the same reason in one plain sentence, ending **Send
-a message to go on.**, and no button. A plan whose turn was interrupted waits
+before it finished.** with the same reason in one plain sentence, and
+**Continue**, with what it does: **Continue sends “Continue.” and the AI carries
+this conversation on; a message it may not have got is checked first, never
+sent twice.** This works whatever ended the turn and whichever AI the session
+uses (Claude, Codex or OpenCode):
+- A message of yours that Vibe64 couldn't confirm the AI got (**Delivery could
+  not be confirmed.**) is settled first by the AI's own receipt.
+- If the AI got it, it stays as delivered and Continue goes on.
+- If the AI provably never got it, it is sent again, once, and that send goes on.
+- Only when the receipt still can't tell does Continue send nothing. It then says
+  so: **Retry** on the message checks again, and **Cancel** drops it, after which
+  Continue goes on.
+
+**Retry** on a message the AI received, once its turn has ended, sends
+**Continue.** the same way, instead of only marking the message delivered.
+Sending a message of your own also goes on, as before. A plan whose turn was interrupted waits
 for you instead, still on: its bar reads **Waiting for you:** with what
 interrupted it, and **Your next message carries the plan on.** (see [Auto
 workflow](auto-workflow.md)).

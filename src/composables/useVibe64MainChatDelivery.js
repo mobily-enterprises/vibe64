@@ -80,8 +80,15 @@ function executionAttentionForError(error = null, message = "") {
  *   sessionId: import("vue").Ref<string>
  * }} options
  */
+// What Continue sends after a turn ended, as the person's own message in the same conversation.
+const CONTINUE_MESSAGE = "Continue.";
+// Why Continue can't go on while Vibe64 still can't tell whether the AI got a message.
+const STILL_UNCONFIRMED = "Vibe64 still can't confirm whether the AI got your message. Retry on it checks again; " +
+  "Cancel drops it, and Continue then goes on.";
+
 function useVibe64MainChatDelivery(props, emit, {
   actorKey,
+  agentActive,
   agentSteerable,
   approvalMode,
   composerAttachments,
@@ -261,7 +268,9 @@ function useVibe64MainChatDelivery(props, emit, {
       const receipt = await props.conversationRuntime.inspectDelivery(messageId);
       if (receipt?.status === "accepted") {
         settleComposerRetry(retry);
-        return true;
+        // The AI got it, but its turn has ended (the engine stopped it, say): Retry carries the conversation on rather
+        // than settling with nothing running.
+        return agentActive?.value ? true : sendContinue();
       }
       // Only the server's proof that the message was never sent lets Retry send it again.
       if (receipt?.status !== "not-sent" && routingRequest.value?.messageId === messageId &&
@@ -283,6 +292,31 @@ function useVibe64MainChatDelivery(props, emit, {
     return accepted;
   }
 
+  /** Sends Continue as the person's message: a new turn in the same conversation. */
+  function sendContinue() {
+    return sendChatPayload({ message: CONTINUE_MESSAGE }, { submissionKind: "send" });
+  }
+
+  /**
+   * The one way on after a turn ended, whatever ended it and whatever the engine: each message whose delivery is
+   * unconfirmed is settled first by the AI's receipt (never sent twice: one the AI got stays, one it provably never got
+   * is sent again, and that send goes on), then Continue is sent. Answers what happened, with why when it can't go on.
+   * @returns {Promise<{ ok: true, resent?: string } | { ok: false, error: string }>}
+   */
+  async function continueAfterStop() {
+    const unconfirmed = (messageDelivery.value?.state.messages || []).filter(message => message.status === "uncertain");
+    for (const message of unconfirmed) {
+      const receipt = await props.conversationRuntime.inspectDelivery(message.id);
+      if (receipt?.status === "accepted") continue;
+      if (receipt?.status !== "not-sent") return { ok: false, error: STILL_UNCONFIRMED };
+      return await resendOptimisticMessage(message.id)
+        ? { ok: true, resent: message.id }
+        : { ok: false, error: "Your unsent message could not be sent again. Retry it, or Cancel it to go on." };
+    }
+    if (await sendContinue()) return { ok: true };
+    return { ok: false, error: "Continue could not be sent. Check the message box: a message being sent, Save or Update holds it." };
+  }
+
   watch([routingRequest, () => messageDelivery.value?.state.messages || []], ([request]) => {
     if (request?.stopped && !request.cancelled && !request.helper && !request.attemptedMessageId) {
       restoreCancelledMessage(request.messageId);
@@ -291,6 +325,7 @@ function useVibe64MainChatDelivery(props, emit, {
 
   return {
     cancelOptimisticMessage,
+    continueAfterStop,
     contextFullFailure,
     conversationFollowLatestKey,
     editOptimisticMessage,

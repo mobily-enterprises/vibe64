@@ -60,11 +60,12 @@ it("keeps normal routing and active review in chat, with no step above the messa
 
 // whs2, 10 Dec 2026: "Waits for you: changing the plan", Continue, and the same answer again. A request that ended
 // without finishing says why, and offers nothing to press: the person's next message goes on.
-it("says why a request ended early, with no Continue and no Stop, at every stage", async () => {
+it("says why a request ended early, with Continue as its one way on and no Stop, at every stage", async () => {
   for (const stage of ["planning", "implementation", "review"]) {
     const value = request(stage, "accepted", { error: `The ${stage} turn ended without reporting how far it got. Send a message to go on.` });
     const html = await render(value, null, { mode: "senior" });
-    expect(html).not.toMatch(CONTINUE); expect(html).not.toMatch(STOP);
+    expect(html).toMatch(CONTINUE); expect(html).not.toMatch(STOP);
+    expect(html).toContain("Continue sends “Continue.” and the AI carries this conversation on");
     expect(html).not.toContain("Implement plan"); expect(html).not.toContain("Waits for you");
     expect(html).toContain("Stopped before it finished."); expect(html).toContain(value.error);
   }

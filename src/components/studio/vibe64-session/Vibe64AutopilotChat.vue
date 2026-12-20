@@ -349,7 +349,7 @@ const {
   emptyConversationWelcome, fileBookmarks, interrupting, loadMoreChatTurns, mainChat, mainChatApprovals,
   numberedQuestions, numberedQuestionSelectItems, openIntegrationRequest, openSourceEditorFile,
   openWorkingFile, phoneLayout, previewAttachmentState, projectSlug, props, questionAnswers,
-  reasoningActive, reloadAssistantAccess, reloadChatPane, requestAgentInterrupt, resendOptimisticMessage,
+  reasoningActive, reloadAssistantAccess, reloadChatPane, requestAgentInterrupt, resendOptimisticMessage, continueAfterStop,
   routingRequest, runIntegrationRequest, saveWorkOperationActive, saveWorkSending, selectedAnswerChoice,
   sendLessonMessage, sessionId, showOpenedPage, sourceOperationsSuspended, submitComposerMessage: submitDraft,
   temporaryAiWorkspace, testApproval, thinkingAnimated, thinkingLabel, thinkingVisible, updateComposerAttachments
@@ -489,12 +489,12 @@ watch([() => routingRequest.value?.messageId, () => routingRequest.value?.stage,
  * The next step's action: Implement plan, Check delivery, Continue (the goal's, or "Continue." after lost progress), or
  * the plan's Pause and Resume. A request never waits for a Continue of its own (10 Dec 2026), and a plan waiting for the
  * person goes on with their next message (15 Dec 2026).
- * @param {"implement" | "check" | "goal" | "lost" | "pause" | "resume"} action
+ * @param {"implement" | "check" | "goal" | "lost" | "continue" | "pause" | "resume"} action
  */
 async function sendRoutingAction(action) {
   const request = routingRequest.value;
   // Implement plan at a half-built plan with no request of its own reads the plan viewer's revision.
-  const free = ["goal", "lost", "pause", "resume"].includes(action) || action === "implement" && workPlanViewer.value?.revision;
+  const free = ["goal", "lost", "continue", "pause", "resume"].includes(action) || action === "implement" && workPlanViewer.value?.revision;
   if (routingActionSending.value || !request && !free) return;
   routingActionSending.value = action;
   routingFeedback.success();
@@ -510,6 +510,9 @@ async function sendRoutingAction(action) {
       }
     } else if (action === "lost") {
       await continueConversation();
+    } else if (action === "continue") {
+      // After a turn ended: unconfirmed messages are settled by the AI's receipt, then Continue goes on.
+      result = await continueAfterStop();
     } else if (action === "implement") {
       // The current plan, as the plan viewer read it, else the one the request worked from: a reply since the plan was
       // made keeps none (7 Dec 2026: Implement plan threw reading a field the simple plan machine removed).
