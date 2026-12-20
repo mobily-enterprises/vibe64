@@ -15,7 +15,8 @@ const passRunView = (() => {
   return (...input) => JSON.parse(JSON.stringify(sandbox.passRunView(...input)));
 })();
 
-const item = (text, done) => ({ text, done });
+// A checklist item as Genesis gives it (genesis 1.10.57): its text, its mark (to-do, built or done) and whether it is done.
+const item = (text, done, mark = done ? "done" : "to-do") => ({ text, mark, done });
 const pass = (id, title, state, runs = [], fields = {}) => ({ id, title, state, runs, questions: [], ...fields });
 const full = (fields = {}) => ({ kind: "full", from: { short: "aaa1111" }, to: { short: "bbb2222" }, itemsDone: 2, itemsTotal: 3, fixes: 4,
   startedAt: "2026-12-20T01:00:00Z", endedAt: "2026-12-20T02:00:00Z", ...fields });
@@ -105,4 +106,12 @@ test("missing or empty data never fails: no run yet, or a run with none of its l
   const bare = passRunView({ run: "master-pass", state: "running" });
   assert.deepEqual([bare.passes, bare.needs, bare.bounces, bare.changes.rows, bare.wholeSuite], [[], [], [], [], "Not asked yet."]);
   assert.equal(bare.now.headline, "0 of 0 passes done");
+});
+
+test("a single pass's run reads its own checklist at the top level, and a built item is not yet done", () => {
+  const view = passRunView({ run: "security-pass", state: "running", step: { pass: "security-pass", kind: "full" },
+    passes: [pass("security-pass", "Security pass", "running", [full({ endedAt: null })], { checklist: null })],
+    checklist: { items: [item("Every way in", true), item("Every lock", false, "built"), item("Cross-subsystem", false)], done: 1, total: 3 } });
+  assert.deepEqual([view.now.progress.label, view.now.items.map((entry) => entry.mark)], ["1 of 3 checklist items", ["done", "built", "to-do"]]);
+  assert.deepEqual(view.passes[0].checklist.summary, "Checklist: 1 of 3");
 });

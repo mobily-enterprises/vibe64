@@ -34,9 +34,14 @@
     const passes = list(data.passes);
     const byId = Object.fromEntries(passes.map((pass) => [pass.id, pass]));
     const passTitle = (id) => byId[id]?.title || id || "—";
-    // A pass's checklist: Genesis's per pass, else the run's map of them, else the counts its runs carry.
-    const checklistOf = (pass) => list(pass?.checklist?.items || data.checklists?.[pass?.id]?.items)
-      .map((item) => ({ text: String(item?.text ?? ""), done: item?.done === true }));
+    // A pass's checklist: Genesis's per pass (genesis 1.10.57: items with text, mark to-do, built or done), or a single
+    // pass's run's own, else the run's map of them, else the counts its runs carry.
+    const checklistOf = (pass) => list(pass?.checklist?.items || (pass?.id === data.run ? data.checklist?.items : null) ||
+      data.checklists?.[pass?.id]?.items).map((item) => ({
+      text: String(item?.text ?? ""),
+      done: item?.done === true,
+      mark: item?.mark || (item?.done === true ? "done" : "to-do")
+    }));
     const counts = (pass, run) => {
       const items = checklistOf(pass);
       if (items.length) return { done: items.filter((item) => item.done).length, total: items.length, items };

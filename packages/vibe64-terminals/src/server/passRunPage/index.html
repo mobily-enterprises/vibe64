@@ -30,6 +30,7 @@
   .items li { padding: 2px 0; display: flex; gap: 8px; }
   .items .ok { color: var(--v64-done); }
   .items .todo { color: var(--v64-on-surface-muted); }
+  .items .built { color: var(--v64-running); }
   details summary { cursor: pointer; color: var(--v64-on-surface-muted); font-size: 13px; }
   @media (max-width: 600px) { .now h2 { font-size: 21px; } }
 </style>
@@ -81,7 +82,8 @@
   ] : [];
   const pill = ({ status, label }) => element("span", { class: `v64-pill v64-pill--${status}` }, label);
   const items = (entries) => element("ul", { class: "items" }, entries.map((item) =>
-    element("li", { class: item.done ? "ok" : "todo" }, item.done ? "✓" : "○", element("span", {}, item.text))));
+    element("li", { class: item.done ? "ok" : item.mark === "built" ? "built" : "todo" }, item.done ? "✓" : item.mark === "built" ? "◐" : "○",
+      element("span", {}, item.text))));
   const checklist = (summary, entries) => entries.length ? element("details", {}, element("summary", {}, summary), items(entries)) : null;
   const table = (selector, head, rows) => document.querySelector(selector).replaceChildren(
     element("tr", {}, head.map((cell) => element("th", {}, cell))), ...rows.map((cells) => element("tr", {}, cells.map((cell) => element("td", {}, cell)))));
