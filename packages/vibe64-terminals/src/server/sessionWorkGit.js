@@ -61,8 +61,12 @@ function metadata(session = {}) {
 }
 
 function repositoryContext(session = {}, project = {}) {
-  project = sessionRepositoryProject(project, session);
   const sessionMetadata = metadata(session);
+  // The project's own branch, which a session saving to another branch (not a pull request's) can be behind.
+  const projectBranch = sessionMetadata.github_pull_request
+    ? ""
+    : normalizeText(project.repository?.projectBranch || project.repository?.defaultBranch);
+  project = sessionRepositoryProject(project, session);
   const mode = normalizeRepositoryMode(project.repositoryMode || project.repository?.mode);
   const branch = normalizeText(project.repository?.defaultBranch);
   if (mode === PROJECT_REPOSITORY_MODE_LOCAL_SOURCE && sessionMetadata.local_source_branch &&
@@ -108,6 +112,7 @@ function repositoryContext(session = {}, project = {}) {
     branch,
     lastCanonicalCommit,
     mode,
+    projectBranch,
     githubMirrorPath: normalizeText(project.githubMirrorPath),
     repositoryFullName: normalizeText(project.githubRepository?.fullName || project.repository?.github?.fullName),
     githubMirrorOptional: Boolean(sessionMetadata.github_pull_request) || project.githubMirrorOptional === true,
@@ -138,6 +143,7 @@ function sessionWorkOperationProject(context, project = {}) {
     projectSlug,
     repository: {
       defaultBranch: context.branch,
+      ...(context.projectBranch && context.projectBranch !== context.branch ? { projectBranch: context.projectBranch } : {}),
       mode: context.mode,
       ...(context.mode === PROJECT_REPOSITORY_MODE_GITHUB
         ? { github: { cloneUrl: context.remoteUrl, fullName: context.repositoryFullName } }

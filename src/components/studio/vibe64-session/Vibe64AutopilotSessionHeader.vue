@@ -11,6 +11,7 @@
       :selected-session-id="sessionId"
       :selection-archived="sessionArchiveDisabled"
       :show-repository-problem="showRepositoryProblem"
+      :bring-in-branch="bringInBranch"
       :toolbar="props.sessionToolbar"
     />
 
@@ -264,7 +265,7 @@ const {
   saveWorkError, saveWorkHeaderAriaLabel, saveWorkHeaderVisible, saveWorkOperationActive,
   saveWorkRequiresUpdate, saveWorkSending, saveWorkTitle, saveWorkUnsaved, sessionId, sessionPullRequest,
   sessionPullRequestTarget, sessionToolbarVisible, showSaveWorkActivity, sourceOperationsSuspended,
-  temporaryAiWorkspace, workspaceSetupActionVisible, workspaceSetupRetryDisabled, workspaceSetupRetrying,
+  temporaryAiWorkspace, updateBeforeSave, updateWorkDisabled, workspaceSetupActionVisible, workspaceSetupRetryDisabled, workspaceSetupRetrying,
   workspaceSetupRunning
 } = view;
 const sessionRenewalActionPresentation = computed(() => (
@@ -352,6 +353,11 @@ const sessionArchiveDisabled = computed(() => Boolean(
 function showRepositoryProblem() {
   showSaveWorkActivity();
   emit("chat-attention");
+}
+
+// The tab's info brings the project's branch into a session saving to another, through Update and its chat notice.
+function bringInBranch(branch) {
+  return updateWorkDisabled.value ? false : updateBeforeSave({ fromBranch: branch });
 }
 
 function openTemporaryAi() {

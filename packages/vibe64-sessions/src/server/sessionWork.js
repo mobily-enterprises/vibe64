@@ -210,10 +210,16 @@ function createSessionWork({
       const activeSaveOperationId = normalizeText(workOperations.operationId("save", sessionId));
       const activeUpdateOperationId = normalizeText(workOperations.operationId("update", sessionId));
       // How many newer saved versions main has, when, from whom and how many files: what the page and the AI say.
-      const newerSaved = workNewerSaved(work, cachedRepositoryUpdateCheck(current));
+      const updateCheck = cachedRepositoryUpdateCheck(current);
+      const newerSaved = workNewerSaved(work, updateCheck);
+      // A session saving to another branch: the commits of the project's branch its HEAD lacks, while the check read
+      // this HEAD.
+      const mainBehind = updateCheck?.mainBehind?.behind > 0 && updateCheck.sessionHead === work.sessionHead
+        ? updateCheck.mainBehind : null;
       return {
         ...work,
         ...(newerSaved ? { newerSaved } : {}),
+        ...(mainBehind ? { mainBehind } : {}),
         activeOperation: activeSaveOperationId
           ? { kind: "save", operationId: activeSaveOperationId }
           : activeUpdateOperationId

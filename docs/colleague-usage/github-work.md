@@ -190,6 +190,33 @@ Save and Update can also run while the session's AI works, and the AI runs them
 itself: see [Save and Update with the session's AI](ai-save-and-update.md), which
 also says what the AI's Git does with your GitHub sign-in.
 
+## Bring in another branch, and see the project's branches
+
+A session that saves to a branch of its own (one you chose with **Work on**)
+does not get main's newer work from **Update session**, which follows its own
+branch. To take it in, save your work, then choose **Bring in a branch…** beside
+**Update session** on **Git log** or **Changes**, pick the branch (main is
+preselected; type to search) and select **Bring in**. Vibe64 merges it into the
+session as a merge commit, through Update: the same progress, conflict notice
+and **Review resolved conflicts**. Your next **Save** takes the merge to the
+session's branch. If your work is unsaved, or the session is behind its own
+branch, the dialog says what to do first.
+
+The session tab's details show **Project branch: 12 commits behind main** while
+main has commits the session lacks, with **Bring in main** for the selected
+session.
+
+**Branches**, beside **Git log** in Dashboard, lists every branch of a GitHub
+or Vibe64 Git project with its last commit, author and date, and how many
+commits it is ahead of and behind the open session's branch (the project's
+branch with no session open). Search and **Load more branches** read on the
+server. Open a branch to see its commits that yours lacks and the files it
+changes; with a session open, a branch that is ahead offers **Bring <branch> into
+this session**. The page only reads: nothing changes until you bring a branch
+in.
+
+The session's AI does the same with `vibe64-helper session update --from main`.
+
 ## When the repository needs help
 
 A circled **!** on a session's tab reads **Repository needs help**: that

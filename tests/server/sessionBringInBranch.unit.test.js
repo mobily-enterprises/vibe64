@@ -12,7 +12,8 @@ import { promisify } from "node:util";
 import test from "node:test";
 
 import { saveSessionWorkDirect } from "../../packages/vibe64-terminals/src/server/sessionWorkSave.js";
-import { updateSessionWork } from "../../packages/vibe64-terminals/src/server/sessionWorkUpdate.js";
+import { checkSessionUpdates, updateSessionWork } from "../../packages/vibe64-terminals/src/server/sessionWorkUpdate.js";
+import { normalizeRepositoryUpdateCheck } from "../../packages/vibe64-core/src/shared/repositoryUpdateStatus.js";
 import { endChildInput } from "./childInputTestHelpers.js";
 import { withSessionWorkOperationsInProcess } from "./sessionWorkOperationsInProcess.js";
 
@@ -194,4 +195,19 @@ test("a bring-in is refused, changing nothing, for unsaved work, a session behin
   await git(repo.seed, ["commit", "-m", "later on tony"]);
   await git(repo.seed, ["push", "origin", "tony"]);
   await refused({}, "vibe64_session_bring_in_update_first", /update it from tony first, then bring in main/u);
+});
+
+test("the update check of a session on tony counts the commits of main it lacks, none once main is brought in", async (t) => {
+  const repo = await divergedRepository(t);
+  const check = () => checkSessionUpdates({ project: repo.project, runCommand, session: repo.session });
+  const before = await check();
+  assert.deepEqual(before.mainBehind, { branch: "main", behind: 1 });
+  assert.equal(before.updateAvailable, false, "main's commits are no Update of the session's own branch");
+  assert.deepEqual(normalizeRepositoryUpdateCheck(before).mainBehind, { branch: "main", behind: 1 }, "the stored check keeps it");
+  await bringIn(repo);
+  assert.deepEqual((await check()).mainBehind, { branch: "main", behind: 0 });
+
+  // A session saving to the project's own branch has no other to be behind.
+  repo.project.repository.defaultBranch = "tony";
+  assert.equal((await check()).mainBehind, undefined);
 });

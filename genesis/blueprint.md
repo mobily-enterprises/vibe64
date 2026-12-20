@@ -157,6 +157,12 @@ progress. Update session then loads changes from the session's own bound branch;
 its label names that branch rather than calling this a feature-branch rebase.
 Merging publishes the commits already on GitHub. Session work remains separate,
 and people archive their sessions using the existing unsaved-work checks.
+A session that saves to a branch of its own can bring in another branch, most
+often main, as a merge commit; the next Save takes the merge to its branch. The
+Branches tab beside Git log shows every branch with its last commit, author and
+date and how far it is ahead of and behind the session's branch, and opens one
+to its commits and files. A session saving to another branch says in its tab's
+details how many commits it is behind main, with Bring in main.
 Git log belongs to the project-level Dashboard navigation, above the active
 session's tools. Current changes remains a session tool. Reviewing saved history
 keeps the selected session context for any update or reconciliation action.

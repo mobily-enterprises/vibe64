@@ -136,6 +136,30 @@ async function resolvedConflictTree(runCommand, context, {
   return conflictWorktreeTree(runCommand, context, { ...currentRecovery, project });
 }
 
+/**
+ * A session saving to another branch than the project's: how many commits of the project's branch its HEAD lacks, which
+ * bringing that branch in merges. Null for a session saving to the project's branch, or a project with no such branch.
+ * @param {Function} runCommand
+ * @param {object} context
+ * @param {string} savedBranch the branch the session saves to
+ * @param {string} sessionHead
+ * @param {string} operationId
+ * @param {{ commandOptions?: object, project?: object }} options
+ */
+async function mainBranchBehind(runCommand, context, savedBranch, sessionHead, operationId, options) {
+  const main = context.projectBranch;
+  if (context.mode === PROJECT_REPOSITORY_MODE_LOCAL_SOURCE || !main || main === savedBranch) return null;
+  let mainCommit;
+  try {
+    mainCommit = await readBranchCommit(runCommand, context, main, operationId, options);
+  } catch (error) {
+    if (error?.code === "vibe64_session_bring_in_branch_missing") return null;
+    throw error;
+  }
+  const behind = Number(await gitOutput(runCommand, context, ["rev-list", "--count", `${sessionHead}..${mainCommit}`], options));
+  return { branch: main, behind: Number.isSafeInteger(behind) && behind > 0 ? behind : 0 };
+}
+
 async function checkSessionUpdatesDirect({
   commandOptions = {},
   operationId = crypto.randomUUID(),
@@ -200,6 +224,10 @@ async function checkSessionUpdatesDirect({
       historyRewritten ? null : incomingFileCount(runCommand, context, sessionHead, canonicalCommit, { commandOptions, project })
     ])
     : [{ incomingVersions: [], incomingVersionsTruncated: false }, null];
+  const mainBehind = await mainBranchBehind(runCommand, context, canonical.canonicalBranch || context.branch, sessionHead, operationId, {
+    commandOptions,
+    project
+  });
   return {
     ahead,
     baseCommit: context.baseCommit,
@@ -216,6 +244,7 @@ async function checkSessionUpdatesDirect({
     },
     ...incoming,
     ...(fileCount === null ? {} : { incomingFileCount: fileCount }),
+    ...(mainBehind ? { mainBehind } : {}),
     ok: true,
     operationId,
     reconciled: !historyRewritten && canonicalInSession,

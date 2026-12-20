@@ -118,6 +118,13 @@
               Show {{ repositoryWorkStateProblem(sessionItem).operation === "update" ? "Update" : "Save" }} notice
             </v-btn>
             <v-btn
+              v-if="mainBehind(sessionItem) && sessionItem.sessionId === selectedSessionId && bringInBranch"
+              variant="text" prepend-icon="$merge"
+              @click.stop="bringInMain(sessionItem)"
+            >
+              Bring in {{ mainBehind(sessionItem).branch }}
+            </v-btn>
+            <v-btn
               v-if="toolbar.sessionsApiPath" variant="text" prepend-icon="$edit"
               :disabled="sessionItem.archiving || selectionArchived" @click.stop="renameSession(sessionItem)"
             >
@@ -235,6 +242,12 @@ const props = defineProps({
   showRepositoryProblem: {
     default: null,
     type: /** @type {import("vue").PropType<(() => void) | null>} */ (Function)
+  },
+  // Brings a branch into the selected session, through its Update.
+  // readable-check: allow collaborator-prop - optional operation: the session panel's empty-state toolbar has no session to bring a branch into
+  bringInBranch: {
+    default: null,
+    type: /** @type {import("vue").PropType<((branch: string) => unknown) | null>} */ (Function)
   }
 });
 
@@ -263,6 +276,17 @@ function showProblemNotice(session) {
   infoSessionId.value = "";
   sessionTooltip.suppressedSessionId.value = session.sessionId;
   props.showRepositoryProblem();
+}
+
+// A session saving to another branch: how many commits of the project's branch it lacks.
+function mainBehind(sessionItem) {
+  return sessionItem.repositoryWorkState?.mainBehind || null;
+}
+
+function bringInMain(session) {
+  infoSessionId.value = "";
+  sessionTooltip.suppressedSessionId.value = session.sessionId;
+  props.bringInBranch(mainBehind(session).branch);
 }
 
 function setSessionInfo(sessionId, visible) {
@@ -341,6 +365,13 @@ function sessionInfoFacts(sessionItem) {
       label: "Saves to",
       saveTarget,
       value: saveTarget?.text || (repositoryWorkState(sessionItem) === "checking" ? "Checking…" : "Unknown")
+    },
+    {
+      key: "main-behind",
+      label: "Project branch",
+      value: mainBehind(sessionItem)
+        ? `${mainBehind(sessionItem).behind} ${mainBehind(sessionItem).behind === 1 ? "commit" : "commits"} behind ${mainBehind(sessionItem).branch}`
+        : ""
     },
     ...details
   ].filter((fact) => fact.value);

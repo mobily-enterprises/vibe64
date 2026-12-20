@@ -176,6 +176,22 @@ addPlacement({
   }
 });
 
+// Branches: a project whose repository has branches (GitHub or the managed Git repository).
+function branchesProjectVisible({ projectContext = {} } = {}) {
+  return ["github", "managed_git"].includes(projectContext.repositoryMode || projectContext.repository?.mode);
+}
+
+addPlacement({
+  id: "vibe64.branches.link", target: "page.section-nav", owner: "app-dashboard", kind: "link",
+  surfaces: ["app"], order: 291,
+  props: {
+    label: "Branches", icon: "$accountTree", surface: "app",
+    scopedSuffix: "/project/[slug]/dashboard/branches", unscopedSuffix: "/project/[slug]/dashboard/branches",
+    visibleWhen: branchesProjectVisible
+  },
+  when: branchesProjectVisible
+});
+
 addPlacement({
   id: "vibe64.project-files.link",
   target: "page.section-nav",

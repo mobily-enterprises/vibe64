@@ -121,6 +121,8 @@ from saved project work, and inspect one exact file change at a time.
 - `src/components/studio/repository/Vibe64RepositoryWorkspace.vue`
 - `src/lib/vibe64RepositoryStatusText.js`
 - `src/components/studio/repository/Vibe64RepositoryHistoryList.vue`
+- `src/components/studio/repository/Vibe64RepositoryBranches.vue`
+- `src/components/studio/repository/Vibe64BringInBranchDialog.vue`
 - `src/components/studio/repository/Vibe64RepositoryVersionDialog.vue`
 - `src/lib/vibe64RepositoryVersionLabels.js`
 - `src/components/studio/repository/Vibe64RepositoryFileBrowser.vue`
@@ -925,6 +927,22 @@ update checks still require a session. With a session, they are pinned to its
 recorded canonical (or base) commit, never to the clone's local branch, which a
 new session does not have; a session without a recorded commit reports
 incomplete history context.
+With a session open on a GitHub or Vibe64 Git project, Git log and Current
+changes offer **Bring in a branch…** beside Update session: its dialog
+(`Vibe64BringInBranchDialog.vue`) lists the project's branches 10 at a time,
+searched on the server, leaves out the session's own and preselects the
+project's branch, and brings the chosen one in through the session's Update
+(`bringInBranch` in `useVibe64RepositoryWorkspace.js`); a refusal stays in the
+dialog in its own words, while a conflict shows as Update's.
+**Branches** sits beside Git log in the project Dashboard for those projects
+(`Vibe64RepositoryBranches.vue`): every branch compared with the open session's
+branch, or the project's without a session, with its ahead and behind counts,
+last commit, author and date, searched and paged on the server (20 a page,
+**Load more branches**). A branch opens to the commits the base lacks and the
+files it changes; with a session open, one that has commits the session lacks
+offers **Bring <branch> into this session**, through the Dashboard context's
+`requestUpdateWork`. Sources: `tests/client/vibe64BringInBranch.vitest.js`,
+`tests/client/vibe64RepositoryBranches.vitest.js`.
 The Current changes view presents the session's complete current changes against saved project
 work, even when those changes are already committed inside the session. It can
 open an exact changed file without exposing staging mechanics to the user.

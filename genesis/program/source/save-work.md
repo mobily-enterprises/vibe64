@@ -94,6 +94,7 @@ Git commands.
 
 - `packages/vibe64-core/src/server/projectRepository.js`
 - `packages/vibe64-project/src/server/repositoryBranches.js`
+- `packages/vibe64-project/src/server/repositoryBranchCompare.js`
 - `packages/vibe64-project/src/server/projectActions.js`
 - `packages/vibe64-project/src/server/inputSchemas.js`
 - `packages/vibe64-project/src/server/registerRoutes.js`
@@ -808,6 +809,59 @@ no list of Update's codes.
 The command exits 0 only when Update finished and allows 30 minutes; it never
 Saves. Sources: `tests/server/agentSessionUpdate.unit.test.js` and
 `tests/server/agentSessionUpdate.integration.test.js`.
+
+**Bring in a branch.** A session saving to its own branch takes in another
+branch of the project's repository through Update's own path: `updateSessionWork`
+with `fromBranch` (the editor's **Bring in a branch…**, the Branches tab, the
+session tab's **Bring in main**, and `vibe64-helper session update --from
+<branch>`) runs the `update-bring-in-prepare` stage
+(`prepareSessionWorkBringInDirect` in `sessionWorkUpdate.js`) in place of
+`update-prepare`, then Update's own derived-artifact and apply stages, so its
+checkpoint, file switch, Preview restart, conflict review and notice are
+Update's. It needs the session's saved commit in HEAD and no unsaved work
+(`vibe64_session_bring_in_update_first`, `vibe64_session_bring_in_save_first`),
+refuses a local folder, the session's own branch, a name Git refuses and a
+branch it cannot fetch, fetches the branch into an operation ref it deletes
+afterwards, and merges its commit into HEAD's committed tree over their merge
+base. The result is a merge commit `Merge branch '<from>' into <branch>` with
+both parents; the session's saved commit stays its own branch's. A conflict
+carries `fromBranch` in its recovery, so **Review resolved conflicts** and
+`--resolved` repeat the same bring-in. Connected copies are left alone. Save
+and Update keep such merge commits as they keep pass records
+(`keptSessionCommits` in `sessionPassRecords.js`): Save pushes each, with its
+extra parents, to the session's branch (`saveSegments`, `createSaveCommit`), and
+Update rebuilds it on a newer saved version with the same extra parents
+(`createVirtualCommit`). The first rebuilt commit that conflicts ends the kept
+commits, as for pass records, and its merge parentage is then lost. Sources:
+`tests/server/sessionBringInBranch.unit.test.js`.
+
+The update check of a session saving to another branch than the project's
+(GitHub and Vibe64 Git, not a pull request's session) also fetches the
+project's branch and counts the commits HEAD lacks (`mainBranchBehind`), kept
+as `mainBehind { branch, behind }` in the cached check
+(`normalizeRepositoryUpdateCheck`). The session context carries the project's
+branch as `projectBranch` (`repositoryContext`, `sessionWorkOperationProject`),
+since the session's own branch takes the project's place there. The work answer
+gives `mainBehind` while the check read the same HEAD, and the session tab's
+info says **Project branch: 3 commits behind main** with **Bring in main** for
+the selected session (`Vibe64SessionToolbar.vue`, through the header's
+`updateBeforeSave({ fromBranch })`). It is no Update: `updateAvailable` stays
+the session's own branch's. Sources: `tests/client/vibe64SessionBehindMain.vitest.js`.
+
+The project's branches read (`repositoryBranchCompare.js`), read only, under
+the project source lock and not an assistant tool: `GET
+/repository/branches/overview` (`vibe64.project.repository.branches.overview`)
+answers a page of at most 20 branches compared with a base (the project's
+branch unless `base` names another), each with its last commit, author, date
+and subject and how many commits it has that the base lacks (`ahead`) and the
+base has that it lacks (`behind`), the base itself left out. GitHub answers in
+one GraphQL request per page (`Ref.compare`, read from the listed branch's
+side, so its counts are swapped), Vibe64 Git with `for-each-ref` and one
+`rev-list --left-right --count` per row of the page. `GET
+/repository/branches/compare` (`vibe64.project.repository.branches.compare`)
+answers one branch's commits the base lacks, newest first, at most 50, and the
+files it changes since their merge base, at most 300, each saying when more
+were left out. Sources: `tests/server/repositoryBranchCompare.unit.test.js`.
 
 While the main chat's Automatically save changes is on, the session's AI also
 runs this session's Save itself with `vibe64-helper session save [--json]`, at

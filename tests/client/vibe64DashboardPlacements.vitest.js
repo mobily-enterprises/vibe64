@@ -29,7 +29,7 @@ describe("Vibe64 dashboard placements", () => {
       ));
 
     const labels = dashboardLinks.map((placement) => placement.props.label);
-    expect(labels).toHaveLength(11);
+    expect(labels).toHaveLength(12);
     expect(labels).toEqual(expect.arrayContaining([
       "App access",
       "Dev Env",
@@ -39,6 +39,7 @@ describe("Vibe64 dashboard placements", () => {
       "Pages",
       "Project settings",
       "Git log",
+      "Branches",
       "Project files",
       "Packages",
       "Session History"
@@ -60,6 +61,7 @@ describe("Vibe64 dashboard placements", () => {
       ["Project files", "$folderCopy"],
       ["Session History", "$history"],
       ["Issues/PR", "$github"],
+      ["Branches", "$accountTree"],
       ["Packages", "$package2"]
     ]));
     for (const placement of dashboardLinks) {
@@ -68,6 +70,15 @@ describe("Vibe64 dashboard placements", () => {
       expect(placement.props.scopedSuffix).not.toMatch(/^\/\[slug\]\//u);
       expect(placement.props.unscopedSuffix).not.toMatch(/^\/\[slug\]\//u);
     }
+  });
+
+  it("links Branches only for a project whose repository has branches", () => {
+    const branches = getPlacements().find((placement) => placement.id === "vibe64.branches.link");
+    expect(branches.props.scopedSuffix).toBe("/project/[slug]/dashboard/branches");
+    expect(branches.when({ projectContext: { repositoryMode: "github" } })).toBe(true);
+    expect(branches.when({ projectContext: { repository: { mode: "managed_git" } } })).toBe(true);
+    expect(branches.when({ projectContext: { repositoryMode: "local_source" } })).toBe(false);
+    expect(branches.when({})).toBe(false);
   });
 
   it("keeps one dashboard section link per destination", () => {

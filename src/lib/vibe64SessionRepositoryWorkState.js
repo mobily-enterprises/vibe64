@@ -54,7 +54,9 @@ function sessionRepositoryWorkState(workState = null) {
   const freshness = {
     checkedAt: String(source.checkedAt || ""),
     ...(source.updateStatusPending === true ? { updateStatusPending: true } : {}),
-    ...(source.destination && typeof source.destination === "object" ? { destination: source.destination } : {})
+    ...(source.destination && typeof source.destination === "object" ? { destination: source.destination } : {}),
+    // A session saving to another branch: how many commits of the project's branch it lacks.
+    ...(source.mainBehind?.behind > 0 ? { mainBehind: { branch: String(source.mainBehind.branch), behind: source.mainBehind.behind } } : {})
   };
   const operationStatus = String(source.operation?.status || "").trim();
   const updateStatus = String(source.updateOperation?.status || "").trim();
