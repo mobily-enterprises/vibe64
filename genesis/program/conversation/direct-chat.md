@@ -2897,10 +2897,25 @@ with `fallback` and `share`; a version 1 record still gates its whole files.
 The pass-run page (`passRunPage.js`, `vibe64-helper passes page [--run <id>]`,
 a group the session command serves) shows a pass or Master pass as it runs,
 from Genesis's run status (`inspect run`, `inspectGenesisPassRun`, schema
-`genesis.pass-run.v1`): it publishes a Vibe64 page from `passRunPage/index.html`
-and the status as `data.json` once for each run (the Master pass's, or the pass
-`--run` names), keeps their ids in the session's metadata (`pass_run_pages`, by
-run), and afterwards replaces only their data. The status lives in the session's
+`genesis.pass-run.v1`): it publishes a Vibe64 page once for each run (the Master
+pass's, or the pass `--run` names). The page's layout is `passRunPage/index.html`,
+which draws what `passRunPage/view.js` makes of the status, sent as `data.json`.
+- **Layout:** what runs now (a catch-up round's runs, or the pass running, with
+  their checklists), the passes done, Needs you, each pass with its checklist
+  and catch-up runs, passes undoing each other, the newest 15 changes and the
+  whole-suite question. Each pass's checklist is its `checklist.items` (text,
+  done), else the run's `checklists` map by pass id. Every field may be missing.
+- **Session metadata:** each run's page is kept in `pass_run_pages` as
+  `{ id, version, layout, handMade }`, where `layout` is the two files' hash;
+  an earlier editor kept the id alone.
+- **Updates:** afterwards a page gets only its data, except that a page nobody
+  changed since Vibe64 last wrote it (its version is still Vibe64's) gets a
+  newer layout with its data.
+- **Hand-made pages:** a page someone changed is `handMade` for good. It keeps
+  its layout, its data stays current, a newer layout is logged once, and the
+  page answers `keptLayout`, which the Master pass's chat note states. An
+  id-only record counts as hand-made (beepollen's AI-made page, 20 Dec 2026). A
+  page gone or archived is published again. The status lives in the session's
 Git directory, which a page's scheduled refresh never sees, so the session
 updates it: after each saved agent plan change that carries a `Deep run:` line,
 each existing page with its own run, never waited for, at most every 30 seconds;

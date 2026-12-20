@@ -65,7 +65,8 @@ function masterPassRecordNote(finish, state) {
 
 /** The chat's note with a Master pass's live page, which Vibe64 published as it started. @param {{ title: string, link: string }} page */
 function masterPassPageNote(page) {
-  return `Master pass started. Its live page, which Vibe64 keeps current from Genesis's run status: [${page.title}](${page.link})`;
+  const kept = page.keptLayout ? " Its layout was changed by hand, so Vibe64 keeps that layout and updates only its data." : "";
+  return `Master pass started. Its live page, which Vibe64 keeps current from Genesis's run status: [${page.title}](${page.link})${kept}`;
 }
 
 export { endedMasterPass, MASTER_PASS_TASK, masterPassFinishId, masterPassPageNote, masterPassRecordNote, recordMasterPass };

@@ -6,20 +6,24 @@
 // (a change inside them is sent once they pass). A Master pass needs no command: the first deep-run plan of a Master
 // pass request publishes the session's Master pass page (or brings the one it has up to date), once per request, and
 // the chat shows its link, with no AI step (deepRunPlanChanged).
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
 
 import { MASTER_PASS_TASK } from "./masterPassRecord.js";
 
-// Where the session keeps its pages' ids, one per run (`{ "master-pass": "<page id>", ... }`), beside its other host
-// metadata, never in the source.
+// Where the session keeps its pages, one per run, beside its other host metadata, never in the source:
+// `{ "master-pass": { id, version, layout, handMade } }`, the version Vibe64 last wrote and the layout (index.html's hash)
+// it wrote; an earlier editor kept the page's id alone (`{ "master-pass": "<page id>" }`).
 const PAGES_METADATA = "pass_run_pages";
 // The Master pass request whose page the chat last showed: a later deep-run plan of the same request shows none.
 const ANNOUNCED_METADATA = "pass_run_page_master_pass";
 const REFRESH_MIN_INTERVAL_MS = 30_000;
 const RUN_NAME = /^[a-z][a-z0-9-]{0,40}$/u;
-const PAGE_FILE = new URL("./passRunPage/index.html", import.meta.url);
+// The page's layout: index.html draws what view.js makes of data.json.
+const LAYOUT_FILES = Object.freeze(["index.html", "view.js"]);
+const LAYOUT_FOLDER = new URL("./passRunPage/", import.meta.url);
 
 const PASSES_GROUP_HELP = `Usage: vibe64-helper passes page [--run <master-pass|pass id>]
 
@@ -37,7 +41,10 @@ function passRunPageData(status, now) {
 
 const encoded = (value) => Buffer.from(JSON.stringify(value)).toString("base64");
 
-/** The session's pages' ids by run. @param {object} store @param {string} sessionId */
+/** A run's page as the session keeps it, whichever editor wrote it. @param {string | object} entry */
+const pageRecord = (entry) => (typeof entry === "string" ? { id: entry, version: 0, layout: "", handMade: false } : entry);
+
+/** The session's pages by run. @param {object} store @param {string} sessionId */
 async function readPageIds(store, sessionId) {
   const text = await store.readMetadataValue(sessionId, PAGES_METADATA);
   return text ? JSON.parse(text) : {};
@@ -60,24 +67,47 @@ function createPassRunPages({ readPages, inspectRun, storeFor, pageAuthor, logge
   const lastRefresh = new Map();
   const waiting = new Set();
 
-  /** One run's page with the run's status now: its data replaced, or the page published and its id kept. */
+  /**
+   * One run's page with the run's status now. A new run's page is published with Vibe64's layout. An existing one gets
+   * Vibe64's newer layout only while nobody else changed the page since Vibe64 last wrote it; a page someone changed
+   * (an AI's or a person's own layout, as beepollen's Master pass page was, 20 Dec 2026) keeps its layout for good and
+   * gets only its data.json, with a warning when Vibe64's layout is newer, and the page answers `keptLayout`. A page
+   * that is gone or archived is published again.
+   */
   async function sendPage({ sessionId, sourceRoot, run, store, pageIds }) {
     const pages = readPages();
     if (!pages) throw vibe64Error("Vibe64 pages are unavailable here.", "vibe64_passes_pages_unavailable");
     const data = encoded(passRunPageData(await inspectRun({ projectRoot: sourceRoot, run }), new Date(now())));
     const by = await pageAuthor(store, sessionId);
-    if (pageIds[run]) return (await pages.updatePageData({ pageId: pageIds[run], data, by, sessionId })).page;
-    const published = await pages.publishPage({
-      title: run === "master-pass" ? "Passes: Master pass" : `Passes: ${run}`,
-      files: [
-        { path: "index.html", base64: (await readFile(PAGE_FILE)).toString("base64") },
-        { path: "data.json", base64: data }
-      ],
-      by,
-      sessionId
-    });
-    await store.writeMetadataValue(sessionId, PAGES_METADATA, JSON.stringify({ ...pageIds, [run]: published.page.id }));
-    return published.page;
+    const readLayout = async (name) => ({ path: name, content: await readFile(new URL(name, LAYOUT_FOLDER)) });
+    const layoutFiles = await Promise.all(LAYOUT_FILES.map(readLayout));
+    const layout = layoutFiles.reduce((hash, file) => hash.update(`${file.path}\0`).update(file.content), createHash("sha256")).digest("hex").slice(0, 16);
+    const files = [...layoutFiles.map((file) => ({ path: file.path, base64: file.content.toString("base64") })), { path: "data.json", base64: data }];
+    const kept = pageIds[run] ? pageRecord(pageIds[run]) : null;
+    const current = kept && (await pages.readPage({ pageId: kept.id }).catch(() => null))?.page;
+    let page;
+    let record;
+    if (current && !current.archived) {
+      const handMade = kept.handMade || current.version !== kept.version;
+      if (!handMade && kept.layout !== layout) {
+        page = (await pages.updatePage({ pageId: kept.id, files, by, sessionId })).page;
+        record = { id: kept.id, version: page.version, layout, handMade: false };
+      } else {
+        if (handMade && kept.layout !== layout && !kept.handMade) {
+          logger.warn({ sessionId, run, pageId: kept.id }, "The pass-run page's layout was changed by hand, so Vibe64 keeps it and updates only its data.");
+        }
+        const updated = (await pages.updatePageData({ pageId: kept.id, data, by, sessionId })).page;
+        page = handMade ? { ...updated, keptLayout: true } : updated;
+        record = { id: kept.id, version: page.version, layout: kept.layout, handMade };
+      }
+    } else {
+      page = (await pages.publishPage({ title: run === "master-pass" ? "Passes: Master pass" : `Passes: ${run}`, files, by, sessionId })).page;
+      record = { id: page.id, version: page.version, layout, handMade: false };
+    }
+    // The caller's map takes it too: a refresh sends each run's page in turn from one read.
+    pageIds[run] = record;
+    await store.writeMetadataValue(sessionId, PAGES_METADATA, JSON.stringify(pageIds));
+    return page;
   }
 
   /** Publishes the run's page, or replaces its data, and answers with the page. */

@@ -170,13 +170,31 @@ whole app instead, file by file, and says so.
 A Master pass has a live page from the start, without asking: as soon as its
 first pass writes its plan, Vibe64 publishes **Passes: Master pass**, a page
 everyone on the project can open, and the chat shows **Master pass started**
-with its link. The page shows each pass's state, how far behind it is, its
-catch-ups, passes undoing each other's changes, every change with its pass and
-files, and any open question. Vibe64 updates it as the run's plans change, at
+with its link. The page leads with what is happening now: the pass running,
+with its checklist and how far through it is, or **Re-checking what <pass>
+changed** during a catch-up round, with each catch-up's own checklist. Then
+**N of M passes done**, a step for each pass, or **Every pass is done** at the end.
+Below that it shows:
+- **Needs you**, when the run needs you: an open question, something the run
+  lists for you, or the whole test suite waiting for your OK.
+- Each pass with its state, its own checklist, items ticked or not, and its
+  catch-up runs folded inside it.
+- Passes undoing each other's changes.
+- The newest 15 changes, with a count of the rest.
+- The whole test suite's answer.
+
+Vibe64 updates it as the run's plans change, at
 most every 30 seconds (a change made sooner shows once the 30 seconds pass);
 no AI turn is spent keeping it current. A later Master pass in the same session
 uses the same page, and the chat shows its link again. It is in **Pages** like
 any other page.
+
+If someone changes the page's layout by hand (an AI asked to improve it, say),
+Vibe64 keeps that layout for good and only keeps its data current, even when a
+newer Vibe64 brings a newer layout; the chat's **Master pass started** note
+says so. A page nobody changed gets Vibe64's newer layout by itself. To go back
+to Vibe64's layout, delete the page in **Pages**; the next update publishes it
+again.
 
 If you ask the AI for an overview of the run, it gives you this page's link
 rather than building a page of its own. To watch a single pass this way, ask

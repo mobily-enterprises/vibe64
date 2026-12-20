@@ -5,30 +5,56 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Passes</title>
 <link rel="stylesheet" href="_vibe64/page.css">
+<style>
+  /* What happens now leads the page (the design beepollen's Master pass page showed, 20 Dec 2026). */
+  .now { border: 1px solid var(--v64-outline); background: var(--v64-surface); border-radius: var(--v64-radius); padding: 20px 22px; margin: 8px 0 20px; }
+  .now .eyebrow { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--v64-running); font-weight: 700; }
+  .now .eyebrow.attention { color: var(--v64-warning); }
+  .now .eyebrow.done { color: var(--v64-done); }
+  .now h2 { font-size: 26px; line-height: 1.2; margin: 6px 0 4px; }
+  .now .why { color: var(--v64-on-surface-muted); margin: 0 0 14px; }
+  .barlabel { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--v64-on-surface-muted); margin: 6px 0 14px; }
+  .steps { list-style: none; padding: 0; margin: 0 0 6px; display: grid; grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 6px; }
+  .steps li { text-align: center; font-size: 12px; color: var(--v64-on-surface-muted); }
+  .steps .dot { width: 34px; height: 34px; margin: 0 auto 6px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 14px;
+    border: 2px solid var(--v64-outline); background: var(--v64-surface); color: var(--v64-on-surface-muted); }
+  .steps .done .dot { background: color-mix(in srgb, var(--v64-done) 14%, var(--v64-surface)); border-color: var(--v64-done); color: var(--v64-done); }
+  .steps .current .dot { background: var(--v64-running); border-color: var(--v64-running); color: var(--v64-surface); box-shadow: 0 0 0 4px var(--v64-running-tint); }
+  .steps .recheck .dot { background: var(--v64-running-tint); border-color: var(--v64-running); color: var(--v64-running); }
+  .steps .current span, .steps .recheck span { color: var(--v64-on-surface); font-weight: 600; }
+  .runs { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  .runs > li { border: 1px solid var(--v64-outline); border-radius: 12px; padding: 12px 14px; }
+  .runs .head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .runs .head b { flex: 1; }
+  .items { list-style: none; padding: 0; margin: 8px 0 0; font-size: 13px; }
+  .items li { padding: 2px 0; display: flex; gap: 8px; }
+  .items .ok { color: var(--v64-done); }
+  .items .todo { color: var(--v64-on-surface-muted); }
+  details summary { cursor: pointer; color: var(--v64-on-surface-muted); font-size: 13px; }
+  @media (max-width: 600px) { .now h2 { font-size: 21px; } }
+</style>
 </head>
 <body class="v64-wide">
 <header class="v64-header">
   <h1 id="title">Passes</h1>
   <p class="v64-subtitle" id="subtitle">Loading…</p>
 </header>
+<div id="problem" class="v64-callout v64-callout--error" hidden><p id="problem-text"></p></div>
 <div id="empty" class="v64-callout" hidden><p>No run logged yet: the page fills in once a pass or Master pass logs its start.</p></div>
 <div id="run" hidden>
+  <div class="now" id="now"></div>
   <ul class="v64-tiles" id="tiles"></ul>
-  <div id="questions"></div>
+  <div id="needs"></div>
   <section class="v64-section">
     <h2 class="v64-section-title">Passes <span id="passes-summary"></span></h2>
     <ul class="v64-cards" id="passes"></ul>
   </section>
-  <section class="v64-section" id="catchups-section">
-    <h2 class="v64-section-title">Catch-ups <span id="catchups-summary"></span></h2>
-    <div class="v64-scroll"><table id="catchups"></table></div>
-  </section>
-  <section class="v64-section" id="bounces-section">
+  <section class="v64-section" id="bounces-section" hidden>
     <h2 class="v64-section-title">Passes undoing each other</h2>
     <div class="v64-scroll"><table id="bounces"></table></div>
   </section>
   <section class="v64-section">
-    <h2 class="v64-section-title">Changes <span id="changes-summary"></span></h2>
+    <h2 class="v64-section-title">Latest changes <span id="changes-summary"></span></h2>
     <div class="v64-scroll"><table id="changes"></table></div>
   </section>
   <section class="v64-section">
@@ -36,78 +62,73 @@
     <p id="whole-suite" class="v64-muted"></p>
   </section>
 </div>
+<script src="view.js"></script>
 <script>
-  const PILLS = { "to-do": "later", running: "running", "catching-up": "running", settled: "done", questions: "attention",
-    skipped: "neutral", finished: "done", stopped: "error", "waiting-for-person": "attention" };
+  // Draws what view.js makes of data.json; a page that can't read its data says so.
   const element = (tag, attributes = {}, ...children) => {
     const node = document.createElement(tag);
     for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
-    for (const child of children) node.append(child instanceof Node ? child : document.createTextNode(String(child ?? "")));
+    for (const child of children.flat()) {
+      if (child !== null && child !== undefined && child !== false) node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
     return node;
   };
-  // A state as words: waiting-for-person reads "waiting for person".
-  const words = (state) => String(state || "unknown").replaceAll("-", " ");
-  const pill = (state) => element("span", { class: `v64-pill v64-pill--${PILLS[state] || "neutral"}` }, words(state));
-  const short = (commit) => (commit && (commit.short || String(commit.id || commit).slice(0, 7))) || "—";
-  const when = (iso) => (iso ? new Date(iso).toLocaleString() : "—");
-  const row = (cells, header = false) => element("tr", {}, ...cells.map((cell) => element(header ? "th" : "td", {}, cell)));
-  const fill = (table, head, rows) => {
-    table.replaceChildren(row(head, true), ...rows.map((cells) => row(cells)));
-    return rows.length;
-  };
+  const when = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
+  const percent = (done, total) => (total ? Math.round((100 * done) / total) : 0);
+  const bar = (progress) => progress ? [
+    element("div", { class: `v64-progress v64-progress--${progress.status || "done"}` }, element("i", { style: `width: ${percent(progress.done, progress.total || 1)}%` })),
+    element("div", { class: "barlabel" }, element("span", {}, progress.label), element("span", {}, progress.right || ""))
+  ] : [];
+  const pill = ({ status, label }) => element("span", { class: `v64-pill v64-pill--${status}` }, label);
+  const items = (entries) => element("ul", { class: "items" }, entries.map((item) =>
+    element("li", { class: item.done ? "ok" : "todo" }, item.done ? "✓" : "○", element("span", {}, item.text))));
+  const checklist = (summary, entries) => entries.length ? element("details", {}, element("summary", {}, summary), items(entries)) : null;
+  const table = (selector, head, rows) => document.querySelector(selector).replaceChildren(
+    element("tr", {}, head.map((cell) => element("th", {}, cell))), ...rows.map((cells) => element("tr", {}, cells.map((cell) => element("td", {}, cell)))));
 
-  // readable-check: allow no-raw-network - platform object: fetch of this published page's own data.json beside it, at the page's own address; a Vibe64 page runs sandboxed with only its own files, never as an app page, so JSKIT's HTTP client is not there
-  fetch("data.json").then((response) => response.json()).then((data) => {
-    document.querySelector("#title").textContent = data.run === "master-pass" ? "Master pass" : `Pass: ${data.run || "—"}`;
-    document.querySelector("#subtitle").textContent = `Updated ${when(data.generatedAt)}`;
-    if (!data.state || data.state === "none") {
+  function render(view) {
+    document.querySelector("#title").textContent = view.title;
+    document.querySelector("#subtitle").textContent = view.subtitle;
+    if (view.empty) {
       document.querySelector("#empty").hidden = false;
       return;
     }
     document.querySelector("#run").hidden = false;
-    const passes = data.passes || [];
-    const settled = passes.filter((pass) => pass.state === "settled").length;
-    // Open questions only: an answered one has its answer.
-    const questions = passes.flatMap((pass) => (pass.questions || []).filter((question) => !question.answer)
-      .map((question) => ({ pass: pass.title || pass.id, question })));
-    const step = data.step ? `${data.step.pass} · ${data.step.kind}${data.step.round ? ` round ${data.step.round}` : ""}` : "no step running";
-    document.querySelector("#subtitle").textContent =
-      `${data.request || ""} · started ${when(data.startedAt)} at ${short(data.startCommit)} · now ${step} · updated ${when(data.generatedAt)}`;
-    document.querySelector("#tiles").replaceChildren(
-      element("li", { class: `v64-tile v64-tile--${PILLS[data.state] || "neutral"}` }, element("b", {}, words(data.state)), element("span", {}, "Run")),
-      element("li", { class: "v64-tile v64-tile--done" }, element("b", {}, `${settled} / ${passes.length}`), element("span", {}, "Passes settled")),
-      element("li", { class: "v64-tile v64-tile--running" }, element("b", {}, (data.catchUps || []).length), element("span", {}, "Catch-up rounds")),
-      element("li", { class: "v64-tile v64-tile--neutral" }, element("b", {}, (data.changes || []).length), element("span", {}, "Changes")),
-      element("li", { class: `v64-tile v64-tile--${questions.length ? "attention" : "neutral"}` }, element("b", {}, questions.length), element("span", {}, "Questions"))
-    );
-    document.querySelector("#questions").replaceChildren(...questions.map(({ pass, question }) =>
-      element("div", { class: "v64-callout v64-callout--attention" }, element("p", {}, element("b", {}, `${pass}: `), question.text))));
-    document.querySelector("#passes-summary").textContent = `${settled} of ${passes.length} settled`;
-    document.querySelector("#passes").replaceChildren(...passes.map((pass) => {
-      const behind = !pass.seenThrough ? "not settled yet"
-        : pass.behindBy?.commits ? `${pass.behindBy.commits} commits, ${pass.behindBy.lines} lines behind` : "up to date";
-      const runs = (pass.runs || []).map((run) => element("li", {},
-        element("b", {}, `${run.kind}${run.round ? ` round ${run.round}` : ""}: `),
-        `${short(run.from)} → ${short(run.to)}, ${run.itemsDone ?? 0} of ${run.itemsTotal ?? "?"} items, ${run.findings ?? 0} findings, ${run.fixes ?? 0} fixes`));
-      return element("li", {},
-        element("div", { class: "v64-card-head" }, element("span", { class: "v64-card-title" }, pass.title || pass.id), pill(pass.state)),
-        element("p", { class: "v64-card-meta" }, `Seen through ${short(pass.seenThrough)} · recorded ${short(pass.recordedCommit)} · ${behind}`),
-        element("ul", {}, ...runs));
-    }));
-    const catchUps = data.catchUps || [];
-    document.querySelector("#catchups-summary").textContent = `${catchUps.length} rounds`;
-    document.querySelector("#catchups-section").hidden = !fill(document.querySelector("#catchups"), ["After", "Round", "Passes", "Changed", "Ended"],
-      catchUps.map((entry) => [entry.after, entry.round, (entry.passes || []).join(", "), entry.changed ? "yes" : "no", when(entry.endedAt)]));
-    document.querySelector("#bounces-section").hidden = !fill(document.querySelector("#bounces"), ["Passes", "Files", "Question", "At"],
-      (data.bounces || []).map((entry) => [(entry.passes || []).join(" ↔ "), (entry.files || []).map((file) => file.path || file).join(", "), entry.question, when(entry.at)]));
-    const changes = data.changes || [];
-    document.querySelector("#changes-summary").textContent = `${changes.length} commits`;
-    fill(document.querySelector("#changes"), ["Commit", "Subject", "Pass", "Run", "Files"],
-      changes.map((change) => [short(change.commit), change.subject, change.pass,
-        passes.find((pass) => pass.id === change.pass)?.runs?.[change.run]?.kind || "—", (change.files || []).map((file) => file.path || file).join(", ")]));
-    const suite = data.wholeSuite;
-    document.querySelector("#whole-suite").textContent = !suite ? "Not asked yet."
-      : !suite.asked ? "Not asked." : suite.result || (suite.answer ? `Answered: ${suite.answer}` : "Asked, no answer yet.");
+    const now = view.now;
+    document.querySelector("#now").replaceChildren(
+      element("div", { class: `eyebrow ${now.tone}` }, now.eyebrow),
+      element("h2", {}, now.headline),
+      now.why ? element("p", { class: "why" }, now.why) : null,
+      ...bar(now.progress),
+      now.items?.length ? checklist("Checklist", now.items) : null,
+      now.rows?.length ? element("ul", { class: "runs" }, now.rows.map((row) => element("li", {},
+        element("div", { class: "head" }, element("b", {}, row.title), pill(row.pill)), ...bar(row.progress), checklist("Checklist", row.items)))) : null,
+      now.stepper.length ? element("ol", { class: "steps" }, now.stepper.map((entry) =>
+        element("li", { class: entry.state }, element("div", { class: "dot" }, entry.mark), element("span", {}, entry.label)))) : null,
+      ...bar(now.overall && { ...now.overall, status: "done" }));
+    document.querySelector("#tiles").replaceChildren(...view.tiles.map((tile) =>
+      element("li", { class: `v64-tile v64-tile--${tile.status}` }, element("b", {}, tile.value), element("span", {}, tile.label))));
+    document.querySelector("#needs").replaceChildren(...(view.needs.length ? [element("div", { class: "v64-callout v64-callout--attention" },
+      element("p", {}, element("b", {}, "Needs you")), element("ul", {}, view.needs.map((need) => element("li", {}, need))))] : []));
+    document.querySelector("#passes-summary").textContent = view.passesSummary;
+    document.querySelector("#passes").replaceChildren(...view.passes.map((pass) => element("li", {},
+      element("div", { class: "v64-card-head" }, element("span", { class: "v64-card-title" }, pass.title), pill(pass.pill)),
+      element("p", { class: "v64-card-meta" }, pass.meta),
+      pass.checklist ? checklist(pass.checklist.summary, pass.checklist.items) : null,
+      pass.catchUps.length ? element("details", {}, element("summary", {}, `${pass.catchUps.length} catch-up run${pass.catchUps.length === 1 ? "" : "s"}`),
+        items(pass.catchUps)) : null)));
+    document.querySelector("#bounces-section").hidden = !view.bounces.length;
+    table("#bounces", ["Passes", "Files", "Question", "At"], view.bounces);
+    document.querySelector("#changes-summary").textContent = view.changes.summary;
+    table("#changes", ["Commit", "Pass", "What changed"], view.changes.rows);
+    document.querySelector("#whole-suite").textContent = view.wholeSuite;
+  }
+
+  // readable-check: allow no-raw-network - platform object: fetch of this published page's own data.json beside it, at the page's own address; a Vibe64 page runs sandboxed with only its own files, never as an app page, so JSKIT's HTTP client is not there
+  fetch("data.json").then((response) => response.json()).then((data) => render(globalThis.passRunView(data, when))).catch((error) => {
+    document.querySelector("#problem-text").textContent = `This page could not read its data: ${error.message}`;
+    document.querySelector("#problem").hidden = false;
+    document.querySelector("#subtitle").textContent = "";
   });
 </script>
 </body>
