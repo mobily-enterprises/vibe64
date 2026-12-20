@@ -58,22 +58,8 @@ resumed: sign in to the AI account again in AI Accounts.** after a sign-out;
 **Not resumed: the AI account reached its usage limit.** at a usage limit). The
 entry stays after a reload and every member of the session sees it. The
 request ended: in Main chat the next step above the message box says **Stopped
-before it finished.** with the same reason in one plain sentence, and
-**Continue**, with what it does: **Continue sends “Continue.” and the AI carries
-this conversation on; a message it may not have got is checked first, never
-sent twice.** This works whatever ended the turn and whichever AI the session
-uses (Claude, Codex or OpenCode):
-- A message of yours that Vibe64 couldn't confirm the AI got (**Delivery could
-  not be confirmed.**) is settled first by the AI's own receipt.
-- If the AI got it, it stays as delivered and Continue goes on.
-- If the AI provably never got it, it is sent again, once, and that send goes on.
-- Only when the receipt still can't tell does Continue send nothing. It then says
-  so: **Retry** on the message checks again, and **Cancel** drops it, after which
-  Continue goes on.
-
-**Retry** on a message the AI received, once its turn has ended, sends
-**Continue.** the same way, instead of only marking the message delivered.
-Sending a message of your own also goes on, as before. A plan whose turn was interrupted waits
+before it finished.** with the same reason in one plain sentence, ending **Send
+a message to go on.**, and no button. A plan whose turn was interrupted waits
 for you instead, still on: its bar reads **Waiting for you:** with what
 interrupted it, and **Your next message carries the plan on.** (see [Auto
 workflow](auto-workflow.md)).
@@ -88,6 +74,18 @@ a long conversation, so it may answer **Prompt is too long**: the entry then
 names the usage limit, not a context error. A message that may have reached the
 AI is never sent twice: when Vibe64 cannot confirm it arrived, the next step
 says so and **Check delivery** asks again without sending it twice.
+
+A message of yours left **Delivery could not be confirmed** never greys out
+**Send** once the turn has ended, even when its own words are back in the
+message box. Pressing **Send** first asks the AI whether it got that message,
+never sending it twice:
+- If the AI got it, it shows as delivered, and anything new you typed is sent.
+- If the AI provably never got it, it is sent again, once.
+- Only when the AI's receipt still can't tell does Send hold your message, and
+  it says why beside the message box: **Retry** on that message checks again,
+  and **Cancel** drops it.
+
+This works the same for every AI a session uses.
 
 A turn you stopped, or one that had finished, is never resumed. When Vibe64
 cannot settle a chat's turn after a restart at all (for example because the

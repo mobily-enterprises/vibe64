@@ -16,32 +16,21 @@ const built = { step: "review", items: 3 };
 const clock = () => "13:32";
 const next = (input) => assistantNextStep({ clock, ...input });
 const checkAction = (fields = {}) => ({ kind: "check", label: "Check delivery", enabled: true, waits: "", progress: "", ...fields });
-// A turn that ended before it finished always has this one way on (the owner, 20 Dec 2026: "a customer being totally
-// stuck with no recovery path AT ALL"), whatever ended it and whatever the engine.
-const CONTINUE = { kind: "continue", label: "Continue", enabled: true, waits: "", progress: "" };
 // A plan's v2 record (shared/planState.js): on until the person pauses it, its phase, and why it waits, when it does.
 const record = (fields = {}) => ({ schemaVersion: 2, on: true, phase: "building", at: "2026-12-15T09:00:00.000Z", ...fields });
 const waits = (waiting, fields = {}) => record({ waiting: planWaiting(waiting), ...fields });
 const PAUSE = { kind: "pause", label: "Pause", progress: "" };
 const STOP = { kind: "stop", label: "Stop" };
 
-// A request never waits for a Continue of its own (10 Dec 2026): nothing starts by itself. One that ended says what went
-// wrong, and Continue is the person's one way on, stating what it does; Implement plan and Check delivery keep theirs.
-test("a request that ended says what went wrong and offers Continue at any stage, held while an answer runs", () => {
+// A request never waits for a Continue (10 Dec 2026): one that ended says what went wrong and the person's next message
+// goes on; its only actions are Implement plan (a plan not yet approved) and Check delivery (a step that may have left).
+test("a request that ended has no Continue at any stage: Check delivery and Implement plan are its only actions", () => {
   for (const stage of ["planning", "implementation", "review", "pass"]) {
     assert.equal(next({ request: request(stage, "pending") }), null, `${stage}: nothing to say, no card`);
     const ended = next({ request: request(stage, "pending", { error: "The AI ended its turn without reporting. Send a message to go on." }) });
-    assert.deepEqual([ended.state, ended.primary, ended.secondary], ["notice", CONTINUE, null], stage);
+    assert.deepEqual([ended.state, ended.primary, ended.secondary], ["notice", null, null], stage);
     assert.equal(ended.supporting, "The AI ended its turn without reporting. Send a message to go on.");
-    assert.match(ended.next, /^Continue sends “Continue\.” and the AI carries this conversation on; a message it may not have got is checked first, never sent twice\.$/u);
   }
-  // Pressed, it says so; while the person's message is being sent it waits for it.
-  const ending = request("review", "pending", { error: "The AI engine stopped. Send a message to go on." });
-  assert.deepEqual(next({ request: ending, pendingAction: "continue" }).primary, { ...CONTINUE, enabled: false, progress: "Continuing…" });
-  assert.deepEqual(next({ request: ending, busy: "message" }).primary,
-    { ...CONTINUE, enabled: false, waits: "available once your message is sent" });
-  // A request still at work offers no Continue: what runs shows.
-  assert.equal(next({ request: { ...ending, status: "working" }, running: true })?.primary?.kind === "continue", false);
   // Check delivery only reads the saved attempt, so it works while other work holds the chat.
   assert.deepEqual(next({ request: request("implementation", "uncertain"), busy: "turn" }).primary, checkAction());
   const planning = request("planning", "pending", { workPlan: plannedPlan });
@@ -83,7 +72,7 @@ test("every request state offers at most one action, pressable only when nothing
           assert.notEqual(step.secondary?.kind, "stop", where);
           assert.ok(!["paused", "waiting"].includes(step.state), where);
           if (!step.primary) continue;
-          assert.ok(["Implement plan", "Check delivery", "Continue"].includes(step.primary.label), where);
+          assert.ok(["Implement plan", "Check delivery"].includes(step.primary.label), where);
           assert.equal(step.primary.enabled, !step.primary.waits && !step.primary.progress, where);
           if (!step.primary.enabled) assert.ok(step.primary.waits || step.primary.progress, where);
         }
@@ -97,7 +86,7 @@ test("each request that ended says what happened: interrupted, stopped, unconfir
     interruptions: [{ at: "2026-11-29T13:32:00.000Z", cause: "connection" }] });
   const ended = next({ request: interrupted, step: implementing });
   assert.deepEqual([ended.state, ended.headline, ended.supporting, ended.primary],
-    ["notice", "Stopped before it finished.", "The connection to the AI was lost. Send a message to go on.", CONTINUE]);
+    ["notice", "Stopped before it finished.", "The connection to the AI was lost. Send a message to go on.", null]);
   assert.equal(ended.details, "", "its error is its reason, not repeated under Details");
   // The person's Stop ended it: nothing waits, so no card of its own (its chat's stop entry says who stopped it); a plan
   // it carried stays on and waits for them in its own record (planState.js): their next message carries it on.
@@ -113,8 +102,8 @@ test("each request that ended says what happened: interrupted, stopped, unconfir
 });
 
 // Nothing resumes a request by itself (7 Dec 2026): whatever it saved (a resume time, a usage limit's reset, an AI
-// account's wait, a step a planned restart owed), one that ended says what happened, with the person's Continue and
-// nothing saying it starts by itself.
+// account's wait, a step a planned restart owed), one that ended says what happened, with no action and nothing
+// saying it starts by itself.
 test("a request that ended never says it goes on by itself, whatever it saved", () => {
   const ended = (fields) => next({ request: request("implementation", "pending", { error: "The connection to the AI was lost. Send a message to go on.",
     interruptions: [{ at: "2026-11-29T13:32:00.000Z", cause: "connection" }], ...fields }), step: implementing });
@@ -127,8 +116,8 @@ test("a request that ended never says it goes on by itself, whatever it saved", 
     ["a step a planned restart owed", { followup: { messageId: "f", owed: true } }]
   ]) {
     const card = ended(fields);
-    assert.deepEqual([card.state, card.primary, card.secondary], ["notice", CONTINUE, null], `${what}: ${JSON.stringify(card)}`);
-    assert.doesNotMatch(JSON.stringify(card), /by itself|resumes it/u, what);
+    assert.deepEqual([card.state, card.primary, card.secondary], ["notice", null, null], `${what}: ${JSON.stringify(card)}`);
+    assert.doesNotMatch(JSON.stringify(card), /by itself|resumes it|Continue/u, what);
   }
 });
 

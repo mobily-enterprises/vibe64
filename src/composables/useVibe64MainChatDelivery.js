@@ -80,11 +80,9 @@ function executionAttentionForError(error = null, message = "") {
  *   sessionId: import("vue").Ref<string>
  * }} options
  */
-// What Continue sends after a turn ended, as the person's own message in the same conversation.
-const CONTINUE_MESSAGE = "Continue.";
-// Why Continue can't go on while Vibe64 still can't tell whether the AI got a message.
-const STILL_UNCONFIRMED = "Vibe64 still can't confirm whether the AI got your message. Retry on it checks again; " +
-  "Cancel drops it, and Continue then goes on.";
+// Why Send holds a message back while the AI's receipt for an earlier one still can't tell.
+const STILL_UNCONFIRMED = "Vibe64 still can't tell whether the AI got your earlier message. Retry on it checks again; " +
+  "Cancel drops it, and Send then goes on.";
 
 function useVibe64MainChatDelivery(props, emit, {
   actorKey,
@@ -108,6 +106,8 @@ function useVibe64MainChatDelivery(props, emit, {
   routingRequest,
   sessionId
 }) {
+  // Why Send held a message back, when the AI's receipt for an unconfirmed one still couldn't tell.
+  const unconfirmedReason = ref("");
   const conversationFollowLatestKey = ref(0);
   const contextFullFailure = ref(null);
   let messageSequence = 0;
@@ -206,6 +206,28 @@ function useVibe64MainChatDelivery(props, emit, {
     return failure ? sendChatPayload(failure.payload, failure.options) : false;
   }
 
+  /**
+   * Where the runtime refuses Send because a message's delivery is unconfirmed and no turn runs, each one is settled by the
+   * AI's own receipt before Send goes on,
+   * never sent twice: one the AI got stays delivered, one it provably never got is sent again (or, when it is the
+   * composer's own retry, by this Send), and one the receipt still can't tell holds Send back, saying why.
+   * @returns {Promise<"send" | "delivered" | "held">} delivered: the composer's retry was already the AI's
+   */
+  async function settleUnconfirmed(retry) {
+    unconfirmedReason.value = "";
+    for (const message of (messageDelivery.value?.state.messages || []).filter(entry => entry.status === "uncertain")) {
+      const receipt = await props.conversationRuntime.inspectDelivery(message.id);
+      const own = retry?.messageId === message.id;
+      if (receipt?.status === "accepted") {
+        if (own) return "delivered";
+      } else if (receipt?.status !== "not-sent" || !own && !await resendOptimisticMessage(message.id)) {
+        unconfirmedReason.value = STILL_UNCONFIRMED;
+        return "held";
+      }
+    }
+    return "send";
+  }
+
   async function submitComposerMessage() {
     if (!composerCanSubmit.value) return false;
     if (approvalMode.value) {
@@ -215,6 +237,15 @@ function useVibe64MainChatDelivery(props, emit, {
       return true;
     }
     const retry = composerRetryMatchesDraft.value ? composerRetrySubmission.value : null;
+    // Only where the runtime itself refuses the send because of an unconfirmed message: every other send starts at once.
+    if (!props.conversationRuntime?.canSubmit.value && !agentActive.value) {
+      const settled = await settleUnconfirmed(retry);
+      if (settled === "held") return false;
+      if (settled === "delivered") {
+        settleComposerRetry(retry);
+        return true;
+      }
+    }
     const draftSnapshot = retry?.draftSnapshot || composerDraft.value;
     const { message, questionText } = questionState.capture(draftSnapshot);
     const payload = retry?.payload || chatMessagePayload(message, composerAttachments.value);
@@ -268,9 +299,7 @@ function useVibe64MainChatDelivery(props, emit, {
       const receipt = await props.conversationRuntime.inspectDelivery(messageId);
       if (receipt?.status === "accepted") {
         settleComposerRetry(retry);
-        // The AI got it, but its turn has ended (the engine stopped it, say): Retry carries the conversation on rather
-        // than settling with nothing running.
-        return agentActive?.value ? true : sendContinue();
+        return true;
       }
       // Only the server's proof that the message was never sent lets Retry send it again.
       if (receipt?.status !== "not-sent" && routingRequest.value?.messageId === messageId &&
@@ -292,31 +321,6 @@ function useVibe64MainChatDelivery(props, emit, {
     return accepted;
   }
 
-  /** Sends Continue as the person's message: a new turn in the same conversation. */
-  function sendContinue() {
-    return sendChatPayload({ message: CONTINUE_MESSAGE }, { submissionKind: "send" });
-  }
-
-  /**
-   * The one way on after a turn ended, whatever ended it and whatever the engine: each message whose delivery is
-   * unconfirmed is settled first by the AI's receipt (never sent twice: one the AI got stays, one it provably never got
-   * is sent again, and that send goes on), then Continue is sent. Answers what happened, with why when it can't go on.
-   * @returns {Promise<{ ok: true, resent?: string } | { ok: false, error: string }>}
-   */
-  async function continueAfterStop() {
-    const unconfirmed = (messageDelivery.value?.state.messages || []).filter(message => message.status === "uncertain");
-    for (const message of unconfirmed) {
-      const receipt = await props.conversationRuntime.inspectDelivery(message.id);
-      if (receipt?.status === "accepted") continue;
-      if (receipt?.status !== "not-sent") return { ok: false, error: STILL_UNCONFIRMED };
-      return await resendOptimisticMessage(message.id)
-        ? { ok: true, resent: message.id }
-        : { ok: false, error: "Your unsent message could not be sent again. Retry it, or Cancel it to go on." };
-    }
-    if (await sendContinue()) return { ok: true };
-    return { ok: false, error: "Continue could not be sent. Check the message box: a message being sent, Save or Update holds it." };
-  }
-
   watch([routingRequest, () => messageDelivery.value?.state.messages || []], ([request]) => {
     if (request?.stopped && !request.cancelled && !request.helper && !request.attemptedMessageId) {
       restoreCancelledMessage(request.messageId);
@@ -324,8 +328,8 @@ function useVibe64MainChatDelivery(props, emit, {
   }, { immediate: true });
 
   return {
+    unconfirmedReason,
     cancelOptimisticMessage,
-    continueAfterStop,
     contextFullFailure,
     conversationFollowLatestKey,
     editOptimisticMessage,

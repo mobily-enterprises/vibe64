@@ -155,8 +155,7 @@ test("the person's Archive plan ends the request that ended at one of its steps,
     await store.writeMetadataValue(sessionId, "assistant_routing_request", JSON.stringify(savedRequest(plan, fields)));
     const saved = await request();
     assert.equal(saved.followup.messageId, "followup-1", `${label}: it still holds its step before the plan ends`);
-    // Nothing continues it by itself; one that ended with an error offers the person's Continue (the never-stuck rule).
-    assert.equal(nextStep(saved)?.primary?.kind ?? null, fields.error ? "continue" : null, `${label}: only the person's Continue goes on`);
+    assert.equal(nextStep(saved)?.primary ?? null, null, `${label}: nothing continues it`);
     const archived = await service.archiveSessionWorkPlan(sessionId, { expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" });
     assert.equal(archived.ok, true, archived.error);
     assertEnded(await request(), label);

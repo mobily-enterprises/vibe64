@@ -2676,19 +2676,19 @@ the rest: the supporting line, the plan's freshness line, why an action waits,
 a closed Details (the request's status label and error) with Report a problem
 when the request has an error, and, on a phone, the secondary actions the row
 has no room for (View plan); Stop stays on the row. It
-closes again whenever the step changes. A request that ended with an error (the
-engine stopped its turn, a restart could not resume it, the AI ended without
-reporting) is never a dead end (the owner, 20 Dec 2026): once nothing runs, its
-card's one action is **Continue** (`continue`), and the card says what it does.
-The chat's `continueAfterStop` (`useVibe64MainChatDelivery.js`) settles each
-message whose delivery is unconfirmed by the AI's receipt, never sending it
-twice: an `accepted` one stays, a `not-sent` one is sent again and that send goes
-on, and an unknown one stops Continue with why (Retry or Cancel it). It then
-sends "Continue." as the person's message. It reads only the receipt, so it
-works for every engine, and it never goes through the composer: a draft holding
-the unconfirmed message's words, which the runtime refuses to send, can't hold
-it. Retry on a message whose receipt is `accepted` sends that Continue too when
-no turn runs. Since 15 Dec 2026 a plan is on until the
+closes again whenever the step changes. A request that ended goes on with the
+person's next message, so Send is never held by a message whose delivery is
+unconfirmed once no turn runs (the owner, 20 Dec 2026: forking-lift's Send stayed
+grey until Cancel). The runtime refuses an unconfirmed message's words, so the
+composer takes such a submission (`hasUnconfirmed` in `useVibe64AutopilotView.js`)
+and `settleUnconfirmed` (`useVibe64MainChatDelivery.js`) settles each one by the
+AI's receipt first, never sending it twice:
+- `accepted` stays delivered; when it is the composer's own retry, its words were
+  already the AI's.
+- `not-sent` is sent again, by this Send when it is the composer's own retry.
+- An unknown receipt holds Send, and the composer's held reason says why.
+
+It reads only the receipt, so it is the same for every engine. Since 15 Dec 2026 a plan is on until the
 person pauses it (`shared/planState.js`; the owner, 7 Dec 2026: "A failure in
 the tests should stop things, with the correct message", 8 Dec 2026: "I just
 want to be able to *talk* about shit", and 14 Dec 2026: "It's insane that it

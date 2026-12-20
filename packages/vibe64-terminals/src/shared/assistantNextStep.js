@@ -18,7 +18,6 @@ const PROGRESS = Object.freeze({
   plan: "Continuing…",
   goal: "Continuing…",
   lost: "Continuing…",
-  continue: "Continuing…",
   check: "Checking…",
   pause: "Pausing…",
   resume: "Resuming…"
@@ -35,11 +34,6 @@ const PLAN_PAUSED_GOES_ON = "Resume carries the plan on.";
 // its report turn's reply, a question's reply in chat says what, and a wait outside the chat's line says what it waits
 // for. Every other wait's message (2 turns without progress, a turn that ended or was interrupted) is there, whole.
 const WAITS_WITHOUT_WHY = Object.freeze(["check-failed", "check-not-run", "check-stale", "check-stopped", "question", "outside"]);
-// Under a turn that ended before it finished, what its Continue does: whatever ended it (the engine, an unconfirmed
-// message, a restart), the person always has this one way on (the owner, 20 Dec 2026: "a customer being totally stuck with
-// no recovery path AT ALL").
-const TURN_GOES_ON = "Continue sends “Continue.” and the AI carries this conversation on; a message it may not have " +
-  "got is checked first, never sent twice.";
 // The goal statuses that wait for Continue, which resumes them (the server's RESUMABLE_GOAL_STATUSES).
 const GOAL_WAITS = Object.freeze(["paused", "blocked", "usageLimited"]);
 
@@ -238,12 +232,8 @@ function assistantNextStep({
         : "Vibe64 couldn't confirm the AI got it. Check delivery asks again without sending it twice.";
       return card("unconfirmed", "$warning", own.previousAttempt ? own.label : `Did the AI get ${work}?`, supporting, own.action);
     }
-    // Shown for its error (a turn that ended unreported, or one its engine stopped, say): its Details say what went wrong,
-    // and, once nothing runs, Continue goes on (as the person's next message does too).
-    if (request.status === "complete" && !running) {
-      const ended = card("notice", "$errorFilled", own.label, "", hold("continue", "Continue", options), null, { reason: true });
-      return { ...ended, next: TURN_GOES_ON };
-    }
+    // Shown for its error alone (a turn that ended unreported, say): no action, its Details say what went wrong, and the
+    // person's next message goes on.
     return card("notice", "$errorFilled", own.label, "", null, null, { reason: true });
   }
   // A goal waiting for Continue: paused, blocked, or at its usage limit.
