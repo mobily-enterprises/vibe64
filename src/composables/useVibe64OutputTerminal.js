@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { isRecord } from "@jskit-ai/kernel/shared/support/normalize";
 import { useVibe64Terminal } from "@/composables/useVibe64Terminal.js";
 import { vibe64OutputTerminalWebSocketUrl } from "@/lib/vibe64SessionApi.js";
@@ -9,7 +9,9 @@ import { launchTerminalIsReady } from "@/lib/vibe64LaunchPreview.js";
 /**
  * The terminal of the session's running output: which run it shows, how it is
  * presented (docked or expanded) and its log. It follows the status's active
- * terminal, attaching to a new run and clearing one that is gone.
+ * terminal, attaching to a new run and clearing one that is gone. A run that
+ * ends while its stream is lost (the server no longer has it) stays shown as
+ * ended, with the output this tab kept, and is never reconnected.
  * @param {{
  *   outputs: import("@/types.js").Vibe64OutputStatus,
  *   projectSlug: import("vue").Ref<string>
@@ -19,12 +21,15 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
   const {
     outputExecution,
     outputTargets,
+    refresh,
     selectedSession,
     sessionId,
     status,
     terminalDisplayed
   } = outputs;
   const terminalExpanded = ref(false);
+  // The attached run the server no longer has: shown as ended, never reconnected.
+  const terminalRunGone = ref(false);
   let attachedTerminalId = "";
 
   const terminalWindowStorageKey = computed(() => launchTerminalStorageKey(
@@ -32,6 +37,17 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
     projectSlug.value
   ));
   const terminal = useVibe64Terminal({
+    // A lost stream is reconnected only while the session's outputs still name its run: a socket the server refuses
+    // says nothing, and the run's state is what tells a gone run from a network outage.
+    async confirmReconnect(terminalId) {
+      try {
+        await refresh();
+      } catch {
+        return true;
+      }
+      await nextTick();
+      return !terminalRunGone.value && terminalSessionId.value === terminalId;
+    },
     driver: createWebSocketTerminalDriver({
       webSocketUrl(terminalId) {
         return vibe64OutputTerminalWebSocketUrl(sessionId.value, terminalId);
@@ -126,6 +142,9 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
   ));
   const terminalTitle = computed(() => activeOutputTarget.value?.label || "Run target");
   const terminalSubtitle = computed(() => {
+    if (terminalRunGone.value) {
+      return "The run ended. Its output is what was kept.";
+    }
     if (terminalIsRunning.value) {
       return "";
     }
@@ -166,6 +185,7 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
 
   function clearStaleLaunchTerminal() {
     attachedTerminalId = "";
+    terminalRunGone.value = false;
     closeTerminalSocket();
     resetTerminalSessionState();
     resetTerminalDisplay();
@@ -177,9 +197,24 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
     disposeTerminalDisplay();
   }
 
+  /**
+   * The attached run is gone from the server: stop its stream for good and
+   * keep what it printed, shown as ended.
+   */
+  function endGoneLaunchTerminal() {
+    if (!attachedTerminalId) {
+      return;
+    }
+    terminalRunGone.value = true;
+    closeTerminalSocket();
+    terminalStatus.value = "exited";
+    terminal.terminalError.value = "";
+  }
+
   /** The project or session changed: forget the previous run's terminal. */
   function resetLaunchTerminal() {
     attachedTerminalId = "";
+    terminalRunGone.value = false;
     closeTerminalSocket();
     disposeTerminalDisplay();
     resetTerminalSessionState();
@@ -197,6 +232,12 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
 
   watch(activeTerminal, (nextTerminal) => {
     if (!nextTerminal?.id) {
+      // The run went while this tab's stream to it was lost: it ended without telling us.
+      const streamLost = ["disconnected", "reconnecting"].includes(terminal.terminalConnectionStatus.value);
+      if (terminalRunGone.value || (attachedTerminalId && streamLost)) {
+        endGoneLaunchTerminal();
+        return;
+      }
       clearStaleLaunchTerminal();
       return;
     }
@@ -204,6 +245,9 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
       closeTerminalSocket();
       resetTerminalDisplay();
       attachedTerminalId = nextTerminal.id;
+      terminalRunGone.value = false;
+    } else if (terminalRunGone.value) {
+      return;
     }
     applyTerminalSession(nextTerminal, {
       fallbackStatus: nextTerminal.status || "running"
@@ -223,6 +267,7 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
     clearStaleLaunchTerminal,
     connectLaunchTerminal,
     copyLog,
+    endGoneLaunchTerminal,
     expandTerminal,
     hideLaunchTerminal,
     minimizeTerminal,
@@ -237,6 +282,7 @@ function useVibe64OutputTerminal({ outputs, projectSlug }) {
     terminalIndicatorState,
     terminalIsRunning,
     terminalLaunchReady,
+    terminalRunGone,
     terminalSubtitle,
     terminalTitle,
     terminalVisible,

@@ -6,8 +6,12 @@ import { terminalResizeErrorMessage } from "@/lib/studioTerminalSize.js";
  * connection, reconnects after an unintended disconnect, sends input and size
  * reports, and handles the stream's own messages. Messages about the session
  * itself (snapshot, output, metadata, status) go to `applySessionMessage`.
- * `readTerminalSize()` reads the display's current size.
+ * `readTerminalSize()` reads the display's current size. Before each reconnect,
+ * `confirmReconnect(sessionId)` says whether the session is still there to
+ * reconnect to; a socket that fails before any answer never says the session
+ * is gone, so without it a gone session would be retried for ever.
  * @param {{
+ *   confirmReconnect: (sessionId: string) => Promise<boolean>,
  *   driver: import("@/lib/vibe64TerminalDriver.js").Vibe64TerminalDriver,
  *   terminalSessionId: import("vue").Ref<string>,
  *   terminalStatus: import("vue").Ref<string>,
@@ -23,6 +27,7 @@ import { terminalResizeErrorMessage } from "@/lib/studioTerminalSize.js";
  * }} options
  */
 function useVibe64TerminalConnection({
+  confirmReconnect,
   driver,
   terminalSessionId,
   terminalStatus,
@@ -149,7 +154,7 @@ function useVibe64TerminalConnection({
     });
     terminalReconnectTimer = globalThis.setTimeout(async () => {
       terminalReconnectTimer = null;
-      if (!terminalCanReconnect(sessionId)) {
+      if (!terminalCanReconnect(sessionId) || !(await confirmReconnect(sessionId)) || !terminalCanReconnect(sessionId)) {
         return;
       }
       if (!(await connectTerminalSocket())) {

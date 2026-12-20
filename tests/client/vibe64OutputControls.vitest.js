@@ -1528,3 +1528,70 @@ it("a Preview tab opened from a hosted editor while the app starts moves to the 
     expect(editor.open).toHaveBeenCalledTimes(1);
   } finally { app.unmount(); queryClient.clear(); vi.unstubAllGlobals(); }
 });
+
+it.each([
+  ["refused before any answer", "refused"],
+  ["answered that the run is not found", "not-found"]
+])("a terminal whose run is gone stops reconnecting once its socket is %s, and says the run ended", async (_label, answer) => {
+  const Vue = await import("vue");
+  const { QueryClient, VueQueryPlugin } = await import("@tanstack/vue-query");
+  const { configureHttpWebClient } = await import("@jskit-ai/http-web/client/lib/httpClient");
+  const { useVibe64OutputControls } = await import("../../src/composables/useVibe64OutputControls.js");
+  const sockets = [];
+  class GoneRunSocket {
+    static OPEN = 1; static CLOSED = 3; static CLOSING = 2;
+    readyState = 0; handlers = new Map();
+    constructor(url) {
+      this.url = url; sockets.push(this);
+      queueMicrotask(() => {
+        if (answer === "not-found") {
+          this.readyState = 1; this.handlers.get("open")?.();
+          this.handlers.get("message")?.({ data: JSON.stringify({ code: "terminal_session_not_found",
+            error: "Terminal session not found.", type: "error" }) });
+        } else {
+          this.handlers.get("error")?.();
+        }
+        this.readyState = 3; this.handlers.get("close")?.();
+      });
+    }
+    addEventListener(name, callback) { this.handlers.set(name, callback); }
+    send() {}
+    close() { this.readyState = 3; }
+  }
+  vi.useFakeTimers();
+  vi.stubGlobal("window", { location: new URL("http://127.0.0.1:5173/app/project/gone"),
+    localStorage: fakeStorage(), sessionStorage: fakeStorage(), addEventListener() {}, removeEventListener() {},
+    setTimeout: (...args) => setTimeout(...args), clearTimeout: timer => clearTimeout(timer) });
+  vi.stubGlobal("WebSocket", GoneRunSocket);
+  // The first read still names the run; it is gone from the server after that. A refused socket says nothing of it,
+  // and no realtime notice comes: only the run's state can tell.
+  let statusReads = 0;
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  configureHttpWebClient({ request() {
+    statusReads += 1;
+    const gone = answer === "refused" && statusReads > 1;
+    return Promise.resolve({ ok: true, outputTargets: [], preview: { state: "idle" },
+      ...(gone ? {} : { activeTerminal: { id: "gone-run", status: "running" } }) });
+  } });
+  const renderer = Vue.createRenderer({ createElement: () => ({}), createComment: () => ({}), createText: () => ({}),
+    insert() {}, remove() {}, setElementText() {}, setText() {}, patchProp() {}, parentNode() {}, nextSibling() {} });
+  let controls;
+  const app = renderer.createApp({ setup() {
+    controls = useVibe64OutputControls({ session: Vue.ref({ sessionId: "gone-session", metadata: { source_kind: "session_clone",
+      source_path: "/controlled/gone/sessions/active/gone-session/source", source_path_authority: "managed_session_source" },
+    sourcePath: "/controlled/gone/sessions/active/gone-session/source" }) });
+    return () => Vue.h("div");
+  } });
+  provideConversationFixture(app, { on() {}, off() {} }, "local");
+  app.provide(routeLocationKey, { path: "/", params: {} });
+  app.provide("jskit.shell-web.runtime.web-error.client", { dismiss() {}, report() { return { skipped: true }; } });
+  app.use(VueQueryPlugin, { queryClient }); app.mount({});
+  try {
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect({
+      sockets: sockets.length,
+      status: controls.terminal.terminalStatus.value,
+      subtitle: controls.terminalSubtitle.value
+    }).toEqual({ sockets: 1, status: "exited", subtitle: "The run ended. Its output is what was kept." });
+  } finally { app.unmount(); queryClient.clear(); configureHttpWebClient(); vi.unstubAllGlobals(); vi.useRealTimers(); }
+});

@@ -69,7 +69,8 @@ function useVibe64OutputLaunch({ busy, embeddedPreview, outputs, outputTerminal,
     terminalCanStop,
     terminalExpanded,
     terminalIndicatorState,
-    terminalIsRunning
+    terminalIsRunning,
+    terminalRunGone
   } = outputTerminal;
   const { terminalMetadata, terminalSessionId } = terminal;
   const operationBusy = ref(false);
@@ -408,6 +409,12 @@ function useVibe64OutputLaunch({ busy, embeddedPreview, outputs, outputTerminal,
   async function closeTerminal() {
     if (!sessionId.value || !terminalCanClose.value) {
       return false;
+    }
+    if (terminalRunGone.value) {
+      // The server no longer has the run: there is nothing to close there.
+      clearStaleLaunchTerminal();
+      terminalExpanded.value = false;
+      return true;
     }
     operationBusy.value = true;
     try {

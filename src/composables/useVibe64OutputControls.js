@@ -73,7 +73,7 @@ function useVibe64OutputControls({
     if (!terminalSessionMissingError(message)) {
       return;
     }
-    outputTerminal.clearStaleLaunchTerminal();
+    outputTerminal.endGoneLaunchTerminal();
     void outputs.refresh();
   });
 

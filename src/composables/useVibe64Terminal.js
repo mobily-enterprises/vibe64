@@ -27,6 +27,7 @@ function ignoreTerminalNotice() {}
  * `handleEvent`; the `notify*` callbacks hear its output, matches, session and
  * status updates and typed input.
  * @param {{
+ *   confirmReconnect: (sessionId: string) => Promise<boolean>,
  *   driver: import("@/lib/vibe64TerminalDriver.js").Vibe64TerminalDriver,
  *   fitOnResize: boolean | import("vue").Ref<boolean> | (() => boolean),
  *   handleEvent: (event: { sessionId: string, type: string }) => void,
@@ -47,6 +48,7 @@ function ignoreTerminalNotice() {}
  * }} options
  */
 function createVibe64TerminalState({
+  confirmReconnect,
   driver,
   fitOnResize,
   handleEvent,
@@ -82,6 +84,7 @@ function createVibe64TerminalState({
   const terminalExited = computed(() => terminalStatus.value === "exited");
 
   const connection = useVibe64TerminalConnection({
+    confirmReconnect,
     driver,
     terminalSessionId,
     terminalStatus,
@@ -406,6 +409,7 @@ function createVibe64TerminalState({
  *   onSessionUpdate?: (session: object) => void,
  *   onStatusUpdate?: (status: object) => void,
  *   onUserData?: (input: string) => void,
+ *   confirmReconnect?: (sessionId: string) => Promise<boolean>,
  *   policies?: object[] | (() => object[]),
  *   presentation?: string,
  *   readOnly?: boolean | import("vue").Ref<boolean> | (() => boolean),
@@ -415,6 +419,7 @@ function createVibe64TerminalState({
  * }} options
  */
 function useVibe64Terminal({
+  confirmReconnect = async () => true,
   driver,
   initiallyExpanded = false,
   initiallyVisible = true,
@@ -441,6 +446,7 @@ function useVibe64Terminal({
   );
 
   const terminal = createVibe64TerminalState({
+    confirmReconnect,
     driver,
     fitOnResize,
     // The policies act on the lifecycle built on this state; they hear its

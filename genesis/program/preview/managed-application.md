@@ -87,6 +87,13 @@ Running and closing acknowledgements are not readiness or completed cleanup;
 the model inspects the actual preview/terminal state. Stop retains the log;
 Close waits for cleanup and removes the terminal and its log. Coding agents and
 immutable download results remain separately owned.
+A page whose output terminal loses its stream reconnects only while the outputs
+status still names that run: before each attempt it reads the status again, as
+a socket the server refuses says nothing of why. A run the status no longer
+names, or one the stream answers `Terminal session not found.`, is shown as
+ended ("The run ended. Its output is what was kept.") with the output the page
+kept, and is never reconnected; Close then drops it in the page alone
+(`useVibe64OutputTerminal.js`, `useVibe64TerminalConnection.js`).
 A web target's port is its Stack's Preferred port, else the next free one above
 it: the daemon checks it free and holds it until the run releases it
 (`reserveAvailableWebLaunchTargetPort`, `launchTargetTerminal.js`), and the Run
