@@ -67,6 +67,7 @@ function createColleagueService({
   const conversations = createColleagueConversations({
     actions,
     accounts,
+    logger,
     terminals,
     serviceState,
     records,

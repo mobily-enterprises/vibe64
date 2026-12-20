@@ -14126,13 +14126,101 @@ test("Main browser fresh authorization for a local practice project opened as an
       await waitForSessionValue(() => denied.length, count => count > deniedBeforePublication,
         "the original subscriber's fresh authorization after revocation");
       await flushPromises();
-      assert.equal(events.length, beforeRevocation, "genuine revocation still suppresses retained browser publication");
+      // Revocation ends the subscription out loud: the page hears why (a 403, which it shows and never retries), and
+      // never the private goal.
+      assert.deepEqual(events.slice(beforeRevocation), [{ conversationId: sessionId, type: "subscription-ended",
+        code: "assistant_subscription_check_failed", status: 403 }], "genuine revocation still suppresses retained browser publication");
       assert.equal(denied.at(-1), slug, "revocation rechecks the exact practice project");
     } finally {
       resume.resolve();
       await goalOperation?.catch(() => {});
       await unsubscribe?.();
       unregisterActor();
+    }
+  }, { actions, throughTerminalService: true });
+});
+
+test("Main browser chat subscription whose check fails once is ended out loud and comes back on subscribing again", { timeout: 30_000 }, async () => {
+  // A subscriber's fresh check that fails (a transient read error, not a
+  // refusal) ends its subscription out loud: Vibe64's own logger warns, and
+  // the page hears `subscription-ended`, so it subscribes again.
+  const actions = createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) });
+  const actor = { uid: 42, username: "scope-reader", role: "owner" };
+  const slug = "test-project";
+  const checks = { failNext: false, failed: 0 };
+  const ended = [], resumed = [], diagnostics = [];
+  let unsubscribeEnded, unsubscribeResumed;
+  await withAgentMessageController(async ({ captures, createService, project, runtime, sessionId, terminals: harnessTerminals }) => {
+    // The service the chat runs in logs to this test, as the editor's logs to its own.
+    await harnessTerminals.close();
+    const terminals = createService({ logger: { ...silentLogger, warn: event => diagnostics.push(event) } });
+    const projectRecord = await project.readCurrentProject();
+    assert.equal(projectRecord.slug, slug);
+    const requestContext = { channel: "internal", surface: "app", requestMeta: { request: {
+      params: { slug }, vibe64User: actor } } };
+    actions.register({ contributorId: "subscription-check-companion", domain: "vibe64-sessions",
+      actions: createSessionActions({ sessions: withMainChatOperations({}) }).map(definition => ({
+        channels: ["internal"], surfaces: ["app"], ...definition
+      })) });
+    actions.registerContextContributor({ id: "controlled-subscription-check", async contribute({ input }) {
+      assert.equal(input.sessionId, sessionId);
+      if (checks.failNext) {
+        checks.failNext = false;
+        checks.failed += 1;
+        throw new Error("Project access could not be read just now");
+      }
+      const current = currentProjectRequestContext();
+      assert.equal(current?.slug, slug, "the check runs in the browser's retained ordinary project");
+      return { actor: { id: String(actor.uid) }, vibe64Action: { user: actor, project: current } };
+    } });
+    captures.onProviderCreated = provider => {
+      let goal = null;
+      provider.readGoal = async () => ({ goal });
+      provider.setGoal = async (threadId, input) => ({ goal: goal = { ...input, threadId,
+        status: "active", createdAt: 10, updatedAt: 10, tokensUsed: 0, timeUsedSeconds: 0 } });
+    };
+    const goalEvents = (events, objective) => events.filter(event => event.type === "goal" && event.goal?.objective === objective);
+    const publishGoal = objective => emitCodexNotification(captures.subscribers, { method: "thread/goal/updated", params: {
+      threadId: captures.provider.threadId, goal: { objective, status: "paused", createdAt: 10 } } });
+    try {
+      await runWithProjectRequestContext({ slug, targetRoot: projectRecord.path }, async () => {
+        assert.equal((await terminals.ensureAgentSession(sessionId, { runtime, vibe64User: actor })).ok, true);
+        const browser = await terminals.openBrowserConversation(sessionId, { runtime, vibe64User: actor,
+          browserAuthority: { sessionId, projectSlug: slug, actorId: "42", requestContext } });
+        unsubscribeEnded = await browser.subscribe(event => ended.push(event));
+        const segment = (await browser.read()).segmentId;
+        await browser.updateGoal({ action: "set", expectedSegmentId: segment, expectedGoalId: null,
+          objective: "Heard before the failed check" });
+        await waitForSessionValue(() => goalEvents(ended, "Heard before the failed check").length, count => count > 0,
+          "the subscriber hearing the goal before its check fails");
+        await flushPromises();
+
+        // The next check fails once, with a plain error: a failed check, not a refusal.
+        const heardBefore = ended.length;
+        checks.failNext = true;
+        publishGoal("Lost to the failed check");
+        await waitForSessionValue(() => checks.failed, count => count > 0, "the subscriber's failing check");
+        await flushPromises();
+        assert.deepEqual(ended.slice(heardBefore), [{ conversationId: sessionId, type: "subscription-ended",
+          code: "assistant_subscription_check_failed", status: 500 }],
+        "the subscriber hears exactly one subscription-ended, and not the event its check failed for");
+        const warnings = diagnostics.filter(event => event?.event === "assistant.conversation.subscription.ended");
+        assert.equal(warnings.length, 1, "Vibe64's logger says why the subscription ended");
+        assert.deepEqual({ conversationId: warnings[0].conversationId, code: warnings[0].code, status: warnings[0].status },
+          { conversationId: sessionId, code: "assistant_subscription_check_failed", status: 500 });
+
+        // The page subscribes again, and hears the conversation again.
+        unsubscribeResumed = await browser.subscribe(event => resumed.push(event));
+        publishGoal("Heard after subscribing again");
+        await waitForSessionValue(() => goalEvents(resumed, "Heard after subscribing again").length, count => count > 0,
+          "the new subscription hearing the next goal");
+        await flushPromises();
+        assert.equal(ended.length, heardBefore + 1, "the ended subscription hears nothing more");
+        assert.equal(checks.failed, 1);
+      });
+    } finally {
+      await unsubscribeEnded?.();
+      await unsubscribeResumed?.();
     }
   }, { actions, throughTerminalService: true });
 });

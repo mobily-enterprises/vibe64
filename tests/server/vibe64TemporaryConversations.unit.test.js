@@ -2306,10 +2306,12 @@ test("temporary canonical facade uses the original logical record, actions, stre
     revokeDuringRead = false;
     const beforeRevokedPublication = events.length;
     await service.updateTemporaryConversation("one", { conversationId: "chat", presentation: { title: "Changed privately" } });
-    assert.equal(events.length, beforeRevokedPublication, "each publication rechecks the retained reader's access");
+    // The revoked reader hears only that its subscription ended (a 403, which its page shows and never retries).
+    assert.deepEqual(events.slice(beforeRevokedPublication).map(({ type, status }) => ({ type, status })),
+      [{ type: "subscription-ended", status: 403 }], "each publication rechecks the retained reader's access");
     allowed = true;
     await service.updateTemporaryConversation("one", { conversationId: "chat", presentation: { title: "Still requires a new subscription" } });
-    assert.equal(events.length, beforeRevokedPublication, "a revoked subscriber is removed rather than revived");
+    assert.equal(events.length, beforeRevokedPublication + 1, "a revoked subscriber is removed rather than revived");
     await common.close();
     assert.ok(await f.store.readSessionConversation("one", "chat"));
     assert.equal(f.native.deletes, 0);

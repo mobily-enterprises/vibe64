@@ -88,6 +88,8 @@ function createServiceAgentProviders({
   const mainConversations = createConversationRuntime({
     engine: "codex",
     hostDeliveryStages: CLAUDE_PREPARATION_DELIVERY_STAGES,
+    // Says why a chat subscription ended, among other runtime warnings.
+    logger,
     onDeliveryTiming(event) {
       const slow = event.elapsedMs >= 1000 && ["accepted", "first-response"].includes(event.stage);
       logOperationalEvent(logger, slow || event.stage === "failed" ? "warn" : "info", {

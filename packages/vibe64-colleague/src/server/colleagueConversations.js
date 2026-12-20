@@ -9,6 +9,7 @@ import { colleagueBrowserStream, releaseObserver, trimIncompleteSurrogate } from
 import { ACTION_COLLEAGUE_CONTEXT_READ } from "./colleagueActions.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").ActionCatalogue} ActionCatalogue */
+/** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 /** @typedef {import("@local/vibe64-accounts/server/types").AccountsService} AccountsService */
 /** @typedef {import("@local/vibe64-terminals/server/types").TerminalsService} TerminalsService */
 /** @typedef {import("./types.js").ColleagueServiceState} ColleagueServiceState */
@@ -27,10 +28,12 @@ import { ACTION_COLLEAGUE_CONTEXT_READ } from "./colleagueActions.js";
  * @param {ColleagueRecords} dependencies.records
  * @param {ColleagueThreads} dependencies.threads
  * @param {number} dependencies.nativeSeedMessages
+ * @param {RuntimeLogger} dependencies.logger says why a chat subscription ended, among other runtime warnings
  */
 function createColleagueConversations({
   actions,
   accounts,
+  logger,
   terminals,
   serviceState,
   records,
@@ -38,6 +41,7 @@ function createColleagueConversations({
   nativeSeedMessages
 }) {
   const runtimeOptions = {
+    logger,
     storage: records.storage,
     toolCatalog: records.catalog,
     persistCommentary: false,
