@@ -40,6 +40,8 @@ const RUNTIME_ENTRIES = [
   "node_modules/@local/vibe64-runtime/src/server/workingTurns.js",
   "node_modules/@local/vibe64-accounts/bin/claude-auth-browser",
   "node_modules/@local/vibe64-terminals/src/server/sessionWorkOperationCommand.js",
+  // Git runs the push check by path, as its pre-push hook (gitPushCheckHooks/pre-push), on an AI's push with the token.
+  "node_modules/@local/vibe64-terminals/src/server/gitPushCheck.js",
   "node_modules/@local/vibe64-terminals/src/server/opencodeSessionEnvironmentPlugin.js",
   "node_modules/@local/vibe64-execution/src/server/engines/stdioBridge.js",
   // Recorded processes load the Node preload, and people run the PHP build

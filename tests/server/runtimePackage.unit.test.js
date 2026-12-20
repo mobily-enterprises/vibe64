@@ -83,6 +83,12 @@ const BUNDLED_IMPORTS = [
 ];
 // A path in a string: relative ("./x.js", "../bin/x"), a file name (path.join(directory, "build.mjs")), or a package
 // specifier (import.meta.resolve("@local/x/server/y")).
+// A server module (under a package's src/) that runs itself as a program when a path to it is executed
+// (`process.argv[1]` is its own path): something runs it by that path (gitPushCheck.js, Git's pre-push hook), so it
+// ships as a file too. A package's bin/ tool that only a developer runs from the source tree (pack-extension.mjs) is not
+// one. PR-S1EAF1WX, 20 Dec 2026:
+// it did not, and every AI push of a branch failed with MODULE_NOT_FOUND.
+const RUNS_ITSELF = /process\.argv\[1\][^\n]*(?:===|==)|(?:===|==)[^\n]*process\.argv\[1\]/u;
 const PATH_LITERAL = /(["'`])((?:\.\.?\/)[^"'`\s]+|[\w.-]+\.[cm]?js|@local\/[\w./-]+)\1/gu;
 
 /** Every file below `directory` outside NOT_SERVER folders, as absolute paths. */
@@ -143,6 +149,10 @@ async function locatedScripts(root) {
       if (!await isScript(filename)) continue;
       let source = await readFile(filename, "utf8");
       if (!LOCATES_FILES.test(source)) continue;
+      if (filename.includes(`${path.sep}src${path.sep}`) && RUNS_ITSELF.test(source)) {
+        const entry = releasePath(filename);
+        if (entry) located.add(entry);
+      }
       for (const pattern of BUNDLED_IMPORTS) source = source.replace(pattern, "");
       for (const [, , literal] of source.matchAll(PATH_LITERAL)) {
         let target = null;
@@ -177,6 +187,7 @@ test("every program a server module locates at run time ships as a runtime entry
     "node_modules/@local/vibe64-accounts/bin/claude-auth-browser",
     "node_modules/@local/vibe64-database-tools/src/server/sqliteWorker.js",
     "node_modules/@local/vibe64-terminals/src/server/opencodeSessionEnvironmentPlugin.js",
+    "node_modules/@local/vibe64-terminals/src/server/gitPushCheck.js",
     "node_modules/@local/vibe64-usage-recording/runtime/php/build.mjs"
   ]) assert.ok(located.includes(known), `the scan finds ${known}`);
   assert.deepEqual(located.filter((entry) => !RUNTIME_ENTRIES.includes(entry)), []);
