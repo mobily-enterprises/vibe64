@@ -212,10 +212,45 @@ test("every other refusal or failure is failed, with Update's own message and on
 
 test("session update refuses arguments it does not take before running Update", async (t) => {
   const f = await scriptedUpdate(t);
-  for (const args of [["update", "now"], ["update", "--resolved"], ["update", "--resolved", "--json"], ["update", "--json", "--json"]]) {
+  for (const args of [["update", "now"], ["update", "--resolved"], ["update", "--resolved", "--json"], ["update", "--json", "--json"],
+    ["update", "--from"], ["update", "--from", "--json"]]) {
     const refused = await f.helper(args);
     assert.equal(refused.code, 2, args.join(" "));
-    assert.match(refused.stderr, /update \[--resolved <review-id>\] \[--json\]/u);
+    assert.match(refused.stderr, /update \[--from <branch>\] \[--resolved <review-id>\] \[--json\]/u);
   }
   assert.deepEqual(f.calls, []);
+});
+
+// 20 Dec 2026: a session saving to its own branch could not take in work pushed to main. `update --from <branch>` brings
+// that branch in as a merge commit, as Bring in a branch does, and says so; its conflict names the branch.
+test("session update --from brings a branch in, says what moved, and its conflict names the branch", async (t) => {
+  const MERGE_COMMIT = "e".repeat(40);
+  const recovery = {
+    baseCommit: BASE_COMMIT, canonicalCommit: SAVED_COMMIT, conflictPaths: ["shared.txt"], fromBranch: "main", reviewId: "review-2"
+  };
+  const f = await scriptedUpdate(t, {
+    results: [
+      { ...finished({ status: "updated", canonicalCommit: OWN_COMMIT, connected: [], updatedPathCount: 1, updatedPaths: ["build.txt"] }),
+        broughtIn: { branch: "main", commit: SAVED_COMMIT, mergeCommit: MERGE_COMMIT } },
+      finished({ status: "already_current", canonicalCommit: OWN_COMMIT, connected: [], updatedPathCount: 0, updatedPaths: [] }),
+      { ok: false, code: "vibe64_session_update_conflict", error: "1 file needs review.",
+        details: { conflictPaths: recovery.conflictPaths, conflictRecovery: recovery } }
+    ]
+  });
+
+  const brought = await f.helper(["update", "--from", "main"]);
+  assert.equal(brought.code, 0);
+  assert.deepEqual(f.calls[0].input, { fromBranch: "main", requestedByAgent: true, vibe64User: PERSON });
+  assert.equal(brought.stdout.trim().split("\n")[0],
+    `Brought main into this session as a merge commit (${MERGE_COMMIT.slice(0, 12)}); the next Save takes it to this session's branch. ` +
+      "1 file changed: build.txt.");
+
+  const again = JSON.parse((await f.helper(["update", "--json", "--from", "main"])).stdout);
+  assert.deepEqual([again.status, again.message], ["already_current", "This session already has main: nothing to bring in. No file changed."]);
+
+  const conflicted = JSON.parse((await f.helper(["update", "--from", "main", "--json"])).stdout);
+  assert.equal(conflicted.status, "conflict");
+  assert.equal(conflicted.message, "Conflict: 1 file in this session conflicts with main, so that repository was left unchanged: shared.txt.");
+  assert.match(conflicted.next, new RegExp(`Compare it with main's version \\(git show ${SAVED_COMMIT.slice(0, 12)}:<file>\\)`, "u"));
+  assert.match(conflicted.next, /run vibe64-helper session update --resolved review-2, which applies the bring-in of main with the files as you left them\./u);
 });

@@ -522,6 +522,7 @@ function conflictWorktreeTree(runCommand, context, { conflictTree, conflictPaths
 async function createVirtualCommit(runCommand, context, {
   baseCommit,
   commandOptions,
+  extraParents = [],
   message,
   project,
   tree
@@ -530,7 +531,9 @@ async function createVirtualCommit(runCommand, context, {
     "commit-tree",
     tree,
     "-p",
-    baseCommit
+    baseCommit,
+    // A merge commit's other parents, after its first.
+    ...extraParents.flatMap((parent) => ["-p", parent])
   ], {
     commandOptions,
     input: `${normalizeText(message) || "Vibe64 virtual commit"}\n`,

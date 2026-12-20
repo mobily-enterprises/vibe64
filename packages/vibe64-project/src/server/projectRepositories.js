@@ -23,6 +23,7 @@ import {
 } from "./githubPullRequests.js";
 import { localRepositoryRemote } from "./localRepositoryRemote.js";
 import { repositoryBranches } from "./repositoryBranches.js";
+import { repositoryBranchCompare, repositoryBranchesOverview } from "./repositoryBranchCompare.js";
 import {
   readProjectRepositoryWorkflow,
   saveProjectRepositoryWorkflow
@@ -68,6 +69,14 @@ function createProjectRepositories({
 
   async function readRepositoryBranches(input) {
     return projectResult(async () => repositoryBranches(await selection.currentProjectState(), input, { env }));
+  }
+
+  async function readRepositoryBranchesOverview(input) {
+    return projectResult(async () => repositoryBranchesOverview(await selection.currentProjectState(), input, { env }));
+  }
+
+  async function compareRepositoryBranch(input) {
+    return projectResult(async () => repositoryBranchCompare(await selection.currentProjectState(), input, { env }));
   }
 
   async function resolveSessionBranch(input = {}) {
@@ -392,6 +401,8 @@ function createProjectRepositories({
   return Object.freeze({
     repositoryRemote,
     repositoryBranches: readRepositoryBranches,
+    repositoryBranchesOverview: readRepositoryBranchesOverview,
+    repositoryBranchCompare: compareRepositoryBranch,
     resolveSessionBranch,
     inspectWorkspaceSetup,
     inspectConnectedDevelopmentInputs: inspectSessionConnectedInputs,

@@ -463,15 +463,16 @@ function createAgentSessionCommandService({
    * Runs the session's own Update, the one its Update button runs, for the person whose request the AI is working
    * on, and answers with what moved and what to do next. The AI runs it from inside its own turn: Update holds the
    * session only while it changes files, keeps the AI's unsaved work, and steers no turn, since this answer already
-   * says which files changed. `reviewedConflictId` applies a repaired conflict, as Review resolved conflicts does.
+   * says which files changed. `reviewedConflictId` applies a repaired conflict; `fromBranch` brings that branch in.
    * @param {string} sessionId
-   * @param {{ reviewedConflictId?: string }} input
+   * @param {{ fromBranch?: string, reviewedConflictId?: string }} input
    */
   async function updateSession(sessionId, input = {}) {
     return runSessionCommand(sessionId, "updateSession", input, async ({ binding, store }) => {
       const startedAt = new Date().toISOString();
       const reviewedConflictId = toText(input.reviewedConflictId);
       const result = await updateSessionWork(sessionId, {
+        ...(toText(input.fromBranch) ? { fromBranch: toText(input.fromBranch) } : {}),
         ...(reviewedConflictId ? { reviewedConflictId } : {}),
         requestedByAgent: true,
         vibe64User: await requestActor(store, sessionId, binding)
@@ -484,7 +485,7 @@ function createAgentSessionCommandService({
         ...agentSessionUpdateAnswer(result, {
           previewStartedBefore: previewStartedBefore(sessionId, startedAt),
           setupRunning: setup.status === "running"
-        })
+        }, toText(input.fromBranch))
       };
     });
   }

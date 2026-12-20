@@ -35,6 +35,17 @@ const projectRepositoryBranchesInputValidator = inputSchema({
   offset: { type: "integer", min: 0 },
   limit: { type: "integer", min: 1, max: 10 }
 });
+const repositoryBranchName = { type: "string", minLength: 1, maxLength: 255, noTrim: true };
+const projectRepositoryBranchesOverviewInputValidator = inputSchema({
+  base: repositoryBranchName,
+  search: { type: "string", minLength: 1, maxLength: 255, noTrim: true },
+  offset: { type: "integer", min: 0 },
+  limit: { type: "integer", min: 1, max: 20 }
+});
+const projectRepositoryBranchCompareInputValidator = inputSchema({
+  branch: { ...repositoryBranchName, required: true },
+  base: repositoryBranchName
+});
 const projectOnboardingInputValidator = inputSchema({
   sessionId: { type: "string", noTrim: false, minLength: 1, required: true },
   purpose: { type: "string", noTrim: false, maxLength: 24000 },
@@ -312,6 +323,8 @@ export {
   projectConnectedProjectsInputValidator,
   pullRequestReviewSchema,
   projectRepositoryBranchesInputValidator,
+  projectRepositoryBranchesOverviewInputValidator,
+  projectRepositoryBranchCompareInputValidator,
   emptyProjectInputValidator,
   projectRepositoryWorkflowInputValidator,
   projectIssueInputValidators,

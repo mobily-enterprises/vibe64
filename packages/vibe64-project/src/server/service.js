@@ -467,6 +467,8 @@ function createService({
     sessionDatabaseEnvironment: sessionEnvironment.sessionDatabaseEnvironment,
     repositoryRemote: repositories.repositoryRemote,
     repositoryBranches: repositories.repositoryBranches,
+    repositoryBranchesOverview: repositories.repositoryBranchesOverview,
+    repositoryBranchCompare: repositories.repositoryBranchCompare,
     resolveSessionBranch: repositories.resolveSessionBranch,
     inspectWorkspaceSetup: repositories.inspectWorkspaceSetup,
     inspectConnectedDevelopmentInputs: repositories.inspectConnectedDevelopmentInputs,

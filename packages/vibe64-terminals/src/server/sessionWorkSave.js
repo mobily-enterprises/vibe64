@@ -44,7 +44,7 @@ import {
   retryableMirrorMaintenance
 } from "./sessionWorkPublication.js";
 import { recoverSessionWorkSave } from "./sessionWorkSaveRecovery.js";
-import { passRecordCommits } from "./sessionPassRecords.js";
+import { keptSessionCommits } from "./sessionPassRecords.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
@@ -232,9 +232,10 @@ async function assertSessionWorkSaveCheckpoint(runCommand, context, checkpoint, 
  * into one commit, unless the session's own commits since the saved version include pass records (sessionPassRecords.js):
  * then each record ends a commit of its own, its tree with the saved version's derived artifacts, under the record's
  * own message, so the pass's work, and only it, comes before the saved commit that carries its record, where Genesis
- * marks the pass. The work after the last record is the last commit, with this Save's message; a record with no work
- * after it takes the regenerated tree itself. A record that does not descend from the saved version (one a merge
- * brought in) ends nothing: its tree would undo the saved version's work.
+ * marks the pass. A merge commit the session holds (a branch brought into it) is kept the same way, with its other
+ * parents, so the saved branch's history has the merge. The work after the last kept commit is the last commit, with
+ * this Save's message; a kept commit with no work after it takes the regenerated tree itself. A record that does not
+ * descend from the saved version (one a merge brought in) ends nothing: its tree would undo the saved version's work.
  */
 async function saveSegments(runCommand, context, {
   canonicalCommit,
@@ -249,10 +250,11 @@ async function saveSegments(runCommand, context, {
   const options = { commandOptions, project };
   const segments = [];
   let recordTree = "";
-  for (const record of await passRecordCommits(runCommand, context, `${canonicalCommit}..${sessionHead}`, options)) {
+  for (const record of await keptSessionCommits(runCommand, context, `${canonicalCommit}..${sessionHead}`, options)) {
     if (!await commitIsAncestor(runCommand, context, canonicalCommit, record.commit, options)) continue;
     recordTree = record.tree;
     segments.push({
+      extraParents: record.extraParents,
       message: record.message,
       tree: await treeWithDerivedArtifactsFromCommit(runCommand, context, {
         commandOptions,
@@ -352,6 +354,7 @@ async function prepareSessionWorkSave(runCommand, context, options = {}) {
   })) {
     savedCommits.push(await createSaveCommit(runCommand, context, {
       commandOptions,
+      extraParents: segment.extraParents,
       mergedTree: segment.tree,
       message: segment.message,
       parentCommit: savedCommits.at(-1) || canonicalCommit,

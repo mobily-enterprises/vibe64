@@ -18,6 +18,8 @@ test("all project HTTP operations share canonical actions and current authority 
     const cases = [
       ["GET", "/repository/remote", "repository.remote.read", "repositoryRemote", {}],
       ["GET", "/repository/branches", "repository.branches.read", "repositoryBranches", { name: "feature/search", offset: 0, limit: 10 }],
+      ["GET", "/repository/branches/overview", "repository.branches.overview", "repositoryBranchesOverview", { base: "main", search: "feature", offset: 20, limit: 20 }],
+      ["GET", "/repository/branches/compare", "repository.branches.compare", "repositoryBranchCompare", { branch: "feature/search", base: "main" }],
       ["PUT", "/repository/workflow", "repository.workflow.save", "saveRepositoryWorkflow", { requirePullRequest: true }],
       ["POST", "/repository/remote", "repository.remote", "repositoryRemote", { action: "pull", review: { head: "reviewed-head" }, merge: false }],
       ["GET", "/issues", "issues.list", "listGithubIssues", { state: "all", search: "layout", cursor: null, labels: ["bug", "help wanted"] }],
@@ -124,6 +126,9 @@ test("all project HTTP operations share canonical actions and current authority 
     for (const [operation, input] of [
       ["repository.branches.read", { limit: 11 }], ["repository.branches.read", { offset: -1 }],
       ["repository.branches.read", { name: "" }], ["repository.branches.read", { selection: { name: "new" } }],
+      ["repository.branches.overview", { limit: 21 }], ["repository.branches.overview", { offset: -1 }],
+      ["repository.branches.overview", { base: "" }], ["repository.branches.compare", {}],
+      ["repository.branches.compare", { branch: "" }], ["repository.branches.compare", { branch: "x".repeat(256) }],
       ["issues.comment", { number: 42 }], ["issues.set-labels", { number: 42 }],
       ["issues.edit", { number: 42, title: "Title only" }], ["issues.labels", { offset: -1 }],
       ["issues.mentions", { limit: 21 }], ["issues.create-label", { name: "label", color: "zzzzzz" }],

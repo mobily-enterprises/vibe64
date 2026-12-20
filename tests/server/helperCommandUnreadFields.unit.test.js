@@ -67,7 +67,7 @@ const OPERATIONS = [
   { name: "session rename", fields: ["name"], required: ["name"], base: { name: "Reporting" }, send: session("renameSession") },
   { name: "session setup retry", fields: [], send: session("retrySetup") },
   { name: "session status", fields: [], send: session("sessionStatus") },
-  { name: "session update", fields: ["reviewedConflictId"], send: session("updateSession") },
+  { name: "session update", fields: ["fromBranch", "reviewedConflictId"], send: session("updateSession") },
   { name: "session save", fields: [], send: session("saveSession") },
   { name: "session save-message", fields: ["message"], send: session("saveMessage") },
   { name: "raise-problem", fields: ["title", "details"], required: ["title", "details"],

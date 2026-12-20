@@ -20,6 +20,12 @@ import {
 import { useVibe64RepositoryHistory } from "@/composables/useVibe64RepositoryHistory.js";
 import { newerSavedText } from "@/lib/vibe64NewerSavedText.js";
 
+// An Update's failures that its own recovery resolves (conflict review, reconciling history), not a refusal to start.
+const UPDATE_RECOVERY_CODES = new Set([
+  "vibe64_session_update_conflict",
+  "vibe64_session_update_history_diverged"
+]);
+
 /**
  * A session's repository workspace: its changes against the saved project, update checks and updates, Save, and the
  * project history.
@@ -322,18 +328,48 @@ function useVibe64RepositoryWorkspace(dashboardContext, { view = "changes" } = {
     return promise;
   }
 
-  async function applyUpdates(options = {}) {
+  // Whether an Update or a bring-in can start now: a session, its source free and no repository operation running.
+  function updateWorkReady() {
     const requestUpdateWork = context.value.requestUpdateWork;
-    if (
-      !sessionId.value ||
-      sourceOperationsSuspended.value ||
-      updates.checking ||
-      updates.applying ||
-      !(updates.canonicalChangePending || updates.payload?.updateAvailable === true) ||
-      typeof requestUpdateWork !== "function"
-    ) {
+    return Boolean(
+      sessionId.value &&
+      !sourceOperationsSuspended.value &&
+      !updates.checking &&
+      !updates.applying &&
+      typeof requestUpdateWork === "function"
+    );
+  }
+
+  async function applyUpdates(options = {}) {
+    if (!updateWorkReady() || !(updates.canonicalChangePending || updates.payload?.updateAvailable === true)) {
       return false;
     }
+    return runUpdateWork(options);
+  }
+
+  /**
+   * Bring in a branch: the session's Update, merging the project's `fromBranch` into the session, so its progress,
+   * conflict and conflict review are the Update's. A refusal answers `{ ok: false, code, error }` for the dialog that
+   * asked; a conflict, which the Update's review resolves, shows with the session's update problems instead.
+   * @param {string} fromBranch
+   */
+  async function bringInBranch(fromBranch) {
+    const branch = String(fromBranch || "").trim();
+    if (!branch) {
+      return { code: "", error: "Choose the branch to bring in.", ok: false };
+    }
+    if (!updateWorkReady()) {
+      return { code: "", error: "Wait for the current repository operation to finish.", ok: false };
+    }
+    return runUpdateWork({ fromBranch: branch }, { answerRefusal: true });
+  }
+
+  /**
+   * @param {object} options the Update request's input
+   * @param {{ answerRefusal?: boolean }} [handling] answer a refusal other than a conflict rather than showing it
+   */
+  async function runUpdateWork(options, { answerRefusal = false } = {}) {
+    const requestUpdateWork = context.value.requestUpdateWork;
     updates.applying = true;
     updates.error = "";
     updates.errorCode = "";
@@ -355,10 +391,16 @@ function useVibe64RepositoryWorkspace(dashboardContext, { view = "changes" } = {
       }
       return result;
     } catch (error) {
-      if (requestIsCurrent(request)) {
-        updates.error = repositoryErrorMessage(error, "This session could not be updated.");
-        updates.errorCode = String(error?.code || "").trim();
+      if (!requestIsCurrent(request)) {
+        return false;
       }
+      const message = repositoryErrorMessage(error, "This session could not be updated.");
+      const code = String(error?.code || "").trim();
+      if (answerRefusal && !UPDATE_RECOVERY_CODES.has(code)) {
+        return { code, error: message, ok: false };
+      }
+      updates.error = message;
+      updates.errorCode = code;
       return false;
     } finally {
       if (requestIsCurrent(request)) {
@@ -562,6 +604,7 @@ function useVibe64RepositoryWorkspace(dashboardContext, { view = "changes" } = {
 
   return {
     applyUpdates,
+    bringInBranch,
     changes,
     checkForUpdates,
     currentDiff,

@@ -485,6 +485,12 @@ const sessionUpdateInputValidator = actionInput({
     type: "boolean",
     required: false
   },
+  // Bring in a branch: the project's branch to merge into the session.
+  fromBranch: {
+    type: "string",
+    required: false,
+    maxLength: 255
+  },
   sessionId: sessionIdField
 });
 

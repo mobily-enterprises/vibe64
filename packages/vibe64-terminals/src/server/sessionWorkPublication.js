@@ -33,6 +33,7 @@ import { doNothing } from "@local/vibe64-core/shared/doNothing";
  */
 async function createSaveCommit(runCommand, context, {
   commandOptions,
+  extraParents = [],
   mergedTree,
   message,
   parentCommit,
@@ -51,7 +52,9 @@ async function createSaveCommit(runCommand, context, {
     "commit-tree",
     mergedTree,
     "-p",
-    parentCommit
+    parentCommit,
+    // A merge commit the session kept (a branch brought in): its other branch stays its parent on the saved branch.
+    ...extraParents.flatMap((parent) => ["-p", parent])
   ], {
     commandOptions,
     input: `${subject}\n`,

@@ -816,7 +816,7 @@ function createServiceSessionWork({
         const projectRecord = await project.readCurrentProject();
         const beforeSourceChange = () => workspacePreparation.invalidateWorkspaceSetup(context, { sourceChange: true });
         const runProjectSourceExclusive = sourceExclusiveOnSessionAuthority(project, projectRecord, session);
-        const copies = sessionConnectedCopies(session);
+        const copies = input.fromBranch ? [] : sessionConnectedCopies(session); // a bring-in merges this repository's own branch
         if (copies.length) {
           await (input.onProgress || doNothing)({ kind: "connected", message: "Updating connected repositories.", stage: "connected-updating" });
         }
@@ -850,6 +850,7 @@ function createServiceSessionWork({
           operationId: input.operationId,
           project: projectRecord,
           derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
+          ...(input.fromBranch ? { fromBranch: input.fromBranch } : {}),
           runCommand: execution.runCommand,
           runProjectSourceExclusive,
           session,

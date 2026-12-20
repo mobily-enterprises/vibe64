@@ -201,6 +201,8 @@ test("project and sessions register routes and captured actions during setup", a
     "vibe64.project.repository.remote",
     "vibe64.project.repository.remote.read",
     "vibe64.project.repository.branches.read",
+    "vibe64.project.repository.branches.overview",
+    "vibe64.project.repository.branches.compare",
     "vibe64.project.repository.workflow.save",
     "vibe64.project.settings.read",
     "vibe64.project.stack.services.add",

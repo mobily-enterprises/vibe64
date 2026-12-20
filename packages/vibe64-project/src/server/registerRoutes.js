@@ -25,6 +25,7 @@ import {
   ACTION_ADD_STACK_SERVICE,
   ACTION_APPLY_TEMPLATE,
   ACTION_COMMENT_ON_ISSUE,
+  ACTION_COMPARE_REPOSITORY_BRANCH,
   ACTION_CREATE_ISSUE,
   ACTION_CREATE_ISSUE_LABEL,
   ACTION_CREATE_PROJECT,
@@ -46,6 +47,7 @@ import {
   ACTION_READ_PROJECT_SETTINGS,
   ACTION_READ_PULL_REQUEST,
   ACTION_READ_REPOSITORY_BRANCHES,
+  ACTION_READ_REPOSITORY_BRANCHES_OVERVIEW,
   ACTION_READ_REPOSITORY_REMOTE,
   ACTION_READ_STACK_SERVICES,
   ACTION_REPOSITORY_REMOTE,
@@ -70,6 +72,7 @@ import {
   vibe64RouteHandler,
   vibe64RouteHttp
 } from "@local/vibe64-core/server/featureRoutes";
+import { vibe64StatusCode } from "@local/vibe64-core/server/serverResponses";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeHttp} RuntimeHttp */
 /** @typedef {import("@local/vibe64-core/server/types").StudioProjectContext} StudioProjectContext */
@@ -116,6 +119,18 @@ function registerRoutes(http, { localhostCheckBypassed, projectContext }) {
     actionId: ACTION_READ_REPOSITORY_BRANCHES,
     buildInput: requestQuery,
     summary: "List repository branches for a new session."
+  });
+  routes.actionRoute("GET", "/repository/branches/overview", {
+    actionId: ACTION_READ_REPOSITORY_BRANCHES_OVERVIEW,
+    buildInput: requestQuery,
+    statusCode: repositoryBranchStatusCode,
+    summary: "List repository branches with their last commits and how far each is ahead of and behind a base branch."
+  });
+  routes.actionRoute("GET", "/repository/branches/compare", {
+    actionId: ACTION_COMPARE_REPOSITORY_BRANCH,
+    buildInput: requestQuery,
+    statusCode: repositoryBranchStatusCode,
+    summary: "Compare one repository branch with a base branch: its own commits and the files it changes."
   });
   routes.actionRoute("PUT", "/repository/workflow", {
     actionId: ACTION_SAVE_REPOSITORY_WORKFLOW,
@@ -407,6 +422,11 @@ function envSecretStatusCode(response) {
     return 404;
   }
   return 400;
+}
+
+/** A branch read's status: not found for a branch the repository has not, as any other answer otherwise. */
+function repositoryBranchStatusCode(response) {
+  return response?.code === "vibe64_repository_branch_missing" ? 404 : vibe64StatusCode(response);
 }
 
 function projectSettingsMutationStatusCode(response) {

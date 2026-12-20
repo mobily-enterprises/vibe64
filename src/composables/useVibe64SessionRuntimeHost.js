@@ -496,7 +496,11 @@ function useVibe64SessionRuntimeHost(props, emit) {
     return result;
   }
 
-  async function updateSessionWork({ reviewedConflictId = "", historyReview = undefined, requestId = "" } = {}) {
+  /**
+   * Update the session, or, with `fromBranch`, bring that branch of the project's repository into it as a merge.
+   * @param {{ reviewedConflictId?: string, historyReview?: object, requestId?: string, fromBranch?: string }} [options]
+   */
+  async function updateSessionWork({ reviewedConflictId = "", historyReview = undefined, requestId = "", fromBranch = "" } = {}) {
     const sessionId = selectedSessionId.value;
     if (!sessionId) {
       return false;
@@ -509,7 +513,7 @@ function useVibe64SessionRuntimeHost(props, emit) {
       ),
       {
         body: vibe64RealtimeOriginPayload({ reviewedConflictId, ...(historyReview ? { historyReview } : {}),
-          ...(requestId ? { requestId } : {}) }),
+          ...(requestId ? { requestId } : {}), ...(fromBranch ? { fromBranch } : {}) }),
         method: "POST"
       }
     );

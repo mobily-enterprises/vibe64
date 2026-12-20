@@ -11,6 +11,8 @@ import { createAssistantGuardedEnvSaves } from "./assistantEnvSecrets.js";
 import {
   projectRemoteInputValidator,
   projectRepositoryBranchesInputValidator,
+  projectRepositoryBranchesOverviewInputValidator,
+  projectRepositoryBranchCompareInputValidator,
   projectEnvDownloadInputValidator,
   projectEnvSecretRevealInputValidator,
   emptyProjectInputValidator,
@@ -45,6 +47,8 @@ import { normalizeObject } from "@jskit-ai/kernel/shared/support/normalize";
 const ACTION_REPOSITORY_REMOTE = "vibe64.project.repository.remote";
 const ACTION_READ_REPOSITORY_REMOTE = "vibe64.project.repository.remote.read";
 const ACTION_READ_REPOSITORY_BRANCHES = "vibe64.project.repository.branches.read";
+const ACTION_READ_REPOSITORY_BRANCHES_OVERVIEW = "vibe64.project.repository.branches.overview";
+const ACTION_COMPARE_REPOSITORY_BRANCH = "vibe64.project.repository.branches.compare";
 const ACTION_SAVE_REPOSITORY_WORKFLOW = "vibe64.project.repository.workflow.save";
 const ACTION_REVEAL_ENV_SECRET = "vibe64.project.env.secret.reveal";
 const ACTION_DOWNLOAD_ENV = "vibe64.project.env.download";
@@ -263,6 +267,20 @@ function createProjectActions({ project }) {
         vibe64: PROJECT_OPERATION
       },
       execute: (input) => project.repositoryBranches(input)
+    }),
+    Object.freeze({
+      ...VIBE64_QUERY,
+      id: ACTION_READ_REPOSITORY_BRANCHES_OVERVIEW,
+      input: projectRepositoryBranchesOverviewInputValidator,
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
+      execute: (input) => project.repositoryBranchesOverview(input)
+    }),
+    Object.freeze({
+      ...VIBE64_QUERY,
+      id: ACTION_COMPARE_REPOSITORY_BRANCH,
+      input: projectRepositoryBranchCompareInputValidator,
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
+      execute: (input) => project.repositoryBranchCompare(input)
     }),
     Object.freeze({
       ...VIBE64_COMMAND,
@@ -551,6 +569,7 @@ export {
   ACTION_ADD_STACK_SERVICE,
   ACTION_APPLY_TEMPLATE,
   ACTION_COMMENT_ON_ISSUE,
+  ACTION_COMPARE_REPOSITORY_BRANCH,
   ACTION_CREATE_ISSUE,
   ACTION_CREATE_ISSUE_LABEL,
   ACTION_CREATE_PROJECT,
@@ -572,6 +591,7 @@ export {
   ACTION_READ_PROJECT_SETTINGS,
   ACTION_READ_PULL_REQUEST,
   ACTION_READ_REPOSITORY_BRANCHES,
+  ACTION_READ_REPOSITORY_BRANCHES_OVERVIEW,
   ACTION_READ_REPOSITORY_REMOTE,
   ACTION_READ_STACK_SERVICES,
   ACTION_REPOSITORY_REMOTE,

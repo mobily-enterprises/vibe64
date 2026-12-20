@@ -89,6 +89,8 @@ GET /api/app/:slug/vibe64/publishing/toolchains/android/licence public app 65536
 GET /api/app/:slug/vibe64/pull-requests public app - vibe64.project.pull-requests.list
 GET /api/app/:slug/vibe64/pull-requests/:number public app - vibe64.project.pull-requests.read
 GET /api/app/:slug/vibe64/repository/branches public app - vibe64.project.repository.branches.read
+GET /api/app/:slug/vibe64/repository/branches/compare public app - vibe64.project.repository.branches.compare
+GET /api/app/:slug/vibe64/repository/branches/overview public app - vibe64.project.repository.branches.overview
 GET /api/app/:slug/vibe64/repository/history public app - vibe64.repository.history.inspect
 GET /api/app/:slug/vibe64/repository/history/:commit/diff public app - vibe64.repository.history.diff.inspect
 GET /api/app/:slug/vibe64/repository/history/:commit/files public app - vibe64.repository.history.files.inspect

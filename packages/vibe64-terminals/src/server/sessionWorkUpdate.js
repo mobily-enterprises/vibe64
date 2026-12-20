@@ -17,10 +17,12 @@ import {
   conflictWorktreeTree,
   countAheadBehind,
   createVirtualCommit,
+  deleteOperationRef,
   derivedArtifactsKeptProgress,
   git,
   gitOutput,
   mergeTrees,
+  optionalGitOutput,
   normalizedDerivedArtifactPaths,
   regenerateDerivedArtifactTree,
   rememberCanonicalCommit,
@@ -29,6 +31,7 @@ import {
   SAVE_TIMEOUT_MS,
   savedHistoryRewritten,
   saveError,
+  saveRef,
   scopedSessionWorkCommand,
   sessionWorkComparison,
   treeWithDerivedArtifactsFromCommit
@@ -39,7 +42,7 @@ import {
 } from "./sessionWorkAuthority.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
-import { passRecordCommits } from "./sessionPassRecords.js";
+import { keptSessionCommits } from "./sessionPassRecords.js";
 import {
   sessionWorktreeTree,
   switchSessionWorktree,
@@ -78,9 +81,10 @@ function normalizedConflictRecovery(value = {}) {
     oldHead: normalizeText(value.oldHead),
     oldIndexTree: normalizeText(value.oldIndexTree)
   };
-  return Object.values(recovery).some((entry) => Array.isArray(entry) ? entry.length === 0 : !entry)
-    ? null
-    : recovery;
+  if (Object.values(recovery).some((entry) => Array.isArray(entry) ? entry.length === 0 : !entry)) return null;
+  // A bring-in's conflict names the branch it brought in, so its review brings in that branch again.
+  const fromBranch = normalizeText(value.fromBranch);
+  return fromBranch ? { ...recovery, fromBranch } : recovery;
 }
 
 /**
@@ -415,7 +419,8 @@ async function captureSessionWorkUpdateCheckpointDirect({
 /**
  * Update keeps each pass record's boundary (sessionPassRecords.js): the session's own records since its saved version,
  * oldest first, each rebuilt on the newer saved version as a commit of its own, merged as Update merges the session's
- * work and under the record's own message, so the later Save keeps each pass's work as a commit of its own. The first
+ * work and under the record's own message, so the later Save keeps each pass's work as a commit of its own; a merge
+ * commit (a branch brought in) is rebuilt with its other parents, so its branch stays merged. The first
  * record whose merge conflicts ends them: it, and the work after it, stay the session's uncommitted work, as Update
  * leaves all of it otherwise. Returns the commit the session's HEAD moves to: the last record's, or the saved version.
  */
@@ -429,7 +434,7 @@ async function keptPassRecords(runCommand, context, {
 }) {
   const options = { commandOptions, project };
   let headCommit = canonicalCommit;
-  for (const record of await passRecordCommits(runCommand, context, `${canonicalCommit}..${oldHead}`, options)) {
+  for (const record of await keptSessionCommits(runCommand, context, `${canonicalCommit}..${oldHead}`, options)) {
     const merged = await mergeTrees(runCommand, context, {
       baseCommit: changeBaseCommit,
       canonicalCommit,
@@ -445,6 +450,7 @@ async function keptPassRecords(runCommand, context, {
     headCommit = await createVirtualCommit(runCommand, context, {
       ...options,
       baseCommit: headCommit,
+      extraParents: record.extraParents,
       message: record.message,
       tree: merged.mergedTree
     });
@@ -589,6 +595,163 @@ async function prepareSessionWorkUpdateDirect({
   };
 }
 
+/**
+ * The newest commit of `branch` in the session's repository, fetched into an operation ref that is removed after:
+ * never the session's saved branch, whose remembered commit stays as it was.
+ */
+async function readBranchCommit(runCommand, context, branch, operationId, options) {
+  await git(runCommand, context, ["remote", "set-url", "origin", context.remoteUrl], options);
+  const operationRef = saveRef(context, operationId, "bring-in");
+  try {
+    const fetched = await git(runCommand, context, ["fetch", "--no-tags", "origin", `+refs/heads/${branch}:${operationRef}`], {
+      ...options,
+      required: false
+    });
+    if (fetched?.ok !== true) {
+      throw saveError(
+        `Vibe64 couldn't read branch ${branch} from the project's repository: check its name in the Branches list.`,
+        "vibe64_session_bring_in_branch_missing",
+        { branch }
+      );
+    }
+    return await gitOutput(runCommand, context, ["rev-parse", "--verify", `${operationRef}^{commit}`], options);
+  } finally {
+    await deleteOperationRef(runCommand, context, operationRef, options);
+  }
+}
+
+/** Refuses a branch a session cannot bring in: none, its own saved branch, or a name Git refuses. */
+async function assertBringInBranch(runCommand, context, branch, options) {
+  if (context.mode === PROJECT_REPOSITORY_MODE_LOCAL_SOURCE) {
+    throw saveError("A session on a local folder has no other branches to bring in.", "vibe64_session_bring_in_unavailable");
+  }
+  if (branch && branch === context.branch) {
+    throw saveError(
+      `This session saves to ${branch} already: Update session brings in its newer work.`,
+      "vibe64_session_bring_in_branch_invalid",
+      { branch }
+    );
+  }
+  const valid = branch && !branch.startsWith("-") &&
+    (await git(runCommand, context, ["check-ref-format", "--branch", branch], { ...options, required: false }))?.ok === true;
+  if (!valid) {
+    throw saveError(`${JSON.stringify(branch)} is not a branch name.`, "vibe64_session_bring_in_branch_invalid", { branch });
+  }
+}
+
+/**
+ * Bring in a branch: the `fromBranch` stage Update runs in place of `update-prepare`. The session's saved commit (it
+ * must hold its own branch's newest saved work, and no unsaved changes) is merged with the branch's newest commit into
+ * a merge commit with both parents, which becomes the session's HEAD through Update's own later stages (the files it
+ * changes switched, Preview restarted); Save then keeps it on the session's branch as a merge (sessionWorkSave.js).
+ * The merge takes the session's committed files, so a conflict is Update's own: its files are listed with a review id,
+ * and the run with that id takes the person's resolved files for exactly those paths, the only ones that may differ
+ * from the session's commit then. The session's saved commit, and what Vibe64 remembers of it, stay as they were.
+ */
+async function prepareSessionWorkBringInDirect({
+  checkpoint = {},
+  commandOptions = {},
+  conflictRecovery = null,
+  derivedArtifactPaths = [],
+  fromBranch = "",
+  operationId,
+  project = {},
+  reviewedConflictId = "",
+  runCommand = runVibe64Command,
+  session = {}
+} = {}) {
+  const context = repositoryContext(session, project);
+  const options = { commandOptions, project };
+  const branch = normalizeText(fromBranch);
+  await assertBringInBranch(runCommand, context, branch, options);
+  const { checkpointTree, oldHead, oldIndexTree } = checkpoint;
+  const { commit: canonicalCommit } = await readCanonical(runCommand, context, operationId, options);
+  if (!await commitIsAncestor(runCommand, context, canonicalCommit, oldHead, options)) {
+    throw saveError(
+      `This session doesn't have ${context.branch}'s newest saved work yet: update it from ${context.branch} first, then bring in ${branch}.`,
+      "vibe64_session_bring_in_update_first",
+      { branch: context.branch }
+    );
+  }
+  const previous = reviewedConflictId ? normalizedConflictRecovery(conflictRecovery) : null;
+  const resolvedPaths = new Set(previous?.fromBranch === branch ? previous.conflictPaths : []);
+  const derived = new Set(normalizedDerivedArtifactPaths(derivedArtifactPaths));
+  const unsaved = (await changedPathsBetween(runCommand, context, oldHead, checkpointTree, options))
+    .filter((filePath) => !derived.has(filePath) && !resolvedPaths.has(filePath));
+  if (unsaved.length) {
+    throw saveError(
+      `Save this session's work first, then bring in ${branch}: the merge brings ${branch} into this session's saved work.`,
+      "vibe64_session_bring_in_save_first",
+      { branch, unsavedPaths: unsaved.slice(0, 20) }
+    );
+  }
+  const fromCommit = await readBranchCommit(runCommand, context, branch, operationId, options);
+  const broughtIn = { branch, commit: fromCommit };
+  if (await commitIsAncestor(runCommand, context, fromCommit, oldHead, options)) {
+    return { broughtIn, canonicalCommit, mode: context.mode, ok: true, operationId, repositoryMode: context.mode, status: "already_current" };
+  }
+  const mergeBase = await optionalGitOutput(runCommand, context, ["merge-base", oldHead, fromCommit], options);
+  if (!mergeBase) {
+    throw saveError(
+      `${branch} shares no history with this session's branch, so it can't be brought in.`,
+      "vibe64_session_bring_in_unrelated",
+      { branch }
+    );
+  }
+  const merged = await mergeTrees(runCommand, context, {
+    ...options,
+    baseCommit: mergeBase,
+    canonicalCommit: fromCommit,
+    // The session's committed files, with the branch's derived artifacts (regenerated after), as Update takes them.
+    checkpointTree: await treeWithDerivedArtifactsFromCommit(runCommand, context, {
+      ...options,
+      derivedArtifactPaths,
+      sourceCommit: fromCommit,
+      tree: await commitTree(runCommand, context, oldHead, options)
+    })
+  });
+  const mergedTree = merged.conflictPaths.length
+    ? await resolvedConflictTree(runCommand, context, {
+      currentRecovery: {
+        baseCommit: mergeBase,
+        canonicalCommit: fromCommit,
+        checkpointTree,
+        conflictPaths: merged.conflictPaths,
+        conflictTree: merged.conflictTree,
+        fromBranch: branch,
+        oldHead,
+        oldIndexTree,
+        reviewId: crypto.randomUUID()
+      },
+      previousRecovery: previous?.fromBranch === branch ? conflictRecovery : null,
+      reviewedConflictId,
+      project
+    })
+    : merged.mergedTree;
+  const mergeCommit = await createVirtualCommit(runCommand, context, {
+    ...options,
+    baseCommit: oldHead,
+    extraParents: [fromCommit],
+    message: `Merge branch '${branch}' into ${context.branch}`,
+    tree: mergedTree
+  });
+  return {
+    ...checkpoint,
+    baseCommit: context.baseCommit,
+    broughtIn: { ...broughtIn, mergeCommit },
+    canonicalCommit,
+    canonicalTree: await commitTree(runCommand, context, canonicalCommit, options),
+    changeBaseCommit: oldHead,
+    headCommit: mergeCommit,
+    mergedSourceTree: mergedTree,
+    mode: context.mode,
+    operationId,
+    repositoryMode: context.mode,
+    sessionCurrent: true,
+    status: "prepared"
+  };
+}
+
 async function regenerateSessionWorkUpdateDirect({
   commandOptions = {},
   derivedArtifactPaths = [],
@@ -676,8 +839,13 @@ async function runSessionUpdateStages({
     await onProgress({ kind: "checkpoint", message: "Capturing this session's complete worktree.", stage: "checkpointing" });
     const checkpoint = await stage("update-checkpoint");
     await onProgress({ ...checkpoint, kind: "checkpoint", message: "Session checkpoint captured.", stage: "checkpointed" });
-    await onProgress({ kind: "update", message: "Fetching the latest saved version and merging session changes.", stage: "merging" });
-    let prepared = await stage("update-prepare", { checkpoint });
+    const bringIn = normalizeText(input.fromBranch);
+    await onProgress({
+      kind: "update",
+      message: bringIn ? `Fetching ${bringIn} and merging it into this session.` : "Fetching the latest saved version and merging session changes.",
+      stage: "merging"
+    });
+    let prepared = await stage(bringIn ? "update-bring-in-prepare" : "update-prepare", { checkpoint });
     if (prepared.status === "already_current") return prepared;
     await onProgress({
       kind: "update",
@@ -720,6 +888,7 @@ export {
   checkSessionUpdates,
   checkSessionUpdatesDirect,
   conflictMessage,
+  prepareSessionWorkBringInDirect,
   prepareSessionWorkUpdateDirect,
   readSessionAuthorityHeads,
   regenerateSessionWorkUpdateDirect,

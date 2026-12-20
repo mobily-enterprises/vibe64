@@ -31,7 +31,7 @@ const SESSION_COMMAND_FIELDS = Object.freeze({
   renameSession: { operation: "session rename", fields: ["name"], required: ["name"] },
   retrySetup: { operation: "session setup retry", fields: [] },
   sessionStatus: { operation: "session status", fields: [] },
-  updateSession: { operation: "session update", fields: ["reviewedConflictId"] },
+  updateSession: { operation: "session update", fields: ["fromBranch", "reviewedConflictId"] },
   saveSession: { operation: "session save", fields: [] },
   saveMessage: { operation: "session save-message", fields: ["message"] }
 });
@@ -216,10 +216,12 @@ ${agentControlIdentitySource(controlFilePath)}
 const args = process.argv.slice(2);
 const usage = [
   'Usage: vibe64-helper session status [--json] | setup retry | rename "Name" | list-project <project> [--json]',
-  "  | update [--resolved <review-id>] [--json] | save [--json] | save-message [--show]",
+  "  | update [--from <branch>] [--resolved <review-id>] [--json] | save [--json] | save-message [--show]",
   "  | message-project <project> [--session <session-id-or-name>] <message> [message-id: letters, digits, _ or -]",
   "  | project-preview <project> [--session <session-id-or-name>]",
   "update runs this session's Update (rebase onto its saved version), as its Update button does; it never saves.",
+  "update --from <branch> brings another branch of the repository (such as main) into this session as a merge commit,",
+  "as Bring in a branch does: Save the session's work and update it first; the next Save takes the merge to its branch.",
   "save runs this session's Save, as its Save button does, only in the main chat with Automatically save changes on;",
   "elsewhere it refuses and says why. Save a finished, checked piece of work, never mid-edit.",
   "save-message records, from stdin, the commit message the next Save uses (the Save button's, save's and automatic",
@@ -252,8 +254,12 @@ const updateArgs = args[0] === "update" ? args.slice(1) : [];
 const updateJson = updateArgs.includes("--json");
 const resolvedAt = updateArgs.indexOf("--resolved");
 const reviewedConflictId = resolvedAt >= 0 ? String(updateArgs[resolvedAt + 1] || "").trim() : "";
-const update = args[0] === "update" && updateArgs.length === (updateJson ? 1 : 0) + (resolvedAt >= 0 ? 2 : 0) &&
-  (resolvedAt < 0 || Boolean(reviewedConflictId) && !reviewedConflictId.startsWith("-"));
+const fromAt = updateArgs.indexOf("--from");
+const fromBranch = fromAt >= 0 ? String(updateArgs[fromAt + 1] || "").trim() : "";
+const update = args[0] === "update" &&
+  updateArgs.length === (updateJson ? 1 : 0) + (resolvedAt >= 0 ? 2 : 0) + (fromAt >= 0 ? 2 : 0) &&
+  (resolvedAt < 0 || Boolean(reviewedConflictId) && !reviewedConflictId.startsWith("-")) &&
+  (fromAt < 0 || Boolean(fromBranch) && !fromBranch.startsWith("-"));
 const save = args[0] === "save" && (args.length === 1 || args.length === 2 && args[1] === "--json");
 const saveJson = save && args[1] === "--json";
 const saveMessage = args[0] === "save-message" && (args.length === 1 || args.length === 2 && args[1] === "--show");
@@ -274,6 +280,7 @@ try {
     ...(messageProject ? { message: args[messageIndex], messageId: args[messageIndex + 1] } : {}),
     ...(explicitSession ? { destinationSessionId: args[3] } : {}),
     ...(reviewedConflictId ? { reviewedConflictId } : {}),
+    ...(fromBranch ? { fromBranch } : {}),
     ...(saveMessage && args[1] !== "--show" ? { message: readFileSync(0, "utf8") } : {}),
     token: control.token, sessionId: control.sessionId, generationId: control.generationId
   });

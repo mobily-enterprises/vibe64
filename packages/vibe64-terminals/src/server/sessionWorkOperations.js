@@ -5,6 +5,7 @@ import {
   applySessionWorkUpdateDirect,
   captureSessionWorkUpdateCheckpointDirect,
   checkSessionUpdatesDirect,
+  prepareSessionWorkBringInDirect,
   prepareSessionWorkUpdateDirect,
   regenerateSessionWorkUpdateDirect
 } from "./sessionWorkUpdate.js";
@@ -49,6 +50,7 @@ const OPERATION_IMPLEMENTATIONS = {
   "update-failure": inspectSessionUpdateFailureDirect,
   "update-checkpoint": captureSessionWorkUpdateCheckpointDirect,
   "update-prepare": prepareSessionWorkUpdateDirect,
+  "update-bring-in-prepare": prepareSessionWorkBringInDirect,
   "update-derived": async (input) => {
     const { refreshGenesisCities } = await import("@local/vibe64-genesis/server");
     return regenerateSessionWorkUpdateDirect({ ...input, refreshDerivedArtifacts: refreshGenesisCities });

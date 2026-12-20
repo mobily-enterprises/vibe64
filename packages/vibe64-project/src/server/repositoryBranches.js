@@ -20,17 +20,14 @@ function rowOf(ref) {
 }
 
 /**
- * GitHub's branches as a read shows them, each read one GraphQL request of the repository, never every page of its
- * branch list: a page in name order after `offset`, those whose names match `search` when given (GitHub's own order,
- * match and count), with the project branch's row; or the rows of names asked for exactly.
+ * One GraphQL request of the repository at a time: its fields, with the variables they declare.
  * @param {(endpoint: string, payload?: unknown, method?: string) => Promise<any>} api
  * @param {string} repository owner/name
+ * @returns {(declared: string, fields: string, variables: object) => Promise<any>}
  */
-function githubBranches(api, repository) {
+function githubRepositoryRead(api, repository) {
   const [owner, name] = repository.split("/");
-
-  /** One request of the repository: its fields, with the variables they declare. */
-  async function read(declared, fields, variables) {
+  return async function read(declared, fields, variables) {
     const result = await api("graphql", {
       query: `query($owner:String!, $name:String!${declared}) { repository(owner:$owner, name:$name) { ${fields} } }`,
       variables: { owner, name, ...variables }
@@ -38,7 +35,18 @@ function githubBranches(api, repository) {
     const found = result?.data?.repository;
     if (!found || typeof found !== "object") throw unreadable();
     return found;
-  }
+  };
+}
+
+/**
+ * GitHub's branches as a read shows them, each read one GraphQL request of the repository, never every page of its
+ * branch list: a page in name order after `offset`, those whose names match `search` when given (GitHub's own order,
+ * match and count), with the project branch's row; or the rows of names asked for exactly.
+ * @param {(endpoint: string, payload?: unknown, method?: string) => Promise<any>} api
+ * @param {string} repository owner/name
+ */
+function githubBranches(api, repository) {
+  const read = githubRepositoryRead(api, repository);
 
   return Object.freeze({
     /** Each name's row, or null where GitHub has no such branch: one request. @param {string[]} names */
@@ -104,20 +112,14 @@ function localBranches(listed) {
 }
 
 /**
- * Reads the project's branches, or creates one from a checked commit. A read answers what it shows: a page of at most
- * 10 branches in name order (`offset`, `limit`), those whose names match `search` when given, with their count and
- * the project branch's commit (`defaultCommit`), or one branch by its exact `name`; a GitHub project's read is one
- * request of GitHub (a page past the first 100 one more each 100), never every page of its branch list.
+ * Where a project's branches are read: GitHub through `api` as the request's person (`repository` its owner/name), or
+ * the Vibe64 Git repository through `git`, its arguments run against the project's canonical repository. A local
+ * folder has neither, and is refused.
  * @param {object} project
- * @param {object} input
- * @param {object} options
- * @param {RuntimeEnv} options.env the server's environment, which names the GitHub account mode
+ * @param {{ vibe64User?: object }} input
+ * @param {{ runCommand: Function, env: RuntimeEnv }} options
  */
-async function repositoryBranches(project, input = {}, {
-  runCommand = runVibe64Command,
-  env,
-  runExclusive = runProjectSourceExclusive
-}) {
+function branchRepository(project, input, { runCommand, env }) {
   const mode = project.repositoryMode || project.repository?.mode;
   if (!["github", "managed_git"].includes(mode)) {
     throw vibe64Error(
@@ -128,6 +130,7 @@ async function repositoryBranches(project, input = {}, {
   const api = mode === "github" ? githubApi(input, { env, runCommand, feature: "Branches", failureCode: "vibe64_github_branches_failed" }) : null;
   const repository = api ? requireGithubRepository(project, "Branches") : "";
   const root = project.canonicalRepositoryPath;
+  /** @param {string[]} args */
   async function git(args) {
     if (!path.isAbsolute(root || "")) throw new Error("The Vibe64 repository is unavailable.");
     const result = await runCommand({
@@ -146,6 +149,26 @@ async function repositoryBranches(project, input = {}, {
     if (!result.ok) throw new Error(result.stderr || result.error || "The repository branch operation failed.");
     return String(result.stdout || "").trim();
   }
+  return { api, repository, git };
+}
+
+/**
+ * Reads the project's branches, or creates one from a checked commit. A read answers what it shows: a page of at most
+ * 10 branches in name order (`offset`, `limit`), those whose names match `search` when given, with their count and
+ * the project branch's commit (`defaultCommit`), or one branch by its exact `name`; a GitHub project's read is one
+ * request of GitHub (a page past the first 100 one more each 100), never every page of its branch list.
+ * @param {object} project
+ * @param {object} input
+ * @param {object} options
+ * @param {RuntimeEnv} options.env the server's environment, which names the GitHub account mode
+ */
+async function repositoryBranches(project, input = {}, {
+  runCommand = runVibe64Command,
+  env,
+  runExclusive = runProjectSourceExclusive
+}) {
+  const { api, repository, git } = branchRepository(project, input, { runCommand, env });
+  const root = project.canonicalRepositoryPath;
   async function refsListed() {
     const refs = await git(["for-each-ref", "--sort=refname", "--format=%(refname:lstrip=2)%09%(objectname)", "refs/heads"]);
     return refs.split("\n").filter(Boolean).map((line) => {
@@ -200,4 +223,4 @@ async function repositoryBranches(project, input = {}, {
   }, { operation: input.selection?.fromBranch ? "create-session-branch" : "read-repository-branches" });
 }
 
-export { repositoryBranches };
+export { branchRepository, githubRepositoryRead, repositoryBranches };

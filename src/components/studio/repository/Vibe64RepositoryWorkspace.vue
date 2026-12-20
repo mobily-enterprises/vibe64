@@ -33,6 +33,17 @@
           >
             {{ updates.payload?.historyReview ? "Review and reconcile session" : sessionUpdateLabel }}
           </v-btn>
+          <v-btn
+            v-if="view === 'history' && bringInAvailable"
+            :disabled="repositoryOperationBusy"
+            prepend-icon="$merge"
+            size="small"
+            type="button"
+            variant="text"
+            @click="bringInOpen = true"
+          >
+            Bring in a branch…
+          </v-btn>
         </div>
       </template>
     </Vibe64DashboardPageHeader>
@@ -54,6 +65,13 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+    <Vibe64BringInBranchDialog
+      v-if="bringInAvailable"
+      v-model="bringInOpen"
+      :bring-in="bringInBranch"
+      :project-context="dashboard.projectContext"
+      :session-branch="sessionBranch"
+    />
     <section class="vibe64-repository-workspace__changes-area">
       <v-sheet
         v-if="view === 'history'"
@@ -106,6 +124,17 @@
             @click="applyUpdates"
           >
             {{ updates.payload?.historyReview ? "Review and reconcile session" : sessionUpdateLabel }}
+          </v-btn>
+          <v-btn
+            v-if="bringInAvailable"
+            :disabled="repositoryOperationBusy"
+            prepend-icon="$merge"
+            size="small"
+            type="button"
+            variant="text"
+            @click="bringInOpen = true"
+          >
+            Bring in a branch…
           </v-btn>
           <v-btn
             :color="repositoryUnsaved ? 'error' : undefined"
@@ -238,6 +267,7 @@ import { computed, ref, watch } from "vue";
 import StudioErrorNotice from "@/components/studio/StudioErrorNotice.vue";
 import Vibe64DashboardPageHeader from "@/components/studio/Vibe64DashboardPageHeader.vue";
 import { Vibe64AiTaskButton } from "@local/vibe64-ai-tasks/client";
+import Vibe64BringInBranchDialog from "@/components/studio/repository/Vibe64BringInBranchDialog.vue";
 import Vibe64RepositoryFileBrowser from "@/components/studio/repository/Vibe64RepositoryFileBrowser.vue";
 import Vibe64RepositoryHistoryList from "@/components/studio/repository/Vibe64RepositoryHistoryList.vue";
 import Vibe64RepositoryVersionDialog from "@/components/studio/repository/Vibe64RepositoryVersionDialog.vue";
@@ -265,8 +295,10 @@ const dashboard = computed(() => props.dashboardContext || {});
 const view = computed(() => props.view === "history" ? "history" : "changes");
 const historyReview = ref(null);
 const versionSheetOpen = ref(false);
+const bringInOpen = ref(false);
 const {
   applyUpdates: applyReviewedUpdates,
+  bringInBranch,
   changes,
   checkForUpdates,
   currentDiff,
@@ -293,6 +325,7 @@ const {
 } = useVibe64RepositoryWorkspace(dashboard, { view });
 watch([sessionId, view, () => dashboard.value.active], () => {
   historyReview.value = null;
+  bringInOpen.value = false;
 }, { flush: "sync" });
 
 function applyUpdates() {
@@ -320,6 +353,15 @@ const repositoryOperationBusy = computed(() => Boolean(
   updates.applying ||
   saving.value
 ));
+// Bring in a branch: a session of a project whose repository has branches (GitHub or managed Git).
+const bringInAvailable = computed(() => {
+  const project = dashboard.value.projectContext || {};
+  return Boolean(sessionId.value) &&
+    ["github", "managed_git"].includes(project.repositoryMode || project.repository?.mode);
+});
+const sessionBranch = computed(() => String(
+  repositoryStatus.value?.branch || dashboard.value.workState?.destination?.branch || ""
+).trim());
 const saveWorkTitle = computed(() => saveWorkBlockedReason.value || saveWorkReadyTitle(dashboard.value.workState));
 // With no file of its own to list, what the session still has to save: a pin Save would move is a change.
 const changesEmpty = computed(() => changesEmptyState(dashboard.value.workState));

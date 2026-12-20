@@ -13,16 +13,23 @@ function passRecordMessage(message) {
 }
 
 /**
- * The pass records among the session's own commits in `range` (Git's `<from>..<to>`), oldest first along the first
- * parents, each with its tree and whole message, read in one Git call.
- * @returns {Promise<{ commit: string, tree: string, message: string }[]>}
+ * The session's own commits in `range` (Git's `<from>..<to>`) that Save and Update keep as commits of their own,
+ * oldest first along the first parents: pass records, and merge commits (a branch brought into the session,
+ * sessionWorkUpdate.js's bring-in), each with its tree, whole message and the parents after its first
+ * (`extraParents`: a merge's other branch; none for a record), read in one Git call.
+ * @returns {Promise<{ commit: string, extraParents: string[], tree: string, message: string }[]>}
  */
-async function passRecordCommits(runCommand, context, range, options) {
-  const listed = await gitOutput(runCommand, context, ["log", "--first-parent", "--reverse", "-z", "--format=%H%n%T%n%B", range], options);
+async function keptSessionCommits(runCommand, context, range, options) {
+  const listed = await gitOutput(runCommand, context, ["log", "--first-parent", "--reverse", "-z", "--format=%H%n%P%n%T%n%B", range], options);
   return listed.split("\0").filter(Boolean).map((entry) => {
-    const [commit, tree, ...message] = entry.split("\n");
-    return { commit: commit.trim(), tree, message: message.join("\n").trim() };
-  }).filter((record) => passRecordMessage(record.message));
+    const [commit, parents, tree, ...message] = entry.split("\n");
+    return {
+      commit: commit.trim(),
+      extraParents: parents.trim().split(/\s+/u).filter(Boolean).slice(1),
+      tree,
+      message: message.join("\n").trim()
+    };
+  }).filter((record) => record.extraParents.length > 0 || passRecordMessage(record.message));
 }
 
 /**
@@ -52,4 +59,4 @@ async function recordSessionPassFinishedDirect({ commandOptions = {}, message = 
   return { ...finished, commit: described };
 }
 
-export { passRecordCommits, recordSessionPassFinishedDirect };
+export { keptSessionCommits, recordSessionPassFinishedDirect };

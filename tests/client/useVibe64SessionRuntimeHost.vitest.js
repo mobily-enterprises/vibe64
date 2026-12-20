@@ -606,6 +606,23 @@ describe("host Save and Update answered once they start", () => {
     } finally { f.app.unmount(); }
   });
 
+  it("brings in a branch through the Update request, and throws its refusal in its own words", async () => {
+    const f = mountedHostFixture();
+    const error = "Save this session's work before bringing in a branch.";
+    const server = hostWorkServer(f, {
+      "/updates/apply": { ok: false, code: "vibe64_session_bring_in_save_first", error }
+    });
+    try {
+      await expect(f.host.updateSessionWork({ fromBranch: "feature/rooms" }))
+        .rejects.toMatchObject({ code: "vibe64_session_bring_in_save_first", message: error });
+      const [[, options]] = server.requests("/updates/apply");
+      expect(options).toMatchObject({ method: "POST", body: { fromBranch: "feature/rooms" } });
+      // An ordinary Update names no branch.
+      await f.host.updateSessionWork().catch(() => {});
+      expect(server.requests("/updates/apply")[1][1].body).not.toHaveProperty("fromBranch");
+    } finally { f.app.unmount(); }
+  });
+
   it("still reports a lost answer when no Update started", async () => {
     const f = mountedHostFixture();
     hostWorkServer(f, {

@@ -29,7 +29,7 @@ test("work tools retain exact review identities and project authority through HT
       ["POST", "/save", "work.save", "saveSessionWork", { destinationReview: destination }, "work.save.start", "startSessionSave"],
       ["POST", "/updates/check", "updates.check", "checkSessionUpdates", { force: true }],
       ["POST", "/updates/apply", "updates.apply", "updateSessionWork", { historyReview, reviewedConflictId: "review-1",
-        requestId: "11111111-1111-4111-8111-111111111111" }, "updates.start", "startSessionUpdate"]
+        requestId: "11111111-1111-4111-8111-111111111111", fromBranch: " feature/rooms " }, "updates.start", "startSessionUpdate"]
     ];
     const operations = cases.flatMap(([, , , name, , , httpOperation]) => [name, httpOperation]).filter(Boolean);
     const sessions = Object.fromEntries(operations.map(operation => [operation, async (...args) => {
@@ -71,6 +71,8 @@ test("work tools retain exact review identities and project authority through HT
       assert.equal(reply.payload, native, "HTTP retains its full result");
       const { operation: httpCalled, ...httpCall } = calls.at(-1);
       assert.equal(httpCalled, httpOperation);
+      // Bring in a branch: the branch to merge reaches the Update, trimmed.
+      if (name === "updates.apply") assert.equal(httpCall.args[1].fromBranch, "feature/rooms");
       if (!tool) continue;
       const execute = (patch = {}) => catalog.executeToolCall({ toolName: tool.name, toolSet, context,
         argumentsText: JSON.stringify({ projectSlug: slug, sessionId: "session-1", ...body, ...patch }) });

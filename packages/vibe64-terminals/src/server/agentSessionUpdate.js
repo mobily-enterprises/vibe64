@@ -67,7 +67,9 @@ function afterUpdateSteps(moved, setupRunning) {
 function conflictFor(recovery, repository) {
   const directory = repository ? `../connected/${repository}` : ".";
   const prefix = repository ? `${directory}/` : "";
+  const fromBranch = normalizeText(recovery.fromBranch);
   return {
+    ...(fromBranch ? { fromBranch } : {}),
     repository: repository || OWN_REPOSITORY,
     directory,
     files: (recovery.conflictPaths || []).map(entry => entry.startsWith(prefix) ? entry.slice(prefix.length) : entry),
@@ -77,19 +79,23 @@ function conflictFor(recovery, repository) {
   };
 }
 
+// The other side of a conflict: the repository's saved version, or the branch a bring-in brings in.
+const otherSide = (conflict) => conflict.fromBranch ? `${conflict.fromBranch}'s version` : "the saved version";
+
 function conflictLine(conflict) {
   const where = conflict.repository === OWN_REPOSITORY ? OWN_REPOSITORY : `connected repository ${conflict.repository} (${conflict.directory})`;
   const count = conflict.files.length;
-  return `Conflict: ${fileCount(count)} in ${where} ${count === 1 ? "conflicts" : "conflict"} with its saved version, so that repository was left unchanged: ${conflict.files.join(", ")}.`;
+  const against = conflict.fromBranch ? conflict.fromBranch : "its saved version";
+  return `Conflict: ${fileCount(count)} in ${where} ${count === 1 ? "conflicts" : "conflict"} with ${against}, so that repository was left unchanged: ${conflict.files.join(", ")}.`;
 }
 
 function conflictSteps(conflict) {
   const where = conflict.directory === "." ? "" : `In ${conflict.directory}, `;
   return [
-    `${where}each listed file still holds this session's version. Compare it with the saved version`,
+    `${where}each listed file still holds this session's version. Compare it with ${otherSide(conflict)}`,
     `(git show ${shortCommit(conflict.savedCommit)}:<file>) and their common base (git show ${shortCommit(conflict.baseCommit)}:<file>),`,
     "and edit it to keep both sides' intended changes. Then run",
-    `${UPDATE_COMMAND} --resolved ${conflict.reviewId}, which applies Update with the files as you left them.`
+    `${UPDATE_COMMAND} --resolved ${conflict.reviewId}, which applies ${conflict.fromBranch ? `the bring-in of ${conflict.fromBranch}` : "Update"} with the files as you left them.`
   ].join(" ");
 }
 
@@ -130,7 +136,7 @@ function failedUpdateAnswer(result, after) {
  * @param {boolean} after.previewStartedBefore whether a Preview started before Update still runs
  * @param {boolean} after.setupRunning whether workspace preparation runs after Update
  */
-function agentSessionUpdateAnswer(result, after) {
+function agentSessionUpdateAnswer(result, after, fromBranch = "") {
   if (result?.ok !== true) return failedUpdateAnswer(result || {}, after);
   // Nothing reported is not "already current".
   if (!result.updated) return failedUpdateAnswer({ error: "Update finished without saying what it moved." }, after);
@@ -139,12 +145,22 @@ function agentSessionUpdateAnswer(result, after) {
   return {
     ok: true,
     status: current ? "already_current" : "updated",
-    message: current
+    message: fromBranch ? broughtInMessage(result, moved, current, fromBranch) : current
       ? "Already current: this session and its connected repositories have their saved versions. No file changed."
       : `Updated: ${movedLines(moved)}`,
     next: afterUpdateSteps(moved, after.setupRunning),
     ...moved
   };
+}
+
+/** A bring-in's answer: the branch is in the session as a merge commit, which the next Save takes to its branch. */
+function broughtInMessage(result, moved, current, fromBranch) {
+  if (current) return `This session already has ${fromBranch}: nothing to bring in. No file changed.`;
+  const files = moved.changedFileCount
+    ? `${fileCount(moved.changedFileCount)} changed: ${moved.changedFiles.join(", ")}${moved.changedFileCount > moved.changedFiles.length ? ` and ${moved.changedFileCount - moved.changedFiles.length} more` : ""}.`
+    : "No file changed.";
+  const merge = shortCommit(result.broughtIn?.mergeCommit);
+  return `Brought ${fromBranch} into this session as a merge commit${merge ? ` (${merge})` : ""}; the next Save takes it to this session's branch. ${files}`;
 }
 
 export { agentSessionUpdateAnswer, fileCount };

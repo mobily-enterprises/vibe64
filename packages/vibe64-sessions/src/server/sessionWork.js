@@ -21,6 +21,16 @@ import { refuseDuringPlannedRestart } from "@local/vibe64-core/server/plannedRes
 const NOTED_PATH_LIMIT = 20;
 const WORK_TASK_IDS = Object.freeze({ save: SESSION_SAVE_TASK_ID, update: SESSION_UPDATE_TASK_ID });
 
+/** What a finished Update says: the session's own Update, or a bring-in of `fromBranch` (a merge commit Save keeps). */
+function updatedWords(result, fromBranch) {
+  if (fromBranch) {
+    return result.status === "already_current"
+      ? `This session already has ${fromBranch}.`
+      : `${fromBranch} was brought into this session as a merge commit; the next Save takes it to this session's branch.`;
+  }
+  return result.status === "already_current" ? "This session was already current." : "This session was updated.";
+}
+
 /**
  * What the main chat's AI is told after Update changed files it may be working on: which ones, so it reads them
  * again. Empty when Update changed no file.
@@ -535,12 +545,15 @@ function createSessionWork({
         previousTask?.conflictRecovery && typeof previousTask.conflictRecovery === "object"
         ? previousTask.conflictRecovery
         : null;
+      // Bring in a branch (`fromBranch`), named or, for a review of its conflict, the one the conflict's bring-in named.
+      const fromBranch = normalizeText(input.fromBranch) || (reviewedConflictId ? normalizeText(conflictRecovery?.fromBranch) : "");
       const operationId = crypto.randomUUID();
       let operationStarted = false;
       try {
         const result = await terminals.updateSessionWork(sessionId, {
           historyReview: input.historyReview,
           conflictRecovery,
+          ...(fromBranch ? { fromBranch } : {}),
           reviewedConflictId,
           signal: input.signal || null,
           onRepositoryWriteAcquired: async () => {
@@ -549,7 +562,7 @@ function createSessionWork({
             const startedTask = await runtime.store.writeBackgroundTaskEvent(sessionId, SESSION_UPDATE_TASK_ID, {
               event: {
                 kind: "update-started",
-                message: "Updating this session (rebase).",
+                message: fromBranch ? `Bringing ${fromBranch} into this session.` : "Updating this session (rebase).",
                 status: "running"
               },
               patch: { operationId, requestId: normalizeText(input.requestId), status: "running" },
@@ -618,7 +631,7 @@ function createSessionWork({
           event: {
             kind: result.status,
             message: [
-              result.status === "already_current" ? "This session was already current." : "This session was updated.",
+              updatedWords(result, fromBranch),
               ...(result.connected || []).map(copy => copy.line)
             ].join("\n"),
             status: "ready"
