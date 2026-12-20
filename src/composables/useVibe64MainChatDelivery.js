@@ -80,13 +80,8 @@ function executionAttentionForError(error = null, message = "") {
  *   sessionId: import("vue").Ref<string>
  * }} options
  */
-// Why Send holds a message back while the AI's receipt for an earlier one still can't tell.
-const STILL_UNCONFIRMED = "Vibe64 still can't tell whether the AI got your earlier message. Retry on it checks again; " +
-  "Cancel drops it, and Send then goes on.";
-
 function useVibe64MainChatDelivery(props, emit, {
   actorKey,
-  agentActive,
   agentSteerable,
   approvalMode,
   composerAttachments,
@@ -106,8 +101,6 @@ function useVibe64MainChatDelivery(props, emit, {
   routingRequest,
   sessionId
 }) {
-  // Why Send held a message back, when the AI's receipt for an unconfirmed one still couldn't tell.
-  const unconfirmedReason = ref("");
   const conversationFollowLatestKey = ref(0);
   const contextFullFailure = ref(null);
   let messageSequence = 0;
@@ -206,28 +199,6 @@ function useVibe64MainChatDelivery(props, emit, {
     return failure ? sendChatPayload(failure.payload, failure.options) : false;
   }
 
-  /**
-   * Where the runtime refuses Send because a message's delivery is unconfirmed and no turn runs, each one is settled by the
-   * AI's own receipt before Send goes on,
-   * never sent twice: one the AI got stays delivered, one it provably never got is sent again (or, when it is the
-   * composer's own retry, by this Send), and one the receipt still can't tell holds Send back, saying why.
-   * @returns {Promise<"send" | "delivered" | "held">} delivered: the composer's retry was already the AI's
-   */
-  async function settleUnconfirmed(retry) {
-    unconfirmedReason.value = "";
-    for (const message of (messageDelivery.value?.state.messages || []).filter(entry => entry.status === "uncertain")) {
-      const receipt = await props.conversationRuntime.inspectDelivery(message.id);
-      const own = retry?.messageId === message.id;
-      if (receipt?.status === "accepted") {
-        if (own) return "delivered";
-      } else if (receipt?.status !== "not-sent" || !own && !await resendOptimisticMessage(message.id)) {
-        unconfirmedReason.value = STILL_UNCONFIRMED;
-        return "held";
-      }
-    }
-    return "send";
-  }
-
   async function submitComposerMessage() {
     if (!composerCanSubmit.value) return false;
     if (approvalMode.value) {
@@ -237,15 +208,6 @@ function useVibe64MainChatDelivery(props, emit, {
       return true;
     }
     const retry = composerRetryMatchesDraft.value ? composerRetrySubmission.value : null;
-    // Only where the runtime itself refuses the send because of an unconfirmed message: every other send starts at once.
-    if (!props.conversationRuntime?.canSubmit.value && !agentActive.value) {
-      const settled = await settleUnconfirmed(retry);
-      if (settled === "held") return false;
-      if (settled === "delivered") {
-        settleComposerRetry(retry);
-        return true;
-      }
-    }
     const draftSnapshot = retry?.draftSnapshot || composerDraft.value;
     const { message, questionText } = questionState.capture(draftSnapshot);
     const payload = retry?.payload || chatMessagePayload(message, composerAttachments.value);
@@ -328,7 +290,6 @@ function useVibe64MainChatDelivery(props, emit, {
   }, { immediate: true });
 
   return {
-    unconfirmedReason,
     cancelOptimisticMessage,
     contextFullFailure,
     conversationFollowLatestKey,

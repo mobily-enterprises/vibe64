@@ -2679,16 +2679,13 @@ has no room for (View plan); Stop stays on the row. It
 closes again whenever the step changes. A request that ended goes on with the
 person's next message, so Send is never held by a message whose delivery is
 unconfirmed once no turn runs (the owner, 20 Dec 2026: forking-lift's Send stayed
-grey until Cancel). The runtime refuses an unconfirmed message's words, so the
-composer takes such a submission (`hasUnconfirmed` in `useVibe64AutopilotView.js`)
-and `settleUnconfirmed` (`useVibe64MainChatDelivery.js`) settles each one by the
-AI's receipt first, never sending it twice:
-- `accepted` stays delivered; when it is the composer's own retry, its words were
-  already the AI's.
-- `not-sent` is sent again, by this Send when it is the composer's own retry.
-- An unknown receipt holds Send, and the composer's held reason says why.
-
-It reads only the receipt, so it is the same for every engine. Since 15 Dec 2026 a plan is on until the
+grey until Cancel). JSKIT's conversation runtime owns that (assistant-runtime
+0.2.192): once no turn runs it offers Send, and settles each unconfirmed message,
+a draft retry included, by the AI's receipt first, never sending it twice:
+`accepted` stays delivered, `not-sent` is sent once as itself, `cancelled` leaves
+the chat with its words back in the composer, and an unknown or unrecognised
+receipt holds Send. The composer shows the runtime's `submitBlockedReason` as its
+held reason. It reads only the receipt, so it is the same for every engine. Since 15 Dec 2026 a plan is on until the
 person pauses it (`shared/planState.js`; the owner, 7 Dec 2026: "A failure in
 the tests should stop things, with the correct message", 8 Dec 2026: "I just
 want to be able to *talk* about shit", and 14 Dec 2026: "It's insane that it

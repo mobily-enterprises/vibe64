@@ -150,16 +150,6 @@ function composerHeldReasonFor({ interrupting, repositoryOperationActive, connec
  *   9"), "" when nothing: the working line says so. Main chat sets it from its plan (Vibe64AutopilotChat.vue); every
  *   other chat leaves it "".
  */
-// Whether a message's delivery is still unconfirmed. Once no turn runs, Send settles each by the AI's receipt before it
-// sends (useVibe64MainChatDelivery.js), so such a message never greys Send out (forking-lift, 20 Dec 2026: the composer
-// held the unconfirmed message's words, the runtime refused them, and only Cancel on that message freed Send).
-const hasUnconfirmed = (delivery) => (delivery?.state.messages || []).some((message) => message.status === "uncertain");
-// Whether the composer may submit as far as the runtime goes: it allows it, or only an unconfirmed message holds it while no turn
-// runs, which Send settles first; why it then held one back is the delivery's unconfirmedReason, made below in the view and
-// read only once it renders.
-const runtimeTakesSend = (runtime, turnActive, delivery) => Boolean(runtime?.canSubmit.value ||
-  runtime?.available.value && !turnActive && hasUnconfirmed(delivery));
-
 function useVibe64AutopilotView(props, emit, {
   assistantAccessLoading = null,
   assistantCanUseAi = null,
@@ -348,7 +338,7 @@ function useVibe64AutopilotView(props, emit, {
   const composerSubmitTitle = computed(() => composerSubmitTitleFor(composerSubmitMode.value, approvalOwnerSentence.value));
   const composerCanSubmit = computed(() => {
     if (approvalMode.value) return !composerDisabled.value && !mainChatApprovals.sending && Boolean(composerDraft.value.trim());
-    if (!runtimeTakesSend(props.conversationRuntime, agentActive.value, messageDelivery.value) || composerDisabled.value ||
+    if (!props.conversationRuntime?.canSubmit.value || composerDisabled.value ||
         routingBusy.value && !agentSteerable.value && !composerRoutingQueueing.value) return false;
     if (
       composerConnectionStatus.value !== "connected" ||
@@ -367,13 +357,14 @@ function useVibe64AutopilotView(props, emit, {
       (answerChoices.value.length && selectedAnswerChoice.value) || composerDraft.value.trim()
     );
   });
-  const composerHeldReason = computed(() => delivery.unconfirmedReason.value && hasUnconfirmed(messageDelivery.value) ? delivery.unconfirmedReason.value
-    : !approvalMode.value && !composerCanSubmit.value && !composerDisabled.value &&
+  // The runtime's reason for holding Send (an unconfirmed message's receipt still unknown), else ours.
+  const composerHeldReason = computed(() => props.conversationRuntime?.submitBlockedReason?.value || (
+    !approvalMode.value && !composerCanSubmit.value && !composerDisabled.value &&
     props.conversationRuntime?.canSubmit.value === true && composerDraft.value.trim() && !(composerSending.value && !composerQueueing.value)
     ? composerHeldReasonFor({ interrupting: interrupting.value, repositoryOperationActive: repositoryOperationActive.value,
       connected: composerConnectionStatus.value === "connected", turn: activeAgentTurn.value, observationLost: agentObservationLost.value,
       ready: agentNativeTurnReady.value || composerStartupQueueing.value, steerable: agentSteerable.value,
-      attachments: composerAttachments.value.length }) : "");
+      attachments: composerAttachments.value.length }) : ""));
   const agentStopVisible = computed(() => agentActive.value || routingBusy.value);
   const agentStopEnabled = computed(() => Boolean(
     agentStopVisible.value &&
@@ -575,9 +566,7 @@ function useVibe64AutopilotView(props, emit, {
   });
 
   const delivery = useVibe64MainChatDelivery(props, emit, {
-    actorKey, agentActive, agentSteerable,
-    approvalMode,
-    composerAttachments,
+    actorKey, agentSteerable, approvalMode, composerAttachments,
     composerCanSubmit,
     composerDraft,
     composerQueueing,

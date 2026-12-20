@@ -168,7 +168,7 @@ function createConversationApplication(conversation, { identity, viewer, summary
   }
   return { identity, mounted, conversationLog, access, agentSettings, available, steerable,
     phase: computed(() => conversation.snapshot.value?.phase || ""),
-    canSubmit: conversation.canSubmit, queueWhileSending: conversation.queueWhileSending,
+    canSubmit: conversation.canSubmit, submitBlockedReason: conversation.submitBlockedReason, queueWhileSending: conversation.queueWhileSending,
     delivery: conversation.delivery, draft: conversation.draft, draftAttachments: conversation.draftAttachments,
     draftRetry: conversation.draftRetry, draftRetryMatches: conversation.draftRetryMatches,
     settleDraftRetry: conversation.settleDraftRetry, send, continueWorkflow, submitDraft, interrupt, stopBackgroundItem,

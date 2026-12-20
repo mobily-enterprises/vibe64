@@ -521,7 +521,8 @@ describe("useVibe64AutopilotView direct chat", () => {
   // forking-lift, 20 Dec 2026: Claude got a steer, its acknowledgement was handled late, the turn stopped, and the message
   // was left unconfirmed with its words back in the composer. Send stayed grey (the runtime refuses an unconfirmed
   // message's words) and only Cancel on that message freed it. Once no turn runs, Send settles such a message by the AI's
-  // receipt and goes on: the person's next message goes on, whatever the engine (the chat reads only the receipt).
+  // receipt and goes on: the person's next message goes on, whatever the engine (the chat reads only the receipt). JSKIT's
+  // runtime does this since assistant-runtime 0.2.192; these tests hold the composer to it.
   describe("Send after a turn ended with a message left unconfirmed", () => {
     const WORDS = "Also check the footer.";
     const unconfirmedView = async (status, { retry = false } = {}) => {
@@ -565,7 +566,8 @@ describe("useVibe64AutopilotView direct chat", () => {
       const { view, props } = await unconfirmedView("unknown", { retry: true });
       await expect(view.submitComposerMessage()).resolves.toBe(false);
       expect(props.sendAgentMessage).not.toHaveBeenCalled();
-      expect(view.composerHeldReason.value).toMatch(/can't tell whether the AI got your earlier message\. Retry on it checks again; Cancel drops it/u);
+      // JSKIT's runtime says why (assistant-runtime 0.2.192), and the composer shows it.
+      await vi.waitFor(() => expect(view.composerHeldReason.value).toBe("Delivery is still unknown. Retry to check again."));
     });
   });
 
