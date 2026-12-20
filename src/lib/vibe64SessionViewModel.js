@@ -1,8 +1,9 @@
 import { normalizeObject, normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
-
-function shortVibe64SessionId(sessionId = "") {
-  return normalizeText(sessionId).replace(/^\d{4}-/u, "");
-}
+import {
+  shortVibe64SessionId,
+  vibe64SessionDisplayTitle,
+  vibe64SessionShortLabel
+} from "@local/vibe64-runtime/shared/sessionTitle";
 
 // A session's pull request source, or null; a caller without a session passes null.
 function vibe64SessionPullRequest(session) {
@@ -10,21 +11,6 @@ function vibe64SessionPullRequest(session) {
     const source = JSON.parse(normalizeObject(session).metadata?.github_pull_request || "null");
     return source?.headRepository && source?.headBranch ? source : null;
   } catch { return null; }
-}
-
-// A session's own name, or "" when it has none.
-function vibe64SessionShortLabel(session = {}) {
-  return normalizeText(session.sessionName || session.metadata?.label);
-}
-
-// The one title a session shows everywhere: its name, else its short id.
-function vibe64SessionDisplayTitle(session = {}) {
-  const label = vibe64SessionShortLabel(session);
-  if (label) {
-    return label;
-  }
-  const shortId = shortVibe64SessionId(session.sessionId);
-  return shortId ? `Session ${shortId}` : "";
 }
 
 function vibe64SessionStatusLabel(status = "") {

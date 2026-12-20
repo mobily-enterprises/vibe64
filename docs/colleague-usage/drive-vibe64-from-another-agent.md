@@ -34,7 +34,8 @@ same page, and you approve it.
 ## What the agent can do
 
 - **list_projects** and **list_sessions**: your projects, and each session with
-  its chat's state (working; background, waiting on background commands such as
+  its name as its tab shows it (the name you gave it, or **Session** and its
+  id until you name it), its chat's state (working; background, waiting on background commands such as
   the plan's full test suite; waiting for you, with its question or with its
   plan waiting for you; paused, its plan paused until you press **Resume**;
   finished or failed), whether it waits for you (`needsUser`) and, for a

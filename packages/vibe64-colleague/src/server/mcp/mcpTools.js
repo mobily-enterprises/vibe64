@@ -9,6 +9,7 @@ import { ErrorCode, UrlElicitationRequiredError } from "@modelcontextprotocol/sd
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { secretArgumentRefusal } from "@local/vibe64-terminals/shared/secureRequests";
 import { sessionWaitsForPerson } from "@local/vibe64-terminals/shared/assistantWorkPlan";
+import { vibe64SessionDisplayTitle } from "@local/vibe64-runtime/shared/sessionTitle";
 
 // The tools of Colleague's MCP door. Each runs the same application actions Colleague's own tools and the editor's
 // pages run, under the person's current access (their action context, resolved afresh for every action), so it
@@ -218,7 +219,7 @@ function createMcpTools({
     const observation = observed.status === "fulfilled" ? observed.value : null;
     return {
       sessionId,
-      name: String(session.name || session.title || session.label || ""),
+      name: vibe64SessionDisplayTitle(session),
       state: observation ? chatState(observation) : "unknown",
       ...(observation?.error ? { error: observation.error } : {}),
       ...(observation?.needsUser ? { needsUser: true } : {}),

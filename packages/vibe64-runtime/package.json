@@ -15,7 +15,8 @@
     "./shared/assistantWholeChecks": "./src/shared/assistantWholeChecks.js",
     "./shared/assistantWorkflowUpgrade": "./src/shared/assistantWorkflowUpgrade.js",
     "./shared/conversationQuestions": "./src/shared/conversationQuestions.js",
-    "./shared/sessionDebugLog": "./src/shared/sessionDebugLog.js"
+    "./shared/sessionDebugLog": "./src/shared/sessionDebugLog.js",
+    "./shared/sessionTitle": "./src/shared/sessionTitle.js"
   },
   "jskit": {
     "kind": "runtime",

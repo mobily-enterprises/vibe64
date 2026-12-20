@@ -15,6 +15,7 @@ mechanisms, never a second implementation of them.
 - `packages/vibe64-colleague/src/server/mcp/mcpAccessActions.js`
 - `packages/vibe64-colleague/src/server/mcp/connectedAgents.js`
 - `packages/vibe64-colleague/src/server/mcp/mcpHost.js`
+- `packages/vibe64-runtime/src/shared/sessionTitle.js`
 - `packages/vibe64-colleague/src/server/watchReading.js`
 - `packages/vibe64-colleague/src/server/sessionSaveWatch.js`
 - `packages/vibe64-colleague/src/shared/connectedAgents.js`
@@ -40,7 +41,8 @@ inspection's `planChecking`), then the chat's own (`waiting-for-person`: a quest
 with `waitsFor` its line, "Waiting for you: <why>" or "Waiting for: <what>"; failed; `paused`, a plan the person paused,
 which only their Resume turns back on; finished; idle). Only the person's own message carries a waiting plan on, never a
 Colleague send, and Colleague neither pauses nor resumes a plan: it has no plan tool. `list_sessions`
-gives each session that `state`, with `needsUser: true` when a question or a waiting plan waits on the person whatever
+gives each session its `name`, the title the editor shows for it (`sessionTitle.js`'s `vibe64SessionDisplayTitle`, which
+the editor's session view model re-exports: its `sessionName`, else "Session" and its short id), that `state`, with `needsUser: true` when a question or a waiting plan waits on the person whatever
 the state, `paused: true` for a paused plan, its first 30 sessions with `moreSessions` naming how many it left out, and
 `read_chat` adds `background` beside `working`; the tools' descriptions say `background` means waiting on background
 commands, such as the plan's full test suite.

@@ -110,7 +110,9 @@ function standInActions() {
     })), extensions: { test: { projectScoped: false } } },
     scoped("vibe64.sessions.list", (_input, context) => ({
       ok: true,
-      sessions: [...chats.values()].filter(item => item.projectSlug === context.projectSlug).map(item => ({ sessionId: item.sessionId, title: `Session ${item.sessionId}` }))
+      // As sessions.list gives them: a session's tab name is its sessionName ("" until someone names it).
+      sessions: [...chats.values()].filter(item => item.projectSlug === context.projectSlug)
+        .map(item => ({ sessionId: item.sessionId, sessionName: item.sessionName || "" }))
     })),
     scoped("vibe64.sessions.inspect", (input, context) => {
       const value = session(input, context);
@@ -323,7 +325,7 @@ before(async () => {
   actions.register({ contributorId: "test.secure-requests", domain: "test", actions: createSecureRequestsActions({
     secureRequestTools: createSecureRequestTools(secureRequests)
   }).map(definition => ({ ...definition, extensions: { ...definition.extensions, test: { projectScoped: false } } })) });
-  chat("s1", "shop");
+  chat("s1", "shop").sessionName = "Checkout";
   chat("s9", "other");
   app = Fastify();
   registerMcpOAuthRoutes(app, { store: mcp.store, endAccess: mcp.endAccess, handleMcp: mcp.handleMcp });
@@ -352,7 +354,8 @@ test("an MCP client signs in by OAuth, lists sessions, sends a message and gets 
   assert.equal(tools.some(name => /retry|fix|pause|resume/u.test(name)), false);
   assert.deepEqual((await call(client, "list_projects")).value.projects, [{ slug: "shop", name: "shop" }]);
   const sessions = (await call(client, "list_sessions", { projectSlug: "shop" })).value.sessions;
-  assert.deepEqual(sessions.map(item => [item.sessionId, item.name, item.saved]), [["s1", "Session s1", false]]);
+  // The tab name the editor shows: it read name, title or label, which sessions lack, so every name came back blank.
+  assert.deepEqual(sessions.map(item => [item.sessionId, item.name, item.saved]), [["s1", "Checkout", false]]);
 
   const replies = [];
   let delivered;
@@ -688,6 +691,8 @@ test("list_sessions reads a few sessions at a time, with 3 sessions and with 30"
     Object.assign(workReads, { total: 0, inFlight: 0, most: 0 });
     const listed = (await call(client, "list_sessions", { projectSlug })).value.sessions;
     assert.equal(listed.length, count);
+    // A session nobody named has the title the editor shows for it: "Session" and its id.
+    assert.equal(listed[0].name, `Session ${projectSlug}-0`);
     assert.equal(workReads.total, count, "one work reading per session");
     assert.equal(workReads.most, most, `at most ${most} sessions read at once`);
   }
