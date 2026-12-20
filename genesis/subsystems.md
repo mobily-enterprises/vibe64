@@ -573,6 +573,10 @@ light delete, for normal projects and, inside a practice scope, for practice
 projects in the learning space. Hosts add their own managed resources (for
 example databases, resource profiles); Learning and ownership checks stay with Training.
 
+Owns the repository's branch reads, read only: the branch list a session or bring-in picks from, a page of branches
+with each one's last commit and how far it is ahead of and behind a base branch, and one branch compared with the base
+(`repositoryBranches.js`, `repositoryBranchCompare.js`).
+
 Owns Add a service: what a session's Stack can add through its catalogue piece,
 and adding it with Genesis's `stack add` under the session's source locks.
 
@@ -925,6 +929,10 @@ keeps what Genesis did, so no plan is asked twice; the message the session's AI 
 describes it, becomes the record commit's message with Genesis's line last), and Save ends a commit of its own on the
 saved branch at each such record (`saveSegments` in `sessionWorkSave.js`), as Update keeps each one a commit of its own
 on the newer saved version (`keptPassRecords` in `sessionWorkUpdate.js`; both read them with `sessionPassRecords.js`).
+They keep a merge commit the session holds the same way, with its extra parents: Update's bring-in of another branch
+(`update-bring-in-prepare`, `prepareSessionWorkBringInDirect`) merges that branch into the session's saved work as one,
+and the update check counts the commits of the project's branch a session saving to another branch lacks
+(`mainBehind`).
 However a Master pass request ends (finished, stopped, failed, its plan archived, a new request replacing it), it has
 Genesis record each pass that settled at the commit it had seen through, by the same record commit, only from a run log
 that names that request (`masterPassRecord.js`, `finishEndedMasterPass`), with the chat's note and its Retry. It serves

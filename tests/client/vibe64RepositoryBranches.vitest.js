@@ -68,6 +68,31 @@ describe("Branches tab", () => {
     expect(mocks.request).toHaveBeenLastCalledWith(`${path}?limit=20&offset=0&base=tony&search=rooms`, { signal: undefined });
   });
 
+  it("compares with the session's branch from its record while its work has not loaded", async () => {
+    const state = mount(sessionContext({
+      workState: { checkedAt: "", loading: true, unsaved: null },
+      session: { sessionId: "session-1", metadata: { repository_branch: "tony", base_branch: "tony" } }
+    }));
+    await mocks.overviewOptions.queryFn({ pageParam: 0 });
+    expect(mocks.request).toHaveBeenLastCalledWith(`${mocks.overviewOptions.queryKey.value[1]}?limit=20&offset=0&base=tony`, { signal: undefined });
+    app.unmount();
+    // A session on the project's branch records it as the branch it started from.
+    mount(sessionContext({ workState: null, session: { sessionId: "session-1", metadata: { base_branch: "main" } } }));
+    expect(mocks.overviewOptions.queryKey.value[2]).toBe("main");
+    expect(state.sessionBranch).toBe("tony");
+  });
+
+  it("waits for the open session's record before reading, so it never compares with the wrong branch first", () => {
+    mount(sessionContext({ workState: null, session: null }));
+    expect(mocks.overviewOptions.enabled.value).toBe(false);
+    app.unmount();
+    mount(sessionContext({ workState: null, session: { sessionId: "session-1", metadata: {} } }));
+    expect(mocks.overviewOptions.enabled.value).toBe(true);
+    app.unmount();
+    mount({});
+    expect(mocks.overviewOptions.enabled.value).toBe(true);
+  });
+
   it("compares with the project's branch while no session is open, and offers no Bring in", async () => {
     mocks.overview.pages.value = [{ base: "main", total: 2, nextOffset: null }];
     const state = mount({});

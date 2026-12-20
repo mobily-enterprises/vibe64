@@ -9,6 +9,11 @@ function githubProjectAvailable(project) {
   return Boolean(githubProjectRepositoryName(project)) && project?.repositoryMode !== "managed_git";
 }
 
+// A project whose repository has branches: GitHub, or Vibe64's own Git; a local folder has none.
+function projectRepositoryHasBranches(project) {
+  return ["github", "managed_git"].includes(project?.repositoryMode || project?.repository?.mode);
+}
+
 // The project's GitHub API paths sit beside its scoped issues path.
 function githubIssuesSiblingPath(issuesPath, name) {
   return issuesPath.replace(/\/issues$/u, `/${name}`);
@@ -69,5 +74,6 @@ export {
   invalidateGithubIssueListQueries,
   invalidateGithubIssueQuery,
   invalidateGithubIssueQueries,
-  invalidateGithubProjectQueries
+  invalidateGithubProjectQueries,
+  projectRepositoryHasBranches
 };

@@ -119,8 +119,11 @@ const branchItems = computed(() => selectedBranch.value && !branchRows.value.inc
   ? [selectedBranch.value, ...branchRows.value] : branchRows.value);
 const branchListHint = computed(() => {
   const total = branches.data.value?.total;
-  if (!Number.isSafeInteger(total) || total <= branchRows.value.length) return "";
-  return `Showing ${branchRows.value.length} of ${total.toLocaleString()} branches. Type to search.`;
+  const listed = branches.data.value?.branches || [];
+  if (!Number.isSafeInteger(total) || total <= listed.length) return "";
+  // The server counts the session's own branch, which the dialog never offers.
+  const offered = total - (listed.length > branchRows.value.length ? 1 : 0);
+  return `Showing ${branchRows.value.length} of ${offered.toLocaleString()} branches. Type to search.`;
 });
 
 // A session on another branch most often brings in main.

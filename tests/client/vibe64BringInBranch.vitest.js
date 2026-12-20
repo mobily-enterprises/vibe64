@@ -60,6 +60,14 @@ describe("Bring in a branch dialog", () => {
     expect(mocks.branchOptions.queryKey.value).toEqual(["vibe64.branches", mocks.branchOptions.path.value, "rooms"]);
   });
 
+  it("counts only the branches it can offer: no hint while all are listed, the rest past a page", () => {
+    // The 3 branches the server counts include the session's own, which the dialog leaves out.
+    expect(mount().state.branchListHint).toBe("");
+    app.unmount();
+    mocks.branches.data.value = { ...mocks.branches.data.value, total: 25 };
+    expect(mount().state.branchListHint).toBe("Showing 2 of 24 branches. Type to search.");
+  });
+
   it("chooses nothing for a session on main, which it leaves out", () => {
     const f = mount({ sessionBranch: "main" });
     expect(f.state.branchName).toBe("");

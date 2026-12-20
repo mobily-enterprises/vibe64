@@ -153,9 +153,13 @@ let searchTimer;
 
 const projectContext = computed(() => props.dashboardContext.projectContext || {});
 const sessionOpen = computed(() => Boolean(props.dashboardContext.sessionId));
-// The open session's branch, which every branch is compared with; the project's branch while none is open.
-const sessionBranch = computed(() => sessionOpen.value
-  ? String(props.dashboardContext.workState?.destination?.branch || "").trim() : "");
+// The open session's branch, which every branch is compared with; the project's branch while none is open. Until the
+// session's work has loaded, its record names the branch it was created on, or the one it started from.
+const sessionBranch = computed(() => {
+  if (!sessionOpen.value) return "";
+  const metadata = props.dashboardContext.session?.metadata || {};
+  return String(props.dashboardContext.workState?.destination?.branch || metadata.repository_branch || metadata.base_branch || "").trim();
+});
 const apiPath = (suffix) => scopedDevelopmentApiUrl(
   `${vibe64RepositoryApiPath(`/api${VIBE64_SESSIONS_API_SUFFIX}`)}/branches/${suffix}`, projectContext.value.slug);
 const overviewPath = computed(() => apiPath("overview"));
@@ -163,7 +167,8 @@ const comparePath = computed(() => apiPath("compare"));
 
 const overview = usePagedCollection({
   queryKey: computed(() => ["vibe64.branches.overview", overviewPath.value, sessionBranch.value, searchAsked.value]),
-  enabled: computed(() => Boolean(projectContext.value.slug)),
+  // With a session open, its record names the branch to compare with: read once it has loaded.
+  enabled: computed(() => Boolean(projectContext.value.slug) && (!sessionOpen.value || Boolean(props.dashboardContext.session))),
   initialPageParam: 0,
   queryFn: ({ pageParam, signal }) => getHttpWebClient().request(`${overviewPath.value}?${new URLSearchParams({
     limit: String(BRANCH_PAGE),

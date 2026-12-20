@@ -273,6 +273,7 @@ import Vibe64RepositoryHistoryList from "@/components/studio/repository/Vibe64Re
 import Vibe64RepositoryVersionDialog from "@/components/studio/repository/Vibe64RepositoryVersionDialog.vue";
 import { useVibe64RepositoryWorkspace } from "@/composables/useVibe64RepositoryWorkspace.js";
 import { saveWorkReadyTitle } from "@/lib/vibe64SessionRepositoryWorkState.js";
+import { projectRepositoryHasBranches } from "@/lib/vibe64GithubProject.js";
 import {
   changesEmptyState,
   changesUnsaved,
@@ -354,11 +355,7 @@ const repositoryOperationBusy = computed(() => Boolean(
   saving.value
 ));
 // Bring in a branch: a session of a project whose repository has branches (GitHub or managed Git).
-const bringInAvailable = computed(() => {
-  const project = dashboard.value.projectContext || {};
-  return Boolean(sessionId.value) &&
-    ["github", "managed_git"].includes(project.repositoryMode || project.repository?.mode);
-});
+const bringInAvailable = computed(() => Boolean(sessionId.value) && projectRepositoryHasBranches(dashboard.value.projectContext));
 const sessionBranch = computed(() => String(
   repositoryStatus.value?.branch || dashboard.value.workState?.destination?.branch || ""
 ).trim());

@@ -1,6 +1,6 @@
 import { createPlacementRegistry } from "@jskit-ai/shell-web/client/placement";
 import { PACKAGES_PAGE } from "@local/vibe64-core/shared/pageNames";
-import { githubProjectAvailable } from "./lib/vibe64GithubProject.js";
+import { githubProjectAvailable, projectRepositoryHasBranches } from "./lib/vibe64GithubProject.js";
 import {
   VIBE64_ACTIVE_SESSION_NAV_OWNER,
   VIBE64_ACTIVE_SESSION_NAV_TARGET,
@@ -165,7 +165,7 @@ addPlacement({
   owner: "app-dashboard",
   kind: "link",
   surfaces: ["app"],
-  order: 290,
+  order: 292,
   props: {
     label: "Pages",
     icon: "$fileCopy",
@@ -176,9 +176,8 @@ addPlacement({
   }
 });
 
-// Branches: a project whose repository has branches (GitHub or the managed Git repository).
 function branchesProjectVisible({ projectContext = {} } = {}) {
-  return ["github", "managed_git"].includes(projectContext.repositoryMode || projectContext.repository?.mode);
+  return projectRepositoryHasBranches(projectContext);
 }
 
 addPlacement({

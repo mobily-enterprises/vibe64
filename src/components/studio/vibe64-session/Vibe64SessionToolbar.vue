@@ -283,6 +283,10 @@ function mainBehind(sessionItem) {
   return sessionItem.repositoryWorkState?.mainBehind || null;
 }
 
+function mainBehindWords(behind) {
+  return behind ? `${behind.behind} ${behind.behind === 1 ? "commit" : "commits"} behind ${behind.branch}` : "";
+}
+
 function bringInMain(session) {
   infoSessionId.value = "";
   sessionTooltip.suppressedSessionId.value = session.sessionId;
@@ -366,13 +370,7 @@ function sessionInfoFacts(sessionItem) {
       saveTarget,
       value: saveTarget?.text || (repositoryWorkState(sessionItem) === "checking" ? "Checking…" : "Unknown")
     },
-    {
-      key: "main-behind",
-      label: "Project branch",
-      value: mainBehind(sessionItem)
-        ? `${mainBehind(sessionItem).behind} ${mainBehind(sessionItem).behind === 1 ? "commit" : "commits"} behind ${mainBehind(sessionItem).branch}`
-        : ""
-    },
+    { key: "main-behind", label: "Project branch", value: mainBehindWords(mainBehind(sessionItem)) },
     ...details
   ].filter((fact) => fact.value);
 }

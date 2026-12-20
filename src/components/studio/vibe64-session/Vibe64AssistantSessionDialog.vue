@@ -142,6 +142,7 @@ import { VIBE64_SESSIONS_API_SUFFIX, vibe64RepositoryApiPath } from "@/lib/vibe6
 import { requestVibe64AiOnboarding, useModelRouting } from "@local/vibe64-accounts/client";
 import { sameVibe64AssistantSelection, vibe64AssistantSelectionLabel } from "@local/vibe64-runtime/shared";
 import { requestVibe64AccountConnectionsDialog } from "@/lib/vibe64AccountConnectionsDialog.js";
+import { projectRepositoryHasBranches } from "@/lib/vibe64GithubProject.js";
 import Vibe64SessionAssistantMenu from "@/components/studio/vibe64-session/Vibe64SessionAssistantMenu.vue";
 const props = defineProps({
   modelValue: Boolean,
@@ -200,7 +201,7 @@ let branchSearchTimer;
 let newBranchTimer;
 const branchProject = computed(() => props.toolbar.projectContext || {});
 const branchSelectionAvailable = computed(() => !props.toolbar.repositoryBranchSelectionDisabled &&
-  ["github", "managed_git"].includes(branchProject.value.repositoryMode || branchProject.value.repository?.mode));
+  projectRepositoryHasBranches(branchProject.value));
 const branchChoices = computed(() => [
   { title: `Project branch (${branchProject.value.repository?.defaultBranch || 'main'})`, value: "project" },
   { title: "Create a new branch", value: "new" },

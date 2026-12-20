@@ -846,7 +846,10 @@ gives `mainBehind` while the check read the same HEAD, and the session tab's
 info says **Project branch: 3 commits behind main** with **Bring in main** for
 the selected session (`Vibe64SessionToolbar.vue`, through the header's
 `updateBeforeSave({ fromBranch })`). It is no Update: `updateAvailable` stays
-the session's own branch's. Sources: `tests/client/vibe64SessionBehindMain.vitest.js`.
+the session's own branch's. The count is as fresh as that check: the 30-second
+probe watches the session's own branch only, so a commit on the project's
+branch shows at the next check (opening the session, **Check for updates**,
+Update or Save). Sources: `tests/client/vibe64SessionBehindMain.vitest.js`.
 
 The project's branches read (`repositoryBranchCompare.js`), read only, under
 the project source lock and not an assistant tool: `GET

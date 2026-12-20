@@ -936,7 +936,8 @@ project's branch, and brings the chosen one in through the session's Update
 dialog in its own words, while a conflict shows as Update's.
 **Branches** sits beside Git log in the project Dashboard for those projects
 (`Vibe64RepositoryBranches.vue`): every branch compared with the open session's
-branch, or the project's without a session, with its ahead and behind counts,
+branch (its work answer's destination, or until that loads the branch its record
+was created on or started from), or the project's without a session, with its ahead and behind counts,
 last commit, author and date, searched and paged on the server (20 a page,
 **Load more branches**). A branch opens to the commits the base lacks and the
 files it changes; with a session open, one that has commits the session lacks

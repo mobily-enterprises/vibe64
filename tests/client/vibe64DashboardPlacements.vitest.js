@@ -79,6 +79,11 @@ describe("Vibe64 dashboard placements", () => {
     expect(branches.when({ projectContext: { repository: { mode: "managed_git" } } })).toBe(true);
     expect(branches.when({ projectContext: { repositoryMode: "local_source" } })).toBe(false);
     expect(branches.when({})).toBe(false);
+    // It sits right after Git log, before any other link.
+    const orders = getPlacements().filter((placement) => placement.owner === "app-dashboard" && placement.target === "page.section-nav")
+      .map((placement) => [placement.props.label, placement.order]);
+    const gitLog = orders.find(([label]) => label === "Git log")[1];
+    expect(orders.filter(([label, order]) => label !== "Git log" && order >= gitLog && order <= branches.order)).toEqual([["Branches", 291]]);
   });
 
   it("keeps one dashboard section link per destination", () => {
