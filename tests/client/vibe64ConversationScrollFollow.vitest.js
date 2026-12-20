@@ -15,12 +15,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const messageSessionReads = VueRuntime.ref({});
 const messageSessionRealtime = [];
+const messageSessionPaths = [];
+// As the real one for the app surface, whose routeBase names no project: params never reach the path.
 vi.mock("@jskit-ai/shell-web/client/navigation/usePaths", () => ({
-  usePaths: () => ({ api: (suffix, { params }) => `/api/app/${params.slug}${suffix}` })
+  usePaths: () => ({ api: (suffix) => `/api${suffix}` })
 }));
 vi.mock("@jskit-ai/http-web/client/composables/useEndpointResource", () => ({
   useEndpointResource: ({ path, realtime }) => {
     messageSessionRealtime.push(realtime);
+    messageSessionPaths.push(path);
     return { data: VueRuntime.computed(() => messageSessionReads.value[path.value]) };
   }
 }));
@@ -162,8 +165,12 @@ function createHostElement(type) {
   return element;
 }
 
+// This host renders no Vuetify components, router or child templates. Vue's warnings for them, each with its props in
+// full, filled the check's output past its limit and cut off the results, so they alone are not printed.
+const UNRENDERED_IN_THIS_HOST = /^(?:Failed to resolve component: v-|injection "Symbol\(router\)" not found|Component is missing template or render function)/u;
+
 function testRenderer() {
-  return createRenderer({
+  const renderer = createRenderer({
     createComment: (text) => ({ children: [], props: {}, text, type: "comment" }),
     createElement: createHostElement,
     createText: (text) => ({ children: [], props: {}, text, type: "text" }),
@@ -197,6 +204,16 @@ function testRenderer() {
       node.text = text;
     }
   });
+  return {
+    ...renderer,
+    createApp(...args) {
+      const app = renderer.createApp(...args);
+      app.config.warnHandler = (message, _instance, trace) => {
+        if (!UNRENDERED_IN_THIS_HOST.test(message)) console.warn(`[Vue warn]: ${message}${trace}`);
+      };
+      return app;
+    }
+  };
 }
 
 function findNode(root, predicate) {
@@ -351,6 +368,8 @@ describe("Vibe64 conversation scroll following", () => {
           animationFrames.delete(id);
         },
         clearTimeout,
+        // The page shows another project than any project message names.
+        location: new URL("http://127.0.0.1:5173/app/jskit-ai/"),
         requestAnimationFrame(callback) {
           const id = nextAnimationFrameId;
           nextAnimationFrameId += 1;
@@ -624,6 +643,8 @@ describe("Vibe64 conversation scroll following", () => {
     const incoming = { turnId: "incoming", user: { role: "user", text: `${details.body}\n\n${internalInstructions}` }, metadata: { projectMessage: details } };
     const mounted = mountConversation({ turns: [incoming] });
     await nextTick();
+    // The card reads the sender's project by name, never the project this page shows.
+    expect(messageSessionPaths.at(-1).value).toBe("/api/app/vibe64/vibe64/sessions/source");
     expect(nodeText(mounted.container)).toContain("vibe64 assistant");
     expect(findNode(mounted.container, node => node.props?.blocks?.some(block => block.text === details.body))).not.toBeNull();
     expect(nodeText(mounted.container)).not.toContain(internalInstructions);
@@ -645,6 +666,7 @@ describe("Vibe64 conversation scroll following", () => {
         metadata: { projectMessage: { ...details, direction: "sent", status } } }];
       await nextTick();
       expect(nodeText(mounted.container)).toContain(label);
+      expect(messageSessionPaths.at(-1).value).toBe("/api/app/online/vibe64/sessions/destination");
       expect(nodeText(mounted.container)).toContain("Learning (destination)");
       expect(findNode(mounted.container, node => node.props?.["aria-label"] === "Sent agent message")).not.toBeNull();
       expect(findNode(mounted.container, node => node.type === "a" && node.props.href === "/app/project/online?session=destination&chat=main")).not.toBeNull();

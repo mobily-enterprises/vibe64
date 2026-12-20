@@ -32,9 +32,9 @@ import { computed, ref, watch } from "vue";
 import { LongTextPreviewBlocks } from "@jskit-ai/assistant-core/client/conversation";
 import { parseLongTextReviewBlocks } from "@jskit-ai/assistant-core/shared/conversation";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
-import { usePaths } from "@jskit-ai/shell-web/client/navigation/usePaths";
 import { ROUTE_VISIBILITY_PUBLIC } from "@jskit-ai/kernel/shared/support/visibility";
 import { projectAppPath } from "@/lib/vibe64ProjectScope.js";
+import { scopedDevelopmentApiUrl } from "@/lib/studioUrls.js";
 import { vibe64SessionShortLabel } from "@/lib/vibe64SessionViewModel.js";
 import { VIBE64_SESSIONS_API_SUFFIX, VIBE64_SESSION_SUMMARY_CHANGED_EVENT, VIBE64_SURFACE_ID, vibe64SessionPath, vibe64SessionQueryKey } from "@/lib/vibe64SessionRequestConfig.js";
 
@@ -42,12 +42,12 @@ const props = defineProps({ details: { type: Object, required: true }, at: { typ
 const sent = computed(() => props.details.direction === "sent");
 const project = computed(() => sent.value ? props.details.projectSlug : props.details.sourceProject);
 const sessionId = computed(() => sent.value ? props.details.sessionId : props.details.sourceSession);
-const paths = usePaths();
-// The one session's own read names it, archived or renewed sessions too.
+// The one session's own read names it, archived or renewed sessions too, in the message's
+// own project: a bare path would be scoped to the project this page shows (studioUrls.js).
 const session = useEndpointResource({
   enabled: computed(() => Boolean(project.value && sessionId.value)),
   path: computed(() => vibe64SessionPath(
-    paths.api(VIBE64_SESSIONS_API_SUFFIX, { surface: VIBE64_SURFACE_ID, params: { slug: project.value } }), sessionId.value)),
+    scopedDevelopmentApiUrl(`/api${VIBE64_SESSIONS_API_SUFFIX}`, String(project.value || "")), sessionId.value)),
   queryKey: computed(() => [...vibe64SessionQueryKey(VIBE64_SURFACE_ID, ROUTE_VISIBILITY_PUBLIC, project.value), sessionId.value, "project-message"]),
   queryOptions: { refetchOnMount: false, refetchOnWindowFocus: false },
   // A reconnect reads it through the editor's query recovery (vibe64LiveQueryRecovery.js).
