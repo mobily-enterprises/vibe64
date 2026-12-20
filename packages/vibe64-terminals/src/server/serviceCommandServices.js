@@ -49,8 +49,8 @@ import { sessionTerminalAdmissionFailure } from "./serviceSessionTerminals.js";
  * @param {PublishAgentSessionChanged} dependencies.publishAgentSessionChanged
  * @param {TerminalSessionChangedPublishers} dependencies.publishSessionChanged
  * @param {AssistantRouting["recordOutcome"]} dependencies.recordWorkflowOutcome
- * @param {() => Pick<AssistantRouting, "handPlanToSenior" | "handActionOn" | "startPlan">} dependencies.routingHandoffs
- *   routing's plan and act handoffs and plan start, read when the plan command hands a request on or starts the plan:
+ * @param {() => Pick<AssistantRouting, "handPlanToSenior" | "handActionOn" | "startPlan" | "noteMasterPassPage">} dependencies.routingHandoffs
+ *   routing's plan and act handoffs, plan start and a Master pass page's chat note, read when the plan command uses them:
  *   routing is built after the command services
  * @param {RunVibe64Command} dependencies.runCodexGitGatewayCommand
  * @param {SavedEnvValueLinks} dependencies.savedEnvValueLinks
@@ -256,6 +256,7 @@ function createServiceCommandServices({
     handPlanToSenior: (sessionId, input, options) => routingHandoffs().handPlanToSenior(sessionId, input, options),
     handActionOn: (sessionId, input, options) => routingHandoffs().handActionOn(sessionId, input, options),
     startPlan: (sessionId, input, options) => routingHandoffs().startPlan(sessionId, input, options),
+    notePassRunPage: (sessionId, page) => routingHandoffs().noteMasterPassPage(sessionId, page),
     // vibe64-helper's services group; then its own groups other packages registered (registerBuiltInHelperCommandGroup),
     // read at each call, since they register after the terminals service is made; then the host's own groups.
     readHelperCommandGroups: () => [

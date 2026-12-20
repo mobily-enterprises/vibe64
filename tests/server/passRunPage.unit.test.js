@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createAssistantRoutingPlanFinish } from "../../packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js";
 import {
+  ANNOUNCED_METADATA,
   createPassesCommandGroup,
   createPassRunPages,
   PAGES_METADATA,
@@ -143,4 +145,53 @@ test("a plan change inside the 30 seconds reaches the page once they pass, sent 
   w.advance(REFRESH_MIN_INTERVAL_MS - 10_000);
   await w.scheduled[0].run();
   assert.equal(w.calls.filter(([kind]) => kind === "data").length, 2);
+});
+
+// The owner's case (matt's Master pass, release 60): nothing published the run's page and the AI hand-built one. Now a
+// Master pass needs no command: its first deep-run plan publishes the page, and the chat shows its link.
+const MASTER_PASS = { task: "master-pass", messageId: "m1", status: "working" };
+
+test("a Master pass's first deep-run plan publishes its page once; later plans and other requests only update pages", async () => {
+  const w = world();
+  const change = (request) => w.passRunPages.deepRunPlanChanged({ sessionId: "s1", sourceRoot: "/source", request });
+  const page = await change(MASTER_PASS);
+  assert.equal(page.title, "Passes: Master pass");
+  assert.deepEqual(pageIds(w), { "master-pass": "page-1" });
+  assert.equal(w.metadata.get(ANNOUNCED_METADATA), "m1");
+  w.advance(REFRESH_MIN_INTERVAL_MS);
+  assert.equal(await change(MASTER_PASS), null, "the same Master pass shows its link once");
+  assert.equal(await change({ task: "review", messageId: "m2" }), null, "a single pass's plan publishes nothing");
+  assert.equal(w.calls.filter(([kind]) => kind === "publish").length, 1);
+  // A later Master pass in the same session brings the same page up to date and shows its link again.
+  w.advance(REFRESH_MIN_INTERVAL_MS);
+  const next = await change({ ...MASTER_PASS, messageId: "m3" });
+  assert.equal(next.id, "page-1");
+  assert.equal(w.calls.filter(([kind]) => kind === "publish").length, 1);
+  assert.equal(w.metadata.get(ANNOUNCED_METADATA), "m3");
+});
+
+test("a Master pass page that can't be published is logged and never fails the plan change", async () => {
+  const w = world({ failInspect: true });
+  assert.equal(await w.passRunPages.deepRunPlanChanged({ sessionId: "s1", sourceRoot: "/source", request: MASTER_PASS }), null);
+  assert.deepEqual(w.warnings, ["The Master pass page could not be published."]);
+  assert.equal(w.metadata.get(ANNOUNCED_METADATA), undefined, "the next plan change tries again");
+});
+
+test("the Master pass page's link joins the chat of the Master pass request, and of no other", async () => {
+  const notices = [];
+  // The session's saved routing request, as routing keeps it (schema version 8).
+  let state = { ...MASTER_PASS, schemaVersion: 8, delivery: "accepted" };
+  const planFinish = createAssistantRoutingPlanFinish({
+    records: { writeNotice: async (_context, _state, notice) => notices.push(notice) },
+    publish: async () => {}, onPlanCompleted: () => "", finishPlanPass: async () => null, finishMasterPass: async () => null,
+    logger: { warn: () => {} }
+  });
+  const context = { session: { sessionId: "s1" }, runtime: { store: { readMetadataValue: async () => JSON.stringify(state) } } };
+  const page = { id: "page-1", title: "Passes: Master pass", link: "/app/project/shop/pages/page-1" };
+  await planFinish.masterPassPageShown(context, page);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].text, /^Master pass started\. Its live page, which Vibe64 keeps current from Genesis's run status: \[Passes: Master pass\]\(\/app\/project\/shop\/pages\/page-1\)$/u);
+  state = { ...state, task: "review" };
+  await planFinish.masterPassPageShown(context, page);
+  assert.equal(notices.length, 1, "a request that replaced the Master pass shows no link");
 });

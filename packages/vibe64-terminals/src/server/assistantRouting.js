@@ -227,8 +227,14 @@ function createAssistantRouting({
     return compactionOutcomeInstructions(await read(context.runtime.store, sessionId), context.session.metadata);
   }
 
+  /** Shows a Master pass's new live page in the session's chat (planFinish's masterPassPageShown). */
+  async function noteMasterPassPage(sessionId, page) {
+    return planFinish.masterPassPageShown(await open(sessionId), page);
+  }
+
   return Object.freeze({
     afterCompaction,
+    noteMasterPassPage,
     send: admission.send,
     cancel: cancellation.cancel,
     stop: cancellation.stop,

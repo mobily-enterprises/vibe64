@@ -1,4 +1,4 @@
-import { lstat, readdir, rmdir, stat, unlink } from "node:fs/promises";
+import { lstat, readdir, rm, rmdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 
 // What has gone unused for a day goes: one rule for a session's temporary folder (sessionTempFolder.js) and for the
@@ -9,8 +9,12 @@ import path from "node:path";
 // never read even while it is used every day, so it is used while anything in it was, and goes whole or not at all.
 // Only this account's own files go; links and special files are never followed, another filesystem mounted below is
 // never entered, and the folders named are kept themselves.
+// npm's cache (`_cacache`) finds content through its index: an index entry whose content went makes npm fail ("Invalid
+// response body while trying to fetch ...: ENOENT", v64tests-1, 19 Dec 2026), so once any content file goes, the
+// cache's whole index goes too, and npm takes each lookup as a miss (it still finds content by its integrity).
 
 const UNUSED_FILE_IDLE_MS = 86_400_000;
+const NPM_CACHE_CONTENT = `${path.sep}_cacache${path.sep}content-v2${path.sep}`;
 
 /** A race lost to the folder's own users (the entry went, or was filled again): a skip, not a failure. */
 function raced(error) {
@@ -91,6 +95,8 @@ async function expireUnusedFiles(folders, { now = Date.now, maxIdleMs = UNUSED_F
   const bytesOf = (info) => info.blocks * 512;
   // A file with other names frees nothing until its last one goes.
   const freedBy = (info) => (info.nlink === 1 ? bytesOf(info) : 0);
+  // npm caches that lost content: their index goes once the pass is done.
+  const npmCachesLosingContent = new Set();
 
   // Removes `entry` unless dryRun, counting it: whether it went.
   async function take(entry, bytes) {
@@ -101,6 +107,8 @@ async function expireUnusedFiles(folders, { now = Date.now, maxIdleMs = UNUSED_F
     if (gone) {
       result.reclaimedBytes += bytes;
       result.removed++;
+      const content = entry.file.indexOf(NPM_CACHE_CONTENT);
+      if (content >= 0) npmCachesLosingContent.add(path.join(entry.file.slice(0, content), "_cacache"));
     }
     return Boolean(gone);
   }
@@ -161,6 +169,10 @@ async function expireUnusedFiles(folders, { now = Date.now, maxIdleMs = UNUSED_F
       signal?.throwIfAborted();
       result.issues.push({ code: error?.code || "unused_file_expiry_deferred", path: folder });
     }
+  }
+  for (const cache of npmCachesLosingContent) {
+    await rm(path.join(cache, "index-v5"), { recursive: true, force: true })
+      .catch(() => result.issues.push({ code: "npm_cache_index_kept", path: cache }));
   }
   return result;
 }

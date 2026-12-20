@@ -236,7 +236,9 @@ command, only for its own account and group, and empties it when the session is
 archived, renewed or deleted; nothing in it is saved or kept in the session's archive.
 While the session is open, a hosted workspace removes every hour each file there
 that nothing has written or read for a day, whatever tool made it (Node's startup cache, Python's, Go's or
-any other), along with the folders that leaves empty; files in use stay.
+any other), along with the folders that leaves empty; files in use stay. When
+that takes a package from an npm cache there, the cache's index goes too, so
+npm looks the package up again instead of failing on it.
 Read-only folders that tools leave there do not stop that, and what Vibe64
 cannot remove never stops an archive or a renewal: it is left for the computer's
 temporary-folder cleanup ([When archiving stops](session-archive.md#when-archiving-stops)).

@@ -63,4 +63,9 @@ function masterPassRecordNote(finish, state) {
     `commit of its own (${String(finish.commit).slice(0, 12)}) that Save keeps. Passes that had not settled keep their earlier records.`;
 }
 
-export { endedMasterPass, MASTER_PASS_TASK, masterPassFinishId, masterPassRecordNote, recordMasterPass };
+/** The chat's note with a Master pass's live page, which Vibe64 published as it started. @param {{ title: string, link: string }} page */
+function masterPassPageNote(page) {
+  return `Master pass started. Its live page, which Vibe64 keeps current from Genesis's run status: [${page.title}](${page.link})`;
+}
+
+export { endedMasterPass, MASTER_PASS_TASK, masterPassFinishId, masterPassPageNote, masterPassRecordNote, recordMasterPass };

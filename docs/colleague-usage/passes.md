@@ -167,13 +167,22 @@ part names those pieces as `path:start-end`. A piece counts once every line of
 it was read. When the changes reach half of the app's code, the run covers the
 whole app instead, file by file, and says so.
 
-To watch a pass or Master pass as it runs, ask the AI to run
-`vibe64-helper passes page`: it publishes a page everyone on the project can
-open, with each pass's state, how far behind it is, its catch-ups, passes
-undoing each other's changes, every change with its pass and files, and any open
-question. `--run <pass>` gives one pass a page of its own. Once a page exists,
-Vibe64 updates it as the run's plan changes, at most every 30 seconds; a change
-made sooner shows once the 30 seconds pass.
+A Master pass has a live page from the start, without asking: as soon as its
+first pass writes its plan, Vibe64 publishes **Passes: Master pass**, a page
+everyone on the project can open, and the chat shows **Master pass started**
+with its link. The page shows each pass's state, how far behind it is, its
+catch-ups, passes undoing each other's changes, every change with its pass and
+files, and any open question. Vibe64 updates it as the run's plans change, at
+most every 30 seconds (a change made sooner shows once the 30 seconds pass);
+no AI turn is spent keeping it current. A later Master pass in the same session
+uses the same page, and the chat shows its link again. It is in **Pages** like
+any other page.
+
+If you ask the AI for an overview of the run, it gives you this page's link
+rather than building a page of its own. To watch a single pass this way, ask
+the AI to run `vibe64-helper passes page --run <pass>`, which gives that pass a
+page of its own; `vibe64-helper passes page` prints the Master pass page's link
+again.
 
 To see where a deep run stands, open the plan (the document button beside the
 usage percentage). Above **Plan** and **Progress**, **Deep run** shows the

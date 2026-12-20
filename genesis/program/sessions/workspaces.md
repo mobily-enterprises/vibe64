@@ -252,7 +252,8 @@ rule a host's shared caches follow too: a regular file whose modification and
 access times are both over a day old and which no process of the account holds
 open goes, then empty folders, never following a link; a top-level folder
 holding a program (an executable file) is one installation, kept whole while
-anything in it was used and removed whole once nothing was. A host runs it hourly. It is short whatever the
+anything in it was used and removed whole once nothing was; an npm cache (`_cacache`) that loses content loses its
+whole index (`index-v5`) too, since npm fails on an index entry whose content went. A host runs it hourly. It is short whatever the
 workspace, project and session are named, so a Unix socket a command makes
 below it fits 107 bytes; a TMPDIR too long for that stops the AI at its start
 and each command (`vibe64_session_temp_folder_too_long`), naming the longest

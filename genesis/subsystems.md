@@ -929,7 +929,8 @@ However a Master pass request ends (finished, stopped, failed, its plan archived
 Genesis record each pass that settled at the commit it had seen through, by the same record commit, only from a run log
 that names that request (`masterPassRecord.js`, `finishEndedMasterPass`), with the chat's note and its Retry. It serves
 `vibe64-helper passes page`, a Vibe64 page per run of Genesis's run status that the session publishes and keeps up to
-date as a deep run's plan changes (`passRunPage.js`); the pages themselves stay the Pages subsystem's.
+date as a deep run's plan changes (`passRunPage.js`), and publishes itself, with its link in the chat, when a Master
+pass's first deep-run plan is written; the pages themselves stay the Pages subsystem's.
 
 ### Source
 - Directory `packages/vibe64-terminals`

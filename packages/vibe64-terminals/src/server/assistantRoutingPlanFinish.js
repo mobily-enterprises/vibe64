@@ -4,7 +4,7 @@ import { rememberAfterPlanBase } from "./afterPlanBase.js";
 import { assistantAutoSaveNotice } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { automaticSaveWait } from "./automaticSaveWait.js";
 import { endWithPlan, noticeKey, read, savesAutomatically, wasPlanStep } from "./assistantRoutingRequests.js";
-import { endedMasterPass, masterPassRecordNote } from "./masterPassRecord.js";
+import { endedMasterPass, MASTER_PASS_TASK, masterPassPageNote, masterPassRecordNote } from "./masterPassRecord.js";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -182,8 +182,21 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, f
     return { ...finish, note: masterPassRecordNote(finish, state) };
   }
 
+  /**
+   * A Master pass's live page, published as it started (passRunPage.js's deepRunPlanChanged): its link joins the chat of
+   * the session's request while that request is still the Master pass.
+   * @param {object} context the session's context
+   * @param {{ title: string, link: string }} page
+   */
+  async function masterPassPageShown(context, page) {
+    const state = await read(context.runtime.store, context.session.sessionId);
+    if (state?.task !== MASTER_PASS_TASK) return;
+    await records.writeNotice(context, state, { messageId: `assistant-master-pass-page:${noticeKey(state)}`, text: masterPassPageNote(page) });
+  }
+
   return Object.freeze({
     masterPassEnded,
+    masterPassPageShown,
     retryMasterPassRecord,
     archiveCompletedPlan,
     finishPlan,

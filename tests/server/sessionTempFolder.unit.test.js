@@ -431,3 +431,32 @@ test("a top-level folder holding a program is kept whole while any of its files 
   assert.equal(await readFile(path.join(session, "tool-today/share/never-read.dat"), "utf8"), "x", "kept whole while used today");
   assert.equal(await exists(path.join(session, "tool-idle")), false, "removed whole once nothing in it was used");
 });
+
+// npm finds its cache's content through its index (`_cacache/index-v5`), and an entry whose content went makes it fail
+// ("Invalid response body while trying to fetch ...: ENOENT", v64tests-1, 19 Dec 2026): once content goes, its index goes.
+test("an npm cache that loses content unused for a day loses its index with it; one whose content is in use keeps it", async (t) => {
+  const root = await withRoot(t);
+  const nowMs = Math.floor(Date.now() / 1000) * 1000;
+  const old = new Date(nowMs - 2 * 86_400_000);
+  const recent = new Date(nowMs - 60_000);
+  const session = path.join(root, "v64s-0123456789ab");
+  const write = async (file, atime) => {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "x");
+    await utimes(file, atime, old);
+  };
+  // The index entry was read today; the content it names was not.
+  await write(path.join(session, "npm/_cacache/content-v2/sha512/3a/06/old-tarball"), old);
+  await write(path.join(session, "npm/_cacache/index-v5/11/22/entry"), recent);
+  await write(path.join(session, "npm/_cacache/content-v2/sha512/4b/07/today-tarball"), recent);
+  // Another npm cache, all of it used today.
+  await write(path.join(session, "npm-busy/_cacache/content-v2/sha512/5c/08/tarball"), recent);
+  await write(path.join(session, "npm-busy/_cacache/index-v5/33/44/entry"), recent);
+
+  const result = await expireSessionTempFiles({ temporaryRoot: root });
+  assert.deepEqual(result.issues, []);
+  assert.equal(await exists(path.join(session, "npm/_cacache/content-v2/sha512/3a/06/old-tarball")), false);
+  assert.equal(await exists(path.join(session, "npm/_cacache/index-v5")), false, "the index of a cache that lost content goes");
+  assert.equal(await exists(path.join(session, "npm/_cacache/content-v2/sha512/4b/07/today-tarball")), true);
+  assert.equal(await exists(path.join(session, "npm-busy/_cacache/index-v5/33/44/entry")), true, "an untouched cache keeps its index");
+});

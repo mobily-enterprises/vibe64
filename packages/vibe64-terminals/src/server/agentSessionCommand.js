@@ -190,6 +190,19 @@ function agentCommandResult(execution, exitCode, output) {
   return { execution, exitCode, ok, output, stderr: ok ? "" : output, stdout: ok ? output : "" };
 }
 
+/**
+ * A deep run's plan change updates the session's pass-run pages, when it has any, at most every 30 s; a Master pass
+ * request's first one publishes its page, and the chat shows the link. Never fails, and never waited on.
+ */
+async function followDeepRunPlan({ passRunPages, notePassRunPage, logger }, sessionId, sourceRoot, request) {
+  try {
+    const page = await passRunPages.deepRunPlanChanged({ sessionId, sourceRoot, request });
+    if (page) await notePassRunPage(sessionId, page);
+  } catch (error) {
+    logger.warn({ sessionId, error: error?.message }, "The Master pass page's link could not join the chat.");
+  }
+}
+
 /** Whether a plan command writes a deep run's plan, whose session's pass-run page then follows it. */
 const deepRunPlanChange = (input) => ["new", "write"].includes(input.operation) && /^\s*Deep run:/mu.test(String(input.text || ""));
 
@@ -235,6 +248,10 @@ const deepRunPlanChange = (input) => ["new", "write"].includes(input.operation) 
  * @param {() => number} [dependencies.now] the clock a command's duration for its repeats is read from
  * @param {object} [dependencies.databaseServerScan] tests' own /proc, cgroup root and interval for the database server watch
  * @param {number} [dependencies.commandTimeoutMs] an agent command's limit; tests give a shorter one
+ * @param {ReturnType<typeof import("./passRunPage.js").createPassRunPages>} [dependencies.passRunPages] the session's
+ *   pass-run pages, which a deep run's plan change keeps current
+ * @param {(sessionId: string, page: object) => Promise<unknown>} dependencies.notePassRunPage shows a Master pass's
+ *   new page's link in the chat (routing's noteMasterPassPage)
  */
 function createAgentSessionCommandService({
   listProjectSessions,
@@ -268,7 +285,8 @@ function createAgentSessionCommandService({
   databaseServerScan = {},
   commandTimeoutMs = AGENT_SESSION_COMMAND_TIMEOUT_MS,
   deepRunHomes = { claudeConfigRoot: () => "", codexHome: "" },
-  passRunPages = NO_PASS_RUN_PAGES
+  passRunPages = NO_PASS_RUN_PAGES,
+  notePassRunPage
 }) {
   const projectBinding = createAgentCommandProjectBinding(project, {
     sessionRequired: ["Vibe64 session command binding is incomplete.", "vibe64_agent_session_command_binding_required"],
@@ -575,9 +593,8 @@ function createAgentSessionCommandService({
           if (!String(error?.code || "").startsWith("vibe64_assistant_plan_start_")) throw error;
         });
       }
-      // A deep run's plan change updates the session's pass-run page, when it has one, at most every 30 s; never waited on.
       const runSession = deepRunPlanChange(input) && { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId };
-      if (runSession) void passRunPages.refreshSoon({ sessionId, sourceRoot: sessionSourcePath(runSession) });
+      if (runSession) void followDeepRunPlan({ passRunPages, notePassRunPage, logger }, sessionId, sessionSourcePath(runSession), request);
       if (input.operation === "new") await rememberAfterPlanBase(store, { ...descriptor, sessionId });
       if (input.operation === "reopen") await rememberAfterPlanBase(store, { ...descriptor, sessionId }, { onlyWhenUnset: true });
       if (!["read", "history"].includes(input.operation)) await publishSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice || "" } });

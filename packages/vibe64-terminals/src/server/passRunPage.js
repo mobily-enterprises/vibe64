@@ -3,14 +3,20 @@
 // other, every change and open questions). The status lives in the session's Git directory, which a page's scheduled
 // refresh (a fresh checkout of the saved project) never sees, so the session sends it: the command publishes a run's page
 // once and afterwards replaces its data, and a deep run's plan change updates each page that exists, at most every 30 s
-// (a change inside them is sent once they pass).
+// (a change inside them is sent once they pass). A Master pass needs no command: the first deep-run plan of a Master
+// pass request publishes the session's Master pass page (or brings the one it has up to date), once per request, and
+// the chat shows its link, with no AI step (deepRunPlanChanged).
 import { readFile } from "node:fs/promises";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
 
+import { MASTER_PASS_TASK } from "./masterPassRecord.js";
+
 // Where the session keeps its pages' ids, one per run (`{ "master-pass": "<page id>", ... }`), beside its other host
 // metadata, never in the source.
 const PAGES_METADATA = "pass_run_pages";
+// The Master pass request whose page the chat last showed: a later deep-run plan of the same request shows none.
+const ANNOUNCED_METADATA = "pass_run_page_master_pass";
 const REFRESH_MIN_INTERVAL_MS = 30_000;
 const RUN_NAME = /^[a-z][a-z0-9-]{0,40}$/u;
 const PAGE_FILE = new URL("./passRunPage/index.html", import.meta.url);
@@ -21,7 +27,8 @@ Publishes a page everyone on the project can open that shows this session's pass
 state, how far behind it is, its runs and catch-ups, passes undoing each other, every change with its pass and files,
 and open questions. It reads Genesis's run status (genesis inspect run), the Master pass's unless --run names a pass;
 each run has a page of its own. The first call for a run publishes its page and prints its link; later calls update its
-data. Once a page exists, Vibe64 also updates it after each change to a deep run's plan, at most every 30 seconds.`;
+data. Once a page exists, Vibe64 also updates it after each change to a deep run's plan, at most every 30 seconds.
+A Master pass's page needs no command: Vibe64 publishes it when the Master pass starts and shows its link in the chat.`;
 
 /** The page's data: Genesis's run status as it is, and when it was read. @param {object} status @param {Date} now */
 function passRunPageData(status, now) {
@@ -111,9 +118,34 @@ function createPassRunPages({ readPages, inspectRun, storeFor, pageAuthor, logge
     }
   }
 
+  /**
+   * After a deep run's plan changes, for the session's routing request: the first change of a Master pass request
+   * publishes the session's Master pass page, or updates the one it has, and answers it for the chat to show; any other
+   * change updates the pages that exist (refreshSoon) and answers null. It never fails its caller; a failure is logged.
+   * @param {{ sessionId: string, sourceRoot: string, request: { task?: string, messageId?: string } | null }} change
+   * @returns {Promise<object | null>} the page, when this Master pass request's page is new to the chat
+   */
+  async function deepRunPlanChanged({ sessionId, sourceRoot, request }) {
+    const messageId = request?.task === MASTER_PASS_TASK ? request.messageId : "";
+    try {
+      const store = await storeFor(sessionId);
+      if (!messageId || await store.readMetadataValue(sessionId, ANNOUNCED_METADATA) === messageId) {
+        await refreshSoon({ sessionId, sourceRoot });
+        return null;
+      }
+      const page = await publish({ sessionId, sourceRoot, run: "master-pass" });
+      await store.writeMetadataValue(sessionId, ANNOUNCED_METADATA, messageId);
+      return page;
+    } catch (error) {
+      logger.warn({ sessionId, error: error?.message }, "The Master pass page could not be published.");
+      return null;
+    }
+  }
+
   return Object.freeze({
     publish,
-    refreshSoon
+    refreshSoon,
+    deepRunPlanChanged
   });
 }
 
@@ -160,7 +192,16 @@ const NO_PASS_RUN_PAGES = Object.freeze({
   publish: async () => {
     throw vibe64Error("The pass-run page is unavailable here.", "vibe64_passes_page_unavailable");
   },
-  refreshSoon: async () => false
+  refreshSoon: async () => false,
+  deepRunPlanChanged: async () => null
 });
 
-export { createPassRunPages, createPassesCommandGroup, NO_PASS_RUN_PAGES, PAGES_METADATA, passRunPageData, REFRESH_MIN_INTERVAL_MS };
+export {
+  ANNOUNCED_METADATA,
+  createPassRunPages,
+  createPassesCommandGroup,
+  NO_PASS_RUN_PAGES,
+  PAGES_METADATA,
+  passRunPageData,
+  REFRESH_MIN_INTERVAL_MS
+};

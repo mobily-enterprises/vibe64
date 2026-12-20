@@ -2892,7 +2892,18 @@ run), and afterwards replaces only their data. The status lives in the session's
 Git directory, which a page's scheduled refresh never sees, so the session
 updates it: after each saved agent plan change that carries a `Deep run:` line,
 each existing page with its own run, never waited for, at most every 30 seconds;
-a change inside them is sent by one update once they pass.
+a change inside them is sent by one update once they pass. A Master pass needs no
+command (`deepRunPlanChanged`): when the session's routing request is a
+`master-pass` one, its first such plan change publishes the Master pass's page,
+or updates the session's existing one, records the request
+(`pass_run_page_master_pass`) so a later change of it only updates, and the
+chat's notice **Master pass started** carries the link
+(`assistantRoutingPlanFinish.js`'s `masterPassPageShown`, through routing's
+`noteMasterPassPage`), with no AI step; a failure is logged and the next plan
+change tries again. The AI's pages guidance (`promptContext.js`) says the page
+exists and that Vibe64 keeps it current, so a request for an overview of the
+run gets its link, never a page of the AI's own or one refreshed with
+`--prompt`.
 
 An ended Master pass is recorded in its passes (`masterPassRecord.js`): the
 owner's rule is that interrupting a Master pass saves what it did. However a
