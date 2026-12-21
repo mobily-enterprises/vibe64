@@ -127,6 +127,18 @@ function callerCommitMessage(value) {
 }
 
 /**
+ * What a Save's line says of the AI's recorded message where Save named the commit itself: it described less than this
+ * Save saved, or it was refused, which is never silent (21 Dec 2026, Genesis 2268fc4).
+ * @param {{ recordedMessageOlder?: boolean, recordedMessageRefused?: string }} result
+ */
+const recordedMessageNotes = (result) => [
+  result.recordedMessageOlder === true ? "The commit message recorded for this Save was older than the work, so it was not used." : "",
+  result.recordedMessageRefused
+    ? `Saved with a generated name: the commit message recorded for this Save was refused: ${result.recordedMessageRefused}.`
+    : ""
+];
+
+/**
  * A session's work, in its own repository and its connected copies: its
  * current changes, the Save that publishes them, the Update that rebases them
  * onto the saved versions, and a pull request for them.
@@ -427,10 +439,7 @@ function createSessionWork({
             message: [
               savedMessage,
               unsavedMessage,
-              // The AI's recorded message described less than this Save saved, so its commits were named as without one.
-              result.recordedMessageOlder === true
-                ? "The commit message recorded for this Save was older than the work, so it was not used."
-                : "",
+              ...recordedMessageNotes(result),
               ...(result.connected || []).map(copy => `[Connected] ${copy.name} saved at ${copy.saveCommit.slice(0, 12)}.`)
             ].filter(Boolean).join("\n"),
             status: "ready"

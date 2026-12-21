@@ -122,11 +122,15 @@ says **The commit message recorded for this Save was older than the work, so it
 was not used.** The AI's own save tells the AI the same, so it records the
 message after its last edit next time. Nothing else changes: Save still saves
 all the work, and the old message is cleared. The AI refuses itself a generic subject (such as
-**Update files**), a subject with control characters, quotes, a list mark or a
-trailing full stop, a subject longer than 72 characters, a body not set apart
-by a blank line or longer than 6000 characters, or a body with control
-characters other than line breaks: nothing is recorded, and it writes the
-message again. Save does not keep the message of a commit the AI makes itself.
+**Update files**), a subject with control characters, a subject wrapped whole in
+quotes (quoted words inside it are fine), a list mark or a trailing full stop, a
+subject longer than 72 characters, a body not set apart by a blank line or
+longer than 6000 characters, or a body with control characters other than line
+breaks: nothing is recorded, the refusal names the exact problem (such as **is
+81 characters; at most 72**), and it writes the message again. If a Save runs
+before it does, Save names the commit itself and says so: **Saved with a
+generated name: the commit message recorded for this Save was refused: …**,
+never silently. Save does not keep the message of a commit the AI makes itself.
 
 When no message is recorded, such as for your own edits, Save's Helper names
 the commit from the changed files' names alone, as before. If assistant naming

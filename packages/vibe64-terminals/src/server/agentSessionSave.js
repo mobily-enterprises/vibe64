@@ -155,7 +155,8 @@ function savedBy(result) {
     regeneratedFiles: (result.refreshedPaths || []).slice(0, LISTED_FILE_LIMIT),
     unsavedFileCount: result.unsavedPathCount || 0,
     onSavedVersion: result.reconciled === true,
-    ...(result.recordedMessageOlder === true ? { recordedMessageOlder: true } : {})
+    ...(result.recordedMessageOlder === true ? { recordedMessageOlder: true } : {}),
+    ...(result.recordedMessageRefused ? { recordedMessageRefused: result.recordedMessageRefused } : {})
   };
 }
 
@@ -171,6 +172,9 @@ function savedLines(saved) {
     saved.onSavedVersion ? "" : "A Git commit was made in this session while Save ran, so the session stays on that commit, with every change kept.",
     saved.recordedMessageOlder
       ? "The commit message you recorded was older than the work, so Save named the commit itself: record it after your last edit."
+      : "",
+    saved.recordedMessageRefused
+      ? `Saved with a generated name: your commit message was refused: ${saved.recordedMessageRefused}. Record a valid one before the next Save.`
       : ""
   ].filter(Boolean).join(" ");
 }

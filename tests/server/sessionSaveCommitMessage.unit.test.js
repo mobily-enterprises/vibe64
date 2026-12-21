@@ -218,3 +218,26 @@ test("the session's AI's commit message is a subject, then a blank line and a bo
     assert.throws(() => sessionSaveStory(message), { code }, JSON.stringify(message));
   }
 });
+
+// 21 Dec 2026, Genesis's main: bc751fc's recorded subject was refused for its length, 2268fc4's for a quoted word at its
+// end, each with the same general rule, and Save committed a generated subject. Quoted words are ordinary commit wording:
+// only a subject wrapped whole in quotes is refused, and each refusal names its exact problem so the AI rewrites it.
+test("a subject is refused for its exact problem, named, and quoted words inside it are ordinary wording", () => {
+  for (const subject of ['Requests drop "deeply"', '"since commit" runs are full runs', "Accept `deep` runs", "Keep the user's 'old' word"]) {
+    assert.equal(sessionSaveStory(subject), subject);
+  }
+  for (const [message, reason] of [
+    ["x".repeat(81), /subject is 81 characters; at most 72/u],
+    ['"Requests drop deeply"', /subject is wrapped in quotes/u],
+    ["Fix the PATH.", /subject ends with a full stop/u],
+    ["- Fix the PATH", /subject starts with a list or heading mark/u],
+    ["", /has no subject/u]
+  ]) {
+    assert.throws(() => sessionSaveStory(message), (error) => {
+      assert.equal(error.code, "vibe64_session_save_message_subject_invalid");
+      assert.match(error.message, reason);
+      assert.match(error.message, /Nothing was recorded\./u);
+      return true;
+    }, message);
+  }
+});

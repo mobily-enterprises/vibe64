@@ -16,6 +16,8 @@ const MAX_COMMIT_BODY_LENGTH = 6000;
 // The session metadata value holding the commit message its AI recorded for the next Save, with each repository's
 // work (`trees`, by its earlier name: the checkpoint's `sessionWork`, what the session changes from its saved version).
 const SESSION_SAVE_MESSAGE_METADATA = "session_save_message";
+// Why the AI's last recorded message was refused, until a Save says so or a message is recorded after it.
+const SESSION_SAVE_MESSAGE_REFUSED_METADATA = "session_save_message_refused";
 // The session's own repository among the trees a message was recorded on; each connected copy is there by its name.
 const OWN_REPOSITORY_TREE = "";
 const MAX_PROMPT_FILES = 40;
@@ -108,16 +110,25 @@ const hasControlCharacters = text => [...text].some((character) => {
   return codePoint <= 31 || codePoint === 127;
 });
 
+/**
+ * What is wrong with a commit subject, in words that name it ("is 81 characters; at most 72"), or "" when it may be
+ * used. Quoted words inside a subject are ordinary commit wording; only a subject wrapped whole in quotes is refused
+ * (21 Dec 2026: `Requests drop "deeply"` was refused, and its Save committed a generated subject).
+ * @param {string} subject
+ */
+function subjectFault(subject) {
+  if (!subject) return "is empty";
+  if (subject.length > MAX_COMMIT_SUBJECT_LENGTH) return `is ${subject.length} characters; at most ${MAX_COMMIT_SUBJECT_LENGTH}`;
+  if (hasControlCharacters(subject)) return "has control characters";
+  if (/^([`'"])(?:(?!\1).)*\1$/u.test(subject)) return "is wrapped in quotes";
+  if (/^[-*#]\s/u.test(subject)) return "starts with a list or heading mark";
+  if (/\.$/u.test(subject)) return "ends with a full stop";
+  return "";
+}
+
 /** Why a commit subject is refused, as an error code suffix, or "" when it may be used. */
 function subjectProblem(subject) {
-  if (
-    !subject ||
-    subject.length > MAX_COMMIT_SUBJECT_LENGTH ||
-    hasControlCharacters(subject) ||
-    /^([`'"]|[-*#]\s)/u.test(subject) ||
-    /([`'"])$/u.test(subject) ||
-    /\.$/u.test(subject)
-  ) return "subject_invalid";
+  if (subjectFault(subject)) return "subject_invalid";
   return /^(save( vibe64)? work|update files|changes)$/iu.test(subject) ? "generic" : "";
 }
 
@@ -151,25 +162,26 @@ function sessionSaveStory(value) {
   const body = bodyLines.join("\n").trim();
   const problem = subjectProblem(subject.trim());
   if (problem === "generic") {
-    throw commitMessageError(
+    throw Object.assign(commitMessageError(
       "The commit message's subject is generic: say what changed. Nothing was recorded.",
       "vibe64_session_save_message_generic"
-    );
+    ), { fault: "its subject is generic" });
   }
   if (problem || subject !== subject.trim()) {
-    throw commitMessageError(
-      `The commit message's first line must be its subject: one line of at most ${MAX_COMMIT_SUBJECT_LENGTH} ` +
-        "characters, without quotes, a list or heading mark, or a trailing full stop. Nothing was recorded.",
+    const fault = !text ? "has no subject" : subject !== subject.trim() ? "subject starts or ends with spaces" : `subject ${subjectFault(subject.trim())}`;
+    throw Object.assign(commitMessageError(
+      `The commit message ${fault}: its first line is its subject, one line of at most ${MAX_COMMIT_SUBJECT_LENGTH} ` +
+        "characters, not wrapped in quotes, with no list or heading mark and no trailing full stop. Nothing was recorded.",
       "vibe64_session_save_message_subject_invalid"
-    );
+    ), { fault: fault.replace(/^subject /u, "its subject ") });
   }
   if (separator !== undefined && (separator.trim() || !body || body.length > MAX_COMMIT_BODY_LENGTH ||
     hasControlCharacters(body.replace(/\n/gu, "")))) {
-    throw commitMessageError(
+    throw Object.assign(commitMessageError(
       "After the subject, the commit message needs one blank line, then a body of at most " +
         `${MAX_COMMIT_BODY_LENGTH} characters without control characters other than line breaks. Nothing was recorded.`,
       "vibe64_session_save_message_body_invalid"
-    );
+    ), { fault: "its body is not one blank line after the subject, then text of at most " + `${MAX_COMMIT_BODY_LENGTH} characters` });
   }
   return body ? `${subject}\n\n${body}` : subject;
 }
@@ -197,9 +209,17 @@ function savedRecord(stored) {
  * @param {() => Promise<Record<string, string>>} captureTrees
  */
 async function recordSessionSaveMessage(store, sessionId, value, captureTrees) {
-  const message = sessionSaveStory(value);
+  let message;
+  try {
+    message = sessionSaveStory(value);
+  } catch (error) {
+    // A refused message is never lost silently: the next Save that names its commit itself says why (sessionSaveMessage).
+    await store.writeMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_METADATA, error.fault || error.message);
+    throw error;
+  }
   const trees = await captureTrees();
   await store.writeMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA, JSON.stringify({ message, trees }));
+  await store.deleteMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_METADATA);
   return message;
 }
 
@@ -227,6 +247,7 @@ async function recordedSessionSaveMessage(store, sessionId) {
  */
 async function sessionSaveMessage(store, sessionId, callerMessage, repositories) {
   const stored = callerMessage ? "" : await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA);
+  const refused = await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_METADATA) || "";
   const record = stored ? savedRecord(stored) : null;
   const sameRepositories = record &&
     JSON.stringify(Object.keys(record.trees).sort()) === JSON.stringify([...repositories].sort());
@@ -250,7 +271,14 @@ async function sessionSaveMessage(store, sessionId, callerMessage, repositories)
       if (stored && await store.readMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA) === stored) {
         await store.deleteMetadataValue(sessionId, SESSION_SAVE_MESSAGE_METADATA);
       }
-      return older ? { ...result, recordedMessageOlder: true } : result;
+      if (refused) await store.deleteMetadataValue(sessionId, SESSION_SAVE_MESSAGE_REFUSED_METADATA);
+      // The AI's last message was refused and Save named its commit itself: it says why (21 Dec 2026).
+      const named = !callerMessage && !(record && !older);
+      return {
+        ...result,
+        ...(older ? { recordedMessageOlder: true } : {}),
+        ...(refused && named ? { recordedMessageRefused: refused } : {})
+      };
     }
   };
 }
@@ -347,6 +375,7 @@ const __testables = Object.freeze({ normalizeSessionSaveCommitMessage, sessionSa
 export {
   OWN_REPOSITORY_TREE,
   SESSION_SAVE_MESSAGE_METADATA,
+  SESSION_SAVE_MESSAGE_REFUSED_METADATA,
   cleanupSessionSaveCommitMessage,
   generateSessionSaveCommitMessage,
   nameSessionSave,

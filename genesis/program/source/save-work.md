@@ -655,8 +655,17 @@ child's `save-checkpoint`, through the session's Git execution;
 `recordSessionSaveMessage` in `serviceSessionWork.js`). `sessionSaveStory`
 (`sessionSaveCommitMessage.js`) checks it before anything is recorded: a subject
 held to the Quick helper's rules (at most 72 characters, no control characters,
-quotes, list or heading mark or trailing full stop, generic wording refused with
-`vibe64_session_save_message_generic`), then optionally a blank line and a body
+not wrapped whole in quotes, though quoted words inside it are ordinary wording,
+no list or heading mark or trailing full stop, generic wording refused with
+`vibe64_session_save_message_generic`), each refusal naming its exact fault
+(`subjectFault`: "is 81 characters; at most 72", "is wrapped in quotes").
+A refused message is kept as its fault (`SESSION_SAVE_MESSAGE_REFUSED_METADATA`)
+until a message is recorded after it or a Save names its commit itself, whose
+result's `recordedMessageRefused` adds **Saved with a generated name: the commit
+message recorded for this Save was refused: <fault>.** to Save's status line and
+`vibe64-helper session save`'s answer (21 Dec 2026, Genesis 2268fc4: a refused
+message and a Save run straight after it committed a generated subject without
+a word), then optionally a blank line and a body
 of at most 6000 characters whose only control characters are line breaks
 (`vibe64_session_save_message_body_invalid`). Every Save, whether its button,
 `vibe64-helper session save` or automatic save starts it, reads it when no

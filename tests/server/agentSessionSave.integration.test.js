@@ -147,8 +147,8 @@ test("a Save after the session's AI recorded its message commits it word for wor
     ["Update files\n\nSymptom: none.", /subject is generic/u],
     ["Fix the helper's PATH\nSymptom: no blank line.", /one blank line/u],
     ["Fix the helper's PATH\n\nSymptom: \u0007 bell.", /without control characters/u],
-    ["\"Fix the helper's PATH\"", /first line must be its subject/u],
-    ["x".repeat(73), /at most 72/u]
+    ["\"Fix the helper's PATH\"", /subject is wrapped in quotes/u],
+    ["x".repeat(73), /subject is 73 characters; at most 72/u]
   ]) {
     const refused = await p.helpers.alpha(["save-message"], message);
     assert.equal(refused.code, 1, message);
@@ -218,6 +218,29 @@ test("a Save of work changed after the AI recorded its message does not use it, 
   assert.equal(unrecorded.ok, true, unrecorded.error);
   assert.match(await p.canonicalMessage("main"), /^Save work [0-9a-f]{12}$/u);
   assert.equal(unrecorded.recordedMessageOlder, true);
+});
+
+// 21 Dec 2026, Genesis 2268fc4: the AI's save-message was refused and its Save, run straight after, committed a
+// generated subject without a word. A refused message is never lost silently: Save says it named the commit itself, why
+// the AI's message was refused, in its answer and in the chat's Save line.
+test("a Save after the AI's message was refused names the commit itself and says why the message was refused", async (t) => {
+  const p = await twoSessions(t);
+  const { alpha } = p.sessions;
+  await writeFile(path.join(alpha.sourcePath, "shared.txt"), "the work\n");
+  const refused = await p.helpers.alpha(["save-message"], "x".repeat(81));
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.stderr + refused.stdout, /subject is 81 characters; at most 72/u);
+  const saved = await bounded(p.work.saveToCurrentDestination("alpha", { vibe64User: PERSON }), "the Save after a refused message");
+  assert.equal(saved.ok, true, saved.error);
+  assert.match(await p.canonicalMessage("main"), /^Save work [0-9a-f]{12}$/u);
+  assert.match(saved.recordedMessageRefused, /subject is 81 characters; at most 72/u);
+  assert.match(saved.operation.message, /Saved with a generated name: the commit message recorded for this Save was refused: its subject is 81 characters; at most 72\./u);
+  // Once Save said so, the refusal is spent; a message recorded after it is used, with nothing to say.
+  await writeFile(path.join(alpha.sourcePath, "shared.txt"), "more work\n");
+  assert.equal((await p.helpers.alpha(["save-message"], "Describe more work")).code, 0);
+  const next = await bounded(p.work.saveToCurrentDestination("alpha", { vibe64User: PERSON }), "the next Save");
+  assert.equal(await p.canonicalMessage("main"), "Describe more work");
+  assert.equal(next.recordedMessageRefused, undefined);
 });
 
 // Issue #322, 16 Dec 2026: a Save behind main updates first, and Update brings other sessions' work into the session's
