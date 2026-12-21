@@ -126,6 +126,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import { usePagedCollection } from "@jskit-ai/http-web/client/composables/usePagedCollection";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
+import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import Vibe64DashboardPageHeader from "@/components/studio/Vibe64DashboardPageHeader.vue";
 import { scopedDevelopmentApiUrl } from "@/lib/studioUrls.js";
 import { formatVersionDate } from "@/lib/vibe64RepositoryVersionLabels.js";

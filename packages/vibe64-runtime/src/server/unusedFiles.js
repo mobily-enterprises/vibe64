@@ -1,5 +1,6 @@
-import { lstat, readdir, rm, rmdir, stat, unlink } from "node:fs/promises";
+import { lstat, readdir, rmdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 // What has gone unused for a day goes: one rule for a session's temporary folder (sessionTempFolder.js) and for the
 // caches a host shares between its sessions, whatever stack filled them. A regular file is unused when both its
@@ -171,7 +172,7 @@ async function expireUnusedFiles(folders, { now = Date.now, maxIdleMs = UNUSED_F
     }
   }
   for (const cache of npmCachesLosingContent) {
-    await rm(path.join(cache, "index-v5"), { recursive: true, force: true })
+    await removeTree(path.join(cache, "index-v5"))
       .catch(() => result.issues.push({ code: "npm_cache_index_kept", path: cache }));
   }
   return result;

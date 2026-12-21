@@ -1765,10 +1765,18 @@ test("Colleague reload restores the original uncertain tab record without resend
   assert.equal(restored.status, "uncertain");
   assert.deepEqual(restored.payload, payload);
   assert.equal(view.state.adapter.value.composer.canSend, true);
-  view.state.draft.value = payload.message;
-  assert.equal(view.state.adapter.value.composer.canSend, false, "The uncertain words cannot be resent");
-  view.state.draft.value = "Person A's typed draft";
   assert.equal(nonFocusPosts(view.requests).length, 0, "restoration is not resend");
+  // No turn runs, so Send stays offered for the same words (JSKIT 0.2.230, 20 Dec 2026: a grey Send left a person
+  // stuck); pressing it asks for their receipt first and, with none, never sends them again.
+  view.state.draft.value = payload.message;
+  assert.equal(view.state.adapter.value.composer.canSend, true);
+  await view.state.submit();
+  await flush();
+  assert.deepEqual(nonFocusPosts(view.requests).map(({ url }) => url.replace(/^.*(?=\/deliveries\/)/u, "")),
+    [`/deliveries/${messageId}/inspect`], "The uncertain words cannot be resent");
+  assert.equal(view.state.conversation.runtime.value.delivery.find(messageId).status, "uncertain");
+  view.state.draft.value = "Person A's typed draft";
+  view.requests.length = 0;
   viewer.value = { actorKey: "person-b" };
   await flush();
   assert.equal(view.state.draft.value, "");

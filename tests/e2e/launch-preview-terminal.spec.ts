@@ -4720,7 +4720,9 @@ test("@preview-lifecycle long-running output errors do not push the terminal hos
   await expect(terminalHost).toBeVisible();
   const hostTopBefore = await terminalHost.evaluate((element) => element.getBoundingClientRect().top);
 
-  await expect(page.getByText("No command running.")).toBeVisible();
+  // The stream answers that its run is gone: the output stays, saying the run ended (26ebd9018), and nothing moves.
+  await expect(terminal.locator(".vibe64-terminal-surface__subtitle"))
+    .toHaveText("The run ended. Its output is what was kept.");
   const hostTopAfter = await terminalHost.evaluate((element) => element.getBoundingClientRect().top);
 
   expect(Math.abs(hostTopAfter - hostTopBefore)).toBeLessThan(1);

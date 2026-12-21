@@ -72,6 +72,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import SelectField from "@jskit-ai/http-web/client/components/SelectField";
+import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import { scopedDevelopmentApiUrl } from "@/lib/studioUrls.js";
 import { VIBE64_SESSIONS_API_SUFFIX, vibe64RepositoryApiPath } from "@/lib/vibe64SessionRequestConfig.js";
 

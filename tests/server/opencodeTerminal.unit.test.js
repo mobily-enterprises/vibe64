@@ -3993,74 +3993,60 @@ test("R19 rejected Main B restores A observation without stopping or replaying",
   assert.equal(harness.promptCalls.length, 2);
 });
 
-for (const stopConfirmed of [true, false]) {
-  test(`R19 unknown Main B retains its exact input and original Stop recovery: ${stopConfirmed ? "confirmed" : "unconfirmed"}`, { timeout: 15000 }, async (t) => {
-    const response = { messages: [] };
-    const interrupted = [];
-    const created = Date.now();
-    let processExited = stopConfirmed;
-    let nativeB = false;
-    let harness;
-    harness = await controllerHarness({
-      assistantResponses: [response],
-      beforeMessages() {
-        response.messages = [
-          { id: harness.promptCalls[0].input.id, type: "user", text: "A", time: { created } },
-          { id: "r19-unknown-a", type: "assistant", text: "A progress", time: { created: created + 1 } }
-        ];
-        if (nativeB) response.messages.push(
-          { id: harness.promptCalls[1].input.id, type: "user", text: "B", time: { created: created + 2 } },
-          { id: "r19-unknown-b", type: "assistant", text: "Native B was admitted.", finish: "stop",
-            time: { created: created + 3, completed: created + 4 } }
-        );
-      },
-      beforePrompt() {
-        if (harness.promptCalls.length === 2) {
-          nativeB = true;
-          throw Object.assign(new Error("Controlled lost B acknowledgement"), {
-            code: "assistant_opencode_server_request_failed", statusCode: 408
-          });
-        }
-      },
-      interrupt: async id => { interrupted.push(id); return stopConfirmed; },
-      stop: async () => ({ exited: processExited })
-    });
-    t.after(async () => {
-      processExited = true;
-      await harness.controller.closeAllForProject();
-      await rm(harness.root, { recursive: true, force: true });
-    });
-    const first = await harness.controller.sendMessage("session-1", { message: "A", messageId: "r19-unknown-first" });
-    const result = await harness.controller.sendMessage("session-1", { message: "B", messageId: "r19-unknown-latest" });
-    assert.equal(result.delivered, false);
-    assert.equal(result.code, "vibe64_opencode_server_request_failed");
-    const owner = harness.controller.prepareConversationHost("session-1", {}, "activity").native.owner;
-    const tracked = [...owner.turns.values()].find(turn => turn.threadId === first.thread.id);
-    assert.equal(tracked.inputMessageId, harness.promptCalls[1].input.id, "Unknown ACK must not restore A as if B were rejected.");
-    assert.deepEqual(interrupted, [first.thread.id]);
-    assert.deepEqual(harness.userMessages.map(message => message.messageId), ["r19-unknown-first"]);
-    assert.equal(harness.promptCalls.length, 2);
-    assert.equal(harness.agentRunEvents.some(({ run }) => run.state === "completed"), false);
-    const state = await harness.controller.sessionState("session-1");
-    assert.equal(state.turn.active, !stopConfirmed);
-    assert.equal(state.turn.status, "observation_lost");
-    if (stopConfirmed) {
-      assert.equal(harness.processStops.length, 0, "Confirmed native Stop retains the shared server.");
-      const admission = await harness.controller.inspectMessageAdmission("session-1", {
-        messageId: "r19-unknown-latest", threadId: first.thread.id
-      });
-      assert.equal(admission.admission, "accepted");
-      assert.equal(admission.turnId, harness.promptCalls[1].input.id);
-    } else {
-      assert.equal(harness.processStops.length, 1);
-      await assert.rejects(harness.controller.sendMessage("session-1", {
-        message: "Must not overlap", messageId: "r19-unknown-next"
-      }), /could not be verified/);
-      assert.equal(harness.promptCalls.length, 2, "An unconfirmed Stop must not dispatch another prompt.");
-      assert.equal((await harness.controller.sessionState("session-1")).turn.active, true);
-    }
+// An unknown acknowledgement of steer B marks only B (JSKIT assistant-core 0.2.166, the rule Claude's steers keep too):
+// A's turn goes on unstopped, B keeps its exact input as uncertain, and once the turn ends B's receipt is read from
+// OpenCode, never sent again.
+test("R19 unknown Main B stays uncertain on its own while A goes on, and its receipt is read, never resent", { timeout: 15000 }, async (t) => {
+  const response = { messages: [] };
+  const interrupted = [];
+  const created = Date.now();
+  let nativeB = false;
+  let harness;
+  harness = await controllerHarness({
+    assistantResponses: [response],
+    beforeMessages() {
+      response.messages = [
+        { id: harness.promptCalls[0].input.id, type: "user", text: "A", time: { created } },
+        { id: "r19-unknown-a", type: "assistant", text: "A progress", time: { created: created + 1 } }
+      ];
+      if (nativeB) response.messages.push(
+        { id: harness.promptCalls[1].input.id, type: "user", text: "B", time: { created: created + 2 } },
+        { id: "r19-unknown-b", type: "assistant", text: "Native B was admitted.", finish: "stop",
+          time: { created: created + 3, completed: created + 4 } }
+      );
+    },
+    beforePrompt() {
+      if (harness.promptCalls.length === 2) {
+        nativeB = true;
+        throw Object.assign(new Error("Controlled lost B acknowledgement"), {
+          code: "assistant_opencode_server_request_failed", statusCode: 408
+        });
+      }
+    },
+    interrupt: async id => { interrupted.push(id); return true; },
+    stop: async () => ({ exited: true })
   });
-}
+  t.after(async () => {
+    await harness.controller.closeAllForProject();
+    await rm(harness.root, { recursive: true, force: true });
+  });
+  const first = await harness.controller.sendMessage("session-1", { message: "A", messageId: "r19-unknown-first" });
+  const result = await harness.controller.sendMessage("session-1", { message: "B", messageId: "r19-unknown-latest" });
+  assert.equal(result.delivered, false);
+  assert.equal(result.code, "vibe64_opencode_server_request_failed");
+  assert.deepEqual(interrupted, [], "An uncertain steer never stops A's turn.");
+  assert.equal(harness.processStops.length, 0);
+  assert.equal((await harness.controller.sessionState("session-1")).turn.active, true, "A goes on.");
+  assert.deepEqual(harness.userMessages.map(message => message.messageId), ["r19-unknown-first"]);
+  // The person's Stop ends A's turn; B's receipt is then read from OpenCode, which had it.
+  await harness.controller.interruptTurn("session-1");
+  const admission = await harness.controller.inspectMessageAdmission("session-1", {
+    messageId: "r19-unknown-latest", threadId: first.thread.id
+  });
+  assert.equal(admission.admission, "accepted");
+  assert.equal(admission.turnId, harness.promptCalls[1].input.id, "B keeps its exact native input.");
+  assert.equal(harness.promptCalls.length, 2, "B is never sent twice.");
+});
 
 test("R19 admitted Main B commit failure keeps native identity and never replays", { timeout: 15000 }, async (t) => {
   const response = { messages: [] };

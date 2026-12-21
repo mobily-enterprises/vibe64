@@ -74,6 +74,7 @@ declare module 'vue-router/auto-routes' {
       | '/app/project/[slug]/dashboard'
       | '/app/project/[slug]/dashboard/[sessionTool]'
       | '/app/project/[slug]/dashboard/access/'
+      | '/app/project/[slug]/dashboard/branches/'
       | '/app/project/[slug]/dashboard/changes/'
       | '/app/project/[slug]/dashboard/env/'
       | '/app/project/[slug]/dashboard/health/'
@@ -97,6 +98,7 @@ declare module 'vue-router/auto-routes' {
       { slug: ParamValue<false> },
       | '/app/project/[slug]/dashboard/[sessionTool]'
       | '/app/project/[slug]/dashboard/access/'
+      | '/app/project/[slug]/dashboard/branches/'
       | '/app/project/[slug]/dashboard/changes/'
       | '/app/project/[slug]/dashboard/env/'
       | '/app/project/[slug]/dashboard/health/'
@@ -123,6 +125,13 @@ declare module 'vue-router/auto-routes' {
     '/app/project/[slug]/dashboard/access/': RouteRecordInfo<
       '/app/project/[slug]/dashboard/access/',
       '/app/project/:slug/dashboard/access',
+      { slug: ParamValue<true> },
+      { slug: ParamValue<false> },
+      | never
+    >,
+    '/app/project/[slug]/dashboard/branches/': RouteRecordInfo<
+      '/app/project/[slug]/dashboard/branches/',
+      '/app/project/:slug/dashboard/branches',
       { slug: ParamValue<true> },
       { slug: ParamValue<false> },
       | never
@@ -298,6 +307,7 @@ declare module 'vue-router/auto-routes' {
         | '/app/project/[slug]/dashboard'
         | '/app/project/[slug]/dashboard/[sessionTool]'
         | '/app/project/[slug]/dashboard/access/'
+        | '/app/project/[slug]/dashboard/branches/'
         | '/app/project/[slug]/dashboard/changes/'
         | '/app/project/[slug]/dashboard/env/'
         | '/app/project/[slug]/dashboard/health/'
@@ -323,6 +333,7 @@ declare module 'vue-router/auto-routes' {
         | '/app/project/[slug]/dashboard'
         | '/app/project/[slug]/dashboard/[sessionTool]'
         | '/app/project/[slug]/dashboard/access/'
+        | '/app/project/[slug]/dashboard/branches/'
         | '/app/project/[slug]/dashboard/changes/'
         | '/app/project/[slug]/dashboard/env/'
         | '/app/project/[slug]/dashboard/health/'
@@ -354,6 +365,14 @@ declare module 'vue-router/auto-routes' {
     'src/pages/app/project/[slug]/dashboard/access/index.vue': {
       routes:
         | '/app/project/[slug]/dashboard/access/'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/app/project/[slug]/dashboard/branches/index.vue': {
+      routes:
+        | '/app/project/[slug]/dashboard/branches/'
       views:
         | never
       pathParamNames:
