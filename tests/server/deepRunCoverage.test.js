@@ -486,3 +486,25 @@ test("a run since a commit follows its ranges to where its own changes moved the
   const [client] = (await f.status()).parts;
   assert.deepEqual([client.files, client.readInFull, client.missing], [2, 2, 0]);
 });
+
+// 21 Dec 2026, Genesis 1.10.62: a file new since the run's start commit (uncommitted then) is listed whole, `path:1-N`,
+// and a run that fixes it and commits makes it longer or moves its lines; listed again at check time it is still the
+// whole file, at its length now. It has no old side to follow, so the check asks for the whole file as it is now.
+test("a run since a commit asks for a new file whole, at its length now, after the run's own changes to it", async (t) => {
+  const changes = { files: [{ path: "src/server/fresh.js", ranges: [{ start: 1, end: 5 }] }], fallback: false, share: 0.01 };
+  const plan = [
+    "# Review the changes deeply", "", `Deep run: ${SINCE_REQUEST}`, "",
+    "- [ ] Part 1: the new file", "  Files: `src/server/fresh.js:1-5`",
+    "- [ ] Cross-check against the whole app", ""
+  ].join("\n");
+  const f = await fixture(t, { plan, requestText: `Run ${SINCE_REQUEST}`, changes, committed: true });
+  // The person's new file, then the run's fix to it, committed: three lines added at its top.
+  const lines = Array.from({ length: 5 }, (_, index) => `export const fresh${index + 1} = ${index + 1};`);
+  await writeFile(path.join(f.source, "src/server/fresh.js"), [...["// fixed", "// by", "// the run"], ...lines].join("\n") + "\n");
+  execFileSync("git", ["-C", f.source, "add", "-A"]);
+  execFileSync("git", ["-C", f.source, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "fix"]);
+  await f.read("src/server/fresh.js", { start: 1, limit: 5 });
+  await assert.rejects(f.tick(1), /1 of 1 range\(s\) not read with every line: `src\/server\/fresh\.js:1-5`/u);
+  await f.read("src/server/fresh.js");
+  await f.tick(1);
+});

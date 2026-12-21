@@ -7,6 +7,8 @@
 // is read in full, and only the person accepts a part as it is, with a reason the plan shows. A run since a commit keeps
 // its changed ranges where they were when it started, as its plan names them, and follows each to where the lines are
 // now through Git's diff from the commit it started at (`startCommit`), so the run's own fixes never move a range away.
+// A file new since that commit (an uncommitted file Genesis lists whole, `path:1-N`) has no old side to follow: as
+// Genesis lists it again at check time, it is the whole file at its length now, read in full.
 //
 // A record from release 26 has no window: its reads count from when it started. A record written now still carries the
 // marker's cursors where release 26 reads its own (`reads`), with no reads of its own (`observations`), so release 26
@@ -229,7 +231,10 @@ async function partCounts(plan, files, record, coverage, sources) {
     const file = byPath.get(range ? range.path : entry);
     if (!file?.exists) return true;
     if (!range) return file.status === "full";
-    const map = inventory.has(entry) ? maps.get(range.path) : null;
+    const listed = inventory.has(entry);
+    // New since the run started (no old side in its start commit), listed whole: the whole file as it is now.
+    if (listed && maps.has(range.path) && maps.get(range.path) === null && range.start === 1) return file.status === "full";
+    const map = listed ? maps.get(range.path) : null;
     const from = map ? map(range.start, "start") : range.start;
     // A range whose lines the run deleted has nothing left to read.
     const end = Math.min(map ? map(range.end, "end") : range.end, file.lines);
