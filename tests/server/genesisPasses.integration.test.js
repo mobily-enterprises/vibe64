@@ -122,12 +122,12 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   const headFiles = (await git(["ls-tree", "-r", "--name-only", "HEAD"])).stdout.trim().split("\n").length;
   assert.equal(due.byId.deslop.filesSince, headFiles, "a pass never completed counts every file in HEAD");
   const [whole, since] = due.byId["quality-pass"].runs;
-  assert.deepEqual({ id: whole.id, request: whole.request }, { id: "whole", request: "Quality pass the whole app deeply." });
+  assert.deepEqual({ id: whole.id, request: whole.request }, { id: "whole", request: "Quality pass the whole app." });
   assert.ok(recordCommit.startsWith(since.commit), `${since.commit} is the commit that carries the record`);
   assert.deepEqual(since, {
     id: "since-last",
     label: `Since last completed (${since.commit}, 30 commits)`,
-    request: `Quality pass deeply: the changes since commit ${since.commit}, judged against the whole app.`,
+    request: `Quality pass: the changes since commit ${since.commit}, judged against the whole app.`,
     commit: since.commit,
     commitsSince: 30
   });
@@ -157,7 +157,10 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
       projectRoot: source
     });
     assert.equal(rendered.context.task, id);
-    assert.match(rendered.prompt, new RegExp(`run over the changes since commit ${recordCommit}, the base its request names`, "u"), `${id} ${deep}`);
+    // Genesis 1.10.63: the full run since a commit (sinceBase.deep) is a run since the commit its request names, read
+    // range by range; the lighter run (sinceBase.request) starts from the diff of the base it names.
+    const from = deep ? "the commit its request names" : "the base its request names";
+    assert.match(rendered.prompt, new RegExp(`run over the changes since commit ${recordCommit}, ${from}`, "u"), `${id} ${deep}`);
     assert.doesNotMatch(rendered.prompt, /PASS RECORD|passes done/u, `${id} ${deep}: never recorded as the pass's own run`);
   }
   // From Genesis 1.10.51 a pass's own whole-app run has no record step either: archiving its plan records it.

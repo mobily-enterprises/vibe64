@@ -508,3 +508,21 @@ test("a run since a commit asks for a new file whole, at its length now, after t
   await f.read("src/server/fresh.js");
   await f.tick(1);
 });
+
+// Genesis 1.10.63 (21 Dec 2026) words a pass's runs without "deeply": its whole run is its pass request ("Review the
+// whole app."), its run over the changes "Review: the changes since commit <c>, judged against the whole app.". Both
+// are deep runs Vibe64 gates; the earlier wordings still are.
+test("a run Genesis 1.10.63 words without “deeply” is gated as a deep run, whole or since a commit", async (t) => {
+  const whole = await fixture(t, { plan: PLAN.replace(`Deep run: ${REQUEST}`, "Deep run: Review the whole app.") });
+  await whole.read("src/server/orders.js");
+  await assert.rejects(whole.tick(1), /2 of 3 file\(s\) not read in full/u);
+  await whole.read("README.md");
+  await whole.read("src/server/users.js");
+  await whole.tick(1);
+  const request = `Review: the changes since commit ${SINCE}, judged against the whole app.`;
+  const since = await fixture(t, { plan: sincePlan("`src/client/app.js:1-12`, `src/client/app.js:30-40`").replace(SINCE_REQUEST, request),
+    requestText: `Run ${request}`, changes: SINCE_CHANGES });
+  assert.deepEqual((await since.status()).scope, { kind: "since", commit: SINCE });
+  await since.read("src/client/app.js", { start: 1, limit: 12 });
+  await assert.rejects(since.tick(1), /1 of 2 range\(s\) not read with every line: `src\/client\/app\.js:30-40`/u);
+});

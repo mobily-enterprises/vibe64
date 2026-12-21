@@ -7,11 +7,13 @@ import { parseWorkPlanLines } from "../shared/assistantWorkPlan.js";
 
 const DEEP_RUN_LINE = /^\s*Deep run:\s*(.+?)\s*$/u;
 const FILES_LINE = /^\s+Files:\s*(.*)$/u;
-// Genesis's deep requests: a pass's whole app ("<pass request> deeply.") and the changes since a commit.
-const SINCE_REQUEST = /\bdeeply: the changes since (?:base )?commit ([0-9a-f]{7,64}), judged against the whole app\.?$/iu;
-const WHOLE_REQUEST = /\bdeeply\.$/iu;
+// Genesis's deep requests: a pass's whole app and the changes since a commit. Since Genesis 1.10.63 they say no
+// "deeply" ("Review the whole app.", "Review: the changes since commit <c>, judged against the whole app."); the
+// earlier wording ("<pass request> deeply.", "<Pass> deeply: the changes since (base) commit <c>, …") still reads.
+const SINCE_REQUEST = /(?:\bdeeply)?: the changes since (?:base )?commit ([0-9a-f]{7,64}), judged against the whole app\.?$/iu;
+const WHOLE_REQUEST = /(?:\bdeeply|\bthe whole app)\.$/iu;
 // Wording only a deep run's plan carries: Genesis starts its checklist with the run's request.
-const DEEP_WORDING = /\bdeeply[.:]/iu;
+const DEEP_WORDING = /\bdeeply[.:]|: the changes since (?:base )?commit [0-9a-f]{7,64}, judged against the whole app/iu;
 const MARKS = Object.freeze({ " ": 0, "~": 1, x: 2, X: 2 });
 const ITEM_MARK = /^\s*(?:[-*+]|\d+[.)]) \[([ xX~])\] /u;
 

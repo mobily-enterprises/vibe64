@@ -729,7 +729,7 @@ test.describe("direct chat", { tag: "@smoke" }, () => {
           await page.screenshot({ path: testInfo.outputPath(`passes-run-${viewport.width}-${theme}.png`), animations: "disabled" });
           await choose.getByRole("button", { name: "Run", exact: true }).click();
           await expect.poll(() => hintRealtime.state.messages.length).toBe(1);
-          const request = "Quality pass deeply: the changes since commit abc1234, judged against the whole app.";
+          const request = "Quality pass: the changes since commit abc1234, judged against the whole app.";
           expect(hintRealtime.state.messages[0]).toEqual(expect.objectContaining({ message: request, genesisTask: "quality-pass" }));
           await expect(list).toHaveCount(0);
           await expect(page.getByText(request, { exact: true })).toBeVisible();

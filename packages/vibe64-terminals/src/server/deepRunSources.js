@@ -17,11 +17,19 @@ import { listSessionPasses } from "./planPasses.js";
  */
 function isReviewRun(review, request, scope) {
   if (!review) return false;
-  const asked = request.toLowerCase();
-  if ((review.runs || []).some((run) => run.request.toLowerCase() === asked)) return true;
+  const asked = sameRun(request);
+  if ((review.runs || []).some((run) => sameRun(run.request) === asked)) return true;
   const sinceBase = review.sinceBase?.deep;
-  return scope.kind === "since" && typeof sinceBase === "string" && sinceBase.replace("{base}", scope.commit).toLowerCase() === asked;
+  return scope.kind === "since" && typeof sinceBase === "string" && sameRun(sinceBase.replace("{base}", scope.commit)) === asked;
 }
+
+/**
+ * A run's request as one run reads it, whichever Genesis worded it: before 1.10.63 a deep run said "deeply" ("Review the
+ * whole app deeply.", "Review deeply: the changes since base commit …"), since then it doesn't ("Review the whole app.",
+ * "Review: the changes since commit …"), and a plan started with the earlier words still runs (Genesis, 21 Dec 2026).
+ * @param {string} request
+ */
+const sameRun = (request) => String(request).toLowerCase().replace(/ deeply(?=[.:])/gu, "").replace(/ since base commit /gu, " since commit ");
 
 /** Whether the plan's request is a run of the session's Review pass, as Genesis lists the session's passes. */
 async function sessionReviewRun(listPasses, session, request, scope) {

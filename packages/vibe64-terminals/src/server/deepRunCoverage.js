@@ -88,7 +88,7 @@ async function startRecord(plan, sources, coverage) {
     if (!asked.includes(plan.scope.commit.slice(0, 7))) {
       throw planError(
         `This deep run covers only the changes since commit ${plan.scope.commit}, but the person's request does not name ` +
-          "that commit. A deep run's scope is the one the person asked for: run the whole app deeply, or the request " +
+          "that commit. A deep run's scope is the one the person asked for: run the whole app, or the request " +
           "they sent for that commit (Passes sends it). Nothing changed.",
         "vibe64_deep_run_scope_unasked"
       );
@@ -317,7 +317,7 @@ async function gateDeepRunChange({ operation, current, nextText, directory, sour
   if (!next.request) {
     if (next.deepWording) {
       throw planError(
-        "This plan reads like a deep run (Genesis's request says “deeply”) but has no `Deep run:` line. A deep run's plan " +
+        "This plan reads like a deep run (it carries the wording of Genesis's deep requests) but has no `Deep run:` line. A deep run's plan " +
           "starts with a line `Deep run: <the run's request, word for word>` and gives each part an indented `Files:` " +
           "line, so Vibe64 can prove each part was read in full. Nothing changed.",
         "vibe64_deep_run_undeclared"
@@ -331,7 +331,7 @@ async function gateDeepRunChange({ operation, current, nextText, directory, sour
   if (!next.scope) {
     throw planError(
       `The \`Deep run:\` line names “${next.request}”, which is not a deep run's request: it is Genesis's request word ` +
-        "for word, a pass's request ending “deeply.”, or “<pass> deeply: the changes since commit <commit>, judged " +
+        "for word, a pass's request for the whole app (“Review the whole app.”), or “<Pass>: the changes since commit <commit>, judged " +
         "against the whole app.”. Nothing changed.",
       "vibe64_deep_run_request_invalid"
     );

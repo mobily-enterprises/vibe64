@@ -126,8 +126,8 @@ it("each run Genesis offers sends its own request verbatim to Main chat as the p
     expect(send).toHaveBeenLastCalledWith({ message: passRun.request, genesisTask: "quality-pass", passRun: passRun.id, submissionKind: "send" });
     expect(menu.opened).toBe(false);
   }
-  expect(send.mock.calls.map(([input]) => input.message)).toEqual(["Quality pass the whole app deeply.",
-    "Quality pass deeply: the changes since commit abc1234, judged against the whole app."]);
+  expect(send.mock.calls.map(([input]) => input.message)).toEqual(["Quality pass the whole app.",
+    "Quality pass: the changes since commit abc1234, judged against the whole app."]);
   expect(starting).toEqual(["quality-pass:whole", "quality-pass:since-last"]);
   expect(runKey(pass, pass.runs[1])).toBe("quality-pass:since-last");
   expect(state.starting.value).toBe("");
@@ -314,7 +314,7 @@ it("the regular passes show in the order they run, then One-off passes: the Visu
     menu.openRun(menu.groups[1].passes[1]);
     expect([menu.choosing, menu.runTitle, menu.runSubtitle]).toEqual([true, "Run UI masterclass pass", ""]);
     await menu.runChosen();
-    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ message: "UI masterclass pass the whole app deeply.", genesisTask: "ui-masterclass-pass" }));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ message: "UI masterclass pass the whole app.", genesisTask: "ui-masterclass-pass" }));
     expect(menu.selected).toEqual(menu.groups[0].passes.map(({ id }) => id));
     expect(menu.choosing).toBe(false);
   }

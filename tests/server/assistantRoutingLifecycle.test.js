@@ -1347,8 +1347,8 @@ test("several passes run over the whole app or since each last completed, in Gen
   assert.equal(f.sends.length, 1);
   assert.ok(f.sends[0].input.message.endsWith([
     "Run these passes one after another, each to the end before the next, in this order:",
-    "Security pass deeply: the changes since commit abc1234, judged against the whole app.",
-    "Deslop the whole app deeply."
+    "Security pass: the changes since commit abc1234, judged against the whole app.",
+    "Deslop the whole app."
   ].join("\n\n")), f.sends[0].input.message);
 });
 
