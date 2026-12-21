@@ -1504,3 +1504,31 @@ test("a person's message can't pass as another session's: the send route and act
     assert.equal(validated.errors.turnMetadata?.code, "FIELD_NOT_ALLOWED", name);
   }
 });
+
+// 21 Dec 2026, mobilynet: the final check couldn't run (no test machine could take it) and Vibe64's turn explaining it
+// stayed open, polling. The bar read "Waiting for you" with no Retry, and a typed "retry" only steered that turn. Every
+// stop shows its reason and Retry, and plan state has one truth (the owner): while that turn runs it is the state, and
+// Retry waits for it; once it ends the plan needs the person, and Retry (Resume of the waiting plan) runs the check again.
+test("a final check that couldn't run offers Retry: held while the explaining turn runs, then it runs the check again", async (t) => {
+  const runner = hostRunner({ refusal: { reason: "no test machine can take it", part: "unit tests", runId: "c-9" } }, PASSED);
+  const f = await checked(t, runner);
+  const waiting = await waitingOf(f.context);
+  assert.equal(waiting.kind, "check-not-run");
+  const session = () => ({ status: "active", planWaiting: waiting,
+    metadata: { assistant_routing_request: JSON.stringify({ schemaVersion: 8, delivery: "accepted", stage: f.state().stage, status: f.state().status }) } });
+  const retry = (messageId) => f.service.send("session-1", { messageId, message: "Resume", planAction: "resume", submissionKind: "send" }, f.context);
+  assert.equal(f.state().status, "working", "the turn explaining why it couldn't run");
+  assert.deepEqual(sessionWaitsForPerson(session()), { needsPerson: false, waitsFor: "" }, "a running turn is work, not the person's");
+  await assert.rejects(retry("retry-1"), (error) => {
+    assert.deepEqual([error.code, error.delivery], ["vibe64_assistant_routing_plan_resume_turn_active", "not-sent"]);
+    return true;
+  });
+  assert.equal(runner.calls.whole, 1);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual(sessionWaitsForPerson(session()), { needsPerson: true, waitsFor: "Waiting for you: the final check couldn't run" });
+  const answer = await retry("retry-2");
+  assert.equal(answer.verification, "running");
+  await f.service.close();
+  assert.equal(runner.calls.whole, 2, "Retry ran the final check again");
+  assert.equal(await readWorkPlan(f.context), null, "its pass makes the plan Done");
+});

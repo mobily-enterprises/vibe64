@@ -20,7 +20,8 @@ const PROGRESS = Object.freeze({
   lost: "Continuing…",
   check: "Checking…",
   pause: "Pausing…",
-  resume: "Resuming…"
+  resume: "Resuming…",
+  retry: "Retrying…"
 });
 // The secondary action that stops what runs: the composer's Stop while an answer runs, else the running card's (the
 // chat's pressNextStepSecondary); both are the server's one Stop (stopSessionWork).
@@ -113,7 +114,8 @@ const behindLine = (freshness) => freshness?.behind ? freshness.changed.replace(
  * The one next step above Main chat's message box: what waits, why, and the one action that continues it, or what
  * runs. It is the only place that decides whether something waits and what continues it, so the chat shows one
  * action for one waiting thing. Precedence, top wins: a decision (questions, Implement plan); a paused plan, with
- * Resume; a plan waiting for the person, with Pause (their next message carries it on); a delivery left unconfirmed
+ * Resume; a plan waiting for the person, with Retry and Pause (their next message carries it on too), or, while a turn
+ * still runs beside it, that turn with Stop and Retry held until it ends; a delivery left unconfirmed
  * (Check delivery); a request's error, which only says what went wrong (a request never waits: the person's next message
  * goes on, 10 Dec 2026); a goal waiting for Continue; what runs, with Stop, and Pause beside it while a plan works or
  * checks; the progress Vibe64 lost track of; the plan's line. Continue carries on a goal (`goal`) or a turn whose
@@ -212,15 +214,24 @@ function assistantNextStep({
   }
   // The plan waits for the person (shared/planState.js), still on: its line, in short plain words ("Waiting for you:
   // <why>", or "Waiting for: <what>" for the AI's wait for something outside the chat, the owner's choice, 15 Dec 2026),
-  // and that their next message carries it on. No button goes on with it: the message box does. Pause holds it instead.
+  // and that their next message carries it on. Every stop shows its reason and Retry (the owner, 21 Dec 2026), which
+  // goes on with the plan's next step at once (the server's Resume of a waiting plan); Pause holds it instead. While a
+  // turn still runs beside the wait (Vibe64's own turn explaining a final check that couldn't run, or one the person
+  // steered), that turn is the state (one truth, 21 Dec 2026: mobilynet read "Waiting for you" while its turn ran, and a
+  // typed "retry" only steered it): the card shows it with Stop, and Retry is held until it ends.
   // The wait's own message (2 turns without progress, say) is behind More, in Details, where no AI explains it
   // (WAITS_WITHOUT_WHY); a final check's commands, check ids, file lists and error lines stay in the plan's record, for
   // the AI, whose reply says why (the owner, 9 Dec 2026).
   if (planNow?.state === "waiting") {
     const { waiting } = planNow;
     const why = WAITS_WITHOUT_WHY.includes(waiting.kind) ? "" : String(waiting.message || "").trim();
+    const retry = (held) => planControls ? hold("retry", "Retry", held ? { ...options, busy: options.busy || "turn" } : options) : null;
+    if (running) {
+      return { ...facts("running", "$playCircle", `Plan: working · ${waiting.why}`, `Retry is ${HELD_UNTIL.turn}.`), primary: retry(true), secondary: STOP };
+    }
     return {
       ...facts("waiting", "$pending", planWaitingLine(waiting), PLAN_GOES_ON, behindLine(freshness)),
+      primary: retry(false),
       secondary: pause("secondary"),
       details: why
     };

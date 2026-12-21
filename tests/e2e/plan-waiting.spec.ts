@@ -5,8 +5,8 @@ import { mockDirectChatSession } from "./support/base-shell-mocks";
 import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
 import { touchTarget } from "./support/touch-target";
 
-// A plan is on until the person pauses it (15 Dec 2026): there is no Stopped state and no Retry. When the
-// plan can't go on by itself it waits for the person ("Waiting for you: <why>"), and their next message carries it on;
+// A plan is on until the person pauses it (15 Dec 2026): there is no Stopped state. When the plan can't go on by itself
+// it waits for the person ("Waiting for you: <why>"), and Retry (21 Dec 2026), or their next message, carries it on;
 // Pause lets what runs finish and holds the plan, a message then is ordinary chat, and Resume turns it back on. The
 // page's plan is its work-plan read, answered here as the server's record would leave it after each step; the chat
 // sends through the real conversation owner (the status server), which records each message it is given.
@@ -93,11 +93,11 @@ async function sendMessage(page: Page, text: string) {
   await page.getByRole("button", { name: "Send message", exact: true }).click();
 }
 
-/** The card's buttons, by name: exactly these, so no Retry or Continue shows beside them. */
+/** The card's buttons, by name: exactly these, so no Continue, and no other of the plan's actions, shows beside them. */
 async function expectButtons(card: Locator, names: string[]) {
   for (const name of names) await expect(card.getByRole("button", { name, exact: true })).toBeVisible();
-  await expect(card.getByRole("button", { name: /^(Retry|Continue)$/u })).toHaveCount(0);
-  for (const other of ["Pause", "Resume", "Stop"].filter((name) => !names.includes(name))) {
+  await expect(card.getByRole("button", { name: /^Continue$/u })).toHaveCount(0);
+  for (const other of ["Pause", "Resume", "Retry", "Stop"].filter((name) => !names.includes(name))) {
     await expect(card.getByRole("button", { name: other, exact: true })).toHaveCount(0);
   }
 }
@@ -115,7 +115,7 @@ for (const viewport of [{ width: 390, phone: true }, { width: 1280, phone: false
   test.describe(`a plan that waits or is paused at ${viewport.width}px`, () => {
     test.use({ viewport: { width: viewport.width, height: 844 }, hasTouch: viewport.phone, isMobile: viewport.phone });
 
-    test("@plan-waiting a plan whose turn asked a question waits for you with Pause and no Retry, and your reply carries it on", async ({ page }, info) => {
+    test("@plan-waiting a plan whose turn asked a question waits for you with Pause and Retry, and Retry or your reply carries it on", async ({ page }, info) => {
       const world = await planWorld(page, WAITING);
       try {
         await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}?session=${directChatSessionId}`);
@@ -123,9 +123,9 @@ for (const viewport of [{ width: 390, phone: true }, { width: 1280, phone: false
         const card = page.getByTestId("vibe64-next-step");
         await expect(card).toHaveAttribute("data-state", "waiting");
         await expect(card.locator(".vibe64-next-step__headline")).toHaveText(QUESTION);
-        // Pause, a text button, is its one action: the message box is how it goes on, never a Retry.
-        await expectButtons(card, ["Pause"]);
-        await expect(card.locator(".v-btn--variant-flat")).toHaveCount(0);
+        // Retry, the filled next step, and Pause, a text button (every stop shows its reason and Retry, 21 Dec 2026).
+        await expectButtons(card, ["Pause", "Retry"]);
+        await expect(card.locator(".v-btn--variant-flat")).toHaveCount(1);
         await card.getByRole("button", { name: "Show more", exact: true }).click();
         await expect(card.getByText("Your next message carries the plan on.", { exact: true })).toBeVisible();
         await expectFits(page, card, viewport.phone);
@@ -140,12 +140,17 @@ for (const viewport of [{ width: 390, phone: true }, { width: 1280, phone: false
         await dialog.getByRole("button", { name: "Close plan", exact: true }).click();
         await expect(dialog).toHaveCount(0);
 
+        // Retry sends the plan's own action: the server's Resume of the waiting plan, which goes on with its next step.
+        await card.getByRole("button", { name: "Retry", exact: true }).click();
+        await expect.poll(() => world.sent.length).toBe(1);
+        expect(world.sent[0]).toMatchObject({ planAction: "resume" });
+
         // The reply is an ordinary message: no plan action rides with it. The server carries the plan on with it.
         await sendMessage(page, "Use the existing threads table.");
-        await expect.poll(() => world.sent.length).toBe(1);
-        expect(world.sent[0]).toMatchObject({ message: "Use the existing threads table." });
-        expect(world.sent[0]).not.toHaveProperty("planAction");
-        expect(world.sent[0]).not.toHaveProperty("passAction");
+        await expect.poll(() => world.sent.length).toBe(2);
+        expect(world.sent[1]).toMatchObject({ message: "Use the existing threads table." });
+        expect(world.sent[1]).not.toHaveProperty("planAction");
+        expect(world.sent[1]).not.toHaveProperty("passAction");
         world.plan(record());
         world.turn(true);
         await expect(card).toHaveAttribute("data-state", "running");

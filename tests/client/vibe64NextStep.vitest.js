@@ -434,8 +434,9 @@ it("opens the status's tooltip as Material 3 does: on hover and keyboard focus w
   }
 });
 
-// A plan is on until the person pauses it (15 Dec 2026): no Stopped card, no Retry and no Fix it. A plan that can't go
-// on by itself waits for the person, whose next message carries it on; Pause holds it, Resume turns it back on. Its card
+// A plan is on until the person pauses it (15 Dec 2026): no Stopped card and no Fix it. A plan that can't go on by itself
+// waits for the person: Retry, or their next message, carries it on (every stop shows its reason and Retry, the owner,
+// 21 Dec 2026); Pause holds it, Resume turns it back on. Its card
 // is the same one-row card as every other step: a failed check's commands, check ids, file lists and error lines stay in
 // the plan's record, for the AI (8 Dec 2026), whose reply says why (the owner, 9 Dec 2026).
 const FIRST_LINES = ["✖ tests/threads.test.js", "  AssertionError: expected 2 to equal 3", "    at threads.test.js:41:7"];
@@ -463,7 +464,7 @@ const buttonsOf = (html) => [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/but
   .map(([, attributes, inner]) => ({ attributes, label: text(inner).trim() })).filter(({ label }) => label);
 const rows = (html) => html.match(/class="[^"]*\bvibe64-next-step__row\b/gu) || [];
 
-it("shows every waiting plan as the one-row card: its line, Pause, and its message behind More only where no AI says it", async () => {
+it("shows every waiting plan as the one-row card: its line, Pause and Retry, and its message behind More only where no AI says it", async () => {
   for (const width of [360, 1280]) {
     for (const [name, [waiting, headline, withMessage]] of Object.entries(WAITS)) {
       const message = `The wait's own message for ${name}: unit tests (npm test) exited 1; vibe64-helper check follow c-1234.`;
@@ -471,7 +472,8 @@ it("shows every waiting plan as the one-row card: its line, Pause, and its messa
       const label = `${name} at ${width} px`;
       expect([step.state, step.icon, step.headline, step.supporting], label)
         .toEqual(["waiting", "$pending", headline, "Your next message carries the plan on."]);
-      expect([step.primary, step.secondary], label).toEqual([null, { kind: "pause", label: "Pause", progress: "" }]);
+      expect([step.primary, step.secondary], label).toEqual([{ kind: "retry", label: "Retry", enabled: true, waits: "", progress: "" },
+        { kind: "pause", label: "Pause", progress: "" }]);
       const html = await renderStep(step, {}, width);
       expect(html, label).toMatch(/data-state="waiting"/u);
       expect(rows(html), label).toHaveLength(1);
@@ -480,10 +482,11 @@ it("shows every waiting plan as the one-row card: its line, Pause, and its messa
       expect(text(row(html)), label).toContain(headline);
       expect(text(row(html)), label).not.toContain("Your next message carries the plan on.");
       expect(text(more(html)), label).toContain("Your next message carries the plan on.");
-      // Pause stays on the row, one tap away, on a phone too: a text button, never the filled next step. Nothing else.
-      expect(buttonsOf(row(html)).map(({ label: button }) => button), label).toEqual(["Pause"]);
+      // Pause and Retry stay on the row, one tap away, on a phone too: Pause a text button, Retry the filled next step.
+      expect(buttonsOf(row(html)).map(({ label: button }) => button), label).toEqual(["Pause", "Retry"]);
       expect(buttonsOf(row(html))[0].attributes, label).not.toMatch(/v-btn--variant-flat/u);
-      expect(text(html), label).not.toMatch(/Retry|Fix it|Plan stopped/u);
+      expect(buttonsOf(row(html))[1].attributes, label).toMatch(/v-btn--variant-flat/u);
+      expect(text(html), label).not.toMatch(/Fix it|Plan stopped/u);
       // The wait's message: in Details behind More where no AI explains it, never for a final check, a question or the
       // AI's wait for something outside the chat. A final check's error lines and part never reach the card.
       expect(text(more(html)).includes(message), label).toBe(withMessage);

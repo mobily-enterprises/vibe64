@@ -210,8 +210,10 @@ run, the plan waits for you, still on: the card reads **Waiting for you: the
 final check still fails after one fix** (or **the final check couldn't run**),
 and the AI explains in the chat what failed, why, what was tried and what to
 do; the plan keeps the first error lines and where each full log is for it.
-Nothing runs again by itself: your next message carries the plan on, answered
-first. After a failure it is one more fix (the AI is told what failed, fixes
+Nothing runs again by itself: **Retry** on the card, or your next message,
+carries the plan on, a message answered first. While the AI is still
+explaining, the card shows that turn with **Stop**, and **Retry** waits for it
+to end. After a failure it is one more fix (the AI is told what failed, fixes
 it, and the Review and Deslop and the final check run again); after a check
 that couldn't run, the final check runs again.
 A chat can turn the full test suite off with **Run full test suite after plan**
@@ -339,8 +341,9 @@ card above the message box says which: **Plan: working · 2 of 6 built**,
 **Plan: waiting on background commands · the full test suite, part 2 of 4
 (unit tests)**, **Waiting for you: the final check still fails after one fix**,
 **Paused · 2 of 6 built** or **Plan done**. A waiting plan's card says
-**Your next message carries the plan on.**: your next message is the plan's
-next turn, answered first. A final check's wait is explained by the AI in the
+**Your next message carries the plan on.** with **Retry**: Retry goes on with
+the plan's next step at once, and your next message is the plan's next turn,
+answered first. A final check's wait is explained by the AI in the
 chat, and its commands and error lines are the AI's to read (see [When the
 plan waits for you](plan-steps.md#when-the-plan-waits-for-you)).
 While the final check runs, the session is waiting on

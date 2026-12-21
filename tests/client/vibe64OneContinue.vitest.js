@@ -104,10 +104,11 @@ const continues = (buttons) => buttons.filter((label) => /^Continue\b/u.test(lab
 
 it("shows the owner's plan item that stopped when its AI account signed out as the waiting plan, with Pause, and the hints wait", async () => {
   // Seen on 29 Nov 2026: two Continues, on the strip and on the bar under it, for the same waiting step. The plan's own
-  // record says it waits for the person: their next message carries it on, so no Continue and no Retry, only Pause.
+  // record says it waits for the person: Retry, or their next message, carries it on (every stop shows its reason and
+  // Retry, the owner, 21 Dec 2026), and Pause holds it; no Continue.
   const { html, buttons } = await renderChat({ request: OWNER, step: SIGNED_OUT });
   expect(continues(buttons)).toEqual([]);
-  expect(buttons.filter(Boolean)).toEqual(["Pause", "Send"]);
+  expect(buttons.filter(Boolean)).toEqual(["Pause", "Retry", "Send"]);
   expect(plain(html)).toContain("Waiting for you: the AI account is signed out");
   expect(plain(html)).toContain("Your next message carries the plan on.");
   // Nothing runs: the message box offers Send, and nothing offers Stop.
@@ -147,7 +148,7 @@ const WAITING = { ...BUILDING, planState: record({ phase: "checking", waiting: {
 const PAUSED = { ...BUILDING, planState: record({ on: false }) };
 const plain = (html) => html.replace(/<[^>]+>/gu, " ").replaceAll("&#39;", "'").replace(/\s+/gu, " ");
 
-it("shows a waiting plan's line with Pause and nothing else; Pause sends the plan's own action", async () => {
+it("shows a waiting plan's line with Pause and Retry; each sends the plan's own action", async () => {
   const { html, buttons, props, chat, passes } = await renderChat({ step: WAITING });
   expect(chat.nextStep.state).toBe("waiting");
   expect(plain(html)).toContain("Waiting for you: the final check failed");
@@ -155,10 +156,14 @@ it("shows a waiting plan's line with Pause and nothing else; Pause sends the pla
   expect(plain(html)).not.toContain("The plan's final check stopped at its first failing part");
   expect(html).not.toContain("✖ tests/threads.test.js");
   expect(html).not.toContain("vibe64-helper check follow c-1234");
-  // Pause, and the message box's Send, which carries the plan on: no Retry, no Fix it, no Continue, no Stop.
-  expect(buttons.filter(Boolean)).toEqual(["Pause", "Send"]);
+  // Pause, Retry, and the message box's Send, which carries the plan on too: no Fix it, no Continue, no Stop.
+  expect(buttons.filter(Boolean)).toEqual(["Pause", "Retry", "Send"]);
   await chat.pressNextStepSecondary(chat.nextStep.secondary.kind);
   expect(passes.planPause).toHaveBeenCalledOnce();
+  // Retry is the server's Resume of the waiting plan, which goes on with its next step.
+  expect(chat.nextStep.primary.kind).toBe("retry");
+  await chat.sendRoutingAction(chat.nextStep.primary.kind);
+  expect(passes.planResume).toHaveBeenCalledOnce();
   expect(props.conversationRuntime.continueWorkflow).not.toHaveBeenCalled();
   expect(props.sendAgentMessage).not.toHaveBeenCalled();
   expect(props.interruptAgentTurn).not.toHaveBeenCalled();
@@ -170,9 +175,9 @@ it("shows a waiting plan's line with Pause and nothing else; Pause sends the pla
 });
 
 // 7 Dec 2026: a lesson's plan, and one in Fix it with AI, offered no way on; one rule in every Main chat now.
-it("offers a waiting plan's Pause and a paused plan's Resume in a lesson too", async () => {
+it("offers a waiting plan's Pause and Retry and a paused plan's Resume in a lesson too", async () => {
   const waiting = await renderChat({ step: WAITING, purpose: "learning" });
-  expect(waiting.buttons.filter(Boolean)).toEqual(["Pause", "Send"]);
+  expect(waiting.buttons.filter(Boolean)).toEqual(["Pause", "Retry", "Send"]);
   const paused = await renderChat({ step: PAUSED, purpose: "learning" });
   expect(paused.buttons.filter(Boolean)).toEqual(["Resume", "Send"]);
 });
@@ -239,7 +244,7 @@ it("the plan bar says Working, waiting on background commands with the part runn
     const { html, buttons, chat } = await renderChat({ step, running });
     const name = JSON.stringify(step.planState || step.step);
     expect(plain(html), name).toMatch(line);
-    expect(plain(html), name).not.toMatch(/Plan stopped|Retry|Fix it/u);
+    expect(plain(html), name).not.toMatch(step.planState?.waiting ? /Plan stopped|Fix it/u : /Plan stopped|Retry|Fix it/u);
     // Its full test suite runs with no AI turn (on a host's check runner): ▶, Stop and Pause all the same.
     if (step.planState?.phase === "checking" && !step.planState.waiting) {
       expect([chat.nextStep.state, chat.nextStep.icon]).toEqual(["running", "$playCircle"]);

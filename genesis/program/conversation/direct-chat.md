@@ -2689,14 +2689,22 @@ held reason. It reads only the receipt, so it is the same for every engine. Sinc
 person pauses it (`shared/planState.js`; the owner, 7 Dec 2026: "A failure in
 the tests should stop things, with the correct message", 8 Dec 2026: "I just
 want to be able to *talk* about shit", and 14 Dec 2026: "It's insane that it
-asks me to retry"): there is no Stopped card, no Retry and no Fix it, and the
+asks me to retry"): there is no Stopped card and no Fix it, and the
 card reads the plan's view (`workPlanState`: Working, Checking, Waiting for you,
 Paused or Done). A plan waiting for the person (`waiting`, the plan still on)
 is the one-row `waiting` card: its icon (`$pending`), its line in short plain
 words, never a part's internal label (`planWaitingLine`: "Waiting for you:
 <why>", or "Waiting for: <what>" for the AI's wait outside the chat, its
-`waitsFor`), "Your next message carries the plan on." and Pause as its
-secondary action; no button carries it on, the message box does. The wait's
+`waitsFor`), "Your next message carries the plan on.", Retry as its primary
+action (the owner, 21 Dec 2026: every stop shows its reason and Retry), which
+is the server's Resume of a waiting plan (`controlPlan`: with nothing running it
+goes on with the plan's next step as the person's message would; with a turn or
+check running it is refused, unsent), and Pause as its secondary action. While
+a turn runs beside the wait (Vibe64's report turn explaining a final check that
+couldn't run), that turn is the state: a `running` card, "Plan: working ·
+<why>", with Stop and Retry held until it ends, and `sessionWaitsForPerson`
+reads no need of the person until it ends (21 Dec 2026, mobilynet: the bar said
+"Waiting for you" while that turn polled, with nothing to press). The wait's
 own message shows behind More, in Details, only where no AI explains it
 (`WAITS_WITHOUT_WHY` excludes a final check's waits, a question and a wait
 outside the chat): a final check's wait is explained in the AI's report turn's

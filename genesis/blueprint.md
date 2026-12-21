@@ -559,7 +559,7 @@ environment first and writes in its reply what failed, why, what was tried and
 what the person should do, and fixes nothing.
 
 A plan is on until the person pauses it (the owner, 14 Dec 2026: "It's insane
-that it asks me to retry"): there is no Stopped state, no Retry and no Fix it.
+that it asks me to retry"): there is no Stopped state and no Fix it.
 Only the person turns it on (Implement plan, Resume) or off (Pause). While it
 is on, the AI's job is to finish it, and every message the person sends is the
 plan's next turn, which answers them first and then carries on. Where the plan
@@ -570,8 +570,13 @@ couldn't run), the bar says "Waiting for you: <why>" (or "Waiting for: <what>",
 in the AI's words, for something outside the chat), the plan is still on, and
 the person's next message carries it on: after a failed check it is one more
 fix and check, their words first, and a failure after it gets its one automatic
-fix again. The card is one compact row, so it never
-pushes the message box out of view, with Pause beside it. Pause lets the
+fix again. Every stop shows its reason and Retry (the owner, 21 Dec 2026), which
+goes on with the plan's next step at once, as their message would. While a turn
+still runs beside the wait (the AI explaining why the final check couldn't
+run), that turn is the state: the card shows it with Stop, Retry waits for it
+to end, and the session doesn't read as needing the person until it does. The
+card is one compact row, so it never pushes the message box out of view, with
+Pause beside it. Pause lets the
 current turn, or the running check, finish and record its result, and starts
 nothing after it; while paused the bar reads "Paused · 2 of 6 built", messages
 are ordinary chat that can't tick the plan or report it finished, and Resume

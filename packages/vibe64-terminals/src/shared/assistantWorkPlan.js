@@ -475,7 +475,9 @@ function sessionWaitsForPerson(session) {
   // A request never waits (10 Dec 2026): it needs the person only where its AI asked them something, or its next step's
   // delivery waits for Check delivery.
   const request = assistantRoutingRequestForDisplay(session.metadata);
-  return { needsPerson: Boolean(waiting) || request?.awaitingAnswer === true || request?.delivery === "uncertain", waitsFor };
+  // A turn that still runs beside a waiting plan is work, not the person's to answer, until it ends (21 Dec 2026).
+  const turnRuns = request?.status === "working";
+  return { needsPerson: Boolean(waiting) && !turnRuns || request?.awaitingAnswer === true || request?.delivery === "uncertain", waitsFor: turnRuns ? "" : waitsFor };
 }
 
 function workPlanStepLine(step, request, running = false) {

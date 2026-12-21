@@ -487,14 +487,14 @@ watch([() => routingRequest.value?.messageId, () => routingRequest.value?.stage,
   () => routingRequest.value?.delivery], () => routingFeedback.success());
 /**
  * The next step's action: Implement plan, Check delivery, Continue (the goal's, or "Continue." after lost progress), or
- * the plan's Pause and Resume. A request never waits for a Continue of its own (10 Dec 2026), and a plan waiting for the
- * person goes on with their next message (15 Dec 2026).
- * @param {"implement" | "check" | "goal" | "lost" | "pause" | "resume"} action
+ * the plan's Pause, Resume and Retry. A request never waits for a Continue of its own (10 Dec 2026); a plan waiting for
+ * the person goes on with Retry, which is the server's Resume of a waiting plan (21 Dec 2026), or their next message.
+ * @param {"implement" | "check" | "goal" | "lost" | "pause" | "resume" | "retry"} action
  */
 async function sendRoutingAction(action) {
   const request = routingRequest.value;
   // Implement plan at a half-built plan with no request of its own reads the plan viewer's revision.
-  const free = ["goal", "lost", "pause", "resume"].includes(action) || action === "implement" && workPlanViewer.value?.revision;
+  const free = ["goal", "lost", "pause", "resume", "retry"].includes(action) || action === "implement" && workPlanViewer.value?.revision;
   if (routingActionSending.value || !request && !free) return;
   routingActionSending.value = action;
   routingFeedback.success();
@@ -503,10 +503,11 @@ async function sendRoutingAction(action) {
     if (action === "goal") {
       result = await props.conversationRuntime.changeGoal("resume");
       if (result === false) throw new Error(readRefOrGetterValue(props.conversationRuntime.goalState)?.error || "The goal did not continue.");
-    } else if (action === "pause" || action === "resume") {
-      // The plan's own actions, the person's flag: Pause holds it once what runs finishes; Resume turns it back on.
+    } else if (["pause", "resume", "retry"].includes(action)) {
+      // The plan's own actions, the person's flag: Pause holds it once what runs finishes; Resume turns it back on, and
+      // on a waiting plan (Retry) goes on with its next step.
       if (!await (action === "pause" ? passes.planPause() : passes.planResume())) {
-        throw new Error(passes.error.value || `The plan could not be ${action === "pause" ? "paused" : "resumed"}.`);
+        throw new Error(passes.error.value || `The plan could not be ${{ pause: "paused", resume: "resumed", retry: "retried" }[action]}.`);
       }
     } else if (action === "lost") {
       await continueConversation();

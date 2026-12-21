@@ -20,6 +20,7 @@ const checkAction = (fields = {}) => ({ kind: "check", label: "Check delivery", 
 const record = (fields = {}) => ({ schemaVersion: 2, on: true, phase: "building", at: "2026-12-15T09:00:00.000Z", ...fields });
 const waits = (waiting, fields = {}) => record({ waiting: planWaiting(waiting), ...fields });
 const PAUSE = { kind: "pause", label: "Pause", progress: "" };
+const RETRY = { kind: "retry", label: "Retry", enabled: true, waits: "", progress: "" };
 const STOP = { kind: "stop", label: "Stop" };
 
 // A request never waits for a Continue (10 Dec 2026): one that ended says what went wrong and the person's next message
@@ -89,11 +90,11 @@ test("each request that ended says what happened: interrupted, stopped, unconfir
     ["notice", "Stopped before it finished.", "The connection to the AI was lost. Send a message to go on.", null]);
   assert.equal(ended.details, "", "its error is its reason, not repeated under Details");
   // The person's Stop ended it: nothing waits, so no card of its own (its chat's stop entry says who stopped it); a plan
-  // it carried stays on and waits for them in its own record (planState.js): their next message carries it on.
+  // it carried stays on and waits for them in its own record (planState.js): Retry, or their next message, carries it on.
   assert.equal(next({ request: request("review", "pending", { stopped: true }) }), null);
   const stoppedTurn = { ...built, planState: waits({ kind: "ended", why: "you stopped the AI's turn" }) };
   const plan = next({ request: request("review", "pending", { stopped: true }), step: stoppedTurn, planControls: true });
-  assert.deepEqual([plan.state, plan.headline, plan.primary, plan.secondary?.kind], ["waiting", "Waiting for you: you stopped the AI's turn", null, "pause"]);
+  assert.deepEqual([plan.state, plan.headline, plan.primary, plan.secondary?.kind], ["waiting", "Waiting for you: you stopped the AI's turn", RETRY, "pause"]);
   const unconfirmed = next({ request: request("review", "uncertain"), step: built });
   assert.deepEqual([unconfirmed.state, unconfirmed.headline, unconfirmed.primary.label],
     ["unconfirmed", "Did the AI get Review and Deslop?", "Check delivery"]);
@@ -299,18 +300,19 @@ test("a paused plan is its progress with Resume, never held by a turn, and Stop 
 
 // The plan waits for the person, still on: "Waiting for you: <why>" (or, for the AI's wait for something outside the
 // chat, "Waiting for: <what>", the owner's choice, 15 Dec 2026), and under it that their next message carries it on.
-// No Retry, no Fix it: the message box carries it on; Pause holds it. A failed check's message, first lines and log stay
+// Every stop shows its reason and Retry (the owner, 21 Dec 2026), which goes on with the plan's next step at once, as the
+// person's next message does; Pause holds it. A failed check's message, first lines and log stay
 // in the plan's record, for the AI, whose reply says why (the owner, 9 Dec 2026); a wait no AI explains keeps its
 // message in Details.
-test("a waiting plan says why with Pause beside it, its next message carrying it on; no Retry, no Fix it, nothing goes on by itself", () => {
+test("a waiting plan says why with Retry and Pause, its next message carrying it on too; no Fix it, nothing goes on by itself", () => {
   const message = "The plan's final check stopped at its first failing part: unit tests (npm test) exited 1.";
   const failed = { ...built, planState: waits({ kind: "check-failed", why: CHECK_FAILED_AFTER_FIX, message, part: "unit tests",
     firstLines: ["✖ rejects a blank name"], checkId: "c-8" }, { phase: "checking", automaticFix: "used" }) };
   const card = next({ step: failed, planControls: true });
   assert.deepEqual([card.state, card.icon, card.headline, card.supporting, card.details],
     ["waiting", "$pending", "Waiting for you: the final check still fails after one fix", "Your next message carries the plan on.", ""]);
-  assert.deepEqual([card.primary, card.secondary], [null, PAUSE]);
-  assert.doesNotMatch(JSON.stringify(card), /vibe64-helper|rejects a blank name|npm test|c-8|Retry|Fix it/u);
+  assert.deepEqual([card.primary, card.secondary], [RETRY, PAUSE]);
+  assert.doesNotMatch(JSON.stringify(card), /vibe64-helper|rejects a blank name|npm test|c-8|Fix it/u);
   assert.ok(!("stopped" in card), "no Stopped card any more");
   // Every wait reads its own line; only those no AI explains keep their message, in Details.
   for (const [waiting, headline, details] of [
@@ -328,15 +330,24 @@ test("a waiting plan says why with Pause beside it, its next message carrying it
   ]) {
     const waiting1 = next({ step: { ...built, planState: waits(waiting) }, planControls: true });
     assert.deepEqual([waiting1.state, waiting1.headline, waiting1.supporting, waiting1.details, waiting1.primary, waiting1.secondary],
-      ["waiting", headline, "Your next message carries the plan on.", details, null, PAUSE], waiting.kind);
+      ["waiting", headline, "Your next message carries the plan on.", details, RETRY, PAUSE], waiting.kind);
   }
   assert.equal(next({ step: failed, planControls: true, pendingAction: "pause" }).secondary.progress, "Pausing…");
+  assert.equal(next({ step: failed, planControls: true, pendingAction: "retry" }).primary.progress, "Retrying…");
+  // 21 Dec 2026, mobilynet: while a turn still runs beside the wait (Vibe64's own explaining why the check couldn't run),
+  // that turn is the state: Stop, and Retry held until it ends; never "Waiting for you" with nothing to press.
+  const notRun = { ...built, planState: waits({ kind: "check-not-run", message: "No test machine can take it." }, { phase: "checking" }) };
+  const explaining = next({ step: notRun, planControls: true, running: true, busy: "turn" });
+  assert.deepEqual([explaining.state, explaining.headline, explaining.secondary],
+    ["running", "Plan: working · the final check couldn't run", STOP]);
+  assert.deepEqual(explaining.primary, { ...RETRY, enabled: false, waits: "available when this answer ends" });
   // The waiting card comes before a request's error; where Main chat can't control the plan (a lesson's goal, a team
   // member's chat), it only says so.
   assert.equal(next({ step: failed, planControls: true,
     request: request("implementation", "pending", { planInvolved: true, error: "The AI ended its turn without reporting." }) }).state, "waiting");
   const elsewhere = next({ step: failed });
   assert.deepEqual([elsewhere.state, elsewhere.primary, elsewhere.secondary], ["waiting", null, null]);
+  assert.equal(next({ step: notRun, running: true }).primary, null, "where Main chat can't control the plan, no Retry");
 });
 
 // While the plan is on, the AI's questions are the plan's own wait: the person's reply is its next turn, which answers

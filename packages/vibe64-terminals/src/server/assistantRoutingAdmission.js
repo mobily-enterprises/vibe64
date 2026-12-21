@@ -411,6 +411,16 @@ async function controlPlan({ records, agent, allowAuto, preparing }, sessionId, 
   }
   if (!record) throw notSent("There's no paused plan to resume.", "vibe64_assistant_routing_plan_not_running");
   const request = await read(context.runtime.store, sessionId);
+  // Retry: Resume of a plan that is on and waits for the person goes on with its next step now, as their message would
+  // (its final check again, its fix, its next turn), once nothing else runs (the owner, 21 Dec 2026: every stop shows
+  // its reason and Retry). A paused plan's Resume only turns it on and shows why it waited again.
+  if (record.waiting && record.on !== false) {
+    if (records.checkRunning(context) || request?.status === "working" || preparing ||
+        (await agent.sessionState(sessionId, context))?.turn?.active === true) {
+      throw notSent("The AI's turn is still running: choose Retry once it ends.", "vibe64_assistant_routing_plan_resume_turn_active");
+    }
+    return null;
+  }
   if (!record.waiting && !records.checkRunning(context) && !(request?.status === "working" && await worksPlan(context, request))) {
     if (preparing || (await agent.sessionState(sessionId, context))?.turn?.active === true) {
       throw notSent("The AI's turn is still running: choose Resume once it ends.", "vibe64_assistant_routing_plan_resume_turn_active");
