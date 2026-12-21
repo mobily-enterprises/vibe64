@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
+import { watch } from "node:fs";
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,8 +19,31 @@ async function withRunFolder(callback) {
   }
 }
 
-function pause(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+// The test's own watch of the run folder: next() resolves once an output write's notice arrives, so the wait's watch,
+// on the same folder, has been sent that notice too.
+function outputNotices(commandRun) {
+  let notice = null;
+  const watcher = watch(path.dirname(commandRun.outputPath), (event, changed) => {
+    if (String(changed) === path.basename(commandRun.outputPath)) notice?.();
+  });
+  return {
+    next: () => new Promise((resolve) => { notice = resolve; }),
+    close: () => watcher.close()
+  };
+}
+
+// A result reader that says when the wait has looked once and found nothing: the wait then sleeps on its watch.
+function lookingReader(resultPath) {
+  let looked = null;
+  const lookedOnce = new Promise((resolve) => { looked = resolve; });
+  const readResult = async () => {
+    try {
+      return (await readFile(resultPath, "utf8")).trim();
+    } finally {
+      looked();
+    }
+  };
+  return { lookedOnce, readResult };
 }
 
 test("the wait reads the result once the runner renames it into place, not on every output write", async () => {
@@ -31,9 +55,16 @@ test("the wait reads the result once the runner renames it into place, not on ev
     };
     // A long fallback: only the folder watch can explain a prompt pickup.
     const waiting = waitForCommandResult(commandRun.resultPath, { timeoutMs: 5000, fallbackMs: 5000, readResult });
-    for (let index = 0; index < 200; index += 1) {
-      await appendFile(commandRun.outputPath, `line ${index}\n`);
-      if (index % 8 === 0) await pause(20);
+    // 25 rounds of output while the wait sleeps, each round's notices delivered before the next.
+    const notices = outputNotices(commandRun);
+    try {
+      for (let round = 0; round < 25; round += 1) {
+        const delivered = notices.next();
+        for (let index = 0; index < 8; index += 1) await appendFile(commandRun.outputPath, `line ${round}.${index}\n`);
+        await delivered;
+      }
+    } finally {
+      notices.close();
     }
     // The runner's way: the exit code into a temporary file, then renamed over result.txt.
     await writeFile(`${commandRun.resultPath}.tmp`, "0\n");
@@ -48,12 +79,14 @@ test("the wait reads the result once the runner renames it into place, not on ev
 test("a cancelled command stops its wait at once", async () => {
   await withRunFolder(async (commandRun) => {
     const controller = new AbortController();
+    const { lookedOnce, readResult } = lookingReader(commandRun.resultPath);
     const waiting = waitForCommandResult(commandRun.resultPath, {
       signal: controller.signal,
       timeoutMs: 5000,
-      fallbackMs: 5000
+      fallbackMs: 5000,
+      readResult
     });
-    await pause(20);
+    await lookedOnce;
     const abortedAt = Date.now();
     controller.abort();
     await assert.rejects(waiting, (error) => {
@@ -71,9 +104,9 @@ test("a wait that cannot watch its run folder still finds the result on its fall
     // The run folder does not exist yet, so the folder watch cannot be set up.
     const runFolder = path.join(base, "not-yet");
     const resultPath = path.join(runFolder, "result.txt");
-    const readResult = async () => (await readFile(resultPath, "utf8")).trim();
+    const { lookedOnce, readResult } = lookingReader(resultPath);
     const waiting = waitForCommandResult(resultPath, { timeoutMs: 5000, fallbackMs: 50, readResult });
-    await pause(20);
+    await lookedOnce;
     await mkdir(runFolder);
     await writeFile(resultPath, "0\n");
     const writtenAt = Date.now();

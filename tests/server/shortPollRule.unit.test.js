@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 // matches fails, so the list stays true. A wait that sleeps on a watch or a signal keeps a timer only as the safety
 // check for a notification it missed, a *_FALLBACK_MS constant (createFileWake's callers pass theirs to its pause),
 // which it refuses below 1000 ms with no exception. It matches only constants so named, in public's
-// packages/*/src/server: a short wait written inline, or under another name, or in Online's packages, is outside it.
+// packages/*/src/server: a short wait written inline, or under another name, or in a host's own packages, is outside it.
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const PACKAGES = path.join(REPO_ROOT, "packages");
 const SKIPPED_FOLDERS = new Set(["node_modules"]);
