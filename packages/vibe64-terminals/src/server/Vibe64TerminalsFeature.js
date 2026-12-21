@@ -182,7 +182,7 @@ const Vibe64TerminalsFeature = defineFeature({
           component: "vibe64.preview_sleep",
           event: "vibe64.preview_sleep.recovery_failed",
           failed: result.failed
-        }, "Some sleeping Previews could not listen again after server restart.");
+        }, "Some sleeping Previews could not listen again, or had their unreadable record rebuilt, after server restart.");
       }, error => {
         logOperationalEvent(logger, "warn", {
           component: "vibe64.preview_sleep",

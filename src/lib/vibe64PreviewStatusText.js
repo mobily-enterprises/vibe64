@@ -1,6 +1,7 @@
 // What the Preview says while it has no page to show: its status, the work in
 // flight, and the issue or notice that stopped it.
 import {
+  PREVIEW_ASLEEP_MESSAGE,
   PROJECT_RUNTIME_DORMANT_CLOSE_AFTER_MS,
   PROJECT_RUNTIME_IDLE_TIMEOUT_REASON
 } from "@local/vibe64-terminals/shared/projectRuntimeDormancy";
@@ -221,7 +222,7 @@ function launchPreviewNotice({
   // Idle cleanup put the Preview to sleep: nothing went wrong, and Start runs it again now.
   if (state === "asleep") {
     return {
-      message: String(message || "").trim() || "Preview is asleep. It opens again when someone looks at it.",
+      message: String(message || "").trim() || PREVIEW_ASLEEP_MESSAGE,
       title: "Preview is asleep"
     };
   }

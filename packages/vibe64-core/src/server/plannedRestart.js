@@ -545,7 +545,6 @@ function createPlannedRestart({
 // readable-check: allow module-state - shared resource: one editor server per process follows one notice file, which every operation's gate reads
 let processPlannedRestart = createPlannedRestart();
 
-
 /**
  * Makes this the process's reader, replacing (and stopping) the one before; the next server of a process that runs
  * several, as tests do, starts with its own.

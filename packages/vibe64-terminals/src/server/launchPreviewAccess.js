@@ -7,7 +7,8 @@
 // ticket that carries the pane's held session (launchPreviewWindow.js), so the pane and the window are one app
 // session, while another browser keeps its own. All of it lives in memory, keyed by the Preview (project, session
 // and public origin), and outlives the proxy's restarts; the held cookies and tickets go when the Preview stops,
-// and the token with its session.
+// and the token with its session. A server restart makes a new token; a Preview asleep across it also admits the
+// token it had, by the hash it recorded as it fell asleep (`formerTokenHash`, never the token), until it stops.
 
 import crypto from "node:crypto";
 
@@ -27,18 +28,37 @@ function randomId() {
 
 /**
  * @param {{ projectScope?: string, publicOrigin?: string, sessionId?: string }} tokenScope what the token is bound to
- * @param {{ ticketLifetimeMs?: number }} [options]
+ * @param {{ formerTokenHash?: string, ticketLifetimeMs?: number }} [options] `formerTokenHash`: the hash
+ *   (previewTokenHash) of a token this Preview had before a server restart, which it admits too
  */
-function createPreviewAccess(tokenScope, { ticketLifetimeMs = PREVIEW_WINDOW_TICKET_LIFETIME_MS } = {}) {
+function createPreviewAccess(tokenScope, {
+  formerTokenHash = "",
+  ticketLifetimeMs = PREVIEW_WINDOW_TICKET_LIFETIME_MS
+} = {}) {
   const token = randomId();
-  const tokenHash = Buffer.from(previewTokenHash(token, tokenScope), "hex");
+  const tokenHash = previewTokenHash(token, tokenScope);
+  const admitted = [Buffer.from(tokenHash, "hex")];
   const jars = new Map();
   const tickets = new Map();
 
-  /** Whether a presented token is this Preview's. */
+  /**
+   * Admits also the token whose hash (previewTokenHash) this Preview had before a server restart, whether the access
+   * is made with it or already exists when the Preview is put to sleep again; anything but such a hash is ignored.
+   */
+  function admitFormerTokenHash(hash = "") {
+    const text = String(hash || "");
+    if (/^[a-f0-9]{64}$/u.test(text) && !admitted.some((expected) => expected.toString("hex") === text)) {
+      admitted.push(Buffer.from(text, "hex"));
+    }
+  }
+  admitFormerTokenHash(formerTokenHash);
+
+  /** Whether a presented token is this Preview's, or the one it had before a restart. */
   function admits(presented = "") {
     const hash = Buffer.from(previewTokenHash(presented, tokenScope), "hex");
-    return Boolean(presented) && hash.length === tokenHash.length && crypto.timingSafeEqual(hash, tokenHash);
+    return Boolean(presented) && admitted.some((expected) => (
+      hash.length === expected.length && crypto.timingSafeEqual(hash, expected)
+    ));
   }
 
   /** The app cookies held for a held session, made on first use. */
@@ -79,20 +99,26 @@ function createPreviewAccess(tokenScope, { ticketLifetimeMs = PREVIEW_WINDOW_TIC
     return entry.expiresAt > nowMs ? entry.heldSession : "";
   }
 
-  /** The Preview stopped: the cookies it held and its tickets go; its token stays, so open Preview pages come back. */
+  /**
+   * The Preview stopped: the cookies it held, its tickets and the token it had before a restart go; its token stays,
+   * so open Preview pages come back.
+   */
   function forgetHeld() {
     jars.clear();
     tickets.clear();
+    admitted.length = 1;
   }
 
   return Object.freeze({
+    admitFormerTokenHash,
     admits,
     forgetHeld,
     heldCookies,
     issueWindowTicket,
     newHeldSession: randomId,
     redeemWindowTicket,
-    token
+    token,
+    tokenHash
   });
 }
 

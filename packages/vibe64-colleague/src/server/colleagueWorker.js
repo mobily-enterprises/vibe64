@@ -40,6 +40,28 @@ function watchedRecordState(record) {
 }
 
 /**
+ * A thread's turn runs from its worker's start until it settles, and the service's `running` lists the thread
+ * meanwhile, so whether a turn runs is answered without waiting for any thread to load. The run records its own
+ * failure; this only marks its rejection handled.
+ * @param {ColleagueServiceState} serviceState
+ * @param {{ running: Promise<unknown> | null }} state
+ */
+function runningStarted(serviceState, state) {
+  serviceState.running.add(state);
+  void state.running.catch(() => {});
+}
+
+/**
+ * The thread's turn has settled.
+ * @param {ColleagueServiceState} serviceState
+ * @param {{ running: Promise<unknown> | null }} state
+ */
+function runningEnded(serviceState, state) {
+  state.running = null;
+  serviceState.running.delete(state);
+}
+
+/**
  * Colleague's worker: one turn at a time per thread, on the API or a native
  * conversation, started by the person's send or woken by an observation, and
  * the polling of active watches that produces those observations.
@@ -505,7 +527,7 @@ function createColleagueWorker({
           records.publishReply(state);
           records.publishBrowserChange(state);
         }
-        state.running = null;
+        runningEnded(serviceState, state);
         if (state.workerAbort === controller) state.workerAbort = null;
         state.observationIds = [];
         if (state.generation === generation) {
@@ -524,7 +546,7 @@ function createColleagueWorker({
           }
         }
       });
-    void state.running.catch(() => {}); // The run records its own failure; this only marks the rejection handled.
+    runningStarted(serviceState, state);
     return admission.promise;
   }
 

@@ -17,6 +17,7 @@ import { launchTerminalIsRunning } from "./launchPreviewReadiness.js";
 import { latestLaunchTerminal, outputStatusResponseFromPreviewStatus } from "./launchPreviewStatus.js";
 import { readLatestPreviewDiagnostic } from "./launchPreviewDiagnostics.js";
 import { readLaunchContext, listOutputTargets } from "./outputTargetLaunchContext.js";
+import { PREVIEW_ASLEEP_MESSAGE } from "../shared/projectRuntimeDormancy.js";
 
 /** @typedef {import("./types.js").OutputTargetTerminalState} OutputTargetTerminalState */
 /** @typedef {import("./types.js").OutputTargetLaunchCoordination} OutputTargetLaunchCoordination */
@@ -96,17 +97,18 @@ function createOutputTargetLaunchStatus({
       if (prepareCut) response.preview.reason = "prepare_cut";
     }
     // Idle cleanup put a running Preview to sleep: no Stop, so it opens again when someone looks at it, or on Start.
-    // A start under way says starting until its run ends the sleep.
+    // It says so only while nothing else goes on: a start under way says starting until its run ends the sleep, and a
+    // wake whose run failed says failed, with its error.
     const asleepSince = previewSleepState(context.session.metadata).asleepSince;
     if (
       asleepSince &&
       !stopState.stopped &&
-      response.preview.state !== "starting" &&
+      response.preview.state === "idle" &&
       !launchTerminalIsRunning(previewStatus.activeTerminal || {})
     ) {
       response.preview.state = "asleep";
       response.preview.asleepSince = asleepSince;
-      response.preview.message = "Preview is asleep. It opens again when someone looks at it.";
+      response.preview.message = PREVIEW_ASLEEP_MESSAGE;
       response.preview.reason = "asleep";
     }
     // A restart waits for the run it replaces to finish its Prepare steps rather than cut one.

@@ -13,8 +13,15 @@ import {
 } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { VIBE64_SESSION_STATUS, vibe64SessionStatusIsOpen } from "@local/vibe64-runtime/server/sessionRecordRules";
 import { planChecking } from "./assistantWorkPlan.js";
 import { previewSleepState } from "./outputTargetMetadata.js";
+import {
+  forgetSleepingPreviews,
+  isUnreadableSleepingPreviewsRecord,
+  readSleepingPreviews,
+  replaceUnreadableSleepingPreviews
+} from "./previewSleepRecord.js";
 import { PROJECT_RUNTIME_IDLE_TIMEOUT_REASON, projectRuntimeDormancyState } from "./projectRuntimeDormancy.js";
 import { openProjectRuntimeRecords } from "./serviceSessionAccess.js";
 import { sessionRecordId } from "./serviceSessionRecords.js";
@@ -33,6 +40,45 @@ import { sessionHasActiveAiTask } from "./temporaryConversationRules.js";
 
 const PROJECT_RUNTIME_MARKER_MISSING_REASON = "project-runtime-marker-missing";
 const PROJECT_RUNTIME_START_OPEN_REASON = "output-start";
+
+/** A caught failure's message, or `fallback` when it has none. */
+function failureMessage(error, fallback) {
+  return error instanceof Error ? error.message : String(error || fallback);
+}
+
+/**
+ * The public origin a session's Preview sleeps at, as its metadata says, or "" when it no longer does: awake, asleep
+ * with no public origin, no longer open, or gone.
+ * @param {{ getSessionWithoutSource: (sessionId: string) => Promise<{ metadata?: Record<string, string>, status?: string }> }} runtime
+ * @param {string} sessionId
+ */
+async function sleepingPreviewOrigin(runtime, sessionId) {
+  let session;
+  try {
+    session = await runtime.getSessionWithoutSource(sessionId);
+  } catch (error) {
+    if (error?.code === "vibe64_session_not_found") return "";
+    throw error;
+  }
+  if (!vibe64SessionStatusIsOpen(String(session.status || "").trim() || VIBE64_SESSION_STATUS.ACTIVE)) return "";
+  const { asleepSince, publicOrigin } = previewSleepState(session.metadata);
+  return asleepSince ? publicOrigin : "";
+}
+
+/**
+ * The project's open sessions whose Preview sleeps at a public origin, from one listing of them: what rebuilds an
+ * unreadable sleeping Previews record.
+ * @param {{ listSessions: (options: { statusGroup: string }) => Promise<Array<{ sessionId?: string }>>,
+ *   getSessionWithoutSource: (sessionId: string) => Promise<{ metadata?: Record<string, string>, status?: string }> }} runtime
+ */
+async function asleepAtPublicOrigin(runtime) {
+  const sessions = await runtime.listSessions({ statusGroup: "open" });
+  const asleep = [];
+  for (const sessionId of sessions.map(sessionRecordId).filter(Boolean)) {
+    if (await sleepingPreviewOrigin(runtime, sessionId)) asleep.push(sessionId);
+  }
+  return asleep;
+}
 
 function projectClosingRefusal() {
   return vibe64Error(
@@ -89,16 +135,18 @@ function closedProjectOutputTargetStatus({
 
 /**
  * What keeps the current project in use, the one rule idle cleanup and a host's reads share. `reasons` names each:
- * - "goal": a goal that is running;
+ * - "goal": a goal whose start (a Set, a Resume or a continuation) is on its way to its AI; a goal's AI turn is its
+ *   "agent-run";
  * - "pin": a pinned session;
  * - "agent-run": a running AI turn;
  * - "recent-activity": activity (an open, typing, a session or its runs changing) within the idle time;
  * - "colleague": a Colleague turn running for the project;
  * - "temporary-chat", "ai-task", "plan-check": a temporary chat or an AI task at work, or a plan's final check, which
- *   is read only while nothing above keeps the project in use (each costs a read of the session's files).
- * A goal waiting at its AI account's usage limit is no reason: `goalWaiting` says one waits, and `wakeAt` when the
- * earliest continues by itself. A session whose state cannot be read is named in `unreadable`; the others are still
- * read.
+ *   is read only while nothing above but a pin keeps the project in use (each costs a read of the session's files).
+ * A goal that waits is no reason: one at its AI account's usage limit continues by itself at `wakeAt` (the earliest),
+ * and one blocked, out of credit, at its budget or past its retries waits for the person. `activeGoalIntent` says a
+ * session has an active goal, running or waiting. A session whose state cannot be read is named in `unreadable`; the
+ * others are still read.
  * @param {object} reads
  * @param {ServiceSessionAccess} reads.sessionAccess
  * @param {ServiceGoals} reads.goals
@@ -111,24 +159,32 @@ async function readProjectRuntimeKeepAwake({ sessionAccess, goals, colleagueTurn
   const { context, runtime } = await sessionAccess.currentProjectRuntimeOpenState();
   const where = { projectContextRoot: context.projectContextRoot, projectSlug: context.projectSlug, runtime };
   if (runtime.open !== true) {
-    return { ...where, dormancy: null, goalWaiting: false, lastActivityAt: null, open: false, reasons: [], unreadable: [], wakeAt: null };
+    return {
+      ...where, activeGoalIntent: false, dormancy: null, lastActivityAt: null, open: false, reasons: [], unreadable: [], wakeAt: null
+    };
   }
   const sessions = await sessionAccess.listOpenProjectRuntimeSessions();
   const reasons = new Set();
   const unreadable = [];
   const sessionStateFailure = (session, error) => {
     unreadable.push({
-      error: error instanceof Error ? error.message : String(error || "Session state is unreadable."),
+      error: failureMessage(error, "Session state is unreadable."),
       sessionId: sessionRecordId(session)
     });
   };
   const continuations = [];
+  let activeGoalIntent = false;
   for (const session of sessions) {
     try {
-      if (goals.readGoalIntent(session)?.active !== true) continue;
+      const intent = goals.readGoalIntent(session);
+      if (intent?.active !== true) continue;
+      activeGoalIntent = true;
+      if (goals.goalStarting(intent)) {
+        reasons.add("goal");
+        continue;
+      }
       const continuesAt = goals.goalContinuesAt(sessionRecordId(session), session);
-      if (continuesAt === null) reasons.add("goal");
-      else continuations.push(continuesAt);
+      if (continuesAt !== null) continuations.push(continuesAt);
     } catch (error) {
       sessionStateFailure(session, error);
     }
@@ -165,8 +221,8 @@ async function readProjectRuntimeKeepAwake({ sessionAccess, goals, colleagueTurn
   }
   return {
     ...where,
+    activeGoalIntent,
     dormancy,
-    goalWaiting: continuations.length > 0,
     lastActivityAt: dormancy.lastActivityAt || null,
     open: true,
     reasons: [...reasons],
@@ -195,7 +251,7 @@ async function sweptProjects(project, { closedToo = false } = {}) {
     }
   } catch (error) {
     failed.push({
-      error: error instanceof Error ? error.message : String(error || "Practice projects could not be listed."),
+      error: failureMessage(error, "Practice projects could not be listed."),
       ok: false
     });
   }
@@ -323,8 +379,8 @@ function createServiceProjectRuntime({
 
   /**
    * Idle cleanup closes the project only when nothing keeps it in use (projectRuntimeKeepAwake), a pin included, and
-   * it has been idle long enough. An active goal intent keeps it open whether its goal runs or waits at its usage
-   * limit, and a session whose state cannot be read keeps it open rather than closing it on a guess.
+   * it has been idle long enough. An active goal intent keeps it open whether its goal runs or waits (at its usage
+   * limit or for the person), and a session whose state cannot be read keeps it open rather than closing it on a guess.
    */
   async function closeCurrentProjectRuntimeIfDormant(input = {}) {
     const awake = await projectRuntimeKeepAwake(input);
@@ -341,7 +397,7 @@ function createServiceProjectRuntime({
     });
     if (!awake.open) return kept(PROJECT_RUNTIME_MARKER_MISSING_REASON);
     const reasons = new Set(awake.reasons);
-    if (reasons.has("goal") || awake.goalWaiting) return kept("active-goal-intent");
+    if (awake.activeGoalIntent) return kept("active-goal-intent");
     if (reasons.has("pin")) return kept("pinned-session");
     if (reasons.has("agent-run")) return kept("active-agent-run", { dormancy });
     if (reasons.has("recent-activity")) return kept("not-dormant", { dormancy });
@@ -483,7 +539,7 @@ function createServiceProjectRuntime({
         results.push(await closeDormantListedProjectRuntime(projectRecord, input));
       } catch (error) {
         results.push({
-          error: error instanceof Error ? error.message : String(error || "Dormant project runtime cleanup failed."),
+          error: failureMessage(error, "Dormant project runtime cleanup failed."),
           ok: false,
           projectContextRoot: String(projectRecord.projectContextRoot || projectRecord.projectRoot || "").trim(),
           projectSlug: projectRecord.slug
@@ -515,7 +571,7 @@ function createServiceProjectRuntime({
         if (read.open) open.push(read);
       } catch (error) {
         failed.push({
-          error: error instanceof Error ? error.message : String(error || "The project's use could not be read."),
+          error: failureMessage(error, "The project's use could not be read."),
           ok: false,
           projectSlug: projectRecord.slug
         });
@@ -527,8 +583,15 @@ function createServiceProjectRuntime({
   /**
    * After a server restart, each Preview idle cleanup left asleep listens at its address again (the output target's
    * reopenSleepingPreview), so the first visit finds it answering. Asleep Previews are in closed projects, so every
-   * project is read, in one pass: the listing, then each project's open sessions, whose records carry the metadata
-   * that says which sleep. A project or session that fails is named in `failed`, and the others are still read.
+   * listed project is read, in one pass: the listing, then each project's sleeping Previews record
+   * (previewSleepRecord.js), never its sessions. Only the sessions a record names are read: one whose metadata still
+   * says asleep at a public origin listens again, and one that no longer sleeps (or is no longer open, or gone) leaves
+   * the record. A project whose record cannot be read, or a session that fails, is named in `failed`, and the others
+   * are still read. A record whose contents are not one is never read as empty: that project's open sessions are
+   * listed once, the record is kept aside and written again with those asleep at a public origin
+   * (replaceUnreadableSleepingPreviews), and they listen again; the project stays named in `failed`, with `repaired`
+   * (`keptAside`, the kept record's path, and `sessionIds`), so the result keeps its shape and the restart's warning
+   * names the repair.
    */
   async function recoverSleepingPreviews() {
     const { failed, listed, projects } = await sweptProjects(project, { closedToo: true });
@@ -537,26 +600,49 @@ function createServiceProjectRuntime({
     for (const projectRecord of projects) {
       try {
         await project.runInProjectContext(projectRecord.slug, async () => {
-          for (const session of await sessionAccess.listOpenProjectRuntimeSessions()) {
-            const sessionId = sessionRecordId(session);
-            const { asleepSince, publicOrigin } = previewSleepState(session.metadata);
-            if (!sessionId || !asleepSince || !publicOrigin) continue;
+          const { projectRuntimeRoot } = sessionAccess.projectRuntimeContext();
+          let runtime = null;
+          let sessionIds;
+          try {
+            sessionIds = await readSleepingPreviews(projectRuntimeRoot);
+          } catch (error) {
+            if (!isUnreadableSleepingPreviewsRecord(error)) throw error;
+            runtime = await project.createRuntimeWithoutSource();
+            const repaired = await replaceUnreadableSleepingPreviews(projectRuntimeRoot, () => asleepAtPublicOrigin(runtime));
+            failed.push({
+              error: failureMessage(error, "The project's sleeping Previews record is unreadable."),
+              ok: false,
+              projectSlug: projectRecord.slug,
+              repaired
+            });
+            sessionIds = repaired.sessionIds;
+          }
+          if (!sessionIds.length) return;
+          runtime ||= await project.createRuntimeWithoutSource();
+          const awake = [];
+          for (const sessionId of sessionIds) {
             try {
+              const publicOrigin = await sleepingPreviewOrigin(runtime, sessionId);
+              if (!publicOrigin) {
+                awake.push(sessionId);
+                continue;
+              }
               const result = await outputTarget.reopenSleepingPreview(sessionId, { previewPublicOrigin: publicOrigin });
               if (result.listening) reopened.push({ projectSlug: projectRecord.slug, sessionId });
             } catch (error) {
               failed.push({
-                error: error instanceof Error ? error.message : String(error || "The sleeping Preview could not listen."),
+                error: failureMessage(error, "The sleeping Preview could not listen."),
                 ok: false,
                 projectSlug: projectRecord.slug,
                 sessionId
               });
             }
           }
+          if (awake.length) await forgetSleepingPreviews(projectRuntimeRoot, awake);
         });
       } catch (error) {
         failed.push({
-          error: error instanceof Error ? error.message : String(error || "The project's sessions could not be read."),
+          error: failureMessage(error, "The project's sleeping Previews could not be read."),
           ok: false,
           projectSlug: projectRecord.slug
         });
@@ -610,7 +696,7 @@ function createServiceProjectRuntime({
         } catch (error) {
           failed.push({
             controller: "sessions",
-            error: error instanceof Error ? error.message : String(error || "Project sessions could not be listed."),
+            error: failureMessage(error, "Project sessions could not be listed."),
             operation: "list-project-sessions"
           });
           vibe64SessionDebugLog("server.terminals.closeProjectRuntime.sessions.error", {
@@ -636,7 +722,7 @@ function createServiceProjectRuntime({
           } catch (error) {
             failed.push({
               ...(Array.isArray(error?.controllers) ? { controllers: error.controllers } : {}),
-              error: error instanceof Error ? error.message : String(error || "Session runtime close failed."),
+              error: failureMessage(error, "Session runtime close failed."),
               sessionId
             });
           }
@@ -658,7 +744,7 @@ function createServiceProjectRuntime({
         } catch (error) {
           failed.push({
             controller: "assistant-provider",
-            error: error instanceof Error ? error.message : String(error || "Assistant runtime cleanup failed.")
+            error: failureMessage(error, "Assistant runtime cleanup failed.")
           });
         }
 
@@ -671,7 +757,7 @@ function createServiceProjectRuntime({
         } catch (error) {
           failed.push({
             controller: "project-terminals",
-            error: error instanceof Error ? error.message : String(error || "Project terminal cleanup failed.")
+            error: failureMessage(error, "Project terminal cleanup failed.")
           });
         }
         try {
@@ -683,7 +769,7 @@ function createServiceProjectRuntime({
         } catch (error) {
           failed.push({
             controller: "project-directory-terminals",
-            error: error instanceof Error ? error.message : String(error || "Project directory terminal cleanup failed.")
+            error: failureMessage(error, "Project directory terminal cleanup failed.")
           });
         }
         let projectServicesClosed = false;

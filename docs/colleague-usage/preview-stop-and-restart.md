@@ -33,6 +33,20 @@ once that has been seen, **Preview is not running** with a **Start preview**
 button in the middle of the pane. Starting it runs the session's current code.
 A Preview tab opened before the platform restart needs opening again from the
 editor; its old access no longer works.
+A Preview that runs when Vibe64 closes its project for being idle falls asleep
+instead of stopping. The pane reads **Preview is asleep** ("Asleep since 14:05.
+Opens again when you look at it.") with **Start preview**. Looking at it wakes
+it: the pane in a visible editor tab, or a page load of the Preview's own
+address, which shows **Waking up** with the Preview's name and moves on to the
+application by itself, also after the platform restarted while it slept. A
+**Waking up** page left open across a platform restart wakes the Preview by
+itself, once. A tab left on that page never wakes it again by itself: when it
+says the Preview could not wake up, or takes longer than it should, use **Try
+again** or reload it. A wake whose run fails shows in the pane as any failed
+run, with its error. A browser without the Preview's access sees **Open this
+Preview from the editor**, with a link to the editor it was last shown in when
+the Preview knows it: open it from the session's Preview pane. **Stop preview** ends the sleep, and a stopped Preview
+never wakes.
 If Stop reports incomplete cleanup, retry Stop before starting. Browser tests
 may temporarily run an isolated target, then restore the prior stopped choice.
 Managed suites without `--target` also restore the previous running or stopped

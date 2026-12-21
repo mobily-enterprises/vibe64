@@ -502,8 +502,9 @@ function openUnitRoot(unitRoot = "", rootUid = 0) {
   }
 }
 
-// A staging unit that sleeps: systemd stops it and keeps its unit file and boot target, so install-start, or the
-// next boot, starts it again as it was.
+// A staging unit that sleeps: systemd stops it and keeps its unit file and boot target, so install-start starts it
+// again, and so does the host's next start, whether through that boot target or, for a unit outside systemd's own
+// folder, through relink-units (relinkSystemdUnits), which starts every staging unit it links.
 function stopStagingUnit(unitName = "", owner = {}, run = runRootCommand) {
   run("systemctl", ["stop", assertValidStagingUnitName(unitName, owner)]);
 }

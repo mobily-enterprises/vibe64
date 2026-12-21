@@ -12,6 +12,9 @@ function createColleagueServiceState() {
     // its owner key. A person's browsers are shared by their threads, and only
     // the visible thread has a live runtime.
     users: new Map(),
+    // The threads whose turn runs now (each one's `running`), which a read of whether a turn runs answers from without
+    // waiting for any thread to load.
+    running: new Set(),
     browsers: new Map(),
     visible: new Map(),
     // Released attempt threads never reopen: their file belongs to Training.

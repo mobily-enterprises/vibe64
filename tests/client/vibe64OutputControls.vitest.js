@@ -1054,6 +1054,7 @@ import * as Vue from "vue";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { configureHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { useVibe64OutputControls } from "../../src/composables/useVibe64OutputControls.js";
+import { useVibe64OutputAutoStart } from "../../src/composables/useVibe64OutputAutoStart.js";
 import { previewDiagnosticInputValidator } from "../../packages/vibe64-terminals/src/server/inputSchemas.js";
 import { provideConversationFixture } from "./helpers/conversationRuntimeFixture.js";
 
@@ -1594,4 +1595,47 @@ it.each([
       subtitle: controls.terminalSubtitle.value
     }).toEqual({ sockets: 1, status: "exited", subtitle: "The run ended. Its output is what was kept." });
   } finally { app.unmount(); queryClient.clear(); configureHttpWebClient(); vi.unstubAllGlobals(); vi.useRealTimers(); }
+});
+
+it("a Preview that falls asleep starts by itself once more when its project reopens: sleep is no Stop", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", { localStorage: fakeStorage(), sessionStorage: fakeStorage(),
+    setTimeout: (...args) => setTimeout(...args), clearTimeout: timer => clearTimeout(timer) });
+  const target = { id: "app", available: true, default: true, mode: "interactive", presentation: { kind: "web" } };
+  const canLoadOutputs = Vue.ref(true);
+  const previewState = Vue.ref("idle");
+  const launch = { autoStartKey: Vue.ref(""), operationBusy: Vue.ref(false), resourceAdmissionId: Vue.ref(""),
+    run: vi.fn(async () => true) };
+  const outputs = { canLoadOutputs, launchScopeKey: Vue.ref("shop:session-1"), launchStatusLoadError: Vue.ref(""),
+    outputTargets: Vue.ref([target]), outputTargetsResource: { isLoading: Vue.ref(false) }, previewState,
+    previewStoppedIntent: Vue.ref(false), refresh: async () => null, sessionId: Vue.ref("session-1"),
+    sessionRevision: Vue.ref(1), terminalDisplayed: Vue.ref(true) };
+  const renderer = Vue.createRenderer({ createElement: () => ({}), createComment: () => ({}), createText: () => ({}),
+    insert() {}, remove() {}, setElementText() {}, setText() {}, patchProp() {}, parentNode() {}, nextSibling() {} });
+  const app = renderer.createApp({ setup() {
+    useVibe64OutputAutoStart({ autoStartManagedPreview: true, autoStartTargetId: "", busy: false, launch, outputs,
+      outputTerminal: { terminalVisible: Vue.ref(false) }, previewDisplayed: true, projectSlug: Vue.ref("shop") });
+    return () => Vue.h("div");
+  } });
+  app.mount({});
+  try {
+    await vi.advanceTimersByTimeAsync(AUTO_START_STABILITY_DELAY_MS);
+    expect(launch.run).toHaveBeenCalledTimes(1);
+    expect(launch.autoStartKey.value).toBe("shop:session-1:app");
+    previewState.value = "ready";
+    await Vue.nextTick();
+    expect(launch.autoStartKey.value, "a Preview that runs keeps the start that ran it").toBe("shop:session-1:app");
+
+    // Idle cleanup closes the project and the Preview falls asleep; the tab forgets its earlier start.
+    canLoadOutputs.value = false;
+    previewState.value = "asleep";
+    await Vue.nextTick();
+    expect(launch.autoStartKey.value).toBe("");
+    canLoadOutputs.value = true;
+    await Vue.nextTick();
+    await vi.advanceTimersByTimeAsync(AUTO_START_STABILITY_DELAY_MS);
+    expect(launch.run).toHaveBeenCalledTimes(2);
+  } finally {
+    app.unmount(); vi.unstubAllGlobals(); vi.useRealTimers();
+  }
 });

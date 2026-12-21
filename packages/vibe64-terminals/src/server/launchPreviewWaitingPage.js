@@ -1,8 +1,12 @@
 // The pages a Preview answers while it has no app to show, in one design: the starting page while its app starts or
-// restarts, and the waking page while a sleeping Preview someone opened wakes (launchPreviewForwarding.js).
+// restarts, the waking page while a sleeping Preview someone opened wakes, and the page a sleeping Preview refuses a
+// page load without its access with, which says to open it from the editor (launchPreviewForwarding.js).
 //
 // Each is one HTML document with nothing fetched: its style, its mark (a moon turning sun inside a breathing ring) and
 // its script are inline, in light and dark, still under reduced motion, and its words sit in a polite live region.
+//
+// Each page's checks of its own address carry PREVIEW_CHECK_HEADER, so they are no page load (requestIsPageLoad) even
+// from a browser that names no Sec-Fetch-Dest: a plain-HTTP origin, or an older Safari.
 //
 // The starting page asks for its own address once a second and reloads when the answer is no longer 503, so it stays
 // still until then; a redirect stays unfollowed: one to another origin would read as a network error, and it is an
@@ -16,6 +20,9 @@
 /** The header every waking answer carries, naming what wakes; an answer without it is the Preview itself. */
 const PREVIEW_WAKING_HEADER = "X-Vibe64-Waking";
 const PREVIEW_WAKING_STAGE = "preview";
+/** The header a waiting page's check of its own address carries: someone's page load never does. */
+const PREVIEW_CHECK_HEADER = "X-Vibe64-Preview-Check";
+const CHECK_HEADERS = `{ Accept: "text/html", ${JSON.stringify(PREVIEW_CHECK_HEADER)}: "1" }`;
 
 const STARTING_HEADING = "Starting preview.";
 const STARTING_DETAIL = "This page carries on by itself once it is ready.";
@@ -25,6 +32,8 @@ const LATE_HEADING = "This is taking longer than it should.";
 const LATE_DETAIL = "It may still be on its way. Keep this page open, or try again.";
 const WAKE_FAILED_HEADING = "This Preview could not wake up.";
 const WAKE_FAILED_DETAIL = "Try again, or start it from the editor's Preview.";
+const OPEN_FROM_EDITOR_HEADING = "Open this Preview from the editor";
+const OPEN_FROM_EDITOR_DETAIL = "This Preview is asleep, and this browser has no access to it. Opening it from the editor wakes it.";
 const WAKING_POLL_MS = 1500;
 const SLOW_AFTER_SECONDS = 45;
 const FAILED_AFTER_SECONDS = 300;
@@ -53,8 +62,10 @@ p{margin:0;color:var(--muted);overflow-wrap:anywhere}
 .progress{height:3px;margin:1.75rem auto 0;width:min(100%,14rem);border-radius:3px;background:var(--line);overflow:hidden}
 .progress span{display:block;height:100%;background:var(--accent);transform:scaleX(.02);transform-origin:left;animation:fill var(--fill) cubic-bezier(.1,.6,.3,1) forwards}
 [data-state="failed"] .progress{display:none}
-button{margin-top:1.5rem;min-height:2.75rem;padding:.625rem 1.5rem;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font:inherit;font-weight:600;cursor:pointer}
-button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+button,.action{margin-top:1.5rem;min-height:2.75rem;padding:.625rem 1.5rem;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font:inherit;font-weight:600;cursor:pointer}
+.action{display:inline-block;text-decoration:none}
+button:focus-visible,.action:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+[data-state="refused"] *{animation:none!important}
 button[hidden]{display:none}
 @keyframes breathe{from{transform:scale(.9);opacity:.25}to{transform:scale(1);opacity:.6}}
 @keyframes glow{from{fill:var(--moon)}to{fill:var(--sun)}}
@@ -79,7 +90,7 @@ const STARTING_SCRIPT = `
     const wait = () => setTimeout(check, 1000);
     const check = () => fetch(location.href, {
       cache: "no-store",
-      headers: { Accept: "text/html" },
+      headers: ${CHECK_HEADERS},
       redirect: "manual"
     }).then((response) => response.status === 503 ? wait() : location.reload(), wait);
     wait();
@@ -115,7 +126,7 @@ const WAKING_SCRIPT = `(() => {
     timer = null;
     polling = true;
     try {
-      const answer = await fetch(location.href, { method: "GET", cache: "no-store", headers: { Accept: "text/html" } });
+      const answer = await fetch(location.href, { method: "GET", cache: "no-store", headers: ${CHECK_HEADERS} });
       if (answer.headers.get(settings.header)) {
         failed = /<html[^>]* data-state="failed"/.test(await answer.text());
       } else if (answer.status < 500) {
@@ -146,12 +157,17 @@ const WAKING_SCRIPT = `(() => {
 })();`;
 
 /**
- * One waiting page: its words escaped, its script as given.
- * @param {{ title: string, heading: string, detail: string, failed?: boolean, retry?: boolean, script: string }} page
+ * One waiting page: its words escaped, its script as given. `state` "failed" is a wake that failed; "refused" is a page
+ * that waits for nothing: still, with no progress line and no script, and `link` its one action.
+ * @param {{ title: string, heading: string, detail: string, state?: "" | "failed" | "refused", retry?: boolean,
+ *   link?: { href: string, label: string } | null, script?: string }} page
  */
-function previewWaitingPageHtml({ title, heading, detail, failed = false, retry = false, script }) {
+function previewWaitingPageHtml({ title, heading, detail, state = "", retry = false, link = null, script = "" }) {
+  const progress = state === "refused" ? "" : '<div class="progress" aria-hidden="true"><span></span></div>\n';
+  const retryButton = retry ? `<button id="waiting-retry" type="button"${state === "failed" ? "" : " hidden"}>Try again</button>\n` : "";
+  const action = link ? `<a class="action" href="${escapeHtml(link.href)}">${escapeHtml(link.label)}</a>\n` : "";
   return `<!doctype html>
-<html lang="en"${failed ? ' data-state="failed"' : ""}>
+<html lang="en"${state ? ` data-state="${state}"` : ""}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -167,10 +183,8 @@ ${MARK}
 <h1 id="waiting-heading">${escapeHtml(heading)}</h1>
 <p id="waiting-detail">${escapeHtml(detail)}</p>
 </div>
-<div class="progress" aria-hidden="true"><span></span></div>
-${retry ? `<button id="waiting-retry" type="button"${failed ? "" : " hidden"}>Try again</button>\n` : ""}</main>
-<script>${script}</script>
-</body>
+${progress}${retryButton}${action}</main>
+${script ? `<script>${script}</script>\n` : ""}</body>
 </html>
 `;
 }
@@ -209,17 +223,34 @@ function previewWakingHtml({ label = "", failed = false } = {}) {
   };
   return previewWaitingPageHtml({
     detail: failed ? WAKE_FAILED_DETAIL : WAKING_DETAIL,
-    failed,
     heading: failed ? WAKE_FAILED_HEADING : heading,
     retry: true,
     script: WAKING_SCRIPT.replace("SETTINGS", () => JSON.stringify(settings)),
+    state: failed ? "failed" : "",
     title: heading
   });
 }
 
+/**
+ * What a page load without a sleeping Preview's access gets: the way in, which is the editor that shows the Preview,
+ * linked when the Preview knows its origin (`editorOrigin`). It waits for nothing and wakes nothing.
+ * @param {{ editorOrigin?: string }} [options]
+ */
+function previewOpenFromEditorHtml({ editorOrigin = "" } = {}) {
+  return previewWaitingPageHtml({
+    detail: OPEN_FROM_EDITOR_DETAIL,
+    heading: OPEN_FROM_EDITOR_HEADING,
+    link: editorOrigin ? { href: `${editorOrigin}/`, label: "Open the editor" } : null,
+    state: "refused",
+    title: OPEN_FROM_EDITOR_HEADING
+  });
+}
+
 export {
+  PREVIEW_CHECK_HEADER,
   PREVIEW_WAKING_HEADER,
   PREVIEW_WAKING_STAGE,
+  previewOpenFromEditorHtml,
   previewStartingHtml,
   previewWakingHtml
 };

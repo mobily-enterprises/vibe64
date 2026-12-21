@@ -312,14 +312,12 @@ function createColleagueTurns({
 
   /**
    * Whether a Colleague turn runs for the project: one working in it, or one with no project, which may reach any. Idle
-   * cleanup keeps such a project open.
+   * cleanup keeps such a project open. It reads only the threads whose turn runs, so a thread still loading, or one
+   * whose load never settles, never holds the answer (or idle cleanup) up.
    * @param {string} projectSlug
    */
   async function runningIn(projectSlug) {
-    for (const pending of serviceState.users.values()) {
-      // A thread that failed to load runs nothing.
-      const state = await pending.catch(() => null);
-      if (!state?.running) continue;
+    for (const state of serviceState.running) {
       const turnProject = state.operationContext?.projectSlug || "";
       if (!turnProject || turnProject === projectSlug) return true;
     }

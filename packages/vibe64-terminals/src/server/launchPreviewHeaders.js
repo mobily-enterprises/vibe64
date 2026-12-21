@@ -6,6 +6,7 @@ import { withoutWideningCookieDomain } from "@local/vibe64-core/server/cookieDom
 import { isLoopbackAddress } from "@local/vibe64-core/server/localStudioRequest";
 import { USAGE_RECORDING_INTERACTION_HEADER, USAGE_RECORDING_REQUEST_HEADER } from "@local/vibe64-usage-recording/shared/contract";
 import { PREVIEW_PROXY_TOKEN_QUERY_PARAM } from "../shared/launchPreviewProtocol.js";
+import { PREVIEW_CHECK_HEADER } from "./launchPreviewWaitingPage.js";
 
 const HTML_CONTENT_TYPE_PATTERN = /\btext\/html\b/iu;
 
@@ -459,6 +460,24 @@ function requestIsBrowserDocumentNavigation(request) {
     HTML_CONTENT_TYPE_PATTERN.test(accept);
 }
 
+const PAGE_LOAD_DESTINATIONS = new Set(["document", "iframe"]);
+
+/**
+ * Whether a request is a page the browser loads, a document or a frame's, as a person opening it makes: what the
+ * browser names it (`Sec-Fetch-Dest`), so a page's own script asking for a page is none; a client that names nothing
+ * is judged by what it accepts. A waiting page's check of its own address names itself (PREVIEW_CHECK_HEADER), and is
+ * none either way: a plain-HTTP origin, or an older Safari, sends no Sec-Fetch-Dest.
+ */
+function requestIsPageLoad(request) {
+  if (requestHeader(request, PREVIEW_CHECK_HEADER)) {
+    return false;
+  }
+  const fetchDest = requestHeader(request, "sec-fetch-dest").toLowerCase();
+  return fetchDest
+    ? PAGE_LOAD_DESTINATIONS.has(fetchDest)
+    : HTML_CONTENT_TYPE_PATTERN.test(requestHeader(request, "accept"));
+}
+
 function requestShouldCleanPreviewToken(request, requestUrl) {
   const method = String(request?.method || "GET").toUpperCase();
   return ["GET", "HEAD"].includes(method) &&
@@ -592,6 +611,7 @@ export {
   requestAcceptsHtml,
   requestHeader,
   requestIsBrowserDocumentNavigation,
+  requestIsPageLoad,
   requestPreviewOrigin,
   requestShouldCleanPreviewToken,
   stripPreviewTokenQueryParam,

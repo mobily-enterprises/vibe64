@@ -121,14 +121,25 @@ function pinnedGoalStatus(pinned, result, setWaits) {
 }
 
 /**
+ * Whether an active goal intent's start (a Set, a Resume or a continuation) is on its way to its AI: its command is
+ * unacknowledged (`pending`, the goal bar's) or this server still admits it (`admissions`: the goal action's Set records
+ * no pending command). A goal runs then and as its AI turn; one waiting at its usage limit, blocked, out of credit or at
+ * its budget does neither.
+ * @param {{ id: string, active: boolean, pending?: object | null } | null} intent
+ * @param {Map<string, AbortController>} admissions
+ */
+function goalStartOnItsWay(intent, admissions) {
+  return Boolean(intent?.active && (intent.pending || admissions.has(intent.id)));
+}
+
+/**
  * The session's pin as a read of its native goal settles it, or null when it stays as it is. A Set waits for its pin
- * while its command is unacknowledged (`pending`, the goal bar's) or this server still admits it (`admissions`: the goal
- * action's Set records no pending command).
+ * while its start is on its way (goalStartOnItsWay).
  */
 function settledPin(session, result, admissions) {
   const pinned = assistantRoutingGoalFromMetadata(session.metadata);
   const intent = readGoalIntent(session);
-  const status = pinned && pinnedGoalStatus(pinned, result, Boolean(intent?.active && (intent.pending || admissions.has(intent.id))));
+  const status = pinned && pinnedGoalStatus(pinned, result, goalStartOnItsWay(intent, admissions));
   return pinned && status !== pinned.status ? { ...pinned, status } : null;
 }
 
@@ -761,6 +772,9 @@ function createServiceGoals({
     return canonical ? result : completeResult(result);
   }
 
+  function goalStarting(intent) {
+    return goalStartOnItsWay(intent, goalAdmissions);
+  }
   const { stopUnrecoverableGoal } = goalInterruptions;
   const recoverActiveGoals = createServiceGoalRecovery({
     state,
@@ -797,6 +811,7 @@ function createServiceGoals({
     continueGoalIntentAfterMessage: chatContinuation.continueAfterMessage,
     continueGoalWhenLimitResets: limitReset.continueWhenLimitResets,
     goalContinuesAt: limitReset.continuesAt,
+    goalStarting,
     pauseGoalOnStop,
     readAgentGoal,
     readCanonicalAgentGoal,

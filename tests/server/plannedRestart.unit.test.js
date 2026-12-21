@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import process from "node:process";
 import test from "node:test";
+import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import { createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
 import {
   PLANNED_SLEEP_READINESS_TOKEN,
   configurePlannedRestart,
@@ -13,9 +16,13 @@ import {
 import {
   CRUCIAL_OPERATIONS,
   PLANNED_RESTART_CANCELLED_NOTE,
+  PLANNED_RESTART_NOTICE_FILE_SETTING,
   PLANNED_RESTART_REFUSAL_CODE,
-  plannedRestartNoticeFrom
+  plannedRestartNoticeFrom,
+  readBootId
 } from "@local/vibe64-core/server/plannedRestartNotice";
+import { VIBE64_SERVICE_DATA_ROOT_ENV } from "@local/vibe64-core/server/studioRoots";
+import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { Vibe64PlannedRestartProvider } from "@local/vibe64-core/server/Vibe64PlannedRestartProvider";
 import { createCodexGitCommandService } from "@local/vibe64-terminals/server/codexGitCommand";
 import { createPlannedRestartSteering } from "../../packages/vibe64-terminals/src/server/plannedRestartSteering.js";
@@ -103,9 +110,10 @@ test("a notice's kind is a restart or a sleep, and an old notice without one rea
   assert.match(read({ ...SLEEP_NOTICE, extra: true }).ignored, /exactly these fields/u);
 });
 
-// A sleep's notice comes only while nobody uses the workspace. It refuses nothing until the host says its machine still
-// takes the sleep, and only in the sleep's last seconds; the moment anything keeps the workspace in use the host stops
-// saying so, and nothing is refused. The AI is told nothing about a sleep.
+// A sleep's notice comes only once nobody has used the workspace for 30 minutes. It refuses nothing until the host says
+// its machine still takes the sleep, which the host says from its first check after the notice, seconds into the
+// sleep's minute of lead, so Saves are refused for most of that minute; the moment anything keeps the workspace in use
+// the host stops saying so, and nothing is refused. The AI is told nothing about a sleep.
 test("a sleep's notice refuses nothing until the host is ready for it, then refuses a Save in a sleep's words; use lifts it", async () => {
   await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
     await writeFile(noticeFile, JSON.stringify(SLEEP_NOTICE));
@@ -168,6 +176,69 @@ test("after a sleep, the record says sleep, and the banner's status gives when t
     await after.settled();
     const record = JSON.parse(await readFile(path.join(recordsRoot, `${SLEEP_NOTICE.id}.json`), "utf8"));
     assert.deepEqual([record.kind, record.state], ["sleep", "restarted"]);
+    await after.stop();
+  });
+});
+
+// The host gives its readiness as the terminals feature's optional capability, and the feature's service configures the
+// editor's one reader with it (service.js, servicePlannedRestart.js): the gate every crucial operation asks refuses a
+// Save while the host says its machine takes the sleep, and not while it says otherwise.
+test("the host's readiness for a sleep reaches the editor's gate through the terminals feature", async () => {
+  // The server configures the Studio project context before any feature reads it.
+  configureStudioProjectContext({ env: process.env });
+  for (const ready of [true, false]) {
+    await withNoticeFolder(async ({ noticeFile }) => {
+      const sleepAtMs = Date.now() + 60_000;
+      await writeFile(noticeFile, JSON.stringify({ ...SLEEP_NOTICE, bootId: readBootId(),
+        restartAt: new Date(sleepAtMs).toISOString(), expiresAt: new Date(sleepAtMs + 2 * 60_000).toISOString() }));
+      const dependencies = {
+        actionCatalogue: createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) }),
+        env: {
+          [VIBE64_SERVICE_DATA_ROOT_ENV]: path.join(path.dirname(noticeFile), "services"),
+          [PLANNED_RESTART_NOTICE_FILE_SETTING]: noticeFile
+        },
+        events: { async publish(event) { return event; } },
+        fastify: { addHook() {}, get() {} }, http: { router: { register() {} } },
+        logger: { error() {}, info() {}, warn() {} },
+        project: {
+          createSessionStore() { return {}; },
+          currentProjectRuntimeRoot: () => path.join(path.dirname(noticeFile), "runtime"),
+          currentTargetRoot: () => path.join(path.dirname(noticeFile), "project"),
+          async listPracticeProjectSlugs() { return []; },
+          async listProjects() { return { ok: true, projects: [] }; },
+          runInProjectContext(_slug, operation) { return operation(); }
+        },
+        plannedSleepReadiness: { isSleepReady: notice => ready && notice.id === SLEEP_NOTICE.id },
+        uploads: { readSingleMultipartFile() {} }
+      };
+      const outputs = await Vibe64TerminalsFeature.setup(dependencies, { profile: "test" });
+      try {
+        await plannedRestart().start();
+        assert.equal(plannedRestart().current()?.id, SLEEP_NOTICE.id);
+        assert.equal(plannedRestart().refusal({ operation: "save" })?.code, ready ? PLANNED_RESTART_REFUSAL_CODE : undefined,
+          ready ? "the host is ready: a Save is refused" : "the host is not ready: nothing is refused");
+      } finally {
+        await Vibe64TerminalsFeature.shutdown(dependencies, { outputs, profile: "test" });
+      }
+    });
+  }
+});
+
+// A planned stop recorded before notices had a kind (planned sleeps) says none: after the restart it reads as one.
+test("a planned stop recorded before notices had a kind reads as a restart after it", async () => {
+  await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
+    await mkdir(recordsRoot, { recursive: true });
+    const empty = { operations: [], commands: [] };
+    await writeFile(path.join(recordsRoot, `${NOTICE.id}.json`), JSON.stringify({
+      schema: "vibe64.planned-restart-record.v1", id: NOTICE.id, restartAt: NOTICE.restartAt, expiresAt: NOTICE.expiresAt,
+      reason: NOTICE.reason, bootId: BOOT, state: "in-force", noticedAt: new Date(RESTART_AT - 4 * 60_000).toISOString(),
+      chats: [], atNotice: empty, stoppedAt: new Date(RESTART_AT).toISOString(), atRestart: empty, endedAt: null, restartedAt: null
+    }));
+    const after = createPlannedRestart({ noticeFile, recordsRoot, now: () => RESTART_AT + 40_000, bootId: () => BOOT,
+      startedAtMs: RESTART_AT + 20_000, pollMs: 0 });
+    await after.start();
+    assert.equal(after.restartedRecord()?.state, "restarted");
+    assert.equal(after.status().restarted?.kind, "restart");
     await after.stop();
   });
 });
@@ -373,6 +444,36 @@ test("a running turn is steered with Vibe64's note and an idle chat is not; when
     assert.equal(record.state, "cancelled");
     await reader.stop();
   });
+});
+
+// A sleep tells the chats nothing, so its notice's start and end walk no chat and log nothing (before 21 Dec 2026 both
+// walked every chat of every open session, and logged that the running turns were told about a restart).
+test("a sleep's notice visits no chat and logs nothing as it starts and ends; a restart's still does", async () => {
+  for (const [notice, visited] of [[SLEEP_NOTICE, false], [NOTICE, true]]) {
+    await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
+      await writeFile(noticeFile, JSON.stringify(notice));
+      const reader = createPlannedRestart({ noticeFile, recordsRoot, now: () => RESTART_AT - 4 * 60_000, bootId: () => BOOT, pollMs: 0 });
+      const chats = fakeChats(CHATS);
+      let visits = 0;
+      const forEachChat = visit => {
+        visits += 1;
+        return chats.forEachChat(visit);
+      };
+      const { logger, warnings } = recordingLogger();
+      createPlannedRestartSteering({ reader, forEachChat, logger });
+      await reader.start();
+      await rm(noticeFile);
+      await reader.poll();
+      await reader.settled();
+      // The chats here answer at once: one turn of the event loop lets every walk the notice started finish.
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(visits, visited ? 2 : 0, notice.kind || "restart");
+      assert.deepEqual(warnings.map(({ fields }) => fields.event), visited
+        ? ["vibe64.planned_restart.steered", "vibe64.planned_restart.not_happened_told"]
+        : [], notice.kind || "restart");
+      await reader.stop();
+    });
+  }
 });
 
 test("after the restart, the session that was working resumes with what the restart stopped", async () => {

@@ -359,11 +359,13 @@ const OPENED_AT = "2026-12-01T08:00:00.000Z";
 const IDLE_NOW_MS = Date.parse(OPENED_AT) + 31 * 60 * 1000;
 
 // One open project read through stand-ins for its sessions and what each reads: the rule that keeps a project in use,
-// without a server. `session` is the one open session's record; `goal` its goal intent, and `continuesAt` when a goal
-// waiting at its usage limit continues (null: none is scheduled); `colleague`, `temporary`, `aiTask` and `planChecking`
-// whether a Colleague turn, a temporary chat, an AI task or a plan's final check is at work.
+// without a server. `session` is the one open session's record; `goal` its goal intent, `starting` whether that goal's
+// start is on its way to its AI, and `continuesAt` when a goal waiting at its usage limit continues (null: none is
+// scheduled); `colleague`, `temporary`, `aiTask` and `planChecking` whether a Colleague turn, a temporary chat, an AI
+// task or a plan's final check is at work.
 async function keepAwakeFixture(t, {
-  session = {}, goal = null, continuesAt = null, colleague = false, temporary = false, aiTask = false, planChecking = false
+  session = {}, goal = null, starting = false, continuesAt = null, colleague = false, temporary = false, aiTask = false,
+  planChecking = false
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-keep-awake-"));
   t.after(() => rm(root, { force: true, recursive: true }));
@@ -380,7 +382,7 @@ async function keepAwakeFixture(t, {
       async currentProjectRuntimeOpenState() { return { context, runtime: { open: true, openedAt: OPENED_AT, updatedAt: OPENED_AT } }; },
       async listOpenProjectRuntimeSessions() { return [{ sessionId, updatedAt: OPENED_AT, ...session }]; }
     },
-    goals: { readGoalIntent: () => goal, goalContinuesAt: () => continuesAt },
+    goals: { readGoalIntent: () => goal, goalStarting: () => starting, goalContinuesAt: () => continuesAt },
     colleagueTurnRunning: async () => colleague,
     sessionAgent: { async hasActiveTemporaryConversation() { return { active: temporary }; } },
     project: {
@@ -407,7 +409,7 @@ const keptBy = async (projectRuntime, nowMs = IDLE_NOW_MS) => {
 test("each thing that keeps a project in use keeps it open, and the read names it", async (t) => {
   const run = { active: true, updatedAt: OPENED_AT };
   for (const [reason, options, closeReason, nowMs] of [
-    ["goal", { goal: { version: 1, active: true, id: "goal-1" } }, "active-goal-intent"],
+    ["goal", { goal: { version: 1, active: true, id: "goal-1" }, starting: true }, "active-goal-intent"],
     ["pin", { session: { pinnedSessionId: "2026-12-01_08-00-00" } }, "pinned-session"],
     ["agent-run", { session: { agentRuns: [run] } }, "active-agent-run"],
     ["recent-activity", {}, "not-dormant", Date.parse(OPENED_AT) + 60 * 1000],
@@ -445,7 +447,19 @@ test("a goal waiting at its usage limit gives when it continues and still keeps 
     close: [["active-goal-intent", false, true]]
   });
   const [read] = (await projectRuntime.projectRuntimeKeepAwakeAll({ nowMs: IDLE_NOW_MS })).projects;
-  assert.deepEqual([read.goalWaiting, read.lastActivityAt], [true, OPENED_AT]);
+  assert.deepEqual([read.activeGoalIntent, read.lastActivityAt], [true, OPENED_AT]);
+});
+
+// Only a running goal keeps the workspace in use. One that waits for the person (blocked, out of credit, at its budget,
+// or past its retries at the usage limit) has no start on its way and no continuation scheduled: the read names no
+// reason and no wake time, and the idle close still keeps its project open, as it keeps any active goal (before 21 Dec
+// 2026 the read named it "goal", so a host never let its machine sleep under it).
+test("a goal waiting for the person names no reason and no wake time, and still keeps its project open", async (t) => {
+  const projectRuntime = await keepAwakeFixture(t, { goal: { version: 1, active: true, id: "goal-1" } });
+  assert.deepEqual(await keptBy(projectRuntime), {
+    read: [["inspector", [], null]],
+    close: [["active-goal-intent", false, true]]
+  });
 });
 
 // The read of a project nothing keeps in use names nothing, and when it was last used.

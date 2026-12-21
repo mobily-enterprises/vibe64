@@ -395,6 +395,45 @@ test("Colleague forwards shared text events before completion and retains one fi
   assert.equal(f.observations.realtime.find(event => event.realtime.payload.completedMessage)?.realtime.payload.conversationId, final.conversationId);
 });
 
+// Idle cleanup asks whether a Colleague turn runs for a project, and the answer waits for no thread's load: before 21
+// Dec 2026 it awaited every person's thread, so one whose saved state never finished loading stalled it, and idle
+// cleanup with it, for good.
+test("whether a Colleague turn runs is answered while a thread's load never settles, and follows the running turn", async t => {
+  const stream = modelStream();
+  const f = await fixture(t, [signal => stream.response(signal)]);
+  t.after(() => stream.finish());
+  const other = { ...f.context, requestMeta: { request: { vibe64User: { username: "other", uid: 43, role: "member" } } } };
+  const otherFile = path.join(f.root, "editor-private", "colleague", "NDM", "conversation.json");
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const realReadFile = fs.readFile;
+  const call = t.mock.method(fs, "readFile", (file, ...args) => {
+    if (file !== otherFile) return realReadFile(file, ...args);
+    entered.resolve();
+    return release.promise.then(() => realReadFile(file, ...args));
+  });
+  syncBuiltinESMExports();
+  try {
+    const loading = f.service.read({}, other).catch(() => null);
+    await entered.promise;
+    // Answered before the event loop's next turn: it waits for no load.
+    const answer = projectSlug => Promise.race([
+      f.service.turnRunningIn(projectSlug),
+      new Promise(resolve => setImmediate(() => resolve("waited for a load")))
+    ]);
+    assert.equal(await answer("alpha"), false);
+    await f.send("Hello");
+    await until(() => f.observations.starts.length === 1);
+    assert.equal(await answer("alpha"), true, "a turn with no project may reach any");
+    stream.write({ content: "Hello" });
+    stream.write({}, "stop");
+    stream.finish();
+    assert.equal((await f.service.wait(f.context)).status, "ready");
+    assert.equal(await answer("alpha"), false);
+    release.resolve();
+    await loading;
+  } finally { release.resolve(); call.mock.restore(); syncBuiltinESMExports(); }
+});
+
 test("a secret pasted into Colleague's chat is redacted before the model or the history sees it, where the existing redaction recognises it", async t => {
   const f = await fixture(t, [reply("Please use the secure card instead.")]);
   const pasted = "Use STRIPE_SECRET_KEY=sk_test_s3ntinel42 and Authorization: Bearer tok3n-s3ntinel please";

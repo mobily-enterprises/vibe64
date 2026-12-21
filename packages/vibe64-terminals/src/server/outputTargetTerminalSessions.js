@@ -89,9 +89,9 @@ function createOutputTargetTerminalSessions({
   }
 
   /**
-   * Idle cleanup closes the session while its Preview runs and no Stop ended it: the Preview falls asleep. Since when
-   * is recorded before its run stops, and its address keeps listening, with no app behind it (the registry's
-   * `sleep`). A browser test's Preview, or one that does not run, is closed as any.
+   * Idle cleanup closes the session while its Preview runs and no Stop ended it: the Preview falls asleep. Since when,
+   * and the hash of the access token it had, are recorded before its run stops, and its address keeps listening, with
+   * no app behind it (the registry's `sleep`). A browser test's Preview, or one that does not run, is closed as any.
    * @param {string} sessionId
    * @param {{ metadata?: Record<string, string> } | null} session the listed session, when the close has it
    * @returns {Promise<boolean>} whether the Preview fell asleep
@@ -111,7 +111,8 @@ function createOutputTargetTerminalSessions({
       return false;
     }
     const publicOrigin = String(running.metadata?.previewPublicOrigin || "").trim();
-    await writePreviewSleepState(runtime.store, sessionId, { asleepSince: new Date().toISOString(), publicOrigin });
+    const tokenHash = state.launchPreviewProxies.accessTokenHash({ previewPublicOrigin: publicOrigin, sessionId });
+    await writePreviewSleepState(runtime.store, sessionId, { asleepSince: new Date().toISOString(), publicOrigin, tokenHash });
     await state.launchPreviewProxies.sleep({
       ...sleepingPreviewWake(sessionId, metadata),
       previewPublicOrigin: publicOrigin,
@@ -135,8 +136,9 @@ function createOutputTargetTerminalSessions({
   }
 
   /**
-   * After a server restart, a Preview idle cleanup left asleep at `previewPublicOrigin` listens there again, so the
-   * first visit finds its address answering. One that runs again by now is left as it is.
+   * After a server restart, a Preview idle cleanup left asleep at `previewPublicOrigin` listens there again, admitting
+   * the access token it had (its recorded hash), so the first visit from a browser that held it finds its address
+   * answering and wakes it. One that runs again by now is left as it is.
    * @param {string} sessionId
    * @param {{ previewPublicOrigin: string }} asleep
    */
@@ -151,6 +153,7 @@ function createOutputTargetTerminalSessions({
         ok: true,
         listening: await state.launchPreviewProxies.sleep({
           ...sleepingPreviewWake(sessionId, metadata),
+          formerTokenHash: previewSleepState(metadata).tokenHash,
           previewPublicOrigin,
           sessionId
         })

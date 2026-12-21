@@ -1009,7 +1009,8 @@ Every `staging-unit` action (install-start, stop, remove, inspect) names a
 unit of the calling daemon's own workspace, `vibe64-staging-<workspace>-…`, so
 no daemon replaces, stops or reads another workspace's staging service. stop
 (`stopStagingUnit()`) only stops the unit: its unit file and boot target stay,
-and install-start starts it again.
+so install-start starts it again, and so does the host's next start (its boot
+target, or `relink-units`, which starts every staging unit it links).
 install-start also requires the name of the application's own project
 (`vibe64-staging-<workspace>-<project>-<hash>.service`), refuses a unit file
 already installed for another account, and refuses a port that another staging

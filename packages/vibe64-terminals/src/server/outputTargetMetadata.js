@@ -1,6 +1,7 @@
 // What a session records about its launched output target, Preview stop and Preview sleep, and reading and clearing it.
 
 import { serializeLaunchRestartBaseline } from "./launchRestart.js";
+import { forgetSleepingPreviews, recordSleepingPreview } from "./previewSleepRecord.js";
 
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
 
@@ -23,11 +24,14 @@ const PREVIEW_STOPPED_METADATA = "output_target_preview_stopped";
 const PREVIEW_STOP_ERROR_METADATA = "output_target_preview_stop_error";
 // Why Vibe64 stopped the Preview itself, in words the Preview shows while it stays stopped; a Start clears it.
 const PREVIEW_STOP_REASON_METADATA = "output_target_preview_stop_reason";
-// When idle cleanup put the running Preview to sleep (an ISO time, else empty), and the public origin its sleeping
-// proxy keeps listening at, so a server restart listens there again. Sleep is no Stop: a Start, a Stop or a wake
-// clears it.
+// When idle cleanup put the running Preview to sleep (an ISO time, else empty), the public origin its sleeping
+// proxy keeps listening at, so a server restart listens there again, and the hash of the access token it had
+// (launchPreviewAccess.js; never the token), so the sleeping proxy a restart gives it still admits the browsers that
+// held it. Sleep is no Stop: a Start, a Stop, a wake or a Close clears it. Its project's sleeping Previews record
+// (previewSleepRecord.js) names the session while it sleeps at a public origin.
 const PREVIEW_ASLEEP_METADATA = "output_target_preview_asleep";
 const PREVIEW_ASLEEP_ORIGIN_METADATA = "output_target_preview_asleep_origin";
+const PREVIEW_ASLEEP_TOKEN_HASH_METADATA = "output_target_preview_asleep_token_hash";
 // The restore a finished browser test leaves waiting for the agent's turn to end (outputTargetPreviewTests.js): the test
 // target it waits over and the person's saved target, as JSON, so a server restart hands that target back.
 const PREVIEW_RESTORE_METADATA = "output_target_preview_restore";
@@ -86,33 +90,61 @@ function previewStopState(metadata = {}) {
 }
 
 /**
- * Whether idle cleanup left the session's Preview asleep: since when, and the public origin it keeps listening at
- * ("" for a Preview served on this computer's own port, which a restart cannot keep).
+ * Whether idle cleanup left the session's Preview asleep: since when, the public origin it keeps listening at
+ * ("" for a Preview served on this computer's own port, which a restart cannot keep), and the hash of the access
+ * token it had.
  * @param {Record<string, string>} [metadata]
- * @returns {{ asleepSince: string, publicOrigin: string }}
+ * @returns {{ asleepSince: string, publicOrigin: string, tokenHash: string }}
  */
 function previewSleepState(metadata = {}) {
   return {
     asleepSince: String(metadata[PREVIEW_ASLEEP_METADATA] || "").trim(),
-    publicOrigin: String(metadata[PREVIEW_ASLEEP_ORIGIN_METADATA] || "").trim()
+    publicOrigin: String(metadata[PREVIEW_ASLEEP_ORIGIN_METADATA] || "").trim(),
+    tokenHash: String(metadata[PREVIEW_ASLEEP_TOKEN_HASH_METADATA] || "").trim()
   };
 }
 
 /**
- * Records the Preview asleep since `asleepSince`, at `publicOrigin`, or, given no time, awake. It never sets stopped.
+ * Records the Preview asleep since `asleepSince`, at `publicOrigin`, with the hash of the access token it had
+ * (`tokenHash`), or, given no time, awake. It never sets stopped. A sleep at a public origin, which a restart listens at
+ * again, is named in the project's sleeping Previews record before it is written; any other leaves the record without
+ * the session once written (writeSleepingPreviewRecord).
  * @param {Vibe64SessionStore} store
  * @param {string} sessionId
- * @param {{ asleepSince?: string, publicOrigin?: string }} options
+ * @param {{ asleepSince?: string, publicOrigin?: string, tokenHash?: string }} options
  */
-async function writePreviewSleepState(store, sessionId, { asleepSince = "", publicOrigin = "" }) {
+async function writePreviewSleepState(store, sessionId, { asleepSince = "", publicOrigin = "", tokenHash = "" }) {
+  const listening = Boolean(asleepSince && String(publicOrigin || "").trim());
+  if (listening) await writeSleepingPreviewRecord(store, sessionId, { asleep: true });
   await store.mutateSession(sessionId, async () => {
     await store.writeMetadataValue(sessionId, PREVIEW_ASLEEP_METADATA, String(asleepSince || ""));
     await store.writeMetadataValue(sessionId, PREVIEW_ASLEEP_ORIGIN_METADATA, asleepSince ? String(publicOrigin || "") : "");
+    await store.writeMetadataValue(sessionId, PREVIEW_ASLEEP_TOKEN_HASH_METADATA, asleepSince ? String(tokenHash || "") : "");
   });
+  if (!listening) await writeSleepingPreviewRecord(store, sessionId, { asleep: false });
 }
 
 /**
- * Records a Stop, or a Start's end of one; either way the Preview is no longer asleep.
+ * Names the session in its project's sleeping Previews record (`asleep`), or removes it. A record that cannot be read
+ * is left as it is, with a warning, and never fails the sleep, Start, Stop or Close that changes the session: the
+ * metadata is the truth, and the restart's recovery reports that record.
+ * @param {Vibe64SessionStore} store
+ * @param {string} sessionId
+ * @param {{ asleep: boolean }} change
+ */
+async function writeSleepingPreviewRecord(store, sessionId, { asleep }) {
+  const projectRuntimeRoot = store.paths().stateRoot;
+  try {
+    if (asleep) await recordSleepingPreview(projectRuntimeRoot, sessionId);
+    else await forgetSleepingPreviews(projectRuntimeRoot, [sessionId]);
+  } catch (error) {
+    console.warn(`Vibe64 Preview sleep: the sleeping Previews record of ${projectRuntimeRoot} could not ${asleep ? "name" : "drop"} ${sessionId}: ${error?.message || error}`);
+  }
+}
+
+/**
+ * Records a Stop, or a Start's end of one; either way the Preview is no longer asleep, and a sleep it ends leaves the
+ * project's sleeping Previews record.
  * @param {Vibe64SessionStore} store
  * @param {string} sessionId
  * @param {object} options
@@ -121,13 +153,17 @@ async function writePreviewSleepState(store, sessionId, { asleepSince = "", publ
  * @param {string} [options.reason] why Vibe64 stopped the Preview itself; it refuses no Start
  */
 async function writePreviewStopState(store, sessionId, { stopped, error = "", reason = "" }) {
+  let wasAsleep = false;
   await store.mutateSession(sessionId, async () => {
+    wasAsleep = Boolean(String(await store.readMetadataValue(sessionId, PREVIEW_ASLEEP_METADATA) || "").trim());
     await store.writeMetadataValue(sessionId, PREVIEW_STOPPED_METADATA, stopped ? "true" : "false");
     await store.writeMetadataValue(sessionId, PREVIEW_STOP_ERROR_METADATA, String(error || ""));
     await store.writeMetadataValue(sessionId, PREVIEW_STOP_REASON_METADATA, String(reason || ""));
     await store.writeMetadataValue(sessionId, PREVIEW_ASLEEP_METADATA, "");
     await store.writeMetadataValue(sessionId, PREVIEW_ASLEEP_ORIGIN_METADATA, "");
+    await store.writeMetadataValue(sessionId, PREVIEW_ASLEEP_TOKEN_HASH_METADATA, "");
   });
+  if (wasAsleep) await writeSleepingPreviewRecord(store, sessionId, { asleep: false });
 }
 
 /**

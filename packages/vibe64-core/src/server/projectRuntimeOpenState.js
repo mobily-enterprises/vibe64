@@ -10,6 +10,10 @@ const PROJECT_RUNTIME_OPEN_STATE_FILE = "open.json";
 // Why the project was last closed, kept until it is opened again.
 const PROJECT_RUNTIME_CLOSED_STATE_FILE = "closed.json";
 
+/**
+ * Where a project runtime keeps the small record `fileName` of its state (its `runtime/` folder), "" without a root.
+ * Each record has one owner: open.json and closed.json here, sleeping-previews.json the Preview's sleep.
+ */
 function projectRuntimeStatePath(projectRuntimeRoot = "", fileName = "") {
   const root = toText(projectRuntimeRoot);
   return root ? path.join(path.resolve(root), PROJECT_RUNTIME_STATE_DIR, fileName) : "";
@@ -185,6 +189,7 @@ const __testables = Object.freeze({ projectRuntimeOpenStatePath });
 
 export {
   clearProjectRuntimeOpenState,
+  projectRuntimeStatePath,
   publicProjectRuntimeOpenState,
   readProjectRuntimeOpenState,
   touchProjectRuntimeOpenState,

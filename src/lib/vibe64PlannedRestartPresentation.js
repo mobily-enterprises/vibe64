@@ -72,18 +72,21 @@ function plannedRestartStoppedText(stopped) {
 /**
  * The calm message once after the restart: when, that nothing was lost, the AI that picked up where it left off, what
  * else the restart stopped, session by session, and, when the update changed the page's code, that Reload gets it.
- * After a sleep, when the workspace slept and woke: nothing was working then, so nothing picked up or stopped.
+ * After a sleep, when the workspace slept and woke, and what it stopped, if anything ran then; no AI was working, so
+ * none picked up.
  * @param {{ kind?: string, restartedAt: string, backAt?: string, sessions: number,
  *   stopped: Array<{ label: string, command?: string, sessionName: string }> }} restarted a stopped command's label is
  *   "the command" and its `command` the command itself
  * @param {{ updated?: boolean }} [options] `updated`: the server serves another client build than the page runs
  */
 function plannedRestartAfterText(restarted, { updated = false } = {}) {
+  const stopped = restarted.stopped.length ? `Stopped then: ${plannedRestartStoppedText(restarted.stopped)}.` : "";
   const reload = updated ? "Reload to get the latest version." : "";
   if (restarted.kind === "sleep") {
     return [
       `This workspace slept at ${plannedRestartClock(restarted.restartedAt)} after 30 minutes unused and woke at ` +
         `${plannedRestartClock(restarted.backAt)}. Nothing was lost.`,
+      stopped,
       reload
     ].filter(Boolean).join(" ");
   }
@@ -92,7 +95,7 @@ function plannedRestartAfterText(restarted, { updated = false } = {}) {
   return [
     `Restarted for an update at ${plannedRestartClock(restarted.restartedAt)}. Nothing was lost.`,
     resumed,
-    restarted.stopped.length ? `Stopped then: ${plannedRestartStoppedText(restarted.stopped)}.` : "",
+    stopped,
     reload
   ].filter(Boolean).join(" ");
 }

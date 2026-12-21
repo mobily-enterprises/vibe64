@@ -5,7 +5,7 @@
 // turn is left alone: a turn that starts in the window gets the note leading its message instead
 // (assistantRoutingDelivery.js). When the restart does not happen, every chat that was told hears so: a running turn
 // is steered, and Main chat's next message carries the note otherwise. Nothing was stopped, so nothing carries on by
-// itself (7 Dec 2026).
+// itself (7 Dec 2026). A planned sleep tells the chats nothing, so its notice walks none of them.
 
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { PLANNED_RESTART_CANCELLED_NOTE } from "@local/vibe64-core/server/plannedRestartNotice";
@@ -75,6 +75,7 @@ function createPlannedRestartSteering({ reader, forEachChat, logger }) {
   }
 
   const unsubscribe = reader.onChange((event) => {
+    if (event.record?.kind === "sleep") return;
     const work = event.type === "started" ? steerRunningTurns()
       : event.type === "ended" ? tellNotHappened(event.record) : null;
     void work?.catch(failed("notes_failed", {}, "The AI turns could not be told about the planned restart."));

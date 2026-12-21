@@ -1,6 +1,7 @@
 // A session's Preview as its outputs status reports it.
 import { isRecord, normalizeObject } from "@jskit-ai/kernel/shared/support/normalize";
 import { previewApplicationIdentityLabel } from "@local/vibe64-core/shared/previewIdentity";
+import { PREVIEW_ASLEEP_MESSAGE } from "@local/vibe64-terminals/shared/projectRuntimeDormancy";
 import { localClock } from "@/lib/vibe64ConversationPresentation.js";
 
 function normalizeLaunchPreview(preview = {}) {
@@ -26,7 +27,7 @@ function normalizeLaunchPreview(preview = {}) {
           : state === "project_closed"
             ? "Project is closed."
             : state === "asleep"
-              ? "Preview is asleep. It opens again when someone looks at it."
+              ? PREVIEW_ASLEEP_MESSAGE
               : "Preview could not be opened.";
   const recovery = isRecord(source.recovery) ? source.recovery : null;
   // A Preview idle cleanup put to sleep says since when, on the viewer's own clock.

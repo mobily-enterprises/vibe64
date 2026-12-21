@@ -84,6 +84,15 @@ describe("planned restart words", () => {
         "Reload to get the latest version.");
   });
 
+  // A sleep comes only once nothing keeps the workspace in use, but its record still names what ran when it stopped:
+  // the banner names that, as a restart's does (before 21 Dec 2026 it said only that nothing was lost).
+  it("after a sleep names what it stopped", () => {
+    expect(plannedRestartAfterText({ kind: "sleep", restartedAt: at(2, 10).toISOString(), backAt: at(8, 41).toISOString(),
+      sessions: 0, stopped: [{ label: "the command", command: "npm run watch", sessionName: "Checkout form" }] }))
+      .toBe("This workspace slept at 02:10 after 30 minutes unused and woke at 08:41. Nothing was lost. " +
+        "Stopped then: a command in “Checkout form”.");
+  });
+
   it("ends with the reload when the update changed the page's code", () => {
     expect(plannedRestartAfterText({ restartedAt: restartAt, sessions: 1, stopped: [] }, { updated: true }))
       .toBe("Restarted for an update at 07:40. Nothing was lost. The AI that was working picked up where it left off. " +

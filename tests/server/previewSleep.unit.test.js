@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +8,7 @@ import process from "node:process";
 import test from "node:test";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
+import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { VIBE64_SERVICE_DATA_ROOT_ENV } from "@local/vibe64-core/server/studioRoots";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { VIBE64_RUNTIME_NAMESPACE_ENV } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
@@ -18,8 +19,10 @@ import {
   createLaunchPreviewProxyRegistry,
   previewPublicSocketPath
 } from "../../packages/vibe64-terminals/src/server/launchPreviewProxy.js";
+import { __testables as previewHeaderTestables } from "../../packages/vibe64-terminals/src/server/launchPreviewHeaders.js";
 import { PREVIEW_PROXY_TOKEN_QUERY_PARAM } from "../../packages/vibe64-terminals/src/shared/launchPreviewProtocol.js";
 import { outputTargetTerminalNamespace } from "../../packages/vibe64-terminals/src/server/terminalShared.js";
+import { readSleepingPreviews } from "../../packages/vibe64-terminals/src/server/previewSleepRecord.js";
 import { Vibe64SessionRuntime } from "../../packages/vibe64-runtime/src/server/runtime.js";
 
 // The server configures the Studio project context before any feature reads it.
@@ -27,12 +30,16 @@ configureStudioProjectContext({ env: process.env });
 process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
 
 const PUBLIC_ORIGIN = "https://v64preview-abcdef123456.shop.preview.example";
+const EDITOR_ORIGIN = "https://shop.editor.example";
+const { previewTokenCookieName } = previewHeaderTestables;
 const claudeSelection = JSON.stringify({ engineId: "claude", agentId: "claude", modelId: "sonnet", modelProviderId: "anthropic",
   variantId: "high", catalogRevision: `sha256:${"a".repeat(64)}` });
 
 // One project with one active session, as projectRuntimeDormancySweep.unit.test.js sets it up, and the Preview sockets
 // in a folder of the test's own under /tmp (a socket path holds at most 107 bytes). `startFeature` starts a terminals
-// feature on it, as a server start does; each one shuts down, and the files go, when the test ends.
+// feature on it, as a server start does; each one shuts down, and the files go, when the test ends. `listProjects(n)`
+// makes the catalogue list n projects: the session's ("shop") and closed ones with nothing asleep, each in a context
+// of its own whose runtime state is empty. `sessionListings` counts every listing of a project's sessions.
 async function startSleepFixture(t) {
   const cleanups = [];
   t.after(async () => {
@@ -54,17 +61,40 @@ async function startSleepFixture(t) {
     promptEnvironment: process.env,
     inspectSourceByDefault: false
   });
+  let sessionListings = 0;
+  const listSessions = runtime.listSessions.bind(runtime);
+  runtime.listSessions = (...input) => {
+    sessionListings += 1;
+    return listSessions(...input);
+  };
+  let otherSlugs = [];
+  let contextSlug = "shop";
+  const otherRuntimeRoot = () => path.join(root, "other-runtimes", contextSlug);
   const project = {
     createSessionStore() { return {}; },
-    async createRuntime() { return runtime; },
+    async createRuntime() {
+      if (contextSlug === "shop") return runtime;
+      return { stateRoot: otherRuntimeRoot(), async listSessions() { sessionListings += 1; return []; } };
+    },
     createRuntimeWithoutSource(options) { return this.createRuntime(options); },
-    currentProjectRuntimeRoot() { return runtimeRoot; }, currentTargetRoot() { return targetRoot; },
+    currentProjectRuntimeRoot() { return contextSlug === "shop" ? runtimeRoot : otherRuntimeRoot(); },
+    currentTargetRoot() { return targetRoot; },
     async listPracticeProjectSlugs() { return []; },
-    async listProjects() { return { ok: true, projects: [{ slug: "shop", runtime: { open: true } }] }; },
+    async listProjects() {
+      return { ok: true, projects: [{ slug: "shop", runtime: { open: true } }, ...otherSlugs.map((slug) => ({ slug, runtime: { open: false } }))] };
+    },
     async readCurrentProject() { return { slug: "shop" }; },
     currentProjectSlug() { return "shop"; },
     async readEnv() { return { env: { records: [] }, ok: true }; },
-    runInProjectContext(_slug, operation) { return operation(); },
+    async runInProjectContext(slug, operation) {
+      const outer = contextSlug;
+      contextSlug = slug;
+      try {
+        return await operation();
+      } finally {
+        contextSlug = outer;
+      }
+    },
     async saveEnvUserValues() { return { ok: true }; }
   };
   const session = await runtime.store.createSession({ sessionId: "2026-12-21_09-00-00", runtimeKind: "genesis",
@@ -95,7 +125,14 @@ async function startSleepFixture(t) {
     return { shutdown, terminals: outputs.terminals };
   }
   return {
+    listProjects(count) {
+      otherSlugs = Array.from({ length: count - 1 }, (_, index) => `closed-${index + 1}`);
+    },
     metadata: (name) => runtime.store.readMetadataValue(session.sessionId, name),
+    readSession: () => runtime.getSessionWithoutSource(session.sessionId),
+    runtimeRoot,
+    sessionListings: () => sessionListings,
+    sleepingPreviews: () => readSleepingPreviews(runtimeRoot),
     sessionId: session.sessionId,
     socketPath: previewPublicSocketPath(PUBLIC_ORIGIN, env),
     startFeature
@@ -106,12 +143,15 @@ async function startSleepFixture(t) {
  * What the Preview's address answers, through its socket as the host's ingress reaches it: by default a page load
  * without the Preview's access.
  * @param {string} socketPath
- * @param {{ headers?: Record<string, string>, method?: string, path?: string }} [request]
+ * @param {{ headers?: Record<string, string | undefined>, method?: string, path?: string }} [request]
  */
 function visitPreview(socketPath, { headers = {}, method = "GET", path: requestPath = "/" } = {}) {
   return new Promise((resolve, reject) => {
     const request = http.request({
-      headers: { accept: "text/html", host: new URL(PUBLIC_ORIGIN).host, "sec-fetch-dest": "document", ...headers },
+      // A header given as undefined is one the request leaves out.
+      headers: Object.fromEntries(Object.entries({
+        accept: "text/html", host: new URL(PUBLIC_ORIGIN).host, "sec-fetch-dest": "document", ...headers
+      }).filter(([, value]) => value !== undefined)),
       method,
       path: requestPath,
       socketPath
@@ -121,7 +161,9 @@ function visitPreview(socketPath, { headers = {}, method = "GET", path: requestP
       response.on("data", (chunk) => { body += chunk; });
       response.on("end", () => resolve({
         body,
+        contentType: response.headers["content-type"],
         retryAfter: response.headers["retry-after"],
+        setCookie: response.headers["set-cookie"] || [],
         status: response.statusCode,
         waking: response.headers["x-vibe64-waking"]
       }));
@@ -159,6 +201,8 @@ test("idle cleanup puts a running Preview to sleep at its address, a restart lis
   assert.notEqual(readTerminalSession(run.id, { namespace }).status, "running", "the app stops with its project");
   assert.match(await fixture.metadata("output_target_preview_asleep"), /^\d{4}-\d{2}-\d{2}T/u);
   assert.equal(await fixture.metadata("output_target_preview_asleep_origin"), PUBLIC_ORIGIN);
+  // The hash of the access the Preview had, so a restart's sleeping proxy still admits it: never the token itself.
+  assert.match(await fixture.metadata("output_target_preview_asleep_token_hash"), /^[a-f0-9]{64}$/u);
   assert.notEqual(await fixture.metadata("output_target_preview_stopped"), "true", "sleep is no Stop");
   assert.deepEqual(await visitStatus(fixture.socketPath), REFUSED);
 
@@ -178,7 +222,113 @@ test("idle cleanup puts a running Preview to sleep at its address, a restart lis
   assert.equal(closed.ok, true);
   assert.equal(existsSync(fixture.socketPath), false, "a Close someone asks for retires the sleeping Preview");
   assert.equal(await fixture.metadata("output_target_preview_asleep"), "");
+  assert.equal(await fixture.metadata("output_target_preview_asleep_token_hash"), "", "a Close ends the access it had");
   assert.deepEqual((await restarted.terminals.recoverSleepingPreviews()).reopened, []);
+});
+
+// A web Preview running in the fixture's session, as a launch leaves it, put to sleep by the project's idle cleanup.
+async function putRunningPreviewToSleep(fixture, terminals) {
+  startTerminalSession({
+    args: ["-e", "setInterval(() => {}, 1000)"],
+    command: process.execPath,
+    commandPreview: "preview app",
+    metadata: { outputPresentationKind: "web", previewPublicOrigin: PUBLIC_ORIGIN },
+    namespace: outputTargetTerminalNamespace(fixture.sessionId)
+  });
+  await terminals.openProjectRuntime();
+  const idle = await terminals.closeDormantProjectRuntimes({ nowMs: Date.now() + 31 * 60 * 1000 });
+  assert.deepEqual(idle.results.map((result) => [result.dormant, result.ok]), [[true, true]]);
+  assert.equal(existsSync(fixture.socketPath), true);
+}
+
+test("archiving a session closes its sleeping Preview and ends the sleep", async (t) => {
+  const fixture = await startSleepFixture(t);
+  const { terminals } = await fixture.startFeature();
+  await putRunningPreviewToSleep(fixture, terminals);
+
+  // As the archive stops a session's work: with the session it read.
+  await terminals.closeSessionTerminals(fixture.sessionId, { session: await fixture.readSession() });
+  assert.equal(existsSync(fixture.socketPath), false, "nothing answers at the archived session's Preview address");
+  assert.equal(await fixture.metadata("output_target_preview_asleep"), "");
+  assert.equal(await fixture.metadata("output_target_preview_asleep_origin"), "");
+  assert.equal(await fixture.metadata("output_target_preview_asleep_token_hash"), "");
+});
+
+test("a restart's recovery reads one small record per project and lists no project's sessions, however many projects there are", async (t) => {
+  const fixture = await startSleepFixture(t);
+  const first = await fixture.startFeature();
+  await putRunningPreviewToSleep(fixture, first.terminals);
+  assert.deepEqual(await fixture.sleepingPreviews(), [fixture.sessionId], "falling asleep names the session in its project's record");
+  await first.shutdown();
+
+  const listings = [];
+  for (const projectCount of [2, 20]) {
+    fixture.listProjects(projectCount);
+    const restarted = await fixture.startFeature();
+    const before = fixture.sessionListings();
+    assert.deepEqual(await restarted.terminals.recoverSleepingPreviews(),
+      { failed: [], ok: true, reopened: [{ projectSlug: "shop", sessionId: fixture.sessionId }] });
+    listings.push(fixture.sessionListings() - before);
+    assert.deepEqual(await visitStatus(fixture.socketPath), REFUSED);
+    await restarted.shutdown();
+  }
+  assert.deepEqual(listings, [0, 0], "recovery lists no project's sessions, with 2 projects or 20");
+});
+
+test("a sleep that a Close or a Stop ends leaves its project's record, and recovery drops an entry whose session no longer sleeps", async (t) => {
+  const fixture = await startSleepFixture(t);
+  const { terminals } = await fixture.startFeature();
+
+  await putRunningPreviewToSleep(fixture, terminals);
+  assert.deepEqual(await fixture.sleepingPreviews(), [fixture.sessionId]);
+  assert.equal((await terminals.closeProjectRuntime({ reason: "project-close" })).ok, true);
+  assert.equal(await fixture.metadata("output_target_preview_asleep"), "");
+  assert.deepEqual(await fixture.sleepingPreviews(), [], "a Close ends the sleep and its entry");
+
+  await putRunningPreviewToSleep(fixture, terminals);
+  assert.deepEqual(await fixture.sleepingPreviews(), [fixture.sessionId]);
+  assert.equal((await terminals.stopOutputTargetTerminal(fixture.sessionId, "")).ok, true);
+  assert.equal(await fixture.metadata("output_target_preview_asleep"), "");
+  assert.deepEqual(await fixture.sleepingPreviews(), [], "a Stop ends the sleep and its entry");
+
+  // An entry left behind, as a sleep's write interrupted after its entry would leave it, is dropped and reopens nothing.
+  await writeJsonFileAtomic(path.join(fixture.runtimeRoot, "runtime", "sleeping-previews.json"), { sessionIds: [fixture.sessionId] });
+  assert.deepEqual(await terminals.recoverSleepingPreviews(), { failed: [], ok: true, reopened: [] });
+  assert.deepEqual(await fixture.sleepingPreviews(), []);
+});
+
+test("a sleeping Previews record that cannot be read is set aside and rebuilt from the project's sessions, never read as empty", async (t) => {
+  const fixture = await startSleepFixture(t);
+  const first = await fixture.startFeature();
+  await putRunningPreviewToSleep(fixture, first.terminals);
+  await first.shutdown();
+  const recordPath = path.join(fixture.runtimeRoot, "runtime", "sleeping-previews.json");
+  await writeFile(recordPath, "{ not json");
+
+  const restarted = await fixture.startFeature();
+  const before = fixture.sessionListings();
+  const recovered = await restarted.terminals.recoverSleepingPreviews();
+  assert.equal(fixture.sessionListings() - before, 1, "the repair lists that one project's sessions once");
+  // The repair is reported in `failed`, so the result keeps its shape and a restart's warning names it.
+  assert.equal(recovered.ok, false);
+  assert.deepEqual(recovered.reopened, [{ projectSlug: "shop", sessionId: fixture.sessionId }]);
+  assert.deepEqual(recovered.failed.map(({ ok, projectSlug }) => ({ ok, projectSlug })), [{ ok: false, projectSlug: "shop" }]);
+  assert.match(recovered.failed[0].error, /sleeping Previews record .* is not JSON/u);
+  const { keptAside, sessionIds } = recovered.failed[0].repaired;
+  assert.deepEqual(sessionIds, [fixture.sessionId]);
+  assert.equal(path.dirname(keptAside), path.dirname(recordPath));
+  assert.match(path.basename(keptAside), /^sleeping-previews\.json\.unreadable-/u);
+  assert.equal(await readFile(keptAside, "utf8"), "{ not json", "the unreadable record is kept aside");
+  assert.deepEqual(await fixture.sleepingPreviews(), [fixture.sessionId], "the record is written again");
+  assert.deepEqual(await visitStatus(fixture.socketPath), REFUSED, "the Preview listens at its address again");
+  await restarted.shutdown();
+
+  // The next restart reads the rebuilt record: nothing to repair, no session listed.
+  const again = await fixture.startFeature();
+  const beforeAgain = fixture.sessionListings();
+  assert.deepEqual(await again.terminals.recoverSleepingPreviews(),
+    { failed: [], ok: true, reopened: [{ projectSlug: "shop", sessionId: fixture.sessionId }] });
+  assert.equal(fixture.sessionListings() - beforeAgain, 0);
 });
 
 // The sleeping Preview of one session, as the proxy registry keeps it: the access the Preview had awake (its token, read
@@ -201,7 +351,8 @@ async function startSleepingPreview(t, wake) {
     await registry.closeAll();
     await rm(socketDir, { force: true, recursive: true });
   });
-  const awake = await registry.ensure({ previewPublicOrigin: PUBLIC_ORIGIN, sessionId: "session-wake" }, "http://127.0.0.1:9/");
+  const awake = await registry.ensure({ editorOrigin: EDITOR_ORIGIN, previewPublicOrigin: PUBLIC_ORIGIN, sessionId: "session-wake" },
+    "http://127.0.0.1:9/");
   const token = new URL(awake.href).searchParams.get(PREVIEW_PROXY_TOKEN_QUERY_PARAM);
   assert.equal(await registry.sleep({ label: "Shop & Co", previewPublicOrigin: PUBLIC_ORIGIN, sessionId: "session-wake", wake }), true);
   const socketPath = previewPublicSocketPath(PUBLIC_ORIGIN, env);
@@ -245,6 +396,95 @@ test("one page load wakes a sleeping Preview once, however many arrive while it 
   assert.equal(preview.errors.length, 0);
 });
 
+test("the waking page's checks never wake a sleeping Preview again; only a page load does", async (t) => {
+  const woken = Promise.withResolvers();
+  let wakes = 0;
+  const preview = await startSleepingPreview(t, () => {
+    wakes += 1;
+    return woken.promise;
+  });
+  // The waking page's script asks for its own address with Accept: text/html, which the browser names as no document.
+  const check = () => preview.visit({ headers: { accept: "text/html", "sec-fetch-dest": "empty" } });
+
+  assert.equal((await preview.visit()).waking, "preview");
+  assert.equal(wakes, 1);
+  // The wake's start answered, yet the Preview still sleeps: its app crashed before it was ready.
+  woken.resolve({ ok: true });
+  await woken.promise;
+  await new Promise(setImmediate);
+
+  const checks = await Promise.all(Array.from({ length: 10 }, check));
+  assert.equal(wakes, 1, "ten checks of the waking page start no further wake");
+  for (const answer of checks) {
+    assert.deepEqual([answer.status, answer.waking], [503, "preview"]);
+    assert.doesNotMatch(answer.body, /<html[^>]* data-state="failed"/u);
+  }
+  assert.equal((await preview.visit()).waking, "preview");
+  assert.equal(wakes, 2, "a page load someone makes wakes it again");
+});
+
+test("a sleeping Preview that only its waking page's checks reach wakes on the first, and not again once that wake ended", async (t) => {
+  const woken = Promise.withResolvers();
+  let wakes = 0;
+  const preview = await startSleepingPreview(t, () => {
+    wakes += 1;
+    return woken.promise;
+  });
+  // A waking page loaded before a server restart, or one the host served, only checks its address: nothing loads it.
+  const check = () => preview.visit({ headers: { accept: "text/html", "sec-fetch-dest": "empty" } });
+
+  const first = await Promise.all(Array.from({ length: 5 }, check));
+  assert.equal(wakes, 1, "the first check wakes a Preview no wake was tried for, once");
+  for (const answer of first) assert.deepEqual([answer.status, answer.waking], [503, "preview"]);
+  // The wake's start answered, yet the Preview still sleeps: its app crashed before it was ready.
+  woken.resolve({ ok: true });
+  await woken.promise;
+  await new Promise(setImmediate);
+
+  for (let count = 0; count < 5; count += 1) assert.equal((await check()).waking, "preview");
+  assert.equal(wakes, 1, "once a wake ended, checks start no other: a crashing app is not started again and again");
+});
+
+test("a check that names itself is no page load, even from a browser that sends no Sec-Fetch headers", async (t) => {
+  const woken = Promise.withResolvers();
+  let wakes = 0;
+  const preview = await startSleepingPreview(t, () => {
+    wakes += 1;
+    return woken.promise;
+  });
+
+  const page = await preview.visit();
+  assert.equal(wakes, 1);
+  // The waking page's script names its checks with the check header.
+  assert.match(page.body, /fetch\(location\.href, \{[^}]*headers: \{ Accept: "text\/html", "X-Vibe64-Preview-Check": "1" \}/u);
+  woken.resolve({ ok: true });
+  await woken.promise;
+  await new Promise(setImmediate);
+
+  // A plain-HTTP origin, or an older Safari, sends no Sec-Fetch-Dest: the check header alone tells it from a page load.
+  const check = await preview.visit({ headers: { "sec-fetch-dest": undefined, "x-vibe64-preview-check": "1" } });
+  assert.deepEqual([check.status, check.waking], [503, "preview"]);
+  assert.equal(wakes, 1, "a check wakes nothing once a wake ended");
+  assert.equal((await preview.visit({ headers: { "sec-fetch-dest": undefined } })).waking, "preview");
+  assert.equal(wakes, 2, "the same request without the check header is a page load, which wakes it");
+});
+
+test("a refused page load links the editor the Preview was shown in last, and never a loopback one when another is known", async (t) => {
+  const preview = await startSleepingPreview(t, async () => ({ ok: true }));
+  // The Preview is put to sleep again after its editors showed it: an old one, a loopback one, the current one, and the
+  // loopback one again.
+  await preview.registry.closeAll();
+  const session = { previewPublicOrigin: PUBLIC_ORIGIN, sessionId: "session-wake" };
+  for (const editorOrigin of ["https://old.editor.example", "http://127.0.0.1:3000", EDITOR_ORIGIN, "http://localhost:3000"]) {
+    await preview.registry.ensure({ ...session, editorOrigin }, "http://127.0.0.1:9/");
+  }
+  assert.equal(await preview.registry.sleep({ ...session, wake: async () => ({ ok: true }) }), true);
+
+  const refused = await visitPreview(preview.socketPath);
+  assert.equal(refused.status, 403);
+  assert.match(refused.body, new RegExp(`<a class="action" href="${EDITOR_ORIGIN}/">Open the editor</a>`, "u"));
+});
+
 test("a sleeping Preview's assets, API calls, upgrades and loads without its access wake nothing", async (t) => {
   let wakes = 0;
   const preview = await startSleepingPreview(t, async () => {
@@ -258,7 +498,15 @@ test("a sleeping Preview's assets, API calls, upgrades and loads without its acc
   assert.deepEqual([api.status, api.retryAfter], [503, "2"]);
   const upgrade = await preview.visit({ headers: { connection: "Upgrade", upgrade: "websocket" }, path: "/hmr" });
   assert.equal(upgrade.status, 503);
-  assert.deepEqual(await visitStatus(preview.socketPath), REFUSED, "a page load without the Preview's access");
+  // A page load without the Preview's access is told where to open it: the editor the Preview was shown in.
+  const refused = await visitPreview(preview.socketPath);
+  assert.deepEqual([refused.status, refused.retryAfter, refused.waking], [403, undefined, undefined]);
+  assert.match(refused.contentType, /^text\/html/u);
+  assert.match(refused.body, /<h1 id="waiting-heading">Open this Preview from the editor<\/h1>/u);
+  assert.match(refused.body, new RegExp(`<a class="action" href="${EDITOR_ORIGIN}/">Open the editor</a>`, "u"));
+  assert.doesNotMatch(refused.body, /<script/u, "the page asks for nothing");
+  const refusedAsset = await visitPreview(preview.socketPath, { headers: { accept: "*/*", "sec-fetch-dest": "script" } });
+  assert.deepEqual([refusedAsset.status, refusedAsset.contentType], [403, "text/plain; charset=utf-8"]);
   assert.equal(wakes, 0);
 });
 
@@ -300,4 +548,104 @@ test("a stopped Preview is never woken: Stop closes its sleeping address", async
   assert.equal(existsSync(preview.socketPath), false);
   await assert.rejects(preview.visit(), (error) => ["ECONNREFUSED", "ENOENT"].includes(error.code));
   assert.equal(wakes, 0);
+});
+
+test("after a server restart a sleeping Preview admits the browsers that held its access, until a Stop or a Close", async (t) => {
+  const socketDir = await mkdtemp(path.join("/tmp", "v64-restart-"));
+  const env = { VIBE64_PREVIEW_PROXY_SOCKET_DIR: socketDir };
+  const registries = [];
+  t.after(async () => {
+    for (const registry of registries) await registry.closeAll();
+    await rm(socketDir, { force: true, recursive: true });
+  });
+  const startServer = () => {
+    const registry = createLaunchPreviewProxyRegistry({ env });
+    registries.push(registry);
+    return registry;
+  };
+  const session = { previewPublicOrigin: PUBLIC_ORIGIN, sessionId: "session-restart" };
+  let wakes = 0;
+  const wake = async () => {
+    wakes += 1;
+    return { ok: true };
+  };
+  const cookieName = previewTokenCookieName(PUBLIC_ORIGIN);
+  const socketPath = previewPublicSocketPath(PUBLIC_ORIGIN, env);
+  /** A request whose browser holds `token` in the Preview's access cookie: a page load unless `request` says otherwise. */
+  const visitWith = (token, request = {}) => visitPreview(socketPath, {
+    ...request,
+    headers: { cookie: `${cookieName}=${token}`, ...request.headers }
+  });
+
+  const before = startServer();
+  const awake = await before.ensure(session, "http://127.0.0.1:9/");
+  const token = new URL(awake.href).searchParams.get(PREVIEW_PROXY_TOKEN_QUERY_PARAM);
+  // What falling asleep records of the access: its hash.
+  const tokenHash = before.accessTokenHash(session);
+  assert.match(tokenHash, /^[a-f0-9]{64}$/u);
+  assert.equal(await before.sleep({ ...session, wake }), true);
+  await before.closeAll();
+
+  const after = startServer();
+  assert.equal(await after.sleep({ ...session, formerTokenHash: tokenHash, wake }), true);
+  const stranger = await visitWith("not-the-token");
+  assert.deepEqual([stranger.status, stranger.waking], [403, undefined]);
+  assert.match(stranger.body, /Open this Preview from the editor/u);
+  assert.doesNotMatch(stranger.body, /<a /u, "after a restart the Preview knows no editor to link");
+  const strangerAsset = await visitWith("not-the-token", { headers: { accept: "*/*", "sec-fetch-dest": "script" } });
+  assert.deepEqual([strangerAsset.status, strangerAsset.body], [403, "Launch preview token is missing or invalid."]);
+  assert.equal(wakes, 0, "a refused request wakes nothing");
+
+  const held = await visitWith(token);
+  assert.deepEqual([held.status, held.waking], [503, "preview"]);
+  assert.equal(wakes, 1, "the cookie from before the restart wakes it");
+  // The first answer it gets gives the browser the Preview's current access.
+  const current = held.setCookie.map((cookie) => new RegExp(`^${cookieName}=([^;]+)`, "u").exec(cookie)?.[1]).find(Boolean);
+  assert.ok(current && current !== token);
+  assert.equal((await visitWith(current, { headers: { "sec-fetch-dest": "empty" } })).waking, "preview");
+
+  // A Stop ends the access from before the restart: the Preview started again admits only its current one.
+  await after.stop({ sessionId: session.sessionId });
+  await after.ensure(session, "http://127.0.0.1:9/");
+  assert.equal((await visitWith(token)).status, 403);
+  assert.equal((await visitWith(current)).status, 503, "its current access gets the starting page");
+  // A Close ends the session's access altogether.
+  await after.retire({ sessionId: session.sessionId });
+  assert.equal(await after.sleep({ ...session, wake }), true);
+  assert.equal((await visitWith(current)).status, 403);
+  assert.equal(wakes, 1);
+});
+
+test("a restart's recovery admits the browsers that held the Preview's access even when its new access already exists", async (t) => {
+  const socketDir = await mkdtemp(path.join("/tmp", "v64-existing-"));
+  const env = { VIBE64_PREVIEW_PROXY_SOCKET_DIR: socketDir };
+  const registries = [];
+  t.after(async () => {
+    for (const registry of registries) await registry.closeAll();
+    await rm(socketDir, { force: true, recursive: true });
+  });
+  const session = { previewPublicOrigin: PUBLIC_ORIGIN, sessionId: "session-existing" };
+  let wakes = 0;
+  const wake = async () => {
+    wakes += 1;
+    return { ok: true };
+  };
+  const socketPath = previewPublicSocketPath(PUBLIC_ORIGIN, env);
+
+  const before = createLaunchPreviewProxyRegistry({ env });
+  registries.push(before);
+  const awake = await before.ensure(session, "http://127.0.0.1:9/");
+  const token = new URL(awake.href).searchParams.get(PREVIEW_PROXY_TOKEN_QUERY_PARAM);
+  const tokenHash = before.accessTokenHash(session);
+  assert.equal(await before.sleep({ ...session, wake }), true);
+  await before.closeAll();
+
+  const after = createLaunchPreviewProxyRegistry({ env });
+  registries.push(after);
+  // Something asked for the Preview's access (a status read) before recovery put it to sleep again.
+  assert.notEqual(after.accessTokenHash(session), tokenHash);
+  assert.equal(await after.sleep({ ...session, formerTokenHash: tokenHash, wake }), true);
+  const held = await visitPreview(socketPath, { headers: { cookie: `${previewTokenCookieName(PUBLIC_ORIGIN)}=${token}` } });
+  assert.deepEqual([held.status, held.waking], [503, "preview"]);
+  assert.equal(wakes, 1, "the cookie from before the restart wakes it");
 });

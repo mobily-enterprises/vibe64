@@ -32,6 +32,7 @@ import {
   requestAcceptsHtml,
   requestHeader,
   requestIsBrowserDocumentNavigation,
+  requestIsPageLoad,
   requestShouldCleanPreviewToken,
   targetRequestUrl
 } from "./launchPreviewHeaders.js";
@@ -43,7 +44,13 @@ import {
   writePreviewIdentityJson
 } from "./launchPreviewIdentity.js";
 import { enterPreviewWindow, issuePreviewWindowTicket } from "./launchPreviewWindow.js";
-import { PREVIEW_WAKING_HEADER, PREVIEW_WAKING_STAGE, previewStartingHtml, previewWakingHtml } from "./launchPreviewWaitingPage.js";
+import {
+  PREVIEW_WAKING_HEADER,
+  PREVIEW_WAKING_STAGE,
+  previewOpenFromEditorHtml,
+  previewStartingHtml,
+  previewWakingHtml
+} from "./launchPreviewWaitingPage.js";
 
 // An HTML page is buffered to inject the bridge; anything larger is refused
 // rather than held in the daemon's memory.
@@ -84,6 +91,15 @@ function rejectPreviewRequest(response) {
 }
 
 const PREVIEW_BAD_ADDRESS_MESSAGE = "This address is not one the Preview can serve.";
+
+function rejectBadPreviewAddress(response) {
+  response.writeHead(400, {
+    "Cache-Control": "no-store",
+    "Connection": "close",
+    "Content-Type": "text/plain; charset=utf-8"
+  });
+  response.end(PREVIEW_BAD_ADDRESS_MESSAGE);
+}
 
 /**
  * The request's address on the Preview, or null when it is none: a request target such as `//` names a host but no
@@ -175,9 +191,10 @@ function proxiedLoopbackHtml(html = "", options = {}) {
  * the address or the access cookie; a window's ticket at the window path), then
  * the app's answer, with the app cookies held for the page's held session
  * (launchPreviewAccess.js). The debug log gets each request's path, never its
- * query, which can carry a token or a ticket. Once admitted, a page load and
- * the bridge's presence beacon, which the Preview answers itself, are someone
- * looking at the Preview (`noteActivity`); its other requests are not.
+ * query, which can carry a token or a ticket. Once admitted, a page load
+ * (requestIsPageLoad) and the bridge's presence beacon, which the Preview
+ * answers itself, are someone looking at the Preview (`noteActivity`); its
+ * other requests are not, the starting page's checks of its address included.
  */
 async function proxyPreviewRequest(request, response, {
   access,
@@ -201,12 +218,7 @@ async function proxyPreviewRequest(request, response, {
   const startedAtMs = Date.now();
   const requestUrl = previewRequestUrl(request, proxyOrigin || targetOrigin);
   if (!requestUrl) {
-    response.writeHead(400, {
-      "Cache-Control": "no-store",
-      "Connection": "close",
-      "Content-Type": "text/plain; charset=utf-8"
-    });
-    response.end(PREVIEW_BAD_ADDRESS_MESSAGE);
+    rejectBadPreviewAddress(response);
     return;
   }
   const tokenDiagnostics = previewRequestTokenDiagnostics(request, requestUrl, {
@@ -247,7 +259,7 @@ async function proxyPreviewRequest(request, response, {
     response.end();
     return;
   }
-  if (requestDetails.method === "GET" && requestIsBrowserDocumentNavigation(request)) {
+  if (requestDetails.method === "GET" && requestIsPageLoad(request)) {
     noteActivity();
   }
   if (requestShouldCleanPreviewToken(request, requestUrl)) {
@@ -669,38 +681,52 @@ const SLEEPING_PREVIEW_MESSAGE = "This Preview is asleep. It opens again when so
 
 /**
  * What a sleeping Preview (launchPreviewProxy.js, startSleepingLaunchPreviewProxy) answers each request: every request
- * to a sleeping Preview comes here. One without the Preview's access is refused, as the Preview awake refuses it. A
- * page load (a GET for a document) is someone opening the Preview: it wakes it (`waking`, one wake at a time) and gets
- * the waking page, or, after a wake that failed, that page's failure state, told once, so the next load tries again.
- * Anything else (an asset, an API call, the bridge's beacon) gets 503 with Retry-After and wakes nothing, so a tab's
- * background requests never start a Preview nobody looks at.
+ * to a sleeping Preview comes here. One without the Preview's access is refused, as the Preview awake refuses it, and a
+ * page load (a document or frame) refused is told, on a page of the waiting pages' design, to open the Preview from the
+ * editor, with a link to it when the Preview knows it (`editorOrigin`). An admitted answer carries the Preview's
+ * current access cookie, so a browser let in by the access it held before a server restart holds the current one. A
+ * page load (requestIsPageLoad) is someone opening the Preview: it wakes it (`waking.wake`, one wake at a time) and
+ * gets the waking page, or, after a wake that failed, that page's failure state, told once, so the next load tries
+ * again. The waking page's own checks of its address (a GET for HTML that is no page load) get that page as the wake
+ * stands (`waking.check`): the first wakes a Preview no wake was tried for since it fell asleep (a page loaded before a
+ * server restart, or one another host served, only checks), and none starts another once a wake ended, so a page left
+ * open never starts a Preview again, even one whose app went down before it was ready. Anything else (an asset, an API
+ * call, the bridge's beacon) gets 503 with Retry-After and wakes nothing, so a tab's background requests never start a
+ * Preview nobody looks at.
  * @param {import("node:http").IncomingMessage} request
  * @param {import("node:http").ServerResponse} response
- * @param {{ access: { admits: (token: string) => boolean }, label?: string, proxyOrigin: string,
- *   waking: { wake: () => "waking" | "failed" } }} options
+ * @param {{ access: { admits: (token: string) => boolean, token: string }, editorOrigin?: string, label?: string,
+ *   proxyOrigin: string, waking: { wake: () => "waking" | "failed", check: () => "waking" | "failed" } }} options
  */
-function answerSleepingPreviewRequest(request, response, { access, label = "", proxyOrigin, waking }) {
+function answerSleepingPreviewRequest(request, response, { access, editorOrigin = "", label = "", proxyOrigin, waking }) {
   const requestUrl = previewRequestUrl(request, proxyOrigin);
   if (!requestUrl) {
-    response.writeHead(400, {
+    rejectBadPreviewAddress(response);
+    return;
+  }
+  const method = String(request.method || "GET").toUpperCase();
+  if (!access.admits(previewRequestToken(request, requestUrl, { proxyOrigin }))) {
+    if (method !== "GET" || !requestIsPageLoad(request)) {
+      rejectPreviewRequest(response);
+      return;
+    }
+    response.writeHead(403, {
       "Cache-Control": "no-store",
       "Connection": "close",
-      "Content-Type": "text/plain; charset=utf-8"
+      "Content-Type": "text/html; charset=utf-8"
     });
-    response.end(PREVIEW_BAD_ADDRESS_MESSAGE);
+    response.end(previewOpenFromEditorHtml({ editorOrigin }));
     return;
   }
-  if (!access.admits(previewRequestToken(request, requestUrl, { proxyOrigin }))) {
-    rejectPreviewRequest(response);
-    return;
-  }
-  if (String(request.method || "GET").toUpperCase() === "GET" && requestIsBrowserDocumentNavigation(request)) {
-    const failed = waking.wake() === "failed";
+  const tokenCookie = previewTokenCookie(access.token, { proxyOrigin });
+  if (method === "GET" && requestIsBrowserDocumentNavigation(request)) {
+    const failed = (requestIsPageLoad(request) ? waking.wake() : waking.check()) === "failed";
     response.writeHead(503, {
       "Cache-Control": "no-store",
       "Connection": "close",
       "Content-Type": "text/html; charset=utf-8",
       "Retry-After": "2",
+      "Set-Cookie": tokenCookie,
       [PREVIEW_WAKING_HEADER]: PREVIEW_WAKING_STAGE
     });
     response.end(previewWakingHtml({ failed, label }));
@@ -710,7 +736,8 @@ function answerSleepingPreviewRequest(request, response, { access, label = "", p
     "Cache-Control": "no-store",
     "Connection": "close",
     "Content-Type": "text/plain; charset=utf-8",
-    "Retry-After": "2"
+    "Retry-After": "2",
+    "Set-Cookie": tokenCookie
   });
   response.end(SLEEPING_PREVIEW_MESSAGE);
 }

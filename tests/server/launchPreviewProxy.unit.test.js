@@ -2042,9 +2042,10 @@ test("launch preview proxy serves stable starting HTML while the target is unava
     }]);
     assert.equal(waiting.reloads, 0);
     assert.deepEqual(waiting.waits, [1000, 1000, 1000]);
+    // Its checks name themselves, so none is a page load, even from a browser that names no destination.
     assert.deepEqual(waiting.requests[0], {
       cache: "no-store",
-      headers: { Accept: "text/html" },
+      headers: { Accept: "text/html", "X-Vibe64-Preview-Check": "1" },
       href: "http://preview.test/home",
       redirect: "manual"
     });
@@ -2156,6 +2157,53 @@ test("a Preview page load is activity at most once a minute; its assets and live
       await registry.closeAll();
     }
   });
+});
+
+test("the starting page's checks of its own address are not someone looking at the Preview; a page load is", async () => {
+  // An app that is not answering: every page request gets the starting page, which checks its address once a second.
+  const target = createServer();
+  await new Promise(resolve => target.listen(0, "127.0.0.1", resolve));
+  const { port } = target.address();
+  await new Promise(resolve => target.close(resolve));
+  let activity = 0;
+  const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+  try {
+    const preview = await registry.ensure({
+      onActivity: () => { activity += 1; },
+      sessionId: "session-starting-checks"
+    }, `http://127.0.0.1:${port}/home`);
+    const previewUrl = new URL(preview.href);
+    const cookie = `${previewTokenCookieName(previewUrl.origin)}=${previewToken(preview.href)}`;
+    const ask = async (destination) => {
+      const response = await fetch(new URL("/home", previewUrl.origin), {
+        headers: { Accept: "text/html", Cookie: cookie, "Sec-Fetch-Dest": destination },
+        redirect: "manual"
+      });
+      await response.text();
+      return response.status;
+    };
+
+    // The starting page's script fetches with Accept: text/html, which the browser names as no document (empty).
+    for (let check = 0; check < 3; check += 1) assert.equal(await ask("empty"), 503);
+    assert.equal(activity, 0, "a hidden tab left on the starting page keeps nothing awake");
+    // A plain-HTTP origin, or an older Safari, sends no Sec-Fetch-Dest: the check names itself with its own header.
+    const plainCheck = await new Promise((resolve, reject) => {
+      const request = httpRequest(new URL("/home", previewUrl.origin), {
+        headers: { Accept: "text/html", Cookie: cookie, "X-Vibe64-Preview-Check": "1" }
+      }, (response) => {
+        response.resume();
+        response.on("end", () => resolve(response.statusCode));
+      });
+      request.on("error", reject);
+      request.end();
+    });
+    assert.equal(plainCheck, 503);
+    assert.equal(activity, 0, "a check with the check header and no Sec-Fetch-Dest is no page load");
+    assert.equal(await ask("document"), 503);
+    assert.equal(activity, 1);
+  } finally {
+    await registry.closeAll();
+  }
 });
 
 test("the bridge's presence beacon is activity the Preview answers itself, once it admits the page", async () => {

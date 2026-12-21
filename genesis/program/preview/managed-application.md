@@ -182,6 +182,7 @@ test targets. External URLs do not acquire this managed Preview transaction.
 - `packages/vibe64-terminals/src/server/outputTargetLaunchTerminals.js`
 - `packages/vibe64-terminals/src/server/launchPreviewDiagnostics.js`
 - `packages/vibe64-terminals/src/server/outputTargetMetadata.js`
+- `packages/vibe64-terminals/src/server/previewSleepRecord.js`
 - `packages/vibe64-terminals/src/server/launchPreviewStatus.js`
 - `packages/vibe64-terminals/src/server/launchPreviewReadiness.js`
 - `packages/vibe64-terminals/src/server/launchRestart.js`
@@ -1014,13 +1015,19 @@ Someone looking at a Preview uses its project, as typing does: each proxy calls
 its `onActivity`, which the launch wires to `noteProjectRuntimeActivity` in the
 session's project, so `recent-activity` keeps the project open
 ([Catalog](../projects/catalog.md)). It counts, once the Preview's access admits
-the request, a GET page load (`Sec-Fetch-Dest` `document` or `iframe`, a
-navigation, or `Accept: text/html`) and the bridge's presence beacon: while the
+the request, a GET page load (`requestIsPageLoad`, `launchPreviewHeaders.js`:
+`Sec-Fetch-Dest` `document` or `iframe`, or, from a client that sends no
+`Sec-Fetch-Dest`, `Accept: text/html`) and the bridge's presence beacon: while the
 page is visible the bridge sends `navigator.sendBeacon` to
 `/__vibe64/preview-presence` every minute, and once when it becomes visible
 again, never while hidden. The proxy answers that path 204 itself and never
 forwards it. Assets, other requests and WebSocket upgrades never count, so a dev
-server's live-reload socket left open does not keep a project in use. Each proxy
+server's live-reload socket left open does not keep a project in use, and
+neither do the starting and waking pages' checks of their own address: each
+carries `X-Vibe64-Preview-Check: 1` (`PREVIEW_CHECK_HEADER`,
+`launchPreviewWaitingPage.js`), and `requestIsPageLoad` counts no request with
+it, also from a browser that sends no `Sec-Fetch-Dest` (a plain-HTTP origin, an
+older Safari), so a hidden tab left on one keeps nothing awake. Each proxy
 calls `onActivity` at most once a minute, timed from its last call
 (`launchPreviewProxy.js`), and a call that fails is logged, never the request's.
 Evidence: `tests/server/launchPreviewProxy.unit.test.js`,
@@ -1032,15 +1039,23 @@ records `output_target_preview_asleep` (the time it fell asleep) and
 whose web Preview runs and has no Stop, before the run stops
 (`writePreviewSleepState`, `outputTargetMetadata.js`), and the proxy registry's
 `sleep` replaces its proxy with a sleeping one: the same public origin's socket
-(`previewPublicSocketPath`) and the same access, with no app behind it. Sleep
+(`previewPublicSocketPath`) and the same access, with no app behind it. It also
+records `output_target_preview_asleep_token_hash`, the hash of the access token
+the Preview had (`accessTokenHash`; never the token). Sleep
 is never a Stop: it never sets `output_target_preview_stopped`, so an automatic
 start is not refused, and the saved target and parameters stay for the wake.
 Opening a sleeping Preview wakes it. A sleeping proxy keeps the Preview's
 access: a request or upgrade without it is refused (403), as awake
 (`answerSleepingPreviewRequest` and `rejectSleepingPreviewUpgrade`,
 `launchPreviewForwarding.js`, the one place a request meets a sleeping
-Preview). A GET page load with it (a document or frame, or `Accept: text/html`,
-`requestIsBrowserDocumentNavigation`) calls the proxy's wake, one at a time
+Preview), and wakes nothing; a page load refused gets a page in the waiting
+pages' design, "Open this Preview from the editor", linking the editor the
+Preview was shown in when the sleeping proxy knows it (the editors its awake
+proxy was handed; none after a server restart): the one handed it last, other
+than a loopback one when another is known (`preferredEditorOrigin`), with no
+waking header. Every
+admitted answer carries the Preview's current access cookie. A GET page load
+with it (`requestIsPageLoad`) calls the proxy's wake, one at a time
 however many loads come meanwhile (`sleepingPreviewWake`,
 `launchPreviewProxy.js`), and gets the waking page: 503, `Retry-After: 2`,
 `X-Vibe64-Waking: preview`, "Waking up <the Preview's label>" and "This takes a
@@ -1048,7 +1063,14 @@ few seconds. This page carries on by itself." Every 1.5 seconds while the tab is
 shown it asks for its own address: it stays while the answer carries the header,
 reloads into the first answer without it below 500 and asks again after a
 failed request or a 5xx; after 45 seconds it says it is still waking, and after
-five minutes that it takes longer than it should, with **Try again**. Assets, API
+five minutes that it takes longer than it should, with **Try again**. Those
+checks are no page load: they get the waking page as the wake stands
+(`sleepingPreviewWake`'s `check`). A check wakes only a Preview no wake was
+tried for since it fell asleep, so a waiting page loaded before a server
+restart, or one another host served, which only checks, wakes it once; once a
+wake ended, checks never start another, so a page left open on a Preview whose
+wake ended, and whose app went down before it was ready, does not start it
+again and again; a page load does. Assets, API
 calls, the bridge's beacon and upgrades get 503 with `Retry-After: 2` and wake
 nothing, so a tab's background requests never start a Preview nobody looks at.
 The wake (`wakeSleepingPreview`, `outputTargetTerminal.js`) runs in the project
@@ -1059,24 +1081,54 @@ never undone; a Preview already running again has nothing to wake. The start's
 run clears the sleep, and its proxy replaces the sleeping one once the app is
 ready, so the page's next check gets the app and reloads. A wake that fails
 (throws, or answers `ok: false`) is logged (`vibe64.preview_sleep.wake_failed`),
-the next page load, the page's own check included, gets the page's failure
-state ("This Preview could not wake up.", with **Try again**, no more checks)
-and wakes nothing, and a later load tries again. A Stop retires the sleeping
-proxy, so a stopped Preview has no address to wake. The editor starts its
+the next page load or check of the page gets the page's failure state ("This
+Preview could not wake up.", with **Try again**, no more checks) and wakes
+nothing, and a later load tries again. While the sleep stays recorded, the
+output status reports a failed wake's run as failed, with its error, never as
+asleep. A Stop closes the sleeping proxy, so a stopped Preview has no address
+to wake. The editor starts its
 Preview by itself only while its tab is visible (`pageVisible`,
 `shouldScheduleLaunchAutoStart`): a hidden tab never wakes an asleep Preview,
 and a status that turns asleep lets the tab start it by itself once more when
 it is shown (`useVibe64OutputAutoStart.js`). A Preview served on the editor's own loopback port has no address a
 restart could keep: it is recorded asleep and its proxy closes. A Start's run, a
-Stop and a wake clear the sleep; a start replaces the sleeping proxy as it
-replaces any other. A Close someone asks for, an archive or a renewal retires
+Stop and a wake clear the sleep, its token hash included; a start replaces the
+sleeping proxy as it replaces any other. A Close someone asks for, an archive or a renewal retires
 the sleeping proxy and its access as it retires any, and clears the sleep; a
 later idle close, and the read that finds the project closed (`keepAsleep`),
-leave a sleeping Preview listening. After a server restart, the terminals feature's
-ready hook runs `recoverSleepingPreviews`: one pass over every listed project,
-open or closed, and each one's open sessions, whose records carry the metadata,
-and each Preview asleep at a public origin listens there again, with new
-access, so the first visit after the machine wakes finds its address answering.
+leave a sleeping Preview listening. Each project keeps a small record of the
+sessions whose Preview sleeps at a public origin, in its runtime state beside
+its open marker (`runtime/sleeping-previews.json`, `previewSleepRecord.js`): a
+sleep names its session there before its metadata is written
+(`writePreviewSleepState`), and a Start, Stop, wake or Close that clears it
+removes the entry once the metadata is cleared (`writePreviewStopState`, and
+the Close's `writePreviewSleepState`), so the record names every sleeping
+Preview and at most a few more. After a server restart, the terminals
+feature's ready hook runs `recoverSleepingPreviews`: one listing of the
+catalogue's projects, open or closed, then each project's record, never its
+sessions, so its cost follows the sleeping Previews, not the projects or
+sessions. Each session a record names is read once: one whose metadata still
+says asleep at a public origin, in an open session, listens there again
+(`reopenSleepingPreview`), and one that no longer sleeps, or is gone, leaves the
+record. A record that cannot be read is reported in the result's `failed`,
+never read as empty, and the other projects are still read. One whose contents
+are no record (not JSON, or no list of session ids) is repaired: that project's
+open sessions are listed once, the record is kept aside
+(`sleeping-previews.json.unreadable-<time>`) and written again with those
+asleep at a public origin (`replaceUnreadableSleepingPreviews`), and they listen
+again; the project stays in `failed`, with `repaired` (`keptAside`,
+`sessionIds`), so the result keeps its shape and the restart's warning names
+the repair. A record the disk cannot read is only reported. A sleep, Start,
+Stop or Close that meets an unreadable record leaves it as it is, with a
+warning, and goes on.
+Each reopened Preview
+listens with new access that also admits the token whose hash
+it recorded (`formerTokenHash`, `launchPreviewAccess.js`), whether the access is
+made then or already exists (`admitFormerTokenHash`), so the first visit
+after the machine wakes, from a browser that held the Preview, finds its
+address answering and wakes it; its first answer gives that browser the
+current access cookie. A Stop or a Close clears the recorded hash; a Stop also
+drops the old token from memory, as a Close drops the whole access.
 The output status of an open project reports `state: "asleep"` with
 `asleepSince`; Preview reads **Preview is asleep** and "Asleep since 14:05.
 Opens again when you look at it." on the viewer's clock, with **Start
@@ -1084,7 +1136,9 @@ preview**, never the Stop wording. A project idle cleanup closed still reads
 **Closed after 30 minutes idle** until it is opened again.
 Evidence: `tests/server/previewSleep.unit.test.js`,
 `tests/server/outputTargetTerminal.unit.test.js`,
-`tests/client/vibe64AppPage.vitest.js`.
+`tests/server/launchPreviewProxy.unit.test.js`,
+`tests/client/vibe64AppPage.vitest.js`,
+`tests/client/vibe64OutputControls.vitest.js`.
 Each upstream HTTP request restores the configured Preview idle timeout on a
 pooled socket. A pool's short free-socket timer must not terminate a later active
 request; tracking and teardown listeners remain attached only once per socket.

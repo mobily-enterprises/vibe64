@@ -540,16 +540,21 @@ What keeps a project in use is one read, `projectRuntimeKeepAwake` (one project,
 its context) and `projectRuntimeKeepAwakeAll` (every open project, in one pass over
 the projects idle cleanup lists: the catalogue's open ones and the practice
 projects) on the terminals service. Each project's `{ reasons, lastActivityAt,
-wakeAt, open }` names what keeps it in use: a running goal (`goal`), a pinned
-session (`pin`), a running AI turn (`agent-run`), activity within the 30 minutes
-(`recent-activity`), a Colleague turn running for it or for no project
-(`colleague`; Colleague fills `setColleagueTurnRunning`, as its turns are no
-session's agent runs), and, read only when nothing before keeps it in use, a
-working temporary chat, AI task or plan's final check (`temporary-chat`,
-`ai-task`, `plan-check`). A goal waiting at its AI account's usage limit is no
-reason: `goalWaiting` says one waits and `wakeAt` when the earliest continues by
-itself. Idle cleanup closes a project only when that read names no reason and no
-goal waits (any active goal intent keeps it open, as before), and keeps it open
+wakeAt, open }` names what keeps it in use: a running goal (`goal`: its start, a
+Set, Resume or continuation, on its way to its AI; its turn is its `agent-run`),
+a pinned session (`pin`), a running AI turn (`agent-run`), activity within the
+30 minutes (`recent-activity`), a Colleague turn running for it or for no
+project (`colleague`; Colleague fills `setColleagueTurnRunning` from the threads
+whose turn runs, waiting for no thread's load, as its turns are no session's
+agent runs), and, read only when nothing before but a pin keeps it in use (so
+under a pin too), a working temporary chat, AI task or plan's final check
+(`temporary-chat`, `ai-task`, `plan-check`). A goal that waits is no reason: one
+at its AI account's usage limit gives `wakeAt`, when the earliest continues by
+itself, and one blocked, out of credit, at its budget or past its retries waits
+for the person and gives neither; `activeGoalIntent` says a session has an
+active goal, running or waiting. Idle cleanup closes a project only when that
+read names no reason and no goal intent is active (any active goal intent keeps
+it open, as before), and keeps it open
 rather than closing on a guess while a session's state is unreadable. A host decides from the same read
 whether the whole workspace is in use; a pin keeps a project open, but the host may
 treat it as no use of the machine.

@@ -21,6 +21,10 @@ import {
   createLaunchPreviewProxyRegistry,
   previewPublicSocketPath
 } from "../../packages/vibe64-terminals/src/server/launchPreviewProxy.js";
+import {
+  __testables as previewHeaderTestables,
+  previewTokenHash
+} from "../../packages/vibe64-terminals/src/server/launchPreviewHeaders.js";
 import { createOutputTargetTerminalController } from "../../packages/vibe64-terminals/src/server/outputTargetTerminal.js";
 import {
   __testables as launchRestartTestables,
@@ -60,6 +64,7 @@ import { processRuns } from "../fixtures/processGroupMembers.js";
 
 const { launchRestartState } = launchRestartTestables;
 const { commandWithHttpReadiness, httpReadinessProbeCommand } = launchTargetTerminalTestables;
+const { previewTokenCookieName } = previewHeaderTestables;
 process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
 
 const execFileAsync = promisify(execFile);
@@ -109,6 +114,7 @@ test("explicit Preview Stop persists and refuses incidental startup before prepa
   let browsersClosed = 0;
   const store = {
     async mutateSession(_id, update) { return update(); },
+    async readMetadataValue(_id, key) { return metadata[key]; },
     async writeMetadataValue(_id, key, value) { metadata[key] = value; }
   };
   const controller = createOutputTargetTerminalController({ env: process.env, ensureProjectServices: async () => {}, openProjectForStart: async () => ({ ok: true }), publishSessionChanged: async () => null, sessionAdmissionFailure: () => null,
@@ -136,13 +142,19 @@ test("a Stop ends the sleep idle cleanup left the Preview in, and stops it", asy
   const sessionId = `session-asleep-stop-${crypto.randomUUID()}`;
   const metadata = {
     output_target_preview_asleep: "2026-12-21T09:00:00.000Z",
-    output_target_preview_asleep_origin: "https://v64preview-abcdef123456.shop.preview.example"
+    output_target_preview_asleep_origin: "https://v64preview-abcdef123456.shop.preview.example",
+    output_target_preview_asleep_token_hash: "a".repeat(64)
   };
+  // The project's runtime state, whose sleeping Previews record the Stop reads (previewSleep.unit.test.js proves it).
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-asleep-stop-"));
+  t.after(() => rm(stateRoot, { force: true, recursive: true }));
   const controller = createOutputTargetTerminalController({ env: process.env, ensureProjectServices: async () => {}, openProjectForStart: async () => ({ ok: true }), publishSessionChanged: async () => null, sessionAdmissionFailure: () => null,
     ensureWorkspacePrepared() { throw new Error("Stop must not prepare a workspace."); },
     project: { currentProjectSlug: () => "", async createRuntime() { return {
       store: {
         async mutateSession(_id, update) { return update(); },
+        paths() { return { stateRoot }; },
+        async readMetadataValue(_id, key) { return metadata[key]; },
         async writeMetadataValue(_id, key, value) { metadata[key] = value; }
       },
       async getSession() { return { sessionId, metadata }; },
@@ -156,6 +168,96 @@ test("a Stop ends the sleep idle cleanup left the Preview in, and stops it", asy
   assert.equal(metadata.output_target_preview_stopped, "true");
   assert.equal(metadata.output_target_preview_asleep, "");
   assert.equal(metadata.output_target_preview_asleep_origin, "");
+  assert.equal(metadata.output_target_preview_asleep_token_hash, "", "the access it had before a restart ends with it");
+});
+
+test("opening a sleeping Preview opens its project, then asks an automatic start, which a Stop refuses; a running one is left as it is", async (t) => {
+  const sessionId = `session-wake-${crypto.randomUUID()}`;
+  const publicOrigin = "https://v64preview-abcdef123456.shop.preview.example";
+  const socketDir = await mkdtemp(path.join("/tmp", "v64-wake-"));
+  const env = { VIBE64_PREVIEW_PROXY_SOCKET_DIR: socketDir };
+  // The access a browser held when the Preview fell asleep, which its sleeping address admits after a restart.
+  const token = "token-the-browser-held";
+  const metadata = {
+    output_target_preview_asleep: "2026-12-21T09:00:00.000Z",
+    output_target_preview_asleep_origin: publicOrigin,
+    output_target_preview_asleep_token_hash: previewTokenHash(token, { projectScope: "global", publicOrigin, sessionId })
+  };
+  const steps = [];
+  const wakes = [];
+  const controller = createOutputTargetTerminalController({ env, ensureProjectServices: async () => {}, publishSessionChanged: async () => null, sessionAdmissionFailure: () => null, stopPreviewBrowsers: async () => ({ ok: true }),
+    async openProjectForStart() { steps.push("open project"); return { ok: true }; },
+    ensureWorkspacePrepared(_sessionId, { rerunFailedSetup }) {
+      steps.push(rerunFailedSetup ? "start" : "automatic start");
+      return { ok: false, error: "This test starts no app." };
+    },
+    project: { currentProjectSlug: () => "shop",
+      // The wake runs in the project the Preview fell asleep in: what it answers is kept for the test.
+      runInProjectContext(slug, operation) {
+        const woken = Promise.resolve().then(operation);
+        wakes.push({ slug, woken });
+        return woken;
+      },
+      async createRuntime() { return {
+        store: {
+          async mutateSession(_id, update) { return update(); },
+          async writeMetadataValue(_id, key, value) { metadata[key] = value; }
+        },
+        async getSession() { return { sessionId, metadata }; },
+        getSessionWithoutSource(id) { return this.getSession(id); }
+      }; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } }
+  });
+  t.after(async () => {
+    await controller.close();
+    await rm(socketDir, { force: true, recursive: true });
+  });
+  // A server restart's sleeping address, and a page load there by the browser that held the access.
+  const sleepAgain = async () => assert.deepEqual(
+    await controller.reopenSleepingPreview(sessionId, { previewPublicOrigin: publicOrigin }), { ok: true, listening: true });
+  const open = () => new Promise((resolve, reject) => {
+    const request = http.request({
+      headers: { accept: "text/html", cookie: `${previewTokenCookieName(publicOrigin)}=${token}`,
+        host: new URL(publicOrigin).host, "sec-fetch-dest": "document" },
+      path: "/",
+      socketPath: previewPublicSocketPath(publicOrigin, env)
+    }, (response) => {
+      response.resume();
+      response.on("end", () => resolve(response.statusCode));
+    });
+    request.on("error", reject);
+    request.end();
+  });
+
+  await sleepAgain();
+  assert.equal(await open(), 503);
+  assert.equal(wakes.length, 1);
+  assert.equal(wakes[0].slug, "shop");
+  assert.match((await wakes[0].woken).error, /This test starts no app\./u);
+  assert.deepEqual(steps, ["open project", "automatic start"]);
+
+  metadata.output_target_preview_stopped = "true";
+  await sleepAgain();
+  assert.equal(await open(), 503);
+  assert.equal((await wakes[1].woken).code, "vibe64_preview_stopped", "a Stop is never undone");
+  assert.deepEqual(steps.slice(2), ["open project"]);
+  delete metadata.output_target_preview_stopped;
+
+  await sleepAgain();
+  const namespace = outputTargetTerminalNamespace(sessionId);
+  const running = startTerminalSession({
+    args: ["-e", "setInterval(() => {}, 1000)"],
+    command: process.execPath,
+    commandPreview: "preview app",
+    metadata: { outputPresentationKind: "web" },
+    namespace
+  });
+  try {
+    assert.equal(await open(), 503);
+    assert.deepEqual(await wakes[2].woken, { ok: true, running: true });
+    assert.equal(steps.length, 3, "a Preview running again has nothing to wake");
+  } finally {
+    await closeTerminalSession(running.id, { namespace });
+  }
 });
 
 test("Preview Stop drains before queued recovery and isolates other session cleanup", async (t) => {
@@ -170,6 +272,7 @@ test("Preview Stop drains before queued recovery and isolates other session clea
     project: { currentProjectSlug: () => "", async createRuntime() { return {
       store: {
         async mutateSession(_id, operation) { return operation(); },
+        async readMetadataValue(id, key) { return metadata.get(id)[key]; },
         async writeMetadataValue(id, key, value) { metadata.get(id)[key] = value; }
       },
       async getSession(id) { return { sessionId: id, metadata: metadata.get(id) }; },
@@ -254,6 +357,7 @@ test("failed Preview browser cleanup retains Stop across controllers and retries
     project: { currentProjectSlug: () => "", async createRuntime() { return {
       store: {
         async mutateSession(_id, operation) { return operation(); },
+        async readMetadataValue(_id, key) { return metadata[key]; },
         async writeMetadataValue(_id, key, value) { metadata[key] = value; }
       },
       async getSession() { return { sessionId, metadata }; },
@@ -758,6 +862,20 @@ test("launch start awaits preparation, publishes proxied ingress, and cannot ret
     session.metadata.output_target_preview_asleep = asleepSince;
     const asleepStatus = await controller.launchStatus(sessionId);
     assert.deepEqual([asleepStatus.preview.state, asleepStatus.preview.asleepSince], ["asleep", asleepSince]);
+    // A wake whose run failed leaves the sleep recorded: the failure, and its error, show rather than asleep.
+    const runs = outputTargetTerminalNamespace(sessionId);
+    const crashed = startTerminalSession({
+      args: ["-e", "process.exit(1)"],
+      command: process.execPath,
+      commandPreview: "preview app",
+      metadata: { outputPresentationKind: "web" },
+      namespace: runs
+    });
+    await waitForLaunchTest(() => readTerminalSession(crashed.id, { namespace: runs }).status === "exited", { timeoutMs: 5000 });
+    const failedWake = await controller.launchStatus(sessionId);
+    assert.equal(failedWake.preview.state, "failed");
+    assert.match(failedWake.preview.message, /^The preview process exited with code 1/u);
+    assert.equal((await closeTerminalSession(crashed.id, { namespace: runs })).closed, true);
 
     const starting = runWithProjectRequestContext({
       slug: "launch-project",
