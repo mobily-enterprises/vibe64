@@ -213,3 +213,30 @@ test("the run log's count is every fix of the pass, its catch-ups' included, and
   assert.match(row.meta, /^\d+ of \d+ checklist items · 6 fixes in all · finished /u);
   assert.deepEqual(row.catchUps.map((entry) => entry.text), ["Round 1: bbb2222 → — · 1 items · 2 fixes"]);
 });
+
+// 21 Dec 2026, BeePollen: Security's catch-up hadn't started, yet its row and card read "11 of 11", the round before's
+// ticks still in its checklist file. A catch-up not started yet shows no checklist and says so.
+test("a catch-up not started yet shows no checklist: its pass's file still holds the round before's ticks", () => {
+  const stale = { checklist: { items: [item("Every way in", true), item("Every lock", true)] } };
+  const view = passRunView({ ...RECHECKING, catchUps: [{ after: "test-pass", round: 2, passes: ["review", "security-pass"], startedAt: "2026-12-20T03:00:00Z" }],
+    step: { pass: "review", kind: "catch-up", round: 2 },
+    passes: [pass("review", "Review", "catching-up", [full(), catchUp(2)], { checklist: RECHECKING.passes[0].checklist }),
+      RECHECKING.passes[1], pass("security-pass", "Security pass", "settled", [full({ itemsDone: 2, itemsTotal: 2 }), catchUp(1, { endedAt: "2026-12-20T02:30:00Z" })], stale)] });
+  const waitingRow = view.now.rows.find((row) => row.title === "Security pass catch-up");
+  assert.deepEqual([waitingRow.pill.label, waitingRow.progress.label, waitingRow.items], ["to do", "Not started yet", []]);
+  const card = view.passes.find((entry) => entry.title.endsWith("Security pass"));
+  assert.deepEqual([card.checklist, card.catchUpWaiting], [null, "Catch-up round 2: not started yet"]);
+  assert.equal(view.now.rows[0].items.length, 2, "the running catch-up keeps its checklist");
+});
+
+// Genesis 1.10.64 names each checklist's run (`checklist.request`): ticks count only for the run they name.
+test("a checklist naming another run than the one going on shows no ticks; one naming it does", () => {
+  const view = (request) => passRunView({ ...RECHECKING, passes: [pass("review", "Review", "catching-up", [full(), catchUp(1, { from: { id: "bbb2222ffff", short: "bbb2222" } })],
+    { checklist: { request, items: [item("Part 1: config", true), item("Part 2: server", true)] } }), ...RECHECKING.passes.slice(1)] });
+  const rowItems = (request) => view(request).now.rows[0].items.length;
+  assert.equal(rowItems("Review: the changes since commit bbb2222, judged against the whole app."), 2);
+  assert.equal(rowItems("Review deeply: the changes since base commit bbb2222, judged against the whole app."), 2, "the wording before 1.10.63");
+  assert.equal(rowItems("Review: the changes since commit 9999999, judged against the whole app."), 0, "an earlier round's ticks");
+  assert.equal(rowItems("Review the whole app."), 0, "the full run's ticks");
+  assert.equal(rowItems(null), 2, "a checklist with no request is taken as it is");
+});

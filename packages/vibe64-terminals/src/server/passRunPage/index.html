@@ -151,6 +151,7 @@
       pass.isNow && now.step ? element("p", { class: "now-line" }, `▶ Now: ${now.step}`) : null,
       ...(pass.stepBar ? drawStepBar(pass.stepBar) : []),
       pass.meta ? element("p", { class: "v64-card-meta" }, pass.meta) : null,
+      pass.catchUpWaiting ? element("p", { class: "v64-card-meta" }, pass.catchUpWaiting) : null,
       pass.checklist ? checklist(pass.checklist.summary, pass.checklist.items) : null,
       pass.catchUps.length ? element("details", {}, element("summary", {}, `${pass.catchUps.length} catch-up run${pass.catchUps.length === 1 ? "" : "s"}`),
         items(pass.catchUps)) : null)));

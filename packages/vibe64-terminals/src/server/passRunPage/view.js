@@ -79,8 +79,22 @@
       done: item?.done === true,
       mark: item?.mark || (item?.done === true ? "done" : "to-do")
     }));
-    const counts = (pass, run) => {
-      const items = checklistOf(pass);
+    // Whose ticks a checklist holds (genesis 1.10.64: `checklist.request`, its `Deep run:` line): a pass's file keeps its
+    // latest run's until the next run rewrites it, so ticks count only for the run they name (21 Dec 2026, BeePollen:
+    // a waiting catch-up read "11 of 11"). A run since a commit names that commit; a full run names none. A checklist
+    // with no request (an earlier Genesis) is taken as it is.
+    const checklistRequest = (pass) =>
+      (pass?.checklist || (pass?.id === data.run ? data.checklist : null) || data.checklists?.[pass?.id])?.request;
+    const belongsTo = (pass, run) => {
+      const request = checklistRequest(pass);
+      if (typeof request !== "string" || !run) return true;
+      const since = /since (?:base )?commit ([0-9a-f]{7,64})/iu.exec(request)?.[1]?.toLowerCase();
+      if (run.kind !== "catch-up") return !since;
+      const from = String(run.from?.id || run.from?.short || "").toLowerCase();
+      return Boolean(since && from) && (from.startsWith(since) || since.startsWith(from));
+    };
+    const counts = (pass, run, owner = run) => {
+      const items = belongsTo(pass, owner) ? checklistOf(pass) : [];
       if (items.length) return { done: items.filter((item) => item.done).length, total: items.length, items };
       return { done: run?.itemsDone || 0, total: run?.itemsTotal || 0, items: [] };
     };
@@ -127,11 +141,15 @@
       const next = passes.find((pass) => pass.state === "to-do");
       const rows = list(openRound.passes).map((id) => {
         const ended = roundRuns(id, true).length > 0;
-        const progress = counts(byId[id], roundRuns(id, false)[0]);
+        // A catch-up not started yet has no checklist of its own: the pass's checklist file still holds the round
+        // before's ticks (21 Dec 2026, BeePollen: Security's waiting catch-up read "11 of 11").
+        const started = ended || roundRuns(id, false).length > 0;
+        const progress = started ? counts(byId[id], roundRuns(id, false)[0]) : { done: 0, total: 0, items: [] };
         return {
           title: `${passTitle(id)} catch-up`,
           pill: pill(ended ? "settled" : roundRuns(id, false).length ? "running" : "to-do"),
-          progress: { ...checks(progress, "checks"), status: ended ? "done" : "running" },
+          progress: started ? { ...checks(progress, "checks"), status: ended ? "done" : "running" }
+            : { done: 0, total: 0, status: "later", label: "Not started yet", right: "" },
           items: progress.items
         };
       });
@@ -200,7 +218,11 @@
       passes: passes.map((pass, index) => {
         const runs = list(pass.runs);
         const full = runs.find((run) => run.kind === "full");
-        const progress = counts(pass, full);
+        // A pass whose catch-up in the open round waits shows no checklist: its file holds the round before's ticks.
+        const waiting = Boolean(openRound) && list(openRound.passes).includes(pass.id) && !list(pass.runs).some((run) =>
+          run.kind === "catch-up" && run.round === openRound.round);
+        const progress = waiting ? { done: full?.itemsDone || 0, total: full?.itemsTotal || 0, items: [] }
+          : counts(pass, full, runs.at(-1));
         const behind = pass.behindBy?.commits ? ` · ${pass.behindBy.commits} commits behind` : "";
         const isNow = Boolean(nowPass) && pass.id === nowPass;
         // The running pass's card carries its step bar in place of its meta line.
@@ -216,6 +238,7 @@
           meta: stepBar ? "" : full ? `${progress.done} of ${progress.total || "?"} checklist items · ${fixes}${full.endedAt ? ` · finished ${when(full.endedAt)}` : " · running"}${behind}`
             : "Not started",
           checklist: progress.items.length ? { summary: `Checklist: ${progress.done} of ${progress.total}`, items: progress.items } : null,
+          ...(waiting ? { catchUpWaiting: `Catch-up round ${openRound.round}: not started yet` } : {}),
           catchUps: runs.filter((run) => run.kind === "catch-up").map((run) => ({
             done: Boolean(run.endedAt),
             text: `Round ${run.round ?? "?"}: ${short(run.from)} → ${short(run.to)} · ${run.itemsDone ?? 0}${run.itemsTotal ? ` of ${run.itemsTotal}` : ""} items · ${run.fixes ?? 0} fixes${run.endedAt ? "" : " · running"}`
