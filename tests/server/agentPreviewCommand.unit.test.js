@@ -525,6 +525,8 @@ test("agent preview help works without the control socket and documents every br
       assert.match(help.stdout, /screenshot: outputPath, byteLength, sha256/u);
       assert.match(help.stdout, /browser eval: result .*logs \[\{level, values\}\]/u);
       assert.match(help.stdout, /After each command the page keeps running for 30 seconds, then pauses/u);
+      // 21 Dec 2026, Genesis's pass camera: a browser command run from a scratch folder was refused with no word of why.
+      assert.match(help.stdout, /Run browser commands from inside this session's source: one run from another folder is refused\./u);
     }
     await assert.rejects(
       execFileAsync(process.execPath, [wrapperPath, "browser"], { env }),
