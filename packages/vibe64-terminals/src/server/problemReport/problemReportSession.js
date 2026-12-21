@@ -2,8 +2,8 @@ import { readSessionTimeline } from "@local/vibe64-core/server/sessionTimelineCl
 import { PROBLEM_REPORT_LIMITS } from "@local/vibe64-core/shared/problemReport";
 import { vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import { assistantRoutingRequestForDisplay, assistantRoutingRequestFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
-import { workPlanStatusLine, workPlanStep } from "../../shared/assistantWorkPlan.js";
-import { readWorkPlan } from "../assistantWorkPlan.js";
+import { workPlanStatusLine } from "../../shared/assistantWorkPlan.js";
+import { currentPlanStep, readWorkPlan } from "../assistantWorkPlan.js";
 
 // What a problem report says about one session (Report a problem): its routed request (the state Senior, Junior and
 // their automatic next steps saved), its plan, its newest turns as who and which AI (never their words), its
@@ -71,10 +71,9 @@ function routingFacts(metadata) {
   };
 }
 
-/** @param {any} plan @param {any} request */
-function planFacts(plan, request) {
+/** @param {any} plan @param {any} step its step with its recorded item checks (currentPlanStep) @param {any} request */
+function planFacts(plan, step, request) {
   if (!plan) return null;
-  const step = workPlanStep(plan);
   return {
     status: text(plan.status),
     revision: text(plan.revision),
@@ -197,7 +196,10 @@ function createProblemReportSessionReader({ sessionAccess, projectRuntime }) {
       status: text(context.session?.status),
       engine: await part(() => vibe64AssistantSelectionFromMetadata(metadata, { required: false }), selectionFacts),
       routing: await part(() => metadata, routingFacts),
-      plan: await part(() => readWorkPlan(context), (plan) => planFacts(plan, request)),
+      plan: await part(async () => {
+        const plan = await readWorkPlan(context);
+        return { plan, step: plan ? await currentPlanStep(context, plan) : null };
+      }, ({ plan, step }) => planFacts(plan, step, request)),
       turns: Array.isArray(tail) ? turns.slice(-PROBLEM_REPORT_LIMITS.turns).map(turnFacts) : unreadable(tail.error),
       events: await part(
         () => readSessionTimeline(context.runtime.stateRoot, sessionId, { since, until }),

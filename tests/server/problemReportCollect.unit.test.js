@@ -12,7 +12,7 @@ import { saveEnvUserValues } from "@local/vibe64-core/server/envUserValues";
 import { flushSessionTimeline, recordSessionTimelineEvent, sessionTimelinePaths } from "@local/vibe64-core/server/sessionTimeline";
 import { PROBLEM_REPORT_HIDDEN, PROBLEM_REPORT_SCHEMA, problemReportText } from "@local/vibe64-core/shared/problemReport";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
-import { __testables as workPlanTestables, planProgressUpgradeChanges } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { __testables as workPlanTestables, planProgressUpgradeChanges, writeItemCheck } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { createReporter } from "../../packages/vibe64-terminals/src/server/problemReport/ProblemReportFeature.js";
 import { createProblemReportActions } from "../../packages/vibe64-terminals/src/server/problemReport/problemReportActions.js";
 import { NO_PROBLEM_REPORT_HOST } from "../../packages/vibe64-terminals/src/server/problemReport/problemReportHost.js";
@@ -107,6 +107,8 @@ async function plantSession(root) {
       await writeFile(destination, patch.text);
     }
   }
+  // Its built item's recorded check passed: the report's "tested" count holds it.
+  await writeItemCheck({ runtime, session }, { item: 1, title: "Pages", files: [], at: new Date().toISOString(), passed: true });
 
   recordSessionTimelineEvent(SESSION, { kind: "request", event: "failed", code: "vibe64_unit_failed", status: 500 }, { projectRuntimeRoot });
   await flushSessionTimeline();
@@ -288,7 +290,7 @@ test("the collect route's bundle carries the session's facts and none of the pla
   assert.equal(plan.title, "Ship the shop");
   assert.deepEqual(plan.items, { total: 2, built: 1, proven: 1 });
   assert.equal(plan.step.step, "implementation");
-  assert.deepEqual([plan.step.items, plan.step.built, plan.step.tested, plan.step.working, plan.step.blocked], [2, 1, 0, [], []]);
+  assert.deepEqual([plan.step.items, plan.step.built, plan.step.tested, plan.step.working, plan.step.blocked], [2, 1, 1, [], []]);
   assert.equal(plan.step.ready.length, 1);
   assert.ok(plan.step.ready[0].includes(PROBLEM_REPORT_HIDDEN));
   assert.equal(turns.length, 1);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fixture, planCommands, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
-import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { manageWorkPlan, readWorkPlan, writeItemCheck } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { PLAN_ITEMS_TOGETHER, assistantPlanReviewMessage } from "@local/vibe64-runtime/shared/assistantFinishing";
 
 // A plan runs to the end, in order: it stays in Implementation until every item is proven,
@@ -131,6 +131,31 @@ test("a plan an earlier editor sent to its Review and Deslop with items only bui
   const message = f.sends.at(-1).input.message;
   assert.match(message, /\[Vibe64: Every item is built, but the plan's Review and Deslop starts only once every item is proven \(- \[x\]\)\. Prove these now: item 3, “Old messages move over”\. /u);
   assert.match(message, /Continue implementing the plan \(3 of 3 built, 0 tested\)/u);
+});
+
+// 21 Dec 2026: after Senior added items to a plan whose items 1-13 had passed their checks, the next turn read
+// "13 of 15 built, 0 tested": the line the turn hears counted no recorded check at all. It counts each built item whose
+// recorded check still describes it, so a rewrite keeps an unchanged item's proof and drops only a changed item's.
+test("the turn that carries a plan on counts the items whose recorded checks passed, across a rewrite that adds items", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+  await implement(f);
+  await writePlan(f, (text) => text.replace("- [ ] Store threads", "- [~] Store threads").replace("- [ ] Replies", "- [~] Replies"), "junior");
+  const at = new Date().toISOString();
+  for (const [item, title] of [[1, "Store threads in Redis"], [2, "Replies join their thread"]]) {
+    await writeItemCheck(f.context, { item, title, files: [], at, passed: true, command: "node --test", exit: 0 });
+  }
+  const goOn = async (messageId) => {
+    const running = f.state();
+    await f.service.stop("session-1", f.context);
+    await f.service.afterTurn("session-1", end(running, "interrupted"), f.context);
+    await f.service.send("session-1", { messageId, message: "Go on.", submissionKind: "send" }, f.context);
+    return f.sends.at(-1).input.message;
+  };
+  await writePlan(f, (text) => text.replace("- [ ] Old messages move over\n", "- [ ] Old messages move over\n- [ ] Threads show in the inbox\n"), "senior");
+  assert.match(await goOn("next-1"), /Continue implementing the plan \(2 of 4 built, 2 tested/u);
+  // A changed item loses its proof; the unchanged one keeps it.
+  await writePlan(f, (text) => text.replace("Replies join their thread", "Replies join their contact's thread"), "senior");
+  assert.match(await goOn("next-2"), /Continue implementing the plan \(2 of 4 built, 1 tested/u);
 });
 
 test("Junior works independent items at the same time; no step of the plan runs the whole-project checks, and its Review and Deslop is a review", async (t) => {

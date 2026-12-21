@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { manageWorkPlan, planChecking, readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
-import { workPlanStep, workPlanWork } from "../shared/assistantWorkPlan.js";
+import { currentPlanStep, manageWorkPlan, planChecking, readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
+import { workPlanWork } from "../shared/assistantWorkPlan.js";
 import { planRunState, workPlanState } from "../shared/planState.js";
 import { listSessionPasses, passesRunRequest } from "./planPasses.js";
 import {
@@ -146,7 +146,7 @@ const PERSONS_MESSAGE_BEFORE_FIX = "The person's message comes first: answer it 
  */
 async function planActionStep(context, mode, reviewsPlan) {
   let plan = await readWorkPlan(context);
-  const step = plan ? workPlanStep(plan) : null;
+  const step = plan ? await currentPlanStep(context, plan) : null;
   const planState = step ? await readPlanState(context) : null;
   const current = workPlanState(step && (planState ? { ...step, planState } : step));
   if (!current || current.state === "done") throw notSent("There is no plan to go on with.", "vibe64_assistant_routing_plan_missing");
@@ -165,7 +165,7 @@ async function planActionStep(context, mode, reviewsPlan) {
     await manageWorkPlan(context, { operation: "reopen", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "senior");
     plan = await readWorkPlan(context);
   }
-  return { kind: "implement", step: workPlanStep(plan), ...(failed ? { fix: failed } : {}) };
+  return { kind: "implement", step: await currentPlanStep(context, plan), ...(failed ? { fix: failed } : {}) };
 }
 
 /**

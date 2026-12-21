@@ -4071,7 +4071,13 @@ position, and never names an action, which the next step shows: "Plan: 2 of 6 bu
 naming the items State lines mark working (else the ready ones, which the
 implementing turn starts together) and those blocked on the person; titles are
 plain words (`plainTitle` strips emphasis, code and links), and "tested" counts
-only items a test run Vibe64 recorded passed. "Plan ready" names the ready items
+only items a test run Vibe64 recorded passed. Every reader of that count takes
+the step from `currentPlanStep` (`assistantWorkPlan.js`), which reads the
+plan's item checks: the plan view, the line a turn that carries the plan on
+hears ("Continue implementing the plan (N of M built, K tested …)") and a
+problem report's plan facts alike. A check counts while its item keeps its
+number, title and Tests line, so a rewrite that adds items keeps the earlier
+items' proofs and drops only a changed item's. "Plan ready" names the ready items
 Implement plan starts. It
 never says whose turn runs meanwhile: a message the person sends replaces an
 ended request, or joins the running turn as a steer, so a turn running beside

@@ -412,9 +412,17 @@ async function readWorkPlanHistoryUnlocked(context) {
   const history = read.filter(Boolean).sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
   return { history, problems: problems.sort((a, b) => a.path.localeCompare(b.path)) };
 }
+/**
+ * The current plan's step (workPlanStep) with the item checks Vibe64 recorded for it, so its "tested" count holds each
+ * built item whose passed check still describes it. Every reader of that count takes the step here: one without the
+ * checks counts none (21 Dec 2026: a plan whose items 1-13 had passed their checks read "13 of 15 built, 0 tested").
+ */
+async function currentPlanStep(context, plan, checks = null) {
+  return workPlanStep(plan, { passed: passedItems(plan.text, checks || await readItemChecks(context)) });
+}
 /** The plan's step with its record (planState: the schemaVersion 2 record, absent when not running). */
 async function stepWithState(context, current, checks) {
-  const step = workPlanStep(current, { passed: passedItems(current.text, checks) });
+  const step = await currentPlanStep(context, current, checks);
   const planState = step && await readPlanState(context);
   return planState ? { ...step, planState } : step;
 }
@@ -986,6 +994,7 @@ export {
   readPlanFinish,
   recordPlanFinish,
   currentItemChecks,
+  currentPlanStep,
   readItemChecks,
   readPlanState,
   planChecking,
