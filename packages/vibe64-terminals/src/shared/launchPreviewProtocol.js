@@ -28,6 +28,12 @@ const PREVIEW_WINDOW_TICKET_PATH = "/__vibe64/preview-window-ticket";
 const PREVIEW_WINDOW_PATH = "/__vibe64/preview-window";
 const PREVIEW_WINDOW_TICKET_QUERY_PARAM = "ticket";
 const PREVIEW_WINDOW_DESTINATION_QUERY_PARAM = "to";
+// Someone looking at a Preview uses its project: a visible Preview page's
+// bridge sends a beacon to the presence path once on becoming visible and
+// every PREVIEW_PRESENCE_INTERVAL_MS while it stays so, which the Preview
+// answers itself, never the app.
+const PREVIEW_PRESENCE_PATH = "/__vibe64/preview-presence";
+const PREVIEW_PRESENCE_INTERVAL_MS = 60_000;
 // The session change that asks the session's editors to open an app page in
 // their Preview, as its address box would (`vibe64-helper preview open`).
 const PREVIEW_OPEN_REQUESTED_REASON = "preview-open-requested";
@@ -107,6 +113,8 @@ export {
   PREVIEW_PICK_RESULT_MESSAGE_TYPE,
   PREVIEW_PICK_START_MESSAGE_TYPE,
   PREVIEW_PICK_STOP_MESSAGE_TYPE,
+  PREVIEW_PRESENCE_INTERVAL_MS,
+  PREVIEW_PRESENCE_PATH,
   PREVIEW_PROXY_TOKEN_QUERY_PARAM,
   PREVIEW_QUERY_MESSAGE_TYPE,
   PREVIEW_RECORDING_MESSAGE_TYPE,

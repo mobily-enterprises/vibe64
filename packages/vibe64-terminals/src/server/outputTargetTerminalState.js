@@ -9,9 +9,11 @@ import { createSharedOperations } from "@local/vibe64-core/server/keyedOperation
  * owns each session's Preview.
  * @param {object} dependencies
  * @param {RuntimeEnv} dependencies.env
+ * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger where a sleeping Preview's failed
+ *   wake is logged
  */
-function createOutputTargetTerminalState({ env }) {
-  const launchPreviewProxies = createLaunchPreviewProxyRegistry({ env });
+function createOutputTargetTerminalState({ env, logger }) {
+  const launchPreviewProxies = createLaunchPreviewProxyRegistry({ env, logger });
   const launchReadyWrites = createSharedOperations();
   const previewTestRuns = new Map();
   const outputResultWrites = createSharedOperations();

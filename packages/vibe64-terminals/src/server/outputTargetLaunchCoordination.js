@@ -35,11 +35,14 @@ const PREPARE_POLL_MS = 200;
  * @param {typeof import("@local/vibe64-execution/server").runVibe64Command} dependencies.runCommand
  * @param {typeof import("@local/vibe64-execution/server").setVibe64WorkflowPhase} dependencies.setWorkflowPhase
  * @param {(sessionId: string) => object | null} dependencies.sessionAdmissionFailure
+ * @param {() => Promise<object>} [dependencies.noteProjectRuntimeActivity] records activity in the current project's
+ *   open runtime, which each Preview's proxy calls when someone looks at it
  */
 function createOutputTargetLaunchCoordination({
   state,
   env,
   project,
+  noteProjectRuntimeActivity,
   publishSessionChanged,
   runCommand,
   setWorkflowPhase,
@@ -64,6 +67,7 @@ function createOutputTargetLaunchCoordination({
     return {
       ...options,
       env,
+      noteProjectRuntimeActivity,
       project,
       runCommand
     };

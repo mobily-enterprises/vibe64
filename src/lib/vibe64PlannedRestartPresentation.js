@@ -1,6 +1,7 @@
 // The words people read about the host's planned restart: the banner's countdown and reason, the "Paused until HH:MM"
 // on the controls it pauses, from the restart's time that the workspace is restarting now, and after the restart what
-// it stopped. Times are in the viewer's own zone.
+// it stopped; after a planned sleep (the host stopping its machine while unused), when it slept and woke. Times are in
+// the viewer's own zone.
 
 import { localClockText } from "./vibe64CrashPresentation.js";
 
@@ -71,19 +72,28 @@ function plannedRestartStoppedText(stopped) {
 /**
  * The calm message once after the restart: when, that nothing was lost, the AI that picked up where it left off, what
  * else the restart stopped, session by session, and, when the update changed the page's code, that Reload gets it.
- * @param {{ restartedAt: string, sessions: number,
+ * After a sleep, when the workspace slept and woke: nothing was working then, so nothing picked up or stopped.
+ * @param {{ kind?: string, restartedAt: string, backAt?: string, sessions: number,
  *   stopped: Array<{ label: string, command?: string, sessionName: string }> }} restarted a stopped command's label is
  *   "the command" and its `command` the command itself
  * @param {{ updated?: boolean }} [options] `updated`: the server serves another client build than the page runs
  */
 function plannedRestartAfterText(restarted, { updated = false } = {}) {
+  const reload = updated ? "Reload to get the latest version." : "";
+  if (restarted.kind === "sleep") {
+    return [
+      `This workspace slept at ${plannedRestartClock(restarted.restartedAt)} after 30 minutes unused and woke at ` +
+        `${plannedRestartClock(restarted.backAt)}. Nothing was lost.`,
+      reload
+    ].filter(Boolean).join(" ");
+  }
   const resumed = restarted.sessions === 1 ? "The AI that was working picked up where it left off."
     : restarted.sessions > 1 ? `The AI in ${restarted.sessions} sessions picked up where it left off.` : "";
   return [
     `Restarted for an update at ${plannedRestartClock(restarted.restartedAt)}. Nothing was lost.`,
     resumed,
     restarted.stopped.length ? `Stopped then: ${plannedRestartStoppedText(restarted.stopped)}.` : "",
-    updated ? "Reload to get the latest version." : ""
+    reload
   ].filter(Boolean).join(" ");
 }
 

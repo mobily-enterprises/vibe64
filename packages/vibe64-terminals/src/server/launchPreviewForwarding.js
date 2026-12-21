@@ -1,5 +1,5 @@
 // Forwards a Preview request or WebSocket upgrade to the app, injecting the Preview bridge into its pages,
-// and answers for the app while it starts.
+// and answers for the app while it starts or sleeps.
 
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -10,6 +10,7 @@ import { activeUsageRecording } from "@local/vibe64-usage-recording/server/activ
 import { USAGE_RECORDING_INTERACTION_HEADER } from "@local/vibe64-usage-recording/shared/contract";
 import {
   previewDiagnosticUrl,
+  PREVIEW_PRESENCE_PATH,
   PREVIEW_WINDOW_PATH,
   PREVIEW_WINDOW_TICKET_PATH
 } from "../shared/launchPreviewProtocol.js";
@@ -42,6 +43,7 @@ import {
   writePreviewIdentityJson
 } from "./launchPreviewIdentity.js";
 import { enterPreviewWindow, issuePreviewWindowTicket } from "./launchPreviewWindow.js";
+import { PREVIEW_WAKING_HEADER, PREVIEW_WAKING_STAGE, previewStartingHtml, previewWakingHtml } from "./launchPreviewWaitingPage.js";
 
 // An HTML page is buffered to inject the bridge; anything larger is refused
 // rather than held in the daemon's memory.
@@ -148,97 +150,6 @@ function startsHeldSession(request, proxyOrigin) {
     ["frame", "iframe"].includes(requestHeader(request, "sec-fetch-dest").toLowerCase());
 }
 
-/**
- * What a page request gets while the target can't be reached, such as in the
- * gap of a development server's restart. The editor requests the frame only
- * when Preview becomes ready, so nothing else would replace this page: it asks
- * for its own address once a second and reloads only when the answer is no
- * longer this 503, so it stays still until then. A redirect stays unfollowed:
- * one to another origin would read as a network error, and it is an answer.
- */
-function previewStartingHtml() {
-  return `<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Starting preview</title>
-  <style>
-    html, body {
-      height: 100%;
-      margin: 0;
-    }
-    body {
-      align-items: center;
-      background: #f8fafc;
-      color: #64748b;
-      display: flex;
-      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      justify-content: center;
-    }
-    .preview-starting {
-      align-items: center;
-      display: flex;
-      flex-direction: column;
-      gap: 0.85rem;
-    }
-    .preview-starting__icon {
-      animation: vibe64-preview-pulse 1.4s ease-in-out infinite;
-      align-items: center;
-      background: #e8f2ff;
-      border: 1px solid #d6e8ff;
-      border-radius: 999px;
-      color: #5b9de8;
-      display: flex;
-      font-size: 2.4rem;
-      height: 5rem;
-      justify-content: center;
-      width: 5rem;
-    }
-    .preview-starting__icon::before {
-      border: 0.22rem solid currentColor;
-      border-bottom-color: transparent;
-      border-radius: 999px;
-      content: "";
-      display: block;
-      height: 2.1rem;
-      width: 2.1rem;
-    }
-    .preview-starting__text {
-      font-size: 1rem;
-      line-height: 1.4;
-    }
-    @keyframes vibe64-preview-pulse {
-      0%,
-      100% {
-        opacity: 0.55;
-        transform: scale(0.96);
-      }
-      50% {
-        opacity: 1;
-        transform: scale(1);
-      }
-    }
-  </style>
-</head>
-<body>
-  <div class="preview-starting">
-    <div class="preview-starting__icon" aria-hidden="true"></div>
-    <div class="preview-starting__text">Starting preview.</div>
-  </div>
-  <script>
-    const wait = () => setTimeout(check, 1000);
-    const check = () => fetch(location.href, {
-      cache: "no-store",
-      headers: { Accept: "text/html" },
-      redirect: "manual"
-    }).then((response) => response.status === 503 ? wait() : location.reload(), wait);
-    wait();
-  </script>
-</body>
-</html>`;
-}
-
 function proxiedLoopbackHtml(html = "", options = {}) {
   const {
     proxyOrigin = "",
@@ -264,7 +175,9 @@ function proxiedLoopbackHtml(html = "", options = {}) {
  * the address or the access cookie; a window's ticket at the window path), then
  * the app's answer, with the app cookies held for the page's held session
  * (launchPreviewAccess.js). The debug log gets each request's path, never its
- * query, which can carry a token or a ticket.
+ * query, which can carry a token or a ticket. Once admitted, a page load and
+ * the bridge's presence beacon, which the Preview answers itself, are someone
+ * looking at the Preview (`noteActivity`); its other requests are not.
  */
 async function proxyPreviewRequest(request, response, {
   access,
@@ -274,6 +187,7 @@ async function proxyPreviewRequest(request, response, {
   executePreviewIdentityCommand = null,
   frameLoads,
   locatorSource = "",
+  noteActivity = () => {},
   previewAuth = null,
   proxyOrigin = "",
   reportWidenedCookieDomain,
@@ -326,6 +240,15 @@ async function proxyPreviewRequest(request, response, {
     });
     rejectPreviewRequest(response);
     return;
+  }
+  if (requestUrl.pathname === PREVIEW_PRESENCE_PATH) {
+    noteActivity();
+    response.writeHead(204, { "Cache-Control": "no-store" });
+    response.end();
+    return;
+  }
+  if (requestDetails.method === "GET" && requestIsBrowserDocumentNavigation(request)) {
+    noteActivity();
   }
   if (requestShouldCleanPreviewToken(request, requestUrl)) {
     const location = cleanPreviewTokenRedirectLocation(requestUrl);
@@ -742,8 +665,80 @@ function upgradeResponseHead(response, cookieOptions) {
   return headers.join("\r\n");
 }
 
+const SLEEPING_PREVIEW_MESSAGE = "This Preview is asleep. It opens again when someone looks at it.";
+
+/**
+ * What a sleeping Preview (launchPreviewProxy.js, startSleepingLaunchPreviewProxy) answers each request: every request
+ * to a sleeping Preview comes here. One without the Preview's access is refused, as the Preview awake refuses it. A
+ * page load (a GET for a document) is someone opening the Preview: it wakes it (`waking`, one wake at a time) and gets
+ * the waking page, or, after a wake that failed, that page's failure state, told once, so the next load tries again.
+ * Anything else (an asset, an API call, the bridge's beacon) gets 503 with Retry-After and wakes nothing, so a tab's
+ * background requests never start a Preview nobody looks at.
+ * @param {import("node:http").IncomingMessage} request
+ * @param {import("node:http").ServerResponse} response
+ * @param {{ access: { admits: (token: string) => boolean }, label?: string, proxyOrigin: string,
+ *   waking: { wake: () => "waking" | "failed" } }} options
+ */
+function answerSleepingPreviewRequest(request, response, { access, label = "", proxyOrigin, waking }) {
+  const requestUrl = previewRequestUrl(request, proxyOrigin);
+  if (!requestUrl) {
+    response.writeHead(400, {
+      "Cache-Control": "no-store",
+      "Connection": "close",
+      "Content-Type": "text/plain; charset=utf-8"
+    });
+    response.end(PREVIEW_BAD_ADDRESS_MESSAGE);
+    return;
+  }
+  if (!access.admits(previewRequestToken(request, requestUrl, { proxyOrigin }))) {
+    rejectPreviewRequest(response);
+    return;
+  }
+  if (String(request.method || "GET").toUpperCase() === "GET" && requestIsBrowserDocumentNavigation(request)) {
+    const failed = waking.wake() === "failed";
+    response.writeHead(503, {
+      "Cache-Control": "no-store",
+      "Connection": "close",
+      "Content-Type": "text/html; charset=utf-8",
+      "Retry-After": "2",
+      [PREVIEW_WAKING_HEADER]: PREVIEW_WAKING_STAGE
+    });
+    response.end(previewWakingHtml({ failed, label }));
+    return;
+  }
+  response.writeHead(503, {
+    "Cache-Control": "no-store",
+    "Connection": "close",
+    "Content-Type": "text/plain; charset=utf-8",
+    "Retry-After": "2"
+  });
+  response.end(SLEEPING_PREVIEW_MESSAGE);
+}
+
+/**
+ * A sleeping Preview has no app to hand a WebSocket to: an upgrade with its access gets 503 and wakes nothing, one
+ * without is refused.
+ * @param {import("node:http").IncomingMessage} request
+ * @param {import("node:stream").Duplex} socket
+ * @param {{ access: { admits: (token: string) => boolean }, proxyOrigin: string }} options
+ */
+function rejectSleepingPreviewUpgrade(request, socket, { access, proxyOrigin }) {
+  const requestUrl = previewRequestUrl(request, proxyOrigin);
+  if (!requestUrl || !access.admits(previewRequestToken(request, requestUrl, { proxyOrigin }))) {
+    rejectPreviewUpgrade(socket);
+    return;
+  }
+  rejectPreviewUpgrade(socket, {
+    message: SLEEPING_PREVIEW_MESSAGE,
+    statusCode: 503,
+    statusMessage: "Service Unavailable"
+  });
+}
+
 export {
+  answerSleepingPreviewRequest,
   DEFAULT_PREVIEW_TARGET_RESTART_WAIT_MS,
   proxyPreviewRequest,
-  proxyPreviewUpgrade
+  proxyPreviewUpgrade,
+  rejectSleepingPreviewUpgrade
 };

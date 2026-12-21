@@ -1230,6 +1230,34 @@
       return;
     }
   });
+  // A visible page is someone looking at the Preview: a presence beacon when it
+  // becomes visible and each minute while it stays so. A hidden page sends none.
+  let presenceTimer = null;
+  function sendPresence() {
+    try {
+      navigator.sendBeacon(config.presencePath);
+    } catch {
+      // A beacon the browser refuses is one minute's presence missed.
+    }
+  }
+  function followVisibility(becameVisible) {
+    if (document.visibilityState !== "visible") {
+      clearInterval(presenceTimer);
+      presenceTimer = null;
+      return;
+    }
+    if (becameVisible) {
+      sendPresence();
+    }
+    if (presenceTimer === null) {
+      presenceTimer = setInterval(sendPresence, config.presenceIntervalMs);
+    }
+  }
+  if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+    document.addEventListener("visibilitychange", () => followVisibility(presenceTimer === null));
+    // The page's own load already counted.
+    followVisibility(false);
+  }
   window.__vibe64PreviewBridge = Object.freeze({
     publishLocation: () => publishLocation("manual"),
     version: config.version

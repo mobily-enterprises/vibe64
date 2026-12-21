@@ -174,7 +174,7 @@ function createTerminalActions({ terminals }) {
       input: terminalInputValidator,
       extensions: {
         assistant: outputTerminalTool(
-          "Stop the exact session Preview run requested by the user, using its current terminalSessionId from outputs.read. The stopped choice persists until an explicit Start; chat, source and shared services remain available. Inspect outputs after the response to confirm cleanup, and report an incomplete Stop instead of claiming resources were released. Browser tests may own Preview and refuse changes; report that instead of bypassing the lock."
+          "Stop the exact session Preview run requested by the user, using its current terminalSessionId from outputs.read. The stopped choice persists until an explicit Start, and nothing else undoes it: an asleep Preview, closed for being idle and never stopped, wakes when someone opens it, and the AI may open it to look, but a stopped one stays stopped. Chat, source and shared services remain available. Inspect outputs after the response to confirm cleanup, and report an incomplete Stop instead of claiming resources were released. Browser tests may own Preview and refuse changes; report that instead of bypassing the lock."
         ),
         vibe64: PROJECT_OPERATION
       },

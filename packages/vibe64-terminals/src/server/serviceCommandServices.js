@@ -46,6 +46,8 @@ import { sessionTerminalAdmissionFailure } from "./serviceSessionTerminals.js";
  * @param {ProjectServices} dependencies.projectServices
  * @param {() => Promise<object>} dependencies.openProjectForStart the project runtime's open for a start someone asks
  *   for: the project runtime is built after the command services
+ * @param {() => Promise<object>} dependencies.noteProjectRuntimeActivity the project runtime's record of activity in the
+ *   current project, which someone looking at a Preview makes
  * @param {PublishAgentSessionChanged} dependencies.publishAgentSessionChanged
  * @param {TerminalSessionChangedPublishers} dependencies.publishSessionChanged
  * @param {AssistantRouting["recordOutcome"]} dependencies.recordWorkflowOutcome
@@ -80,6 +82,7 @@ function createServiceCommandServices({
   project,
   projectServices,
   openProjectForStart,
+  noteProjectRuntimeActivity,
   publishAgentSessionChanged,
   publishSessionChanged,
   recordWorkflowOutcome,
@@ -108,6 +111,7 @@ function createServiceCommandServices({
   const outputTarget = createOutputTargetTerminalController({
     ensureProjectServices: projectServices.ensure,
     openProjectForStart,
+    noteProjectRuntimeActivity,
     env,
     logger,
     previewPrepareWaitMs,

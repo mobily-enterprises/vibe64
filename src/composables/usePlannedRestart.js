@@ -79,9 +79,11 @@ function usePlannedRestartWatch() {
  * whether the page says "Updating…" (`updating`).
  */
 function usePlannedRestart() {
+  // A planned sleep's notice is the host's alone: it comes only while nobody uses the workspace, and someone using it
+  // calls it off, so the page shows nothing for it.
   const notice = computed(() => {
     const value = shared.status.value?.active || null;
-    return value && shared.now.value < Date.parse(value.expiresAt) ? value : null;
+    return value && value.kind !== "sleep" && shared.now.value < Date.parse(value.expiresAt) ? value : null;
   });
   const restarted = computed(() => {
     const value = shared.status.value?.restarted || null;

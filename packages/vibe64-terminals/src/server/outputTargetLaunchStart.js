@@ -34,6 +34,7 @@ import { launchExecutionProject } from "./launchPreviewAuth.js";
 import {
   clearLaunchMetadataForTerminal,
   outputTargetFromMetadata,
+  previewSleepState,
   previewStopState,
   writeLaunchMetadata,
   writePreviewStopState
@@ -707,7 +708,9 @@ function createOutputTargetLaunchStart({
             source: "start"
           });
         }
-        if (terminalSession?.ok !== false && stopState.stopped && !(testRun && input.previewTestRun === testRun)) {
+        // A run that started ends a Stop, or the sleep idle cleanup left the Preview in.
+        const asleep = Boolean(previewSleepState(context.session.metadata).asleepSince);
+        if (terminalSession?.ok !== false && (stopState.stopped || asleep) && !(testRun && input.previewTestRun === testRun)) {
           await writePreviewStopState(context.store, sessionId, { stopped: false });
         }
         const prepareCut = request.replaced?.some((replaced) => replaced.prepareCut) && terminalSession?.ok !== false;

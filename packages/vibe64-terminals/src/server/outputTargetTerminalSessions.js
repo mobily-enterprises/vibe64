@@ -12,7 +12,13 @@ import { currentProjectScopeKey } from "@local/vibe64-core/server/projectRequest
 import { stopActiveUsageRecording } from "@local/vibe64-usage-recording/server/activeRecordings";
 import { currentProjectSlug, vibe64Result, outputTargetTerminalNamespace } from "./terminalShared.js";
 import { readOutputResult, removeOutputResults } from "./outputResults.js";
-import { writePreviewStopState } from "./outputTargetMetadata.js";
+import {
+  OUTPUT_METADATA,
+  previewSleepState,
+  previewStopState,
+  writePreviewSleepState,
+  writePreviewStopState
+} from "./outputTargetMetadata.js";
 import { launchPrepareUnfinished, launchTerminalIsRunning } from "./launchPreviewReadiness.js";
 import { latestLaunchTerminal } from "./launchPreviewStatus.js";
 import { readLaunchContext } from "./outputTargetLaunchContext.js";
@@ -23,19 +29,22 @@ import { readLaunchContext } from "./outputTargetLaunchContext.js";
 
 /**
  * The output target terminals of a session: reading, writing, resizing,
- * subscribing, stopping and closing them, their results, and the controller's
- * shutdown.
+ * subscribing, stopping and closing them, the Preview idle cleanup puts to
+ * sleep, their results, and the controller's shutdown.
  * @param {object} dependencies
  * @param {OutputTargetTerminalState} dependencies.state
  * @param {OutputTargetLaunchCoordination} dependencies.launchCoordination
  * @param {ProjectService} dependencies.project
  * @param {(sessionId: string) => Promise<object>} dependencies.stopPreviewBrowsers
+ * @param {(projectSlug: string, sessionId: string) => Promise<object>} dependencies.wakePreview starts a sleeping
+ *   Preview someone opened again
  */
 function createOutputTargetTerminalSessions({
   state,
   launchCoordination,
   project,
-  stopPreviewBrowsers
+  stopPreviewBrowsers,
+  wakePreview
 }) {
   async function close() {
     for (const testRun of state.previewTestRuns.values()) testRun.closing = true;
@@ -46,7 +55,14 @@ function createOutputTargetTerminalSessions({
     await state.launchPreviewProxies.closeAll();
   }
 
-  async function closeAllForSession(sessionId) {
+  /**
+   * Idle cleanup's close (`dormant`) puts a running Preview to sleep rather than stopping it (sleepRunningPreview), and
+   * it, like a read that finds the project closed (`keepAsleep`), leaves a Preview already asleep listening. Any other
+   * close retires the session's Preview and, when the listed session (`session`) says it sleeps, ends the sleep.
+   * @param {string} sessionId
+   * @param {{ dormant?: boolean, keepAsleep?: boolean, session?: { metadata?: Record<string, string> } }} [options]
+   */
+  async function closeAllForSession(sessionId, { dormant = false, keepAsleep = false, session = null } = {}) {
     const testRun = state.previewTestRuns.get(sessionId);
     if (testRun) testRun.closing = true;
     // A finished run's restore, waiting or failed, has nothing left to restore once the session's Preview closes.
@@ -55,12 +71,90 @@ function createOutputTargetTerminalSessions({
     launchCoordination.interruptLaunches(sessionId, "closed");
     await stopActiveUsageRecording(currentProjectScopeKey(), sessionId, "session-ended");
     return launchCoordination.withLaunchStartLock(sessionId, async () => {
-      // The session ends, so its Preview access token ends with it. A restart,
-      // Stop or closed terminal keeps it, so open Preview tabs come back.
-      await state.launchPreviewProxies.retire({
-        sessionId
-      });
+      if (!dormant || !await sleepRunningPreview(sessionId, session)) {
+        // The session ends, so its Preview access token ends with it. A restart,
+        // Stop or closed terminal keeps it, so open Preview tabs come back.
+        const keepSleeping = dormant || keepAsleep;
+        await state.launchPreviewProxies.retire({
+          keepSleeping,
+          sessionId
+        });
+        if (!keepSleeping && previewSleepState(session?.metadata).asleepSince) {
+          const runtime = await project.createRuntimeWithoutSource();
+          await writePreviewSleepState(runtime.store, sessionId, {});
+        }
+      }
       return closeTerminalSessionsForNamespace(outputTargetTerminalNamespace(sessionId));
+    });
+  }
+
+  /**
+   * Idle cleanup closes the session while its Preview runs and no Stop ended it: the Preview falls asleep. Since when
+   * is recorded before its run stops, and its address keeps listening, with no app behind it (the registry's
+   * `sleep`). A browser test's Preview, or one that does not run, is closed as any.
+   * @param {string} sessionId
+   * @param {{ metadata?: Record<string, string> } | null} session the listed session, when the close has it
+   * @returns {Promise<boolean>} whether the Preview fell asleep
+   */
+  async function sleepRunningPreview(sessionId, session) {
+    const running = latestLaunchTerminal(sessionId);
+    if (
+      state.previewTestRuns.has(sessionId) ||
+      !launchTerminalIsRunning(running || {}) ||
+      running.metadata?.outputPresentationKind !== "web"
+    ) {
+      return false;
+    }
+    const runtime = await project.createRuntimeWithoutSource();
+    const metadata = session?.metadata || (await runtime.getSessionWithoutSource(sessionId)).metadata;
+    if (previewStopState(metadata).stopped) {
+      return false;
+    }
+    const publicOrigin = String(running.metadata?.previewPublicOrigin || "").trim();
+    await writePreviewSleepState(runtime.store, sessionId, { asleepSince: new Date().toISOString(), publicOrigin });
+    await state.launchPreviewProxies.sleep({
+      ...sleepingPreviewWake(sessionId, metadata),
+      previewPublicOrigin: publicOrigin,
+      sessionId
+    });
+    return true;
+  }
+
+  /**
+   * What a sleeping Preview needs to wake when someone opens it: its name, for the waking page, and its wake, in the
+   * project it fell asleep in, which the request that opens it does not carry.
+   * @param {string} sessionId
+   * @param {Record<string, string>} metadata the session's
+   */
+  function sleepingPreviewWake(sessionId, metadata) {
+    const projectSlug = currentProjectSlug(project);
+    return {
+      label: String(metadata?.[OUTPUT_METADATA.label] || "").trim(),
+      wake: () => wakePreview(projectSlug, sessionId)
+    };
+  }
+
+  /**
+   * After a server restart, a Preview idle cleanup left asleep at `previewPublicOrigin` listens there again, so the
+   * first visit finds its address answering. One that runs again by now is left as it is.
+   * @param {string} sessionId
+   * @param {{ previewPublicOrigin: string }} asleep
+   */
+  function reopenSleepingPreview(sessionId, { previewPublicOrigin }) {
+    return launchCoordination.withLaunchStartLock(sessionId, async () => {
+      if (launchTerminalIsRunning(latestLaunchTerminal(sessionId) || {})) {
+        return { ok: true, listening: false };
+      }
+      const runtime = await project.createRuntimeWithoutSource();
+      const { metadata } = await runtime.getSessionWithoutSource(sessionId);
+      return {
+        ok: true,
+        listening: await state.launchPreviewProxies.sleep({
+          ...sleepingPreviewWake(sessionId, metadata),
+          previewPublicOrigin,
+          sessionId
+        })
+      };
     });
   }
 
@@ -207,6 +301,7 @@ function createOutputTargetTerminalSessions({
   return Object.freeze({
     close,
     closeAllForSession,
+    reopenSleepingPreview,
     removeResultsForSession,
     closeTerminal,
     readResult,

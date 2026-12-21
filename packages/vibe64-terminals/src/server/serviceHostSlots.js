@@ -117,6 +117,18 @@ function createServiceHostSlots({ state }) {
   }
 
   /**
+   * Fills or, at its owner's shutdown, clears Colleague's answer to whether one of its turns runs for a project
+   * (`(projectSlug) => Promise<boolean>`), which idle cleanup reads: a project under a running Colleague turn stays open.
+   * @param {Function | null} reader
+   */
+  function setColleagueTurnRunning(reader) {
+    if (reader !== null && typeof reader !== "function") {
+      throw new TypeError("The Colleague turn reader must be a function or null.");
+    }
+    state.slots.colleagueTurnRunning = reader;
+  }
+
+  /**
    * Fills or, at its owner's shutdown, clears the database tools provider.
    * @param {object | null} provider
    */
@@ -179,6 +191,8 @@ function createServiceHostSlots({ state }) {
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
     // readable-check: allow setter-seam - cycle: vibe64.browser-loan requires vibe64.terminals
     registerBuiltInHelperCommandGroup,
+    // readable-check: allow setter-seam - cycle: vibe64.colleague requires vibe64.terminals
+    setColleagueTurnRunning,
     // readable-check: allow setter-seam - cycle: vibe64.database-tools requires vibe64.terminals
     setDatabaseToolsProvider,
     // readable-check: allow setter-seam - cycle: vibe64.problem-reports requires vibe64.terminals

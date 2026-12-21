@@ -16,8 +16,10 @@ const Vibe64PlannedRestartProvider = defineProvider({
        * @param {{ operation: string, label?: string, typicalMs?: number }} input
        */
       refusal: input => plannedRestart().refusal(input),
-      /** The notice in force and, for a while after a restart, what it stopped. */
-      status: () => plannedRestart().status()
+      /** The notice in force and, for a while after a restart or a sleep, what it stopped. */
+      status: () => plannedRestart().status(),
+      /** Resolves once the reader has decided whether this start follows a planned restart or sleep. */
+      ready: () => plannedRestart().ready
     })
   })
 });

@@ -38,7 +38,8 @@ only (7 Dec 2026, the owner's simple model): it holds back no step and starts no
 The host names the notice file in the editor's environment,
 `VIBE64_PLANNED_RESTART_NOTICE_FILE`; without it no notice is read. The file is
 `{ schema: "vibe64.planned-restart.v1", id, restartAt, expiresAt, reason,
-bootId }`, exactly these fields, `expiresAt` at most 3 minutes after
+bootId }`, exactly these fields and optionally `kind` (`"restart"`, the
+default, so a notice written before kinds still reads, or `"sleep"`), `expiresAt` at most 3 minutes after
 `restartAt`, `bootId` this machine's `/proc/sys/kernel/random/boot_id`. It is
 obeyed only while valid, unexpired and written in this boot; otherwise it is
 ignored with one warning. Removing it before `restartAt` cancels the restart.
@@ -56,7 +57,27 @@ gateway. A chat's own steps are not among them: a plan's next turn starts in the
 window as usual, led by the note. A host gates its own operations through the container token
 `vibe64.planned-restart` (`refusal({ operation, label?, typicalMs? })` returns
 null or `{ code, message, restartAt }`; `status()`), and its pages read
-`usePlannedRestart()`.
+`usePlannedRestart()`. `crucialRunning()` lists the crucial operations running
+now, notice or not (`[{ id, startedAt }]`, `id` the operation's), for a host that
+stops its machine while it is unused.
+
+A sleep's notice (`kind: "sleep"`, the host stopping its machine while it is
+unused, `restartAt` the moment it stops) is followed and recorded the same way,
+the record's `kind` saying so, but it refuses nothing by itself and the AI is
+told nothing (`warning()` is empty, so no chat is steered or told). Only while
+the host's readiness says the machine still takes that sleep is a crucial
+operation refused, with "… is paused: this workspace is going to sleep. Try
+again in a moment, and it stays awake.". The host gives that readiness as the
+optional container token `vibe64.planned-sleep-readiness`
+(`PLANNED_SLEEP_READINESS_TOKEN` in `plannedRestart.js`, `{ isSleepReady(notice)
+}`), which the terminals feature takes and the reader asks at each refusal;
+without one (`NO_PLANNED_SLEEP_READINESS`) a sleep's notice never refuses. The
+page shows no banner for a sleep's notice. After the sleep the status reports
+`restarted.kind: "sleep"`, `restartedAt` (when it stopped) and `backAt` (when
+this editor started again; every restart reports it too), and the green message
+says "This workspace slept at HH:MM after 30 minutes unused and woke at HH:MM.
+Nothing was lost.". The gate's `ready()` resolves once this start is decided, so
+a host can tell a start after a sleep.
 
 When a notice comes, every chat whose turn runs (Main chat and temporary
 chats in every open session) is steered with Vibe64's note through its own
@@ -87,7 +108,7 @@ check was running runs its whole check again. Nothing else starts: a told chat
 whose turn ended before the restart was not stopped by it, and a chat the person
 stopped stays stopped. `recovery_finished` names each skipped session and why.
 `GET /api/studio/health/planned-restart` reports the restart for 30 minutes
-(`restarted: { id, restartedAt, reason, sessions, stopped }`, with `active`; a
+(`restarted: { id, kind, restartedAt, backAt, reason, sessions, stopped }`, with `active`, which names its `kind`; a
 stopped command is `{ label: "the command", command, sessionName }`).
 Otherwise the restart did not happen (cancelled, or the notice ran out first):
 every told chat hears "Vibe64: the planned restart didn't happen; carry on.", a

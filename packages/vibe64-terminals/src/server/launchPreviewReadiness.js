@@ -365,6 +365,10 @@ async function ensureLaunchPreviewProxy({
       sessionId,
       targetHref
     }),
+    // Someone looking at the Preview uses its project, as typing does; the proxy spaces the calls.
+    onActivity: options.noteProjectRuntimeActivity && context.projectSlug
+      ? () => options.project.runInProjectContext(context.projectSlug, options.noteProjectRuntimeActivity)
+      : null,
     // The launch's latest record stays the launch's: these only join its log.
     recordFrameLoad: (record) => writePreviewDiagnostic(context.session, {
       ...record,

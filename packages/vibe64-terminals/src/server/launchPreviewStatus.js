@@ -15,6 +15,7 @@ import {
   normalizeOpenTarget,
   outputTargetFromMetadata,
   previewRestoreFromMetadata,
+  previewSleepState,
   previewStopState,
   savedTargetMetadata,
   writePreviewRestore,
@@ -442,9 +443,13 @@ async function resolveLaunchPreviewStatus({
     });
   }
 
-  // A saved Stop intentionally has no live process, including after scoped
-  // tests or an editor restart. Keep its target and parameters for explicit Start.
-  if (initialLastOutputTarget?.id && !previewStopState(context.session?.metadata).stopped) {
+  // A saved Stop, or a sleep, intentionally has no live process, including after scoped
+  // tests or an editor restart. Keep its target and parameters for explicit Start or a wake.
+  if (
+    initialLastOutputTarget?.id &&
+    !previewStopState(context.session?.metadata).stopped &&
+    !previewSleepState(context.session?.metadata).asleepSince
+  ) {
     return missingLaunchPreviewStatus({
       context,
       outputTargets,

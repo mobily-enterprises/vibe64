@@ -4,7 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
-import { configurePlannedRestart, createPlannedRestart, plannedRestart } from "@local/vibe64-core/server/plannedRestart";
+import {
+  PLANNED_SLEEP_READINESS_TOKEN,
+  configurePlannedRestart,
+  createPlannedRestart,
+  plannedRestart
+} from "@local/vibe64-core/server/plannedRestart";
 import {
   CRUCIAL_OPERATIONS,
   PLANNED_RESTART_CANCELLED_NOTE,
@@ -14,6 +19,7 @@ import {
 import { Vibe64PlannedRestartProvider } from "@local/vibe64-core/server/Vibe64PlannedRestartProvider";
 import { createCodexGitCommandService } from "@local/vibe64-terminals/server/codexGitCommand";
 import { createPlannedRestartSteering } from "../../packages/vibe64-terminals/src/server/plannedRestartSteering.js";
+import { Vibe64TerminalsFeature } from "../../packages/vibe64-terminals/src/server/Vibe64TerminalsFeature.js";
 
 const BOOT = "0b4c5e2a-1d7f-4c39-9a51-6f2b8d0e7c11";
 const RESTART_AT = Date.parse("2026-11-26T07:40:00.000Z");
@@ -25,6 +31,8 @@ const NOTICE = Object.freeze({
   reason: "Platform update",
   bootId: BOOT
 });
+
+const SLEEP_NOTICE = Object.freeze({ ...NOTICE, id: "sleep-acme-0001", kind: "sleep", reason: "Unused for 30 minutes" });
 
 function recordingLogger() {
   const warnings = [];
@@ -82,6 +90,88 @@ test("a notice is obeyed only while valid: expired, written in another boot, or 
   assert.equal(plannedRestartNoticeFrom("{", { bootId: BOOT, nowMs }).ignored, "it is not JSON");
 });
 
+// A notice says its kind since planned sleeps: a restart's, or a sleep's (the host stopping its machine while unused).
+// A notice written before them says none and still reads, as a restart.
+test("a notice's kind is a restart or a sleep, and an old notice without one reads as a restart", () => {
+  const nowMs = RESTART_AT - 60_000;
+  const read = value => plannedRestartNoticeFrom(JSON.stringify(value), { bootId: BOOT, nowMs });
+  assert.equal(read(NOTICE).notice?.kind, "restart");
+  assert.equal(read({ ...NOTICE, kind: "restart" }).notice?.kind, "restart");
+  assert.equal(read(SLEEP_NOTICE).notice?.kind, "sleep");
+  assert.equal(read(SLEEP_NOTICE).notice?.restartAt, SLEEP_NOTICE.restartAt);
+  assert.match(read({ ...NOTICE, kind: "nap" }).ignored, /kind/u);
+  assert.match(read({ ...SLEEP_NOTICE, extra: true }).ignored, /exactly these fields/u);
+});
+
+// A sleep's notice comes only while nobody uses the workspace. It refuses nothing until the host says its machine still
+// takes the sleep, and only in the sleep's last seconds; the moment anything keeps the workspace in use the host stops
+// saying so, and nothing is refused. The AI is told nothing about a sleep.
+test("a sleep's notice refuses nothing until the host is ready for it, then refuses a Save in a sleep's words; use lifts it", async () => {
+  await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
+    await writeFile(noticeFile, JSON.stringify(SLEEP_NOTICE));
+    const host = { ready: null };
+    const reader = createPlannedRestart({ noticeFile, recordsRoot, now: () => RESTART_AT - 30_000, bootId: () => BOOT, pollMs: 0,
+      isSleepReady: notice => host.ready === notice.id });
+    await reader.start();
+    assert.equal(reader.current()?.kind, "sleep");
+    assert.equal(reader.refusal({ operation: "save" }), null, "not ready: nothing is refused");
+    reader.beginCrucial("save").end();
+    assert.equal(reader.warning(), "", "the AI hears nothing about a sleep");
+
+    host.ready = SLEEP_NOTICE.id;
+    const refused = reader.refusal({ operation: "save" });
+    assert.equal(refused?.code, PLANNED_RESTART_REFUSAL_CODE);
+    assert.equal(refused.message, "Save is paused: this workspace is going to sleep. Try again in a moment, and it stays awake.");
+    assert.throws(() => reader.beginCrucial("save"), { code: PLANNED_RESTART_REFUSAL_CODE });
+    assert.equal(reader.status().active?.kind, "sleep");
+
+    // Someone comes back: the host's readiness clears, and the Save goes through.
+    host.ready = null;
+    assert.equal(reader.refusal({ operation: "save" }), null);
+    reader.beginCrucial("save").end();
+    await reader.stop();
+  });
+
+  // The host gives its readiness as an optional capability of the editor's terminals, which configure the reader with it;
+  // without a host that stops its machine, a sleep's notice never refuses anything.
+  assert.equal(Vibe64TerminalsFeature.optional.plannedSleepReadiness, PLANNED_SLEEP_READINESS_TOKEN);
+  await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
+    await writeFile(noticeFile, JSON.stringify(SLEEP_NOTICE));
+    const reader = createPlannedRestart({ noticeFile, recordsRoot, now: () => RESTART_AT - 30_000, bootId: () => BOOT, pollMs: 0 });
+    await reader.start();
+    assert.equal(reader.refusal({ operation: "save" }), null);
+    await reader.stop();
+  });
+});
+
+test("after a sleep, the record says sleep, and the banner's status gives when the workspace slept and when it woke", async () => {
+  await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
+    await writeFile(noticeFile, JSON.stringify(SLEEP_NOTICE));
+    const before = createPlannedRestart({ noticeFile, recordsRoot, now: () => RESTART_AT, bootId: () => BOOT, pollMs: 0,
+      isSleepReady: () => true });
+    await before.start();
+    // The host stops the editor at the sleep's time; the machine comes back hours later, the notice gone.
+    before.recordStop();
+    await before.stop();
+    await rm(noticeFile);
+
+    const wokeAtMs = RESTART_AT + 6 * 60 * 60_000;
+    const after = createPlannedRestart({ noticeFile, recordsRoot, now: () => wokeAtMs + 20_000, bootId: () => BOOT,
+      startedAtMs: wokeAtMs, pollMs: 0 });
+    await after.start();
+    assert.deepEqual([after.restartedRecord()?.state, after.restartedRecord()?.kind], ["restarted", "sleep"]);
+    const shown = after.status().restarted;
+    assert.equal(shown.kind, "sleep");
+    assert.equal(shown.restartedAt, new Date(RESTART_AT).toISOString());
+    assert.equal(shown.backAt, new Date(wokeAtMs).toISOString());
+    assert.deepEqual(shown.stopped, []);
+    await after.settled();
+    const record = JSON.parse(await readFile(path.join(recordsRoot, `${SLEEP_NOTICE.id}.json`), "utf8"));
+    assert.deepEqual([record.kind, record.state], ["sleep", "restarted"]);
+    await after.stop();
+  });
+});
+
 test("an expired notice, or one from another boot, refuses nothing and is warned about once", async () => {
   await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
     for (const [label, notice, nowMs] of [
@@ -131,6 +221,18 @@ test("while a notice is in force every crucial operation is refused naming the r
     assert.equal(record.state, "expired");
     await reader.stop();
   });
+});
+
+// A host that stops its machine while it is unused reads the crucial operations running, with no notice in force.
+test("the crucial operations running are listed with when each began, and none once they end", () => {
+  const time = clock(RESTART_AT - 60 * 60_000);
+  const reader = createPlannedRestart({ now: time.now });
+  assert.deepEqual(reader.crucialRunning(), []);
+  const save = reader.beginCrucial("save", { sessionId: "2026-11-26_06-00-00" });
+  time.set(RESTART_AT - 50 * 60_000);
+  assert.deepEqual(reader.crucialRunning(), [{ id: "save", startedAt: new Date(RESTART_AT - 60 * 60_000).toISOString() }]);
+  save.end();
+  assert.deepEqual(reader.crucialRunning(), []);
 });
 
 // The notice stays in force until it expires, up to 3 minutes after the restart's time. Its words never name a time

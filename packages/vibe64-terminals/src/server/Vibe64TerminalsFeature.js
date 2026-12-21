@@ -14,6 +14,7 @@ import { registerRoutes } from "./registerRoutes.js";
 import { isLocalhostCheckBypassEnabled } from "@local/vibe64-core/server/localhostCheckBypass";
 import { onServerStopBegins } from "@local/vibe64-execution/server/serverStop";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { NO_PLANNED_SLEEP_READINESS, PLANNED_SLEEP_READINESS_TOKEN } from "@local/vibe64-core/server/plannedRestart";
 import { configureVibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import {
   NO_STAGING_ENVIRONMENT,
@@ -71,14 +72,16 @@ const Vibe64TerminalsFeature = defineFeature({
     project: "vibe64.project"
   },
   // A composed host's staging Env, Production Env and saved values for the agent Env command, its own
-  // vibe64-helper groups, and its control of the servers it runs for a project (vibe64-helper services).
+  // vibe64-helper groups, its control of the servers it runs for a project (vibe64-helper services), and whether its
+  // machine, stopped while unused, still takes a planned sleep.
   optional: {
     stagingEnvironmentProvider: TERMINALS_STAGING_ENVIRONMENT_TOKEN,
     productionEnvironmentProvider: TERMINALS_PRODUCTION_ENVIRONMENT_TOKEN,
     savedEnvValueLinks: TERMINALS_SAVED_ENV_VALUE_LINKS_TOKEN,
     helperCommandGroups: TERMINALS_HELPER_COMMAND_GROUPS_TOKEN,
     serviceControl: TERMINALS_SERVICE_CONTROL_TOKEN,
-    checkRunner: TERMINALS_CHECK_RUNNER_TOKEN
+    checkRunner: TERMINALS_CHECK_RUNNER_TOKEN,
+    plannedSleepReadiness: PLANNED_SLEEP_READINESS_TOKEN
   },
   provides: {
     terminals: "vibe64.terminals",
@@ -99,6 +102,7 @@ const Vibe64TerminalsFeature = defineFeature({
    * @param {HelperCommandGroup[] | null} capabilities.helperCommandGroups
    * @param {ServiceControl | null} capabilities.serviceControl
    * @param {import("./types.js").CheckRunner | null} capabilities.checkRunner how the host runs checks (planItemChecks.js)
+   * @param {import("@local/vibe64-core/server/plannedRestart").PlannedSleepReadiness | null} capabilities.plannedSleepReadiness
    * @param {FeatureSetupContext} context
    */
   setup({
@@ -113,7 +117,8 @@ const Vibe64TerminalsFeature = defineFeature({
     savedEnvValueLinks,
     helperCommandGroups,
     serviceControl,
-    checkRunner
+    checkRunner,
+    plannedSleepReadiness
   }, { actionCatalogue }) {
     assertStagingEnvironmentProvider(stagingEnvironmentProvider);
     assertProductionEnvironmentProvider(productionEnvironmentProvider);
@@ -139,6 +144,7 @@ const Vibe64TerminalsFeature = defineFeature({
       savedEnvValueLinks: savedEnvValueLinks ?? NO_SAVED_ENV_VALUE_LINKS,
       helperCommandGroups: helperCommandGroups ?? NO_HELPER_COMMAND_GROUPS,
       serviceControl: serviceControl ?? NO_SERVICE_CONTROL,
+      plannedSleepReadiness: plannedSleepReadiness ?? NO_PLANNED_SLEEP_READINESS,
       // The plan's own runs answer passes and are recorded, as a host's agent checks are (checkRunnerRecords.js).
       checkRunner: checkRunner ? createRecordedCheckRunner(checkRunner, { records: projectCheckRecords(project) }) : NO_CHECK_RUNNER
     });
@@ -168,6 +174,21 @@ const Vibe64TerminalsFeature = defineFeature({
           code: error.code,
           error: error.message
         }, "Interrupted turns could not be recovered after server restart.");
+      }));
+      // Each Preview idle cleanup left asleep listens at its address again, so the first visit finds it.
+      setImmediate(() => void terminals.recoverSleepingPreviews().then(result => {
+        if (result.ok) return;
+        logOperationalEvent(logger, "warn", {
+          component: "vibe64.preview_sleep",
+          event: "vibe64.preview_sleep.recovery_failed",
+          failed: result.failed
+        }, "Some sleeping Previews could not listen again after server restart.");
+      }, error => {
+        logOperationalEvent(logger, "warn", {
+          component: "vibe64.preview_sleep",
+          event: "vibe64.preview_sleep.recovery_failed",
+          error: error.message
+        }, "Sleeping Previews could not listen again after server restart.");
       }));
       setImmediate(() => void terminals.recoverActiveGoals().catch(error => {
         logOperationalEvent(logger, "warn", {

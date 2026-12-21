@@ -168,6 +168,7 @@ function createColleagueService({
     send: turns.send,
     stop: turns.stop,
     wait: turns.wait,
+    turnRunningIn: turns.runningIn,
     close: turns.close
   });
 }

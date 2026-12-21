@@ -14,8 +14,9 @@ import { createOutputTargetLaunchStart, previewStartedBefore } from "./outputTar
 import { createOutputTargetPreviewTests } from "./outputTargetPreviewTests.js";
 import { createOutputTargetLaunchStatus } from "./outputTargetLaunchStatus.js";
 import { createOutputTargetTerminalSessions } from "./outputTargetTerminalSessions.js";
-import { currentProjectSlug } from "./terminalShared.js";
+import { currentProjectSlug, vibe64Result } from "./terminalShared.js";
 import { latestLaunchTerminal } from "./launchPreviewStatus.js";
+import { launchTerminalIsRunning } from "./launchPreviewReadiness.js";
 
 // The starts of a session the outputs read reports: its latest few, each for as long as held work keeps its outcome.
 const REPORTED_STARTS = 5;
@@ -46,6 +47,8 @@ function previewStoppedAfterSetupReason(refusal) {
  * @param {ProjectServicesEnsure} dependencies.ensureProjectServices
  * @param {() => Promise<object>} dependencies.openProjectForStart opens the session's project, as a visit does, for a
  *   start someone asks for
+ * @param {() => Promise<object>} [dependencies.noteProjectRuntimeActivity] records activity in the current project's
+ *   open runtime: someone looking at its Preview
  * @param {RuntimeEnv} dependencies.env
  * @param {ProjectService} dependencies.project
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
@@ -67,6 +70,7 @@ function createOutputTargetTerminalController({
   ensureWorkspacePrepared,
   ensureProjectServices,
   openProjectForStart,
+  noteProjectRuntimeActivity,
   env,
   project,
   publishSessionChanged,
@@ -82,11 +86,12 @@ function createOutputTargetTerminalController({
   availableMemory,
   testBudget
 }) {
-  const state = createOutputTargetTerminalState({ env });
+  const state = createOutputTargetTerminalState({ env, logger });
   const launchCoordination = createOutputTargetLaunchCoordination({
     state,
     env,
     project,
+    noteProjectRuntimeActivity,
     publishSessionChanged,
     runCommand,
     setWorkflowPhase,
@@ -127,7 +132,8 @@ function createOutputTargetTerminalController({
     state,
     launchCoordination,
     project,
-    stopPreviewBrowsers
+    stopPreviewBrowsers,
+    wakePreview: (projectSlug, sessionId) => wakeSleepingPreview(projectSlug, sessionId)
   });
 
   // A start the page names (`startId`) answers within two seconds, as starting, while it waits (for the workspace
@@ -207,16 +213,33 @@ function createOutputTargetTerminalController({
 
   /**
    * @param {string} sessionId
-   * @param {{ outputTargetId?: string, requestedBy?: string }} [input]
+   * @param {{ outputTargetId?: string, requestedBy?: string, automatic?: boolean }} [input]
    */
   function ensurePreview(sessionId, input = {}) {
     return previewTests.startOverTestTarget(sessionId, (back) => back
       ? launchStart.startTerminal(sessionId, asRestore(back, {
         outputTargetId: input.outputTargetId,
         ensurePreview: true,
-        requestedBy: input.requestedBy
+        requestedBy: input.requestedBy,
+        ...(input.automatic === true ? { automatic: true } : {})
       }))
       : launchStart.ensurePreview(sessionId, input));
+  }
+
+  /**
+   * Someone opened the session's sleeping Preview (its proxy calls this, outside any request's project): its project
+   * opens, as for a start someone asks for, and the Preview starts as the page's own automatic start does, which a
+   * Stop since refuses. A Preview already running again has nothing to wake.
+   * @param {string} projectSlug the project the Preview fell asleep in
+   * @param {string} sessionId
+   */
+  function wakeSleepingPreview(projectSlug, sessionId) {
+    return project.runInProjectContext(projectSlug, async () => {
+      if (launchTerminalIsRunning(latestLaunchTerminal(sessionId) || {})) return { ok: true, running: true };
+      const opened = await vibe64Result(() => openProjectForStart());
+      if (opened?.ok === false) return opened;
+      return ensurePreview(sessionId, { automatic: true, requestedBy: "preview-visit" });
+    });
   }
 
   /**
@@ -271,6 +294,7 @@ function createOutputTargetTerminalController({
   return Object.freeze({
     close: terminalSessions.close,
     closeAllForSession: terminalSessions.closeAllForSession,
+    reopenSleepingPreview: terminalSessions.reopenSleepingPreview,
     removeResultsForSession: terminalSessions.removeResultsForSession,
     closeTerminal: afterTestRestore(terminalSessions.closeTerminal),
     launchStarts,

@@ -46,7 +46,7 @@ function launchPreviewEmptyText({
     const notice = projectClosedNotice({ reason: previewReason });
     return `${notice.title}. ${notice.message}`;
   }
-  if (["failed", "project_closed", "stopped"].includes(previewState)) {
+  if (["asleep", "failed", "project_closed", "stopped"].includes(previewState)) {
     return message || "Preview could not be opened.";
   }
   if (inFlightText) {
@@ -218,12 +218,19 @@ function launchPreviewNotice({
   if (state === "project_closed") {
     return projectClosedNotice({ message, reason });
   }
+  // Idle cleanup put the Preview to sleep: nothing went wrong, and Start runs it again now.
+  if (state === "asleep") {
+    return {
+      message: String(message || "").trim() || "Preview is asleep. It opens again when someone looks at it.",
+      title: "Preview is asleep"
+    };
+  }
   return null;
 }
 
 /**
  * The label of the Preview's recovery button, in the pane's notice and the toolbar alike: Start preview for a Preview
- * stopped on purpose (its notice says to start it), Retry preview when only the last run can be tried again, and
+ * stopped on purpose (its notice says to start it) or asleep, Retry preview when only the last run can be tried again, and
  * Restart preview otherwise.
  */
 function launchPreviewRecoveryLabel({
@@ -233,7 +240,7 @@ function launchPreviewRecoveryLabel({
   terminalCanRestart = false,
   terminalCanRetry = false
 } = {}) {
-  if (state === "stopped") {
+  if (state === "stopped" || state === "asleep") {
     return "Start preview";
   }
   return terminalCanRetry && !canRestart && !canStart && !terminalCanRestart

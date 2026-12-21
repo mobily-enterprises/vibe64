@@ -16,6 +16,7 @@ import {
   PREVIEW_IDENTITY_REQUEST_MESSAGE_TYPE,
   PREVIEW_IDENTITY_RESPONSE_MESSAGE_TYPE,
   PREVIEW_LOCATION_MESSAGE_TYPE,
+  PREVIEW_PRESENCE_PATH,
   PREVIEW_PROXY_TOKEN_QUERY_PARAM,
   PREVIEW_QUERY_MESSAGE_TYPE,
   PREVIEW_RESOURCE_FAILURE_MESSAGE_TYPE
@@ -2115,6 +2116,77 @@ test("launch preview proxy records a page load that got the starting page and th
     target.closeAllConnections();
     await new Promise(resolve => target.close(resolve));
   }
+});
+
+test("a Preview page load is activity at most once a minute; its assets and live-reload socket never are", async () => {
+  await withWebSocketTargetServer(async (target) => {
+    let now = 1_000_000;
+    let activity = 0;
+    const registry = createLaunchPreviewProxyRegistry({ env: process.env, nowMs: () => now });
+    try {
+      const preview = await registry.ensure({
+        onActivity: () => { activity += 1; },
+        sessionId: "session-activity",
+        targetHref: `${target.origin}/`,
+        terminalSessionId: "terminal-activity"
+      });
+      const socket = await connectWebSocket(previewWebSocketHref(preview.href));
+      assert.equal(socket.ok, true);
+      socket.socket.close();
+      assert.equal(target.upgradeRequests.length, 1);
+      await (await fetch(previewPath(preview.href, "/app.js"), {
+        headers: { Accept: "*/*", "Sec-Fetch-Dest": "script" }
+      })).text();
+      assert.equal(activity, 0);
+
+      const load = async () => (await fetch(preview.href, {
+        headers: { Accept: "text/html", "Sec-Fetch-Dest": "iframe" },
+        redirect: "manual"
+      })).status;
+      assert.equal(await load(), 302);
+      assert.equal(await load(), 302);
+      assert.equal(activity, 1);
+      now += 59_999;
+      await load();
+      assert.equal(activity, 1);
+      now += 1;
+      await load();
+      assert.equal(activity, 2);
+    } finally {
+      await registry.closeAll();
+    }
+  });
+});
+
+test("the bridge's presence beacon is activity the Preview answers itself, once it admits the page", async () => {
+  await withTargetServer(async (target) => {
+    let now = 1_000_000;
+    let activity = 0;
+    const registry = createLaunchPreviewProxyRegistry({ env: process.env, nowMs: () => now });
+    try {
+      const preview = await registry.ensure({
+        onActivity: () => { activity += 1; },
+        sessionId: "session-presence"
+      }, `${target.origin}/home`);
+      const cookie = await previewBootstrapCookie(preview.href);
+      assert.equal(activity, 1);
+      now += 60_000;
+      const presence = new URL(PREVIEW_PRESENCE_PATH, new URL(preview.href).origin);
+
+      const refused = await fetch(presence, { method: "POST" });
+      await refused.text();
+      assert.equal(refused.status, 403);
+      assert.equal(activity, 1);
+
+      const answered = await fetch(presence, { headers: { Cookie: cookie }, method: "POST" });
+      assert.equal(answered.status, 204);
+      assert.equal(await answered.text(), "");
+      assert.equal(activity, 2);
+      assert.deepEqual(target.requests, []);
+    } finally {
+      await registry.closeAll();
+    }
+  });
 });
 
 test("a module the page asks for while its app restarts is answered by the restarted app", async (t) => {

@@ -121,9 +121,31 @@ each AI that was told hears "the planned restart didn't happen; carry on." An
 AI still working hears it at once; in a chat whose turn has ended the note
 waits for your next message. Nothing was stopped, so nothing starts by itself.
 
+## Planned sleep
+
+A host can also stop its machine while nobody uses it, and start it again the
+moment someone needs it: a planned sleep. It gives the same kind of notice,
+naming the sleep's time, but nobody sees it: it comes only while the
+workspace is unused, so the editor shows no banner, pauses nothing at first,
+and tells no AI about it. Only in the last few seconds, while the host says the
+machine is still unused and ready to sleep, is the crucial work above refused,
+in a sleep's words: "Save is paused: this workspace is going to sleep. Try
+again in a moment, and it stays awake." The moment anything uses the workspace
+again (someone opens the editor, an AI turn or a check starts), the host calls
+the sleep off and nothing is refused.
+
+The editor stops as it does for a restart, recording what it stops. Once the
+machine is back, every page shows the green message once, for example:
+
+> This workspace slept at 02:10 after 30 minutes unused and woke at 08:41.
+> Nothing was lost.
+
+Nothing was working when it slept, so nothing resumes. On your own computer
+nothing sleeps, so none of this appears.
+
 ## What Colleague can do
 
 Colleague can explain the banner, what is paused and until when, and what was
 stopped and resumed afterwards. It cannot move, cancel or skip a planned
-restart, and it cannot run a paused operation before the restart: the
+restart or sleep, and it cannot run a paused operation before the restart: the
 same refusal applies to it.

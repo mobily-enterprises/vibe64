@@ -72,6 +72,8 @@ const Vibe64ColleagueFeature = defineFeature({
       systemRoot: getStudioProjectContext().systemRoot
     });
     registerRoutes(http, { localhostCheckBypassed: isLocalhostCheckBypassEnabled({ env }) });
+    // readable-check: allow setter-seam - cycle: vibe64.colleague requires vibe64.terminals
+    terminals.setColleagueTurnRunning(colleague.turnRunningIn);
     return { colleague };
   },
   /**
@@ -87,10 +89,12 @@ const Vibe64ColleagueFeature = defineFeature({
     });
   },
   /**
-   * @param {object} _capabilities
+   * @param {{ terminals: TerminalsService }} capabilities
    * @param {{ outputs: { colleague: ColleagueService } }} context
    */
-  shutdown(_capabilities, { outputs }) {
+  shutdown({ terminals }, { outputs }) {
+    // readable-check: allow setter-seam - cycle: vibe64.colleague requires vibe64.terminals
+    terminals.setColleagueTurnRunning(null);
     return outputs.colleague.close();
   }
 });

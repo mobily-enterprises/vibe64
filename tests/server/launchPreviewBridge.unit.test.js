@@ -10,6 +10,8 @@ import {
   PREVIEW_PICK_RESULT_MESSAGE_TYPE,
   PREVIEW_PICK_START_MESSAGE_TYPE,
   PREVIEW_PICK_STOP_MESSAGE_TYPE,
+  PREVIEW_PRESENCE_INTERVAL_MS,
+  PREVIEW_PRESENCE_PATH,
   PREVIEW_RECORDING_MESSAGE_TYPE
 } from "../../packages/vibe64-terminals/src/shared/launchPreviewProtocol.js";
 import { injectLaunchPreviewBridge } from "../../packages/vibe64-terminals/src/server/launchPreviewBridge.js";
@@ -86,8 +88,15 @@ class FakeWebSocket {
   receive(data) { for (const listener of this.listeners.get("message") || []) listener({ data }); }
 }
 
-function bridgePage({ debug = false, locatorSource = "", parentOrigins = [EDITOR_ORIGIN], recording = null } = {}) {
+function bridgePage({
+  debug = false, locatorSource = "", parentOrigins = [EDITOR_ORIGIN], recording = null, visibilityState = "visible"
+} = {}) {
   const messages = [];
+  // The page's presence beacons and its repeating timers, which the test runs by hand.
+  const beacons = [];
+  const intervals = new Map();
+  let nextInterval = 1;
+  const documentListeners = new Map();
   const targetOrigins = [];
   const listeners = new Map();
   const fetches = [];
@@ -131,10 +140,17 @@ function bridgePage({ debug = false, locatorSource = "", parentOrigins = [EDITOR
       const find = (node) => node.getAttribute?.("id") === id ? node : (node.childNodes || []).map(find).find(Boolean);
       return find(html) || null;
     },
-    addEventListener() {}
+    visibilityState,
+    addEventListener(type, listener) {
+      if (!documentListeners.has(type)) documentListeners.set(type, []);
+      documentListeners.get(type).push(listener);
+    }
   };
-  const context = vm.createContext({ window, document, URL, Headers, Request, ErrorEvent: class ErrorEvent {},
-    queueMicrotask, setTimeout, performance: { now: () => clock } });
+  const navigator = { sendBeacon: (url) => { beacons.push(String(url)); return true; } };
+  const setInterval = (callback, ms) => { intervals.set(nextInterval, { callback, ms }); return nextInterval++; };
+  const clearInterval = (id) => { intervals.delete(id); };
+  const context = vm.createContext({ window, document, navigator, URL, Headers, Request, ErrorEvent: class ErrorEvent {},
+    queueMicrotask, setTimeout, setInterval, clearInterval, performance: { now: () => clock } });
   const page = injectLaunchPreviewBridge("<head></head>", {
     debug,
     locatorSource,
@@ -156,7 +172,16 @@ function bridgePage({ debug = false, locatorSource = "", parentOrigins = [EDITOR
     };
   }
   return {
-    body, context, html, messages, scripts, targetOrigins, fetches, xhrHeaders,
+    body, beacons, context, html, intervals, messages, scripts, targetOrigins, fetches, xhrHeaders,
+    // The tab is shown or hidden, as the browser tells the page.
+    setVisibility(value) {
+      document.visibilityState = value;
+      for (const listener of documentListeners.get("visibilitychange") || []) listener({ type: "visibilitychange" });
+    },
+    // Each repeating timer's interval elapses once.
+    tick() {
+      for (const { callback } of [...intervals.values()]) callback();
+    },
     dispatch(type, target, fields) {
       const value = event(type, target, fields);
       for (const listener of listeners.get(type) || []) {
@@ -497,6 +522,28 @@ test("console values keep their JSON form, with cycles, depth and special values
   assert.equal(texts[1], '{"name":"loop","self":"[Circular]"}');
   assert.ok(texts[2].length < 400 && texts[2].includes('"[Object]"'), texts[2]);
   assert.ok(texts[3].length < 1_000 && texts[3].endsWith(',"… 900 more"]'), texts[3].slice(-40));
+});
+
+test("a visible Preview page sends its presence each minute and on becoming visible, and none while hidden", () => {
+  const page = bridgePage();
+  assert.deepEqual(page.beacons, [], "the page's load already counted");
+  assert.deepEqual([...page.intervals.values()].map(({ ms }) => ms), [PREVIEW_PRESENCE_INTERVAL_MS]);
+  page.tick();
+  assert.deepEqual(page.beacons, [PREVIEW_PRESENCE_PATH]);
+
+  page.setVisibility("hidden");
+  assert.equal(page.intervals.size, 0);
+  page.tick();
+  assert.equal(page.beacons.length, 1);
+
+  page.setVisibility("visible");
+  assert.equal(page.beacons.length, 2);
+  page.tick();
+  assert.deepEqual(page.beacons, [PREVIEW_PRESENCE_PATH, PREVIEW_PRESENCE_PATH, PREVIEW_PRESENCE_PATH]);
+
+  const hidden = bridgePage({ visibilityState: "hidden" });
+  hidden.tick();
+  assert.deepEqual([hidden.beacons, hidden.intervals.size], [[], 0]);
 });
 
 test("WebSocket messages are recorded as direction, size and time, never their payload", () => {

@@ -6,12 +6,17 @@ import { browserSessionStorage } from "@/lib/browser.js";
 const AUTO_START_ATTEMPT_COOLDOWN_MS = 7000;
 const AUTO_START_STABILITY_DELAY_MS = 750;
 
+/**
+ * Whether the tab starts its Preview by itself now. Only a page someone can see does: a hidden tab never starts one,
+ * so it never wakes an asleep Preview nobody looks at, and it starts it once it is shown.
+ */
 function shouldScheduleLaunchAutoStart({
   autoStartKey = "",
   externalBusy = false,
   key = "",
   loading = false,
   operationBusy = false,
+  pageVisible = true,
   sessionLaunchable = true,
   sessionId = "",
   stoppedIntent = false,
@@ -22,6 +27,7 @@ function shouldScheduleLaunchAutoStart({
   return Boolean(
     sessionId &&
     sessionLaunchable &&
+    pageVisible &&
     !stoppedIntent &&
     target &&
     target.available !== false &&

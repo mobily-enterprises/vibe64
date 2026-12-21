@@ -219,9 +219,21 @@ function createServiceGoalLimitReset({
    */
   function withResumeTime(sessionId, session, goal) {
     if (goal?.status !== "usageLimited" || goal.outOfCredit) return goal;
+    const at = continuesAt(sessionId, session);
+    return at === null ? goal : { ...goal, resumesAt: Math.ceil(at / 1000) };
+  }
+
+  /**
+   * When the session's active goal, waiting at its usage limit, continues by itself (epoch milliseconds), or null
+   * when no continuation is scheduled for it: it is running, or waits for the person.
+   * @param {string} sessionId
+   * @param {object} session
+   * @returns {number | null}
+   */
+  function continuesAt(sessionId, session) {
     const intent = readGoalIntent(session);
     const entry = intent?.active ? sessions.get(keyFor(currentProjectSlug(), sessionId)) : null;
-    return entry?.timer && entry.intentId === intent.id ? { ...goal, resumesAt: Math.ceil(entry.at / 1000) } : goal;
+    return entry?.timer && entry.intentId === intent.id ? entry.at : null;
   }
 
   /** Shutdown cancels every scheduled continuation; the next server schedules them again. */
@@ -234,6 +246,7 @@ function createServiceGoalLimitReset({
 
   return Object.freeze({
     close,
+    continuesAt,
     continueWhenLimitResets,
     scheduleGoal,
     withResumeTime

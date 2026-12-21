@@ -10,6 +10,7 @@ import {
   projectRuntimeClosedPayloadMatches,
   previewToolbarTargetVisible
 } from "../../src/composables/useVibe64AppPage.js";
+import { shouldScheduleLaunchAutoStart } from "../../src/lib/vibe64LaunchAutoStart.js";
 
 describe("Vibe64 app page", () => {
   it("shows only open projects in the project switcher", () => {
@@ -164,6 +165,20 @@ describe("Vibe64 app page", () => {
         open: false
       }
     }, "alpha")).toBe(false);
+  });
+
+  it("starts an asleep Preview by itself only while the page is visible, and once it is shown", () => {
+    // A tab whose project reopened finds its Preview asleep: its earlier automatic start is forgotten (autoStartKey "").
+    const asleep = {
+      autoStartKey: "",
+      key: "alpha:session-1:web",
+      sessionId: "session-1",
+      target: { available: true, id: "web" }
+    };
+    expect(shouldScheduleLaunchAutoStart({ ...asleep, pageVisible: false }), "a hidden tab wakes nothing").toBe(false);
+    expect(shouldScheduleLaunchAutoStart({ ...asleep, pageVisible: true })).toBe(true);
+    expect(shouldScheduleLaunchAutoStart({ ...asleep, pageVisible: true, stoppedIntent: true }), "a Stop is never undone")
+      .toBe(false);
   });
 
   it("stays on a deleted practice project's page so its gate shows the deleted notice", () => {

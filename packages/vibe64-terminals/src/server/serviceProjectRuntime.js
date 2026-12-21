@@ -14,6 +14,7 @@ import {
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { planChecking } from "./assistantWorkPlan.js";
+import { previewSleepState } from "./outputTargetMetadata.js";
 import { PROJECT_RUNTIME_IDLE_TIMEOUT_REASON, projectRuntimeDormancyState } from "./projectRuntimeDormancy.js";
 import { openProjectRuntimeRecords } from "./serviceSessionAccess.js";
 import { sessionRecordId } from "./serviceSessionRecords.js";
@@ -87,12 +88,142 @@ function closedProjectOutputTargetStatus({
 }
 
 /**
- * A project's runtime: opening it, closing it with every session's terminals, closing it when dormant
- * or when its open marker is gone, and the output target's status.
+ * What keeps the current project in use, the one rule idle cleanup and a host's reads share. `reasons` names each:
+ * - "goal": a goal that is running;
+ * - "pin": a pinned session;
+ * - "agent-run": a running AI turn;
+ * - "recent-activity": activity (an open, typing, a session or its runs changing) within the idle time;
+ * - "colleague": a Colleague turn running for the project;
+ * - "temporary-chat", "ai-task", "plan-check": a temporary chat or an AI task at work, or a plan's final check, which
+ *   is read only while nothing above keeps the project in use (each costs a read of the session's files).
+ * A goal waiting at its AI account's usage limit is no reason: `goalWaiting` says one waits, and `wakeAt` when the
+ * earliest continues by itself. A session whose state cannot be read is named in `unreadable`; the others are still
+ * read.
+ * @param {object} reads
+ * @param {ServiceSessionAccess} reads.sessionAccess
+ * @param {ServiceGoals} reads.goals
+ * @param {(projectSlug: string) => Promise<boolean>} reads.colleagueTurnRunning
+ * @param {ProjectService} reads.project
+ * @param {SessionAgentManager} reads.sessionAgent
+ * @param {{ idleAfterMs?: number, nowMs?: number }} [input]
+ */
+async function readProjectRuntimeKeepAwake({ sessionAccess, goals, colleagueTurnRunning, project, sessionAgent }, input = {}) {
+  const { context, runtime } = await sessionAccess.currentProjectRuntimeOpenState();
+  const where = { projectContextRoot: context.projectContextRoot, projectSlug: context.projectSlug, runtime };
+  if (runtime.open !== true) {
+    return { ...where, dormancy: null, goalWaiting: false, lastActivityAt: null, open: false, reasons: [], unreadable: [], wakeAt: null };
+  }
+  const sessions = await sessionAccess.listOpenProjectRuntimeSessions();
+  const reasons = new Set();
+  const unreadable = [];
+  const sessionStateFailure = (session, error) => {
+    unreadable.push({
+      error: error instanceof Error ? error.message : String(error || "Session state is unreadable."),
+      sessionId: sessionRecordId(session)
+    });
+  };
+  const continuations = [];
+  for (const session of sessions) {
+    try {
+      if (goals.readGoalIntent(session)?.active !== true) continue;
+      const continuesAt = goals.goalContinuesAt(sessionRecordId(session), session);
+      if (continuesAt === null) reasons.add("goal");
+      else continuations.push(continuesAt);
+    } catch (error) {
+      sessionStateFailure(session, error);
+    }
+  }
+  if (sessions.some((session) => session.pinnedSessionId)) reasons.add("pin");
+  const dormancy = projectRuntimeDormancyState({
+    idleAfterMs: input.idleAfterMs,
+    nowMs: input.nowMs,
+    runtime,
+    sessions
+  });
+  if (dormancy.activeAgentSessionIds.length) reasons.add("agent-run");
+  if (!dormancy.lastActivityAt || dormancy.idleMs < dormancy.idleAfterMs) reasons.add("recent-activity");
+  if (await colleagueTurnRunning(context.projectSlug)) reasons.add("colleague");
+  // A pin keeps only its project open, not the host's machine, so a host's read still learns what runs under one.
+  const kept = () => [...reasons].some((reason) => reason !== "pin");
+  if (!kept()) {
+    const { store } = await project.createRuntimeWithoutSource();
+    for (const session of sessions) {
+      // A session whose source was never created has run no assistant.
+      if (session.sourceReady === false && session.purpose !== "learning") continue;
+      try {
+        const temporary = await sessionAgent.hasActiveTemporaryConversation(session.sessionId, {}, { session });
+        if (temporary.active) reasons.add("temporary-chat");
+        else if (await sessionHasActiveAiTask(store, session.sessionId)) reasons.add("ai-task");
+        // The plan's final check runs with no AI turn, and the session reads as busy while it does.
+        else if (await planChecking({ runtime: { store }, session: { sessionId: session.sessionId } })) reasons.add("plan-check");
+      } catch (error) {
+        sessionStateFailure(session, error);
+        continue;
+      }
+      if (kept()) break;
+    }
+  }
+  return {
+    ...where,
+    dormancy,
+    goalWaiting: continuations.length > 0,
+    lastActivityAt: dormancy.lastActivityAt || null,
+    open: true,
+    reasons: [...reasons],
+    unreadable,
+    wakeAt: continuations.length ? new Date(Math.min(...continuations)).toISOString() : null
+  };
+}
+
+/**
+ * The projects idle cleanup reads, as one listing: the catalogue's open ones (`closedToo`: every one), and the practice
+ * projects, which are outside the catalogue but run Preview and agents like any project (each one's own open state is
+ * read). `listed` is the catalogue's refusal when it could not be listed; `failed` names a practice listing that
+ * failed.
+ * @param {ProjectService} project
+ * @param {{ closedToo?: boolean }} [options]
+ */
+async function sweptProjects(project, { closedToo = false } = {}) {
+  const listed = await project.listProjects();
+  if (listed?.ok === false) return { failed: [], listed, projects: [] };
+  const projects = closedToo ? listedProjectRecords(listed) : openProjectRuntimeRecords(listed);
+  const failed = [];
+  const listedSlugs = new Set(projects.map((projectRecord) => projectRecord.slug));
+  try {
+    for (const slug of await project.listPracticeProjectSlugs()) {
+      if (!listedSlugs.has(slug)) projects.push({ slug });
+    }
+  } catch (error) {
+    failed.push({
+      error: error instanceof Error ? error.message : String(error || "Practice projects could not be listed."),
+      ok: false
+    });
+  }
+  return { failed, listed, projects };
+}
+
+/**
+ * Every project the catalogue listed, open or closed, once each.
+ * @param {{ projects?: Array<{ slug?: string }>, currentProject?: { slug?: string } }} listed
+ */
+function listedProjectRecords(listed) {
+  const bySlug = new Map();
+  for (const projectRecord of [...(Array.isArray(listed.projects) ? listed.projects : []), listed.currentProject]) {
+    if (projectRecord?.slug && !bySlug.has(projectRecord.slug)) bySlug.set(projectRecord.slug, projectRecord);
+  }
+  return [...bySlug.values()];
+}
+
+/**
+ * A project's runtime: opening it, closing it with every session's terminals, what keeps it in use, closing it when
+ * dormant (its running Previews fall asleep) or when its open marker is gone, the sleeping Previews a restart listens
+ * for again, and the output target's status.
  * @param {object} dependencies
  * @param {ServiceSessionAccess} dependencies.sessionAccess
  * @param {ServiceSessionTerminals} dependencies.terminals
  * @param {ServiceGoals} dependencies.goals
+ * @param {(projectSlug: string) => Promise<boolean>} dependencies.colleagueTurnRunning whether a Colleague turn runs
+ *   for the project
  * @param {AgentPreviewCommandService} dependencies.agentPreviewCommand
  * @param {OutputTargetTerminalController} dependencies.outputTarget
  * @param {ProjectService} dependencies.project
@@ -104,6 +235,7 @@ function createServiceProjectRuntime({
   sessionAccess,
   terminals,
   goals,
+  colleagueTurnRunning,
   agentPreviewCommand,
   outputTarget,
   project,
@@ -160,7 +292,7 @@ function createServiceProjectRuntime({
     });
     const closeResult = await closeProjectRuntime({
       reason
-    }, { announceOnlyWhatStopped: true, keepRecordedReason: true });
+    }, { announceOnlyWhatStopped: true, keepAsleep: true, keepRecordedReason: true });
     return {
       closeResult,
       context,
@@ -181,122 +313,60 @@ function createServiceProjectRuntime({
     );
   }
 
+  /**
+   * What keeps the current project in use (readProjectRuntimeKeepAwake).
+   * @param {{ idleAfterMs?: number, nowMs?: number }} [input]
+   */
+  function projectRuntimeKeepAwake(input = {}) {
+    return readProjectRuntimeKeepAwake({ sessionAccess, goals, colleagueTurnRunning, project, sessionAgent }, input);
+  }
+
+  /**
+   * Idle cleanup closes the project only when nothing keeps it in use (projectRuntimeKeepAwake), a pin included, and
+   * it has been idle long enough. An active goal intent keeps it open whether its goal runs or waits at its usage
+   * limit, and a session whose state cannot be read keeps it open rather than closing it on a guess.
+   */
   async function closeCurrentProjectRuntimeIfDormant(input = {}) {
-    const { context, runtime } = await sessionAccess.currentProjectRuntimeOpenState();
-    if (runtime.open !== true) {
-      return {
-        dormant: false,
-        ok: true,
-        projectSlug: context.projectSlug,
-        reason: PROJECT_RUNTIME_MARKER_MISSING_REASON,
-        runtime,
-        skipped: true,
-        projectContextRoot: context.projectContextRoot
-      };
-    }
-    const sessions = await sessionAccess.listOpenProjectRuntimeSessions();
-    // A session whose state cannot be read is named, and the project stays
-    // open rather than closing on a guess; the other sessions are still read.
-    const unreadable = [];
-    const sessionStateFailure = (session, error) => {
-      unreadable.push({
-        error: error instanceof Error ? error.message : String(error || "Session state is unreadable."),
-        sessionId: sessionRecordId(session)
-      });
-    };
-    if (sessions.some((session) => {
-      try {
-        return goals.readGoalIntent(session)?.active === true;
-      } catch (error) {
-        sessionStateFailure(session, error);
-        return false;
-      }
-    })) {
-      return {
-        dormant: false,
-        ok: true,
-        skipped: true,
-        reason: "active-goal-intent",
-        runtime,
-        projectSlug: context.projectSlug,
-        projectContextRoot: context.projectContextRoot
-      };
-    }
-    if (sessions.some((session) => session.pinnedSessionId)) {
-      return {
-        dormant: false,
-        ok: true,
-        skipped: true,
-        reason: "pinned-session",
-        runtime,
-        projectSlug: context.projectSlug,
-        projectContextRoot: context.projectContextRoot
-      };
-    }
-    const dormancy = projectRuntimeDormancyState({
-      idleAfterMs: input.idleAfterMs,
-      nowMs: input.nowMs,
+    const awake = await projectRuntimeKeepAwake(input);
+    const { dormancy, projectContextRoot, projectSlug, runtime } = awake;
+    const kept = (reason, fields = {}) => ({
+      ...fields,
+      dormant: false,
+      ok: true,
+      projectSlug,
+      reason,
       runtime,
-      sessions
+      skipped: true,
+      projectContextRoot
     });
-    if (!dormancy.dormant) {
+    if (!awake.open) return kept(PROJECT_RUNTIME_MARKER_MISSING_REASON);
+    const reasons = new Set(awake.reasons);
+    if (reasons.has("goal") || awake.goalWaiting) return kept("active-goal-intent");
+    if (reasons.has("pin")) return kept("pinned-session");
+    if (reasons.has("agent-run")) return kept("active-agent-run", { dormancy });
+    if (reasons.has("recent-activity")) return kept("not-dormant", { dormancy });
+    if (reasons.has("colleague")) return kept("colleague-turn-running", { dormancy });
+    if (reasons.has("temporary-chat") || reasons.has("ai-task")) return kept("active-temporary-conversation", { dormancy });
+    if (reasons.has("plan-check")) return kept("plan-check-running", { dormancy });
+    if (awake.unreadable.length > 0) {
       return {
         dormancy,
         dormant: false,
-        ok: true,
-        projectSlug: context.projectSlug,
-        reason: dormancy.activeAgentSessionIds.length ? "active-agent-run" : "not-dormant",
-        runtime,
-        skipped: true,
-        projectContextRoot: context.projectContextRoot
-      };
-    }
-    const { store } = await project.createRuntimeWithoutSource();
-    for (const session of sessions) {
-      // A session whose source was never created has run no assistant.
-      if (session.sourceReady === false && session.purpose !== "learning") continue;
-      let reason = "";
-      try {
-        const temporary = await sessionAgent.hasActiveTemporaryConversation(session.sessionId, {}, { session });
-        if (temporary.active || await sessionHasActiveAiTask(store, session.sessionId)) reason = "active-temporary-conversation";
-        // The plan's final check runs with no AI turn, and the session reads as busy while it does.
-        else if (await planChecking({ runtime: { store }, session: { sessionId: session.sessionId } })) reason = "plan-check-running";
-      } catch (error) {
-        sessionStateFailure(session, error);
-        continue;
-      }
-      if (reason) {
-        return {
-          dormancy,
-          dormant: false,
-          ok: true,
-          skipped: true,
-          reason,
-          runtime,
-          projectSlug: context.projectSlug,
-          projectContextRoot: context.projectContextRoot
-        };
-      }
-    }
-    if (unreadable.length > 0) {
-      return {
-        dormancy,
-        dormant: false,
-        error: `Idle close skipped: ${unreadable.length} session${unreadable.length === 1 ? "" : "s"} could not be checked.`,
-        failed: unreadable,
+        error: `Idle close skipped: ${awake.unreadable.length} session${awake.unreadable.length === 1 ? "" : "s"} could not be checked.`,
+        failed: awake.unreadable,
         ok: false,
-        projectSlug: context.projectSlug,
+        projectSlug,
         reason: "session-state-unreadable",
         runtime,
         skipped: true,
-        projectContextRoot: context.projectContextRoot
+        projectContextRoot
       };
     }
     vibe64SessionDebugLog("server.terminals.projectRuntime.dormantClose.start", {
       idleMs: dormancy.idleMs,
       lastActivityAt: dormancy.lastActivityAt,
-      projectContextRoot: context.projectContextRoot,
-      projectSlug: context.projectSlug
+      projectContextRoot,
+      projectSlug
     });
     const closeResult = await closeProjectRuntime({
       reason: PROJECT_RUNTIME_IDLE_TIMEOUT_REASON
@@ -306,11 +376,11 @@ function createServiceProjectRuntime({
       dormancy,
       dormant: true,
       ok: closeResult?.ok !== false,
-      projectSlug: context.projectSlug,
+      projectSlug,
       reason: PROJECT_RUNTIME_IDLE_TIMEOUT_REASON,
       runtime: closeResult?.runtime || runtime,
       skipped: false,
-      projectContextRoot: context.projectContextRoot
+      projectContextRoot
     };
   }
 
@@ -396,7 +466,7 @@ function createServiceProjectRuntime({
   }
 
   async function closeDormantProjectRuntimes(input = {}) {
-    const listed = await project.listProjects();
+    const { failed: listingFailed, listed, projects } = await sweptProjects(project);
     if (listed?.ok === false) {
       return {
         closedCount: 0,
@@ -407,21 +477,7 @@ function createServiceProjectRuntime({
         results: []
       };
     }
-    const projects = openProjectRuntimeRecords(listed);
-    // Practice projects are outside the catalogue but run Preview and agents
-    // like any project; the dormant close reads each one's own open state.
-    const results = [];
-    const listedSlugs = new Set(projects.map((projectRecord) => projectRecord.slug));
-    try {
-      for (const slug of await project.listPracticeProjectSlugs()) {
-        if (!listedSlugs.has(slug)) projects.push({ slug });
-      }
-    } catch (error) {
-      results.push({
-        error: error instanceof Error ? error.message : String(error || "Practice projects could not be listed."),
-        ok: false
-      });
-    }
+    const results = [...listingFailed];
     for (const projectRecord of projects) {
       try {
         results.push(await closeDormantListedProjectRuntime(projectRecord, input));
@@ -445,16 +501,82 @@ function createServiceProjectRuntime({
   }
 
   /**
+   * What keeps each open project in use (projectRuntimeKeepAwake), in one pass over the projects idle cleanup lists.
+   * A project that cannot be read is named in `failed`, and the others are still read.
+   * @param {{ idleAfterMs?: number, nowMs?: number }} [input]
+   */
+  async function projectRuntimeKeepAwakeAll(input = {}) {
+    const { failed, listed, projects } = await sweptProjects(project);
+    if (listed?.ok === false) return { failed: [listed], ok: false, projects: [] };
+    const open = [];
+    for (const projectRecord of projects) {
+      try {
+        const read = await project.runInProjectContext(projectRecord.slug, () => projectRuntimeKeepAwake(input));
+        if (read.open) open.push(read);
+      } catch (error) {
+        failed.push({
+          error: error instanceof Error ? error.message : String(error || "The project's use could not be read."),
+          ok: false,
+          projectSlug: projectRecord.slug
+        });
+      }
+    }
+    return { failed, ok: failed.length === 0, projects: open };
+  }
+
+  /**
+   * After a server restart, each Preview idle cleanup left asleep listens at its address again (the output target's
+   * reopenSleepingPreview), so the first visit finds it answering. Asleep Previews are in closed projects, so every
+   * project is read, in one pass: the listing, then each project's open sessions, whose records carry the metadata
+   * that says which sleep. A project or session that fails is named in `failed`, and the others are still read.
+   */
+  async function recoverSleepingPreviews() {
+    const { failed, listed, projects } = await sweptProjects(project, { closedToo: true });
+    if (listed?.ok === false) return { failed: [listed], ok: false, reopened: [] };
+    const reopened = [];
+    for (const projectRecord of projects) {
+      try {
+        await project.runInProjectContext(projectRecord.slug, async () => {
+          for (const session of await sessionAccess.listOpenProjectRuntimeSessions()) {
+            const sessionId = sessionRecordId(session);
+            const { asleepSince, publicOrigin } = previewSleepState(session.metadata);
+            if (!sessionId || !asleepSince || !publicOrigin) continue;
+            try {
+              const result = await outputTarget.reopenSleepingPreview(sessionId, { previewPublicOrigin: publicOrigin });
+              if (result.listening) reopened.push({ projectSlug: projectRecord.slug, sessionId });
+            } catch (error) {
+              failed.push({
+                error: error instanceof Error ? error.message : String(error || "The sleeping Preview could not listen."),
+                ok: false,
+                projectSlug: projectRecord.slug,
+                sessionId
+              });
+            }
+          }
+        });
+      } catch (error) {
+        failed.push({
+          error: error instanceof Error ? error.message : String(error || "The project's sessions could not be read."),
+          ok: false,
+          projectSlug: projectRecord.slug
+        });
+      }
+    }
+    return { failed, ok: failed.length === 0, reopened };
+  }
+
+  /**
    * @param {{ reason?: string }} [input]
-   * @param {{ dormant?: boolean, announceOnlyWhatStopped?: boolean, keepRecordedReason?: boolean }} [options]
+   * @param {{ dormant?: boolean, announceOnlyWhatStopped?: boolean, keepAsleep?: boolean, keepRecordedReason?: boolean }} [options]
+   *   `dormant`: idle cleanup's close, which puts each running Preview to sleep rather than stopping it.
    *   `announceOnlyWhatStopped`: a read that found the project closed announces runtime-closed only when its Close
    *   stopped something or failed; each announcement sends every tab on the project to the project list (7 Dec 2026:
    *   a tab kept bouncing there, since every read of a project idle cleanup had closed announced it again).
    *   `keepRecordedReason`: that read also keeps the reason the project was closed for (idle-timeout, say) rather than
-   *   recording its own.
+   *   recording its own, and `keepAsleep` leaves a Preview idle cleanup put to sleep listening.
    */
   async function closeProjectRuntime(input, options = {}) {
-    const { dormant = false, announceOnlyWhatStopped = false, keepRecordedReason = false } = options;
+    const { dormant = false, announceOnlyWhatStopped = false, keepAsleep = false, keepRecordedReason = false } = options;
     const startedAtMs = Date.now();
     const context = sessionAccess.projectRuntimeContext();
     const projectScope = currentProjectScopeKey();
@@ -501,8 +623,12 @@ function createServiceProjectRuntime({
           const sessionId = sessionRecordId(session);
           try {
             // The listed session lets cleanup skip work a session without
-            // source never started, as an archive's cleanup does.
+            // source never started, as an archive's cleanup does. Idle cleanup
+            // puts a running Preview to sleep, and a read that finds the
+            // project closed leaves a sleeping one listening.
             const result = await terminals.closeAllSessionTerminals(sessionId, {
+              dormant,
+              keepAsleep,
               preserveProcessExitProof: true,
               session
             });
@@ -661,7 +787,10 @@ function createServiceProjectRuntime({
     noteProjectRuntimeActivity,
     openProjectRuntime,
     openProjectRuntimeForStart,
-    outputTargetStatus
+    outputTargetStatus,
+    projectRuntimeKeepAwake,
+    projectRuntimeKeepAwakeAll,
+    recoverSleepingPreviews
   });
 }
 

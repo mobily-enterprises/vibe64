@@ -4,6 +4,12 @@
 // else is ignored. The editor never writes the notice and nothing waits for a reply: the host cancels a restart by
 // removing the file.
 //
+// A notice is of one kind: a restart (`kind` "restart", or no kind, as every notice before sleeps) or a sleep (`kind`
+// "sleep"), the host stopping its machine while it is unused, its `restartAt` the moment it stops. A sleep's notice
+// holds nothing back by itself: the host says, through its readiness hook (plannedRestart.js), whether the machine is
+// still unused, and only while it is are crucial operations refused, in a sleep's words. Nothing about a sleep is told
+// to the AI: a turn that runs keeps the machine in use, so the host calls the sleep off.
+//
 // The crucial operations are the ones a restart must not cut: they change lasting state in several parts. While a
 // notice is in force none of them starts; what already runs is left to finish. Reads, status and a target's Run steps
 // stay allowed.
@@ -17,6 +23,7 @@ const PLANNED_RESTART_REFUSAL_CODE = "vibe64_planned_restart";
 // A notice expires this long after its restart time at the latest, whatever it says: the lock never outlives it.
 const PLANNED_RESTART_EXPIRY_MS = 3 * 60_000;
 const NOTICE_FIELDS = Object.freeze(["schema", "id", "restartAt", "expiresAt", "reason", "bootId"]);
+const NOTICE_KINDS = Object.freeze(["restart", "sleep"]);
 const NOTICE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/u;
 const REASON_MAX = 200;
@@ -58,8 +65,8 @@ const isoTimeMs = value => (typeof value === "string" && ISO_TIME.test(value) ? 
  * The notice the file's text holds, or why it is ignored.
  * @param {string} text the file's contents
  * @param {{ bootId: string, nowMs: number }} context
- * @returns {{ notice: { id: string, restartAt: string, expiresAt: string, reason: string, bootId: string,
- *   restartAtMs: number, expiresAtMs: number } } | { ignored: string }}
+ * @returns {{ notice: { id: string, kind: "restart" | "sleep", restartAt: string, expiresAt: string, reason: string,
+ *   bootId: string, restartAtMs: number, expiresAtMs: number } } | { ignored: string }}
  */
 function plannedRestartNoticeFrom(text, { bootId, nowMs }) {
   let value;
@@ -69,10 +76,12 @@ function plannedRestartNoticeFrom(text, { bootId, nowMs }) {
     return { ignored: "it is not JSON" };
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return { ignored: "it is not a JSON object" };
-  const keys = Object.keys(value);
+  const keys = Object.keys(value).filter(key => key !== "kind");
   if (keys.length !== NOTICE_FIELDS.length || !NOTICE_FIELDS.every(field => keys.includes(field))) {
-    return { ignored: `it must have exactly these fields: ${NOTICE_FIELDS.join(", ")}` };
+    return { ignored: `it must have exactly these fields: ${NOTICE_FIELDS.join(", ")}, and may have kind` };
   }
+  const kind = Object.hasOwn(value, "kind") ? value.kind : "restart";
+  if (!NOTICE_KINDS.includes(kind)) return { ignored: `its kind is not one of ${NOTICE_KINDS.join(", ")}` };
   if (value.schema !== PLANNED_RESTART_SCHEMA) return { ignored: `its schema is not ${PLANNED_RESTART_SCHEMA}` };
   if (typeof value.id !== "string" || !NOTICE_ID.test(value.id)) return { ignored: "its id is not a short plain name" };
   const restartAtMs = isoTimeMs(value.restartAt);
@@ -93,6 +102,7 @@ function plannedRestartNoticeFrom(text, { bootId, nowMs }) {
   return {
     notice: Object.freeze({
       id: value.id,
+      kind,
       restartAt: new Date(restartAtMs).toISOString(),
       expiresAt: new Date(expiresAtMs).toISOString(),
       reason: value.reason.trim(),
@@ -133,14 +143,15 @@ function crucialOperationLabel(operation, label = "") {
 
 /**
  * A crucial operation's refusal: one plain sentence naming the restart time, or once it has come, that the workspace
- * is restarting now.
- * @param {{ restartAtMs: number }} notice
+ * is restarting now; for a sleep, that the workspace is going to sleep and stays awake for a try in a moment.
+ * @param {{ kind?: string, restartAtMs: number }} notice
  * @param {string} operation
  * @param {number} nowMs
  * @param {{ label?: string, after?: string }} [options] after: what to do then, by default trying again
  */
 function plannedRestartRefusalMessage(notice, operation, nowMs, { label = "", after = "" } = {}) {
   const paused = `${crucialOperationLabel(operation, label)} is paused`;
+  if (notice.kind === "sleep") return `${paused}: this workspace is going to sleep. ${after || "Try again in a moment, and it stays awake."}`;
   if (restartDue(notice, nowMs)) return `${paused}: this workspace is restarting now. ${after || "Try again in a moment."}`;
   const at = restartClock(notice.restartAtMs);
   return `${paused}: this workspace restarts at ${at}. ${after || "Try again after the restart."}`;

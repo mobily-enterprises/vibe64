@@ -132,6 +132,32 @@ test("explicit Preview Stop persists and refuses incidental startup before prepa
   assert.equal((await controller.stopTerminal(sessionId, "")).ok, true);
 });
 
+test("a Stop ends the sleep idle cleanup left the Preview in, and stops it", async (t) => {
+  const sessionId = `session-asleep-stop-${crypto.randomUUID()}`;
+  const metadata = {
+    output_target_preview_asleep: "2026-12-21T09:00:00.000Z",
+    output_target_preview_asleep_origin: "https://v64preview-abcdef123456.shop.preview.example"
+  };
+  const controller = createOutputTargetTerminalController({ env: process.env, ensureProjectServices: async () => {}, openProjectForStart: async () => ({ ok: true }), publishSessionChanged: async () => null, sessionAdmissionFailure: () => null,
+    ensureWorkspacePrepared() { throw new Error("Stop must not prepare a workspace."); },
+    project: { currentProjectSlug: () => "", async createRuntime() { return {
+      store: {
+        async mutateSession(_id, update) { return update(); },
+        async writeMetadataValue(_id, key, value) { metadata[key] = value; }
+      },
+      async getSession() { return { sessionId, metadata }; },
+      getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
+    }; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
+    stopPreviewBrowsers: async () => ({ ok: true })
+  });
+  t.after(() => controller.close());
+
+  assert.equal((await controller.stopTerminal(sessionId, "")).ok, true);
+  assert.equal(metadata.output_target_preview_stopped, "true");
+  assert.equal(metadata.output_target_preview_asleep, "");
+  assert.equal(metadata.output_target_preview_asleep_origin, "");
+});
+
 test("Preview Stop drains before queued recovery and isolates other session cleanup", async (t) => {
   const stoppingId = `stop-drain-${crypto.randomUUID()}`;
   const otherId = `stop-other-${crypto.randomUUID()}`;
@@ -613,6 +639,7 @@ test("launch start awaits preparation, publishes proxied ingress, and cannot ret
     const launchCleanupPublication = new Promise((resolve) => {
       releaseLaunchCleanupPublication = resolve;
     });
+    const metadataWrites = [];
     const runtime = {
       async resolvePromptEnvironment() { return {}; },
       async getSession() {
@@ -627,7 +654,8 @@ test("launch start awaits preparation, publishes proxied ingress, and cannot ret
         async readMetadataValue(_sessionId, name) {
           return name === "output_target_terminal_id" ? cleanupTerminalId : "";
         },
-        async writeMetadataValue() {
+        async writeMetadataValue(_sessionId, name, value) {
+          metadataWrites.push([name, value]);
           return null;
         }
       }
@@ -725,6 +753,12 @@ test("launch start awaits preparation, publishes proxied ingress, and cannot ret
       }
     });
 
+    // A Preview idle cleanup left asleep says so, and since when, until a run starts.
+    const asleepSince = "2026-12-21T09:00:00.000Z";
+    session.metadata.output_target_preview_asleep = asleepSince;
+    const asleepStatus = await controller.launchStatus(sessionId);
+    assert.deepEqual([asleepStatus.preview.state, asleepStatus.preview.asleepSince], ["asleep", asleepSince]);
+
     const starting = runWithProjectRequestContext({
       slug: "launch-project",
       targetRoot: projectContextRoot
@@ -761,6 +795,9 @@ test("launch start awaits preparation, publishes proxied ingress, and cannot ret
       "prepare-completed",
       "launch-started"
     ]);
+    assert.deepEqual(metadataWrites.filter(([name]) => name === "output_target_preview_asleep"),
+      [["output_target_preview_asleep", ""]], "the run that started ended the sleep");
+    delete session.metadata.output_target_preview_asleep;
     const readyTerminal = await controller.startTerminal(sessionId, {
       outputTargetId: "app"
     });

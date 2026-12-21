@@ -12,6 +12,11 @@
 // - It expires, or the host removes it, while the editor runs, or the editor starts again earlier than that: it did
 //   not happen. The chats told about it hear so; nothing was stopped, so nothing carries on or needs clearing.
 //
+// A sleep's notice (the host stopping its machine while it is unused) is followed the same way, with its record's kind
+// "sleep", but refuses nothing by itself: only while the host's readiness (PLANNED_SLEEP_READINESS_TOKEN) says the
+// machine is still unused are crucial operations refused, in a sleep's words. The AI is told nothing about it. After it
+// the editor's banner says when the workspace slept and woke.
+//
 // One process runs one editor server at a time: each server configures the reader as it starts
 // (configurePlannedRestart), and everything else reads that one (plannedRestart()).
 
@@ -45,6 +50,16 @@ const LISTED_MAX = 50;
 const RESTARTED_SHOWN_MS = 30 * 60_000;
 
 const component = "vibe64.planned_restart";
+
+/**
+ * A host that stops its machine while it is unused provides its readiness for a planned sleep here: `isSleepReady`,
+ * given the sleep's notice, is true only while the machine is still unused and takes that sleep.
+ * @typedef {{ isSleepReady: (notice: { id: string }) => boolean }} PlannedSleepReadiness
+ */
+const PLANNED_SLEEP_READINESS_TOKEN = "vibe64.planned-sleep-readiness";
+/** Without such a host: never ready, so a sleep's notice refuses nothing. @type {PlannedSleepReadiness} */
+const NO_PLANNED_SLEEP_READINESS = Object.freeze({ isSleepReady: () => false });
+
 // A tracked command whole, on one line: the AI's resume note names it so; the banner shows a short piece of it.
 const commandText = command => String(command || "").replace(/\s+/gu, " ").trim();
 const chatKey = chat => `${chat.sessionId}\n${chat.conversationId || ""}`;
@@ -58,6 +73,8 @@ const chatKey = chat => `${chat.sessionId}\n${chat.conversationId || ""}`;
  * @param {() => string} [options.bootId] this machine's boot id
  * @param {number} [options.startedAtMs] when this editor process started
  * @param {number} [options.pollMs]
+ * @param {(notice: { id: string }) => boolean} [options.isSleepReady] whether the host's machine is still unused and
+ *   takes the sleep this notice names (PlannedSleepReadiness); never, without a host that stops its machine
  */
 function createPlannedRestart({
   noticeFile = "",
@@ -66,7 +83,8 @@ function createPlannedRestart({
   now = Date.now,
   bootId = readBootId,
   startedAtMs = Date.now(),
-  pollMs = POLL_MS
+  pollMs = POLL_MS,
+  isSleepReady = NO_PLANNED_SLEEP_READINESS.isSleepReady
 } = {}) {
   const machineBootId = noticeFile ? String(bootId() || "") : "";
   let notice = null;
@@ -89,8 +107,10 @@ function createPlannedRestart({
   const warn = (event, fields, message) => logOperationalEvent(logger, "warn", { component, event: `${component}.${event}`, ...fields }, message);
   const recordFile = id => path.join(recordsRoot, `${id}.json`);
   const current = () => (notice && now() < notice.expiresAtMs ? notice : null);
+  const noticeTimes = ({ restartAt, expiresAt }) => ({ restartAt, expiresAt });
   const noticeOf = saved => ({
     id: saved.id,
+    kind: saved.kind || "restart",
     restartAt: saved.restartAt,
     expiresAt: saved.expiresAt,
     reason: saved.reason,
@@ -110,7 +130,7 @@ function createPlannedRestart({
 
   function snapshot() {
     return {
-      operations: [...crucial.values()].slice(0, LISTED_MAX),
+      operations: [...crucial.values()].slice(0, LISTED_MAX).map(({ startedAt: _startedAt, ...entry }) => entry),
       commands: [...commands.values()].slice(0, LISTED_MAX)
     };
   }
@@ -175,6 +195,7 @@ function createPlannedRestart({
       // The window goes on after an earlier stop of this editor: the next stop is the one its record names.
       record = {
         ...savedRecord,
+        kind: next.kind,
         restartAt: next.restartAt,
         expiresAt: next.expiresAt,
         reason: next.reason,
@@ -188,6 +209,7 @@ function createPlannedRestart({
     record = {
       schema: RECORD_SCHEMA,
       id: next.id,
+      kind: next.kind,
       restartAt: next.restartAt,
       expiresAt: next.expiresAt,
       reason: next.reason,
@@ -206,8 +228,10 @@ function createPlannedRestart({
     logOperationalEvent(
       logger,
       "warn",
-      { component, event: `${component}.notice_started`, noticeId: next.id, restartAt: next.restartAt, expiresAt: next.expiresAt },
-      "A planned restart notice is in force: crucial operations are paused."
+      { component, event: `${component}.notice_started`, noticeId: next.id, kind: next.kind, ...noticeTimes(next) },
+      next.kind === "sleep"
+        ? "A planned sleep notice is in force: crucial operations pause only while the host is ready for it."
+        : "A planned restart notice is in force: crucial operations are paused."
     );
     emit({ type: "started", notice: next, record });
   }
@@ -261,7 +285,8 @@ function createPlannedRestart({
     if (notice && (!next || next.id !== notice.id)) end(now() >= notice.expiresAtMs ? "expired" : "cancelled");
     if (!next) return;
     if (notice?.id === next.id) {
-      if (notice.restartAtMs !== next.restartAtMs || notice.expiresAtMs !== next.expiresAtMs || notice.reason !== next.reason) {
+      if (notice.kind !== next.kind || notice.restartAtMs !== next.restartAtMs || notice.expiresAtMs !== next.expiresAtMs ||
+        notice.reason !== next.reason) {
         begin(next, record);
       }
       return;
@@ -330,14 +355,21 @@ function createPlannedRestart({
     return settled();
   }
 
+  /** The notice that refuses crucial operations now: a restart's in force, or a sleep's while the host is ready for it. */
+  function refusing() {
+    const active = current();
+    return active && (active.kind !== "sleep" || isSleepReady(active)) ? active : null;
+  }
+
   /**
-   * A crucial operation's refusal while a notice is in force, or null. `typicalMs` is how long the operation usually
-   * takes: one that would not finish before the restart is refused, which every start in the window is.
+   * A crucial operation's refusal while a notice is in force (a sleep's only while the host is ready for it), or null.
+   * `typicalMs` is how long the operation usually takes: one that would not finish before the restart is refused, which
+   * every start in the window is.
    * @param {{ operation: string, label?: string, typicalMs?: number, after?: string }} input
    * @returns {{ code: string, message: string, restartAt: string } | null}
    */
   function refusal({ operation, label = "", after = "" } = {}) {
-    const active = current();
+    const active = refusing();
     if (!active) return null;
     return {
       code: PLANNED_RESTART_REFUSAL_CODE,
@@ -365,7 +397,12 @@ function createPlannedRestart({
   function beginCrucial(operation, { sessionId = "", label = "" } = {}) {
     refuse(operation, { label });
     const token = randomUUID();
-    crucial.set(token, { operation, label: crucialOperationLabel(operation, label), sessionId: String(sessionId || "") });
+    crucial.set(token, {
+      operation,
+      label: crucialOperationLabel(operation, label),
+      sessionId: String(sessionId || ""),
+      startedAt: new Date(now()).toISOString()
+    });
     let ended = false;
     return Object.freeze({
       end() {
@@ -376,6 +413,15 @@ function createPlannedRestart({
     });
   }
 
+  /**
+   * The crucial operations running now, notice or not, each by its operation id and when it began: a host that stops
+   * the machine while it is unused reads them as use.
+   * @returns {{ id: string, startedAt: string }[]}
+   */
+  function crucialRunning() {
+    return [...crucial.values()].map(entry => ({ id: entry.operation, startedAt: entry.startedAt }));
+  }
+
   /** A session command running until `end()`, named by the notice's record. */
   function trackCommand(sessionId, command) {
     const token = randomUUID();
@@ -383,10 +429,10 @@ function createPlannedRestart({
     return Object.freeze({ end: () => void commands.delete(token) });
   }
 
-  /** The note for an AI turn starting now, or "" outside the window. */
+  /** The note for an AI turn starting now, or "" outside a restart's window: a sleep tells the AI nothing. */
   function warning() {
     const active = current();
-    return active ? plannedRestartWarning(active, now()) : "";
+    return active && active.kind !== "sleep" ? plannedRestartWarning(active, now()) : "";
   }
 
   /**
@@ -434,17 +480,22 @@ function createPlannedRestart({
     return plannedRestartResumeMessage(at, stoppedIn(restarted, String(sessionId || "")));
   }
 
-  /** What the editor's banner shows: the notice in force, and for a while after the restart what it stopped. */
+  /**
+   * What the editor's banner shows: the notice in force, and for a while after the restart (or the sleep) its kind,
+   * when the workspace stopped (`restartedAt`) and when this editor started again (`backAt`), and what it stopped.
+   */
   function status() {
     const active = current();
     const names = new Map((restarted?.chats || []).map(chat => [chat.sessionId, chat.sessionName]));
     const at = restarted ? restarted.atRestart || restarted.atNotice : null;
     const shown = restarted && now() - Date.parse(restarted.restartedAt) < RESTARTED_SHOWN_MS;
     return {
-      active: active ? { id: active.id, restartAt: active.restartAt, expiresAt: active.expiresAt, reason: active.reason } : null,
+      active: active ? { id: active.id, kind: active.kind, ...noticeTimes(active), reason: active.reason } : null,
       restarted: shown ? {
         id: restarted.id,
+        kind: restarted.kind || "restart",
         restartedAt: restarted.stoppedAt || restarted.restartAt,
+        backAt: restarted.restartedAt,
         reason: restarted.reason,
         sessions: [...new Set(restarted.chats.map(chat => chat.sessionId))].length,
         stopped: [
@@ -469,6 +520,7 @@ function createPlannedRestart({
 
   return Object.freeze({
     beginCrucial,
+    crucialRunning,
     current,
     noteTold,
     onChange,
@@ -492,6 +544,7 @@ function createPlannedRestart({
 
 // readable-check: allow module-state - shared resource: one editor server per process follows one notice file, which every operation's gate reads
 let processPlannedRestart = createPlannedRestart();
+
 
 /**
  * Makes this the process's reader, replacing (and stopping) the one before; the next server of a process that runs
@@ -545,6 +598,8 @@ async function withCrucialOperation(operation, options, run) {
 }
 
 export {
+  NO_PLANNED_SLEEP_READINESS,
+  PLANNED_SLEEP_READINESS_TOKEN,
   beginCrucialOperation,
   configurePlannedRestart,
   createPlannedRestart,

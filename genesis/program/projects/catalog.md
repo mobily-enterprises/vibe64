@@ -536,6 +536,23 @@ request), keeps the gate and chat mounted, and ignores further `runtime-closed`
 events (the page's own reads of the closed project) until the notice clears: on
 a successful Reopen, on that project's `runtime-opened` event (a sent message
 reopens it on the server), or on a project change.
+What keeps a project in use is one read, `projectRuntimeKeepAwake` (one project, in
+its context) and `projectRuntimeKeepAwakeAll` (every open project, in one pass over
+the projects idle cleanup lists: the catalogue's open ones and the practice
+projects) on the terminals service. Each project's `{ reasons, lastActivityAt,
+wakeAt, open }` names what keeps it in use: a running goal (`goal`), a pinned
+session (`pin`), a running AI turn (`agent-run`), activity within the 30 minutes
+(`recent-activity`), a Colleague turn running for it or for no project
+(`colleague`; Colleague fills `setColleagueTurnRunning`, as its turns are no
+session's agent runs), and, read only when nothing before keeps it in use, a
+working temporary chat, AI task or plan's final check (`temporary-chat`,
+`ai-task`, `plan-check`). A goal waiting at its AI account's usage limit is no
+reason: `goalWaiting` says one waits and `wakeAt` when the earliest continues by
+itself. Idle cleanup closes a project only when that read names no reason and no
+goal waits (any active goal intent keeps it open, as before), and keeps it open
+rather than closing on a guess while a session's state is unreadable. A host decides from the same read
+whether the whole workspace is in use; a pin keeps a project open, but the host may
+treat it as no use of the machine.
 A close records why in `runtime/closed.json` (`{ reason, closedAt }`, written by
 `clearProjectRuntimeOpenState` before it removes the open marker, so no read sees the project closed without
 its reason; removed when the project opens again), so the

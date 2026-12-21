@@ -796,6 +796,7 @@ function createServiceGoals({
     continueGoalAfterAccountSet: accountWait.continueAfterAccountSet,
     continueGoalIntentAfterMessage: chatContinuation.continueAfterMessage,
     continueGoalWhenLimitResets: limitReset.continueWhenLimitResets,
+    goalContinuesAt: limitReset.continuesAt,
     pauseGoalOnStop,
     readAgentGoal,
     readCanonicalAgentGoal,

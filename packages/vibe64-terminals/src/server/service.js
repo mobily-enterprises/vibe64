@@ -143,6 +143,8 @@ function hostSlotSurface(hostSlots) {
     setSessionStart: hostSlots.setSessionStart,
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
     setSessionUpdate: hostSlots.setSessionUpdate,
+    // readable-check: allow setter-seam - cycle: vibe64.colleague requires vibe64.terminals
+    setColleagueTurnRunning: hostSlots.setColleagueTurnRunning,
     // readable-check: allow setter-seam - cycle: vibe64.database-tools requires vibe64.terminals
     setDatabaseToolsProvider: hostSlots.setDatabaseToolsProvider,
     // readable-check: allow setter-seam - cycle: vibe64.problem-reports requires vibe64.terminals
@@ -190,6 +192,25 @@ function sessionUpkeep(sessionAccess, sessionWork) {
       return session ? sweepPlanCheckCopies(session) : { removed: [], kept: [], errors: [] };
     },
     upkeepIdleSessionRepositories: sessionWork.upkeepIdleSessionRepositories
+  };
+}
+
+/**
+ * A project runtime's opens (a page's answers while it waits), its recorded activity, idle cleanup, what keeps a
+ * project in use, and the Previews idle cleanup left asleep, listening again after a restart.
+ * @param {ReturnType<typeof createServiceProjectRuntime>} projectRuntime
+ * @param {RuntimeLogger} logger
+ */
+function projectRuntimeSurface(projectRuntime, logger) {
+  return {
+    openProjectRuntime: projectRuntime.openProjectRuntime,
+    openProjectRuntimeForPage: createHeldProjectRuntimeOpen({ openProjectRuntime: projectRuntime.openProjectRuntime, logger }),
+    noteProjectRuntimeActivity: projectRuntime.noteProjectRuntimeActivity,
+    closeDormantProjectRuntime: projectRuntime.closeDormantProjectRuntime,
+    closeDormantProjectRuntimes: projectRuntime.closeDormantProjectRuntimes,
+    projectRuntimeKeepAwake: projectRuntime.projectRuntimeKeepAwake,
+    projectRuntimeKeepAwakeAll: projectRuntime.projectRuntimeKeepAwakeAll,
+    recoverSleepingPreviews: projectRuntime.recoverSleepingPreviews
   };
 }
 
@@ -245,6 +266,8 @@ function passFinishing(sessionWork, routing = null) {
  * @param {import("./types.js").ServiceControl} dependencies.serviceControl the host's control of the servers it runs for a
  *   project (vibe64-helper services), or NO_SERVICE_CONTROL
  * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] how the host runs checks, or none
+ * @param {import("@local/vibe64-core/server/plannedRestart").PlannedSleepReadiness} [dependencies.plannedSleepReadiness]
+ *   whether the host's machine, stopped while unused, still takes a planned sleep; never without such a host
  */
 function createService({
   actions,
@@ -270,7 +293,7 @@ function createService({
   savedEnvValueLinks,
   helperCommandGroups,
   serviceControl,
-  checkRunner = NO_CHECK_RUNNER
+  checkRunner = NO_CHECK_RUNNER, plannedSleepReadiness
 }) {
   const previewDiagnostics = createPreviewDiagnosticRecorder({ logger });
 
@@ -350,6 +373,7 @@ function createService({
     project,
     projectServices,
     openProjectForStart: () => projectRuntime.openProjectRuntimeForStart(),
+    noteProjectRuntimeActivity: () => projectRuntime.noteProjectRuntimeActivity(),
     publishAgentSessionChanged,
     publishSessionChanged,
     recordWorkflowOutcome: (sessionId, input, options) => assistantRouting.recordOutcome(sessionId, input, options),
@@ -425,7 +449,6 @@ function createService({
     project,
     sessionAgent
   });
-
   const sessionNaming = createSessionNaming({
     agent: sessionAgent,
     publishSessionChanged: publishAgentSessionChanged,
@@ -618,6 +641,10 @@ function createService({
     sessionAccess,
     terminals,
     goals,
+    // A project has no running Colleague turn while no Colleague is set up, as Vibe64 starts or stops.
+    colleagueTurnRunning: async (projectSlug) => state.slots.colleagueTurnRunning
+      ? await state.slots.colleagueTurnRunning(projectSlug) === true
+      : false,
     agentPreviewCommand,
     outputTarget,
     project,
@@ -627,7 +654,7 @@ function createService({
   });
   // The host's planned restart notice: every running AI turn is told, and the restart's record keeps what it stopped.
   const plannedRestart = createServicePlannedRestart(
-    { env, logger, state, project, sessionAccess, systemRoot: codexProviderOptions.systemRoot },
+    { env, logger, state, project, sessionAccess, systemRoot: codexProviderOptions.systemRoot, plannedSleepReadiness },
     { assistantContext, sessionAgent, assistant }
   );
   const shutdown = createServiceShutdown({
@@ -688,11 +715,7 @@ function createService({
     waitForWorkspaceSetup: workspacePreparation.waitForWorkspaceSetup,
     beginShutdown: shutdown.beginShutdown,
     close: shutdown.close,
-    openProjectRuntime: projectRuntime.openProjectRuntime,
-    openProjectRuntimeForPage: createHeldProjectRuntimeOpen({ openProjectRuntime: projectRuntime.openProjectRuntime, logger }),
-    noteProjectRuntimeActivity: projectRuntime.noteProjectRuntimeActivity,
-    closeDormantProjectRuntime: projectRuntime.closeDormantProjectRuntime,
-    closeDormantProjectRuntimes: projectRuntime.closeDormantProjectRuntimes,
+    ...projectRuntimeSurface(projectRuntime, logger),
     closeSessionTerminals: terminals.closeSessionTerminals,
     freezeSessionTerminalAdmissionForRenewal: terminals.freezeSessionTerminalAdmissionForRenewal,
     closeRenewalPredecessorSessionTerminals: terminals.closeRenewalPredecessorSessionTerminals,

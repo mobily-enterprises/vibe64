@@ -75,6 +75,15 @@ describe("planned restart words", () => {
       .toBe("Restarted for an update at 07:40. Nothing was lost. The AI that was working picked up where it left off.");
   });
 
+  it("after a sleep says when the workspace slept and woke, and that nothing was lost", () => {
+    const slept = { kind: "sleep", restartedAt: at(2, 10).toISOString(), backAt: at(8, 41).toISOString(), sessions: 0, stopped: [] };
+    expect(plannedRestartAfterText(slept))
+      .toBe("This workspace slept at 02:10 after 30 minutes unused and woke at 08:41. Nothing was lost.");
+    expect(plannedRestartAfterText(slept, { updated: true }))
+      .toBe("This workspace slept at 02:10 after 30 minutes unused and woke at 08:41. Nothing was lost. " +
+        "Reload to get the latest version.");
+  });
+
   it("ends with the reload when the update changed the page's code", () => {
     expect(plannedRestartAfterText({ restartedAt: restartAt, sessions: 1, stopped: [] }, { updated: true }))
       .toBe("Restarted for an update at 07:40. Nothing was lost. The AI that was working picked up where it left off. " +

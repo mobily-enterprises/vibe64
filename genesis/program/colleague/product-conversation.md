@@ -157,6 +157,11 @@ starting request the host no longer resolves to a user, still stop, and their
 handles are still released.
 `close()` stops each thread on its own and closes both runtimes, then reports
 every failure together (`AggregateError`).
+A running turn is no session's agent run, so Colleague tells the terminals
+service of it (`turnRunningIn(projectSlug)`, filled into
+`setColleagueTurnRunning` at setup and cleared at shutdown): a turn working in
+that project, or in none, keeps the project in use, and idle cleanup leaves it
+open.
 
 Learn threads use `learnInstructions` (teaching, notes, lesson lifecycle and the
 Learn refusal); Develop uses `instructions`, which only points to **L**. The

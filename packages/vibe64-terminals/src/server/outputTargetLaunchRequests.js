@@ -25,7 +25,7 @@ const PREPARE_WAIT_MS = WEB_LAUNCH_READINESS_TIMEOUT_SECONDS * 1000;
 /**
  * What a start records of the request that made it: in the workflow it starts, its diagnostics and the log line of
  * each run it replaces. `requestedBy` names who asks: `http`, `assistant-tool`, `agent-preview-command`,
- * `workspace-setup`, `usage-recording` or `preview-test`.
+ * `workspace-setup`, `usage-recording`, `preview-test` or `preview-visit`.
  * @param {object} input the start's input, with the `requestId` and `requestedAt` its start took before the lock
  * @param {boolean} [forceRestart] whether the start replaces a running run of its target
  */
@@ -196,12 +196,16 @@ async function startWhenPrepared(launchCoordination, startOnce, sessionId, input
  * @param {(sessionId: string, input: object) => Promise<any>} startTerminal
  */
 function managedPreviewRequests(startTerminal) {
-  /** @param {{ outputTargetId?: string, requestedBy?: string }} [input] */
+  /**
+   * @param {{ outputTargetId?: string, requestedBy?: string, automatic?: boolean }} [input] `automatic`: a start nobody
+   *   pressed, which a Stop refuses (`preview-visit`, a sleeping Preview someone opened)
+   */
   function ensurePreview(sessionId, input = {}) {
     return startTerminal(sessionId, {
       outputTargetId: input.outputTargetId,
       ensurePreview: true,
-      requestedBy: input.requestedBy
+      requestedBy: input.requestedBy,
+      ...(input.automatic === true ? { automatic: true } : {})
     });
   }
 

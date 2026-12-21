@@ -8,8 +8,11 @@ import {
   currentProjectScopeKey
 } from "@local/vibe64-core/server/projectRequestContext";
 import { normalizePreviewAuthKind } from "@local/vibe64-core/server/previewAuth";
+import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 
-import { previewDiagnosticUrl } from "../shared/launchPreviewProtocol.js";
+import { previewDiagnosticUrl, PREVIEW_PRESENCE_INTERVAL_MS } from "../shared/launchPreviewProtocol.js";
 import { createPreviewAccess } from "./launchPreviewAccess.js";
 import { previewProxyDebugLog } from "./launchPreviewDebugLog.js";
 import {
@@ -34,7 +37,13 @@ import {
   trackPreviewServerSockets
 } from "./launchPreviewConnections.js";
 import { createPreviewIdentityGrantConsumer } from "./launchPreviewIdentity.js";
-import { DEFAULT_PREVIEW_TARGET_RESTART_WAIT_MS, proxyPreviewRequest, proxyPreviewUpgrade } from "./launchPreviewForwarding.js";
+import {
+  answerSleepingPreviewRequest,
+  DEFAULT_PREVIEW_TARGET_RESTART_WAIT_MS,
+  proxyPreviewRequest,
+  proxyPreviewUpgrade,
+  rejectSleepingPreviewUpgrade
+} from "./launchPreviewForwarding.js";
 import { createPreviewFrameLoadRecorder } from "./launchPreviewFrameLoads.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
@@ -60,16 +69,26 @@ function normalizePreviewProxySocketIdleTimeoutMs(value, env) {
  * its cookie and its app session. Stopping the Preview (`stop`) drops the held
  * cookies and tickets; the access goes with the session (`retire`) or the
  * controller (`closeAll`). It lives only in memory, so a server restart issues
- * a new token.
+ * a new token. A Preview idle cleanup put to sleep (`sleep`) keeps its key's
+ * access and public address, with a sleeping proxy and no app behind it, until
+ * a start replaces that proxy or the session's Close retires it; a page load
+ * someone makes there wakes it (sleepingPreviewWake below).
+ * A proxy started with `onActivity` calls it when someone looks at the Preview
+ * (launchPreviewActivity below), at most once a minute.
  * @param {object} options
  * @param {RuntimeEnv} options.env the configured Preview env
  * @param {number} [options.socketIdleTimeoutMs]
  * @param {number} [options.targetRestartWaitMs] how long a repeatable request waits for an app that went away
+ * @param {() => number} [options.nowMs] the clock that spaces each proxy's activity calls
+ * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} [options.logger] where a sleeping Preview's failed
+ *   wake is logged
  */
 function createLaunchPreviewProxyRegistry({
   env,
+  logger = silentLogger,
   socketIdleTimeoutMs = undefined,
-  targetRestartWaitMs = DEFAULT_PREVIEW_TARGET_RESTART_WAIT_MS
+  targetRestartWaitMs = DEFAULT_PREVIEW_TARGET_RESTART_WAIT_MS,
+  nowMs = Date.now
 }) {
   const proxies = new Map();
   const pendingStarts = new Map();
@@ -95,18 +114,23 @@ function createLaunchPreviewProxyRegistry({
     return access;
   }
 
+  /** The first proxy on a public socket first prunes the sockets an earlier server left. */
+  async function preparePublicSockets() {
+    if (!publicSocketPreparation) {
+      publicSocketPreparation = pruneStalePreviewSockets({
+        env
+      }).catch((error) => {
+        publicSocketPreparation = null;
+        throw error;
+      });
+    }
+    await publicSocketPreparation;
+  }
+
   async function ensure(input = {}, connectHref = "") {
     const publicOrigin = normalizePreviewPublicOrigin(input.previewPublicOrigin);
     if (publicOrigin) {
-      if (!publicSocketPreparation) {
-        publicSocketPreparation = pruneStalePreviewSockets({
-          env
-        }).catch((error) => {
-          publicSocketPreparation = null;
-          throw error;
-        });
-      }
-      await publicSocketPreparation;
+      await preparePublicSockets();
     }
     const scope = previewProxyScope(input, {
       publicOrigin,
@@ -228,6 +252,8 @@ function createLaunchPreviewProxyRegistry({
         access,
         env,
         executePreviewIdentityCommand: input.executePreviewIdentityCommand,
+        nowMs,
+        onActivity: input.onActivity,
         previewAuth,
         publicOrigin,
         recordFrameLoad: input.recordFrameLoad,
@@ -350,12 +376,80 @@ function createLaunchPreviewProxyRegistry({
   }
 
   /**
+   * Idle cleanup put the session's Preview to sleep: its proxies close, and a
+   * sleeping one (startSleepingLaunchPreviewProxy) listens at the public
+   * origin with the session's access, so the Preview's address keeps
+   * answering. After a server restart nothing runs and the access is new. A
+   * Preview served on this computer's own port has no address to keep, and
+   * only closes. A start of the same key replaces the sleeping proxy as it
+   * replaces any other, waiting for it while it starts. A page load someone
+   * makes there calls `wake`, which starts the Preview again; `label` names
+   * the Preview on its waking page.
+   * @param {{ sessionId: string, previewPublicOrigin?: string, projectScope?: string, label?: string,
+   *   wake: () => Promise<unknown> }} input
+   * @returns {Promise<boolean>} whether a sleeping proxy listens
+   */
+  async function sleep(input = {}) {
+    const publicOrigin = normalizePreviewPublicOrigin(input.previewPublicOrigin);
+    const scope = previewProxyScope({ ...input, targetHref: "", terminalSessionId: "" }, { publicOrigin });
+    await close({
+      projectScope: scope.projectScope,
+      sessionId: scope.sessionId
+    });
+    if (!publicOrigin) {
+      return false;
+    }
+    await preparePublicSockets();
+    const key = previewProxyKey(scope);
+    const pendingEntry = {
+      closeRequested: false,
+      identity: previewProxyIdentity({ publicOrigin }),
+      promise: null,
+      scope
+    };
+    const access = previewAccess(key, scope);
+    pendingStarts.set(key, pendingEntry);
+    pendingEntry.promise = (async () => {
+      const proxy = await startSleepingLaunchPreviewProxy(scope, {
+        access,
+        env,
+        label: String(input.label || ""),
+        logger,
+        publicOrigin,
+        socketIdleTimeoutMs: normalizedSocketIdleTimeoutMs,
+        wake: input.wake
+      });
+      if (pendingEntry.closeRequested) {
+        await proxy.close();
+        throw new Error("Launch preview proxy was closed while starting.");
+      }
+      return proxy;
+    })();
+    try {
+      proxies.set(key, await pendingEntry.promise);
+      return true;
+    } finally {
+      if (pendingStarts.get(key) === pendingEntry) {
+        pendingStarts.delete(key);
+      }
+    }
+  }
+
+  /**
    * The session ended: its proxies close and its access is retired, so a
    * Preview it is given later gets new tokens. Access goes first, so a proxy
    * starting meanwhile is either closed here or uses new tokens.
+   * `keepSleeping`: a session whose Preview sleeps keeps its sleeping proxy and
+   * access, as idle cleanup and a read that finds its project closed leave it.
+   * @param {{ sessionId: string, projectScope?: string, keepSleeping?: boolean }} input
    */
   async function retire(input = {}) {
     const { projectScope, sessionId } = previewProxyScope(input);
+    if (input.keepSleeping === true && [...proxies.values()].some((proxy) => (
+      proxy.sleeping === true && proxy.scope.projectScope === projectScope && proxy.scope.sessionId === sessionId
+    ))) {
+      return;
+    }
     for (const [key, entry] of sessionAccess) {
       if (entry.projectScope === projectScope && entry.sessionId === sessionId) {
         sessionAccess.delete(key);
@@ -377,6 +471,7 @@ function createLaunchPreviewProxyRegistry({
     closeAll,
     ensure,
     retire,
+    sleep,
     stop
   });
 }
@@ -454,6 +549,8 @@ async function startLaunchPreviewProxy({
     access,
     env,
     executePreviewIdentityCommand = null,
+    nowMs = Date.now,
+    onActivity = null,
     previewAuth = null,
     publicOrigin = "",
     recordFrameLoad = () => {},
@@ -464,6 +561,7 @@ async function startLaunchPreviewProxy({
     throw new Error("Launch preview proxy requires its access.");
   }
   const frameLoads = createPreviewFrameLoadRecorder(recordFrameLoad);
+  const noteActivity = launchPreviewActivity(onActivity, { nowMs, scope });
   const server = createServer();
   const tracker = createPreviewProxyConnectionTracker({
     socketIdleTimeoutMs
@@ -496,6 +594,7 @@ async function startLaunchPreviewProxy({
       executePreviewIdentityCommand,
       frameLoads,
       locatorSource,
+      noteActivity,
       previewAuth,
       proxyOrigin: requestPreviewOrigin(request, proxyOrigin),
       reportWidenedCookieDomain,
@@ -507,6 +606,7 @@ async function startLaunchPreviewProxy({
       targetOrigin: targetUrl.origin
     });
   });
+  // An upgrade is never activity: a dev server's live-reload socket stays open while nobody looks.
   server.on("upgrade", (request, socket, head) => {
     proxyPreviewUpgrade(request, socket, head, {
       access,
@@ -560,33 +660,12 @@ async function startLaunchPreviewProxy({
     });
   }
 
-  /** Whether the proxy still listens, on the same socket file when it listens on one. */
-  function isPublished() {
-    if (!server.listening) {
-      return false;
-    }
-    if (!listen.socketPath) {
-      return true;
-    }
-    try {
-      const socket = lstatSync(listen.socketPath);
-      return socket.isSocket() &&
-        socket.dev === listen.socketDevice &&
-        socket.ino === listen.socketInode;
-    } catch (error) {
-      if (["ENOENT", "ENOTDIR"].includes(String(error?.code || ""))) {
-        return false;
-      }
-      throw error;
-    }
-  }
-
   return Object.freeze({
     access,
     allowEditorOrigin,
     useLocatorSource,
     close,
-    isPublished,
+    isPublished: () => previewListenerPublished(server, listen),
     origin: proxyOrigin,
     connectHref: connectUrl.toString(),
     publicOrigin,
@@ -599,6 +678,171 @@ async function startLaunchPreviewProxy({
     }),
     targetHref: targetUrl.toString()
   });
+}
+
+/**
+ * Whether a proxy's server still listens, on the same socket file when it listens on one.
+ * @param {import("node:http").Server} server
+ * @param {{ socketPath?: string, socketDevice?: number, socketInode?: number }} listen
+ */
+function previewListenerPublished(server, listen) {
+  if (!server.listening) {
+    return false;
+  }
+  if (!listen.socketPath) {
+    return true;
+  }
+  try {
+    const socket = lstatSync(listen.socketPath);
+    return socket.isSocket() &&
+      socket.dev === listen.socketDevice &&
+      socket.ino === listen.socketInode;
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes(String(error?.code || ""))) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/**
+ * A sleeping Preview's proxy: no app behind it, listening on its public
+ * origin's socket with the Preview's access, so the address answers
+ * (answerSleepingPreviewRequest) while the Preview sleeps, and a page load
+ * wakes it. It has no target, so it matches no start's identity, and a start
+ * replaces it, the wake's own start once its app is ready.
+ * @param {{ projectScope: string, publicOrigin: string, sessionId: string }} scope
+ * @param {{ access: object, env: RuntimeEnv, label: string, logger: import("@jskit-ai/kernel/server/types").RuntimeLogger,
+ *   publicOrigin: string, socketIdleTimeoutMs: number, wake: () => Promise<unknown> }} options
+ */
+async function startSleepingLaunchPreviewProxy(scope, { access, env, label, logger, publicOrigin, socketIdleTimeoutMs, wake }) {
+  const server = createServer();
+  const tracker = createPreviewProxyConnectionTracker({
+    socketIdleTimeoutMs
+  });
+  trackPreviewServerSockets(server, {
+    tracker
+  });
+  const waking = sleepingPreviewWake(wake, { logger, scope });
+  let proxyOrigin = "";
+  server.on("request", (request, response) => answerSleepingPreviewRequest(request, response, {
+    access,
+    label,
+    proxyOrigin: requestPreviewOrigin(request, proxyOrigin),
+    waking
+  }));
+  server.on("upgrade", (request, socket) => rejectSleepingPreviewUpgrade(request, socket, {
+    access,
+    proxyOrigin: requestPreviewOrigin(request, proxyOrigin)
+  }));
+  const listen = await listenOnPreviewSocket(server, {
+    env,
+    publicOrigin
+  });
+  proxyOrigin = listen.origin;
+  server.unref();
+  previewProxyDebugLog("server.launchPreviewProxy.sleeping", {
+    projectScope: String(scope.projectScope || ""),
+    proxyOrigin: listen.origin,
+    sessionId: String(scope.sessionId || ""),
+    socketPath: listen.socketPath
+  });
+  return Object.freeze({
+    access,
+    allowEditorOrigin: () => {},
+    useLocatorSource: () => {},
+    close: () => closePreviewServer({
+      listen,
+      server,
+      tracker
+    }),
+    isPublished: () => previewListenerPublished(server, listen),
+    origin: listen.origin,
+    connectHref: "",
+    publicOrigin,
+    previewAuth: null,
+    scope: Object.freeze({
+      sessionId: String(scope.sessionId || "").trim(),
+      terminalSessionId: "",
+      projectScope: String(scope.projectScope || "").trim(),
+      publicOrigin
+    }),
+    sleeping: true,
+    targetHref: ""
+  });
+}
+
+/**
+ * The wake of one sleeping Preview: `wake` runs one at a time, however many
+ * page loads ask meanwhile, and each asks "waking". A wake that fails (throws,
+ * or answers `ok: false`) is logged, and the next page load is told "failed"
+ * once, without waking; the one after tries again.
+ * @param {() => Promise<unknown>} wake
+ * @param {{ logger: import("@jskit-ai/kernel/server/types").RuntimeLogger,
+ *   scope: { projectScope?: string, sessionId?: string } }} options
+ * @returns {{ wake: () => "waking" | "failed" }}
+ */
+function sleepingPreviewWake(wake, { logger, scope }) {
+  let running = null;
+  let failed = false;
+  return Object.freeze({
+    wake() {
+      if (running) {
+        return "waking";
+      }
+      if (failed) {
+        failed = false;
+        return "failed";
+      }
+      running = Promise.resolve().then(wake).then((result) => {
+        if (result?.ok === false) {
+          throw Object.assign(new Error(String(result.error || "The Preview could not start.")), { code: result.code });
+        }
+      }).catch((error) => {
+        failed = true;
+        logOperationalEvent(logger, "error", {
+          component: "vibe64.preview_sleep",
+          error: vibe64SessionDebugError(error),
+          event: "vibe64.preview_sleep.wake_failed",
+          projectScope: String(scope.projectScope || ""),
+          sessionId: String(scope.sessionId || "")
+        }, "A sleeping Preview someone opened could not wake.");
+      }).finally(() => {
+        running = null;
+      });
+      return "waking";
+    }
+  });
+}
+
+/**
+ * What a proxy calls when someone looks at its Preview (a page load, or a
+ * visible page's presence beacon; launchPreviewForwarding.js decides which):
+ * `onActivity`, at most once each PREVIEW_PRESENCE_INTERVAL_MS, timed by the
+ * time of the last call it made. A failed call is logged, never the request's.
+ * @param {(() => unknown) | null} onActivity
+ * @param {{ nowMs: () => number, scope: { projectScope?: string, sessionId?: string } }} options
+ * @returns {() => void}
+ */
+function launchPreviewActivity(onActivity, { nowMs, scope }) {
+  if (typeof onActivity !== "function") {
+    return () => {};
+  }
+  let notedAtMs = -Infinity;
+  return () => {
+    const now = nowMs();
+    if (now - notedAtMs < PREVIEW_PRESENCE_INTERVAL_MS) {
+      return;
+    }
+    notedAtMs = now;
+    void Promise.resolve().then(onActivity).catch((error) => {
+      vibe64SessionDebugLog("server.launchPreviewProxy.activityError", {
+        error: vibe64SessionDebugError(error),
+        projectScope: String(scope.projectScope || ""),
+        sessionId: String(scope.sessionId || "")
+      }, { level: "warn" });
+    });
+  };
 }
 
 // How many cookie and domain pairs one Preview warns about: each warns once, and an app that keeps inventing new

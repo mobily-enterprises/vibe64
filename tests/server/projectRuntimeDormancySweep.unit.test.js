@@ -11,6 +11,7 @@ import { VIBE64_SERVICE_DATA_ROOT_ENV } from "@local/vibe64-core/server/studioRo
 import { installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
 import { Vibe64TerminalsFeature } from "../../packages/vibe64-terminals/src/server/Vibe64TerminalsFeature.js";
 import { writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { createServiceProjectRuntime } from "../../packages/vibe64-terminals/src/server/serviceProjectRuntime.js";
 import { Vibe64SessionRuntime } from "../../packages/vibe64-runtime/src/server/runtime.js";
 import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
@@ -351,4 +352,122 @@ test("a Close someone asks for never records the idle reason, whatever reason it
   assert.equal(closed.runtime.closeReason, "project-close");
   const status = await outputs.terminals.outputTargetStatus(session.sessionId);
   assert.deepEqual([status.preview.reason, status.reason], ["project-close", "project-close"]);
+});
+
+const OPENED_AT = "2026-12-01T08:00:00.000Z";
+// 31 minutes after everything the project did: idle by time alone.
+const IDLE_NOW_MS = Date.parse(OPENED_AT) + 31 * 60 * 1000;
+
+// One open project read through stand-ins for its sessions and what each reads: the rule that keeps a project in use,
+// without a server. `session` is the one open session's record; `goal` its goal intent, and `continuesAt` when a goal
+// waiting at its usage limit continues (null: none is scheduled); `colleague`, `temporary`, `aiTask` and `planChecking`
+// whether a Colleague turn, a temporary chat, an AI task or a plan's final check is at work.
+async function keepAwakeFixture(t, {
+  session = {}, goal = null, continuesAt = null, colleague = false, temporary = false, aiTask = false, planChecking = false
+} = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-keep-awake-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const sessionId = "2026-12-01_08-00-00";
+  const store = {
+    paths: (id) => ({ sessionRoot: path.join(root, id), conversationsRoot: path.join(root, id, "conversations") }),
+    async listSessionConversations() { return aiTask ? [{ task: { active: true } }] : []; }
+  };
+  if (planChecking) await writePlanState({ runtime: { store }, session: { sessionId } }, { on: true, phase: "checking", at: OPENED_AT });
+  const context = { projectContextRoot: path.join(root, "project"), projectRuntimeRoot: path.join(root, "runtime"), projectSlug: "inspector" };
+  return createServiceProjectRuntime({
+    sessionAccess: {
+      projectRuntimeContext: () => context,
+      async currentProjectRuntimeOpenState() { return { context, runtime: { open: true, openedAt: OPENED_AT, updatedAt: OPENED_AT } }; },
+      async listOpenProjectRuntimeSessions() { return [{ sessionId, updatedAt: OPENED_AT, ...session }]; }
+    },
+    goals: { readGoalIntent: () => goal, goalContinuesAt: () => continuesAt },
+    colleagueTurnRunning: async () => colleague,
+    sessionAgent: { async hasActiveTemporaryConversation() { return { active: temporary }; } },
+    project: {
+      async createRuntimeWithoutSource() { return { store }; },
+      async listProjects() { return { ok: true, projects: [{ slug: "inspector", runtime: { open: true } }] }; },
+      async listPracticeProjectSlugs() { return []; },
+      runInProjectContext: (_slug, operation) => operation()
+    }
+  });
+}
+
+const keptBy = async (projectRuntime, nowMs = IDLE_NOW_MS) => {
+  const read = await projectRuntime.projectRuntimeKeepAwakeAll({ nowMs });
+  const closing = await projectRuntime.closeDormantProjectRuntimes({ nowMs });
+  return {
+    read: read.projects.map((project) => [project.projectSlug, project.reasons, project.wakeAt]),
+    close: closing.results.map((result) => [result.reason, result.dormant, result.skipped])
+  };
+};
+
+// The idle close and a host's read of whether the workspace is in use share one rule: each thing that keeps a project
+// in use keeps it open, and the read names it. A running Colleague turn is no AI turn of a session, so it is its own
+// reason (before 21 Dec 2026 idle cleanup closed a project under one).
+test("each thing that keeps a project in use keeps it open, and the read names it", async (t) => {
+  const run = { active: true, updatedAt: OPENED_AT };
+  for (const [reason, options, closeReason, nowMs] of [
+    ["goal", { goal: { version: 1, active: true, id: "goal-1" } }, "active-goal-intent"],
+    ["pin", { session: { pinnedSessionId: "2026-12-01_08-00-00" } }, "pinned-session"],
+    ["agent-run", { session: { agentRuns: [run] } }, "active-agent-run"],
+    ["recent-activity", {}, "not-dormant", Date.parse(OPENED_AT) + 60 * 1000],
+    ["colleague", { colleague: true }, "colleague-turn-running"],
+    ["temporary-chat", { temporary: true }, "active-temporary-conversation"],
+    ["ai-task", { aiTask: true }, "active-temporary-conversation"],
+    ["plan-check", { planChecking: true }, "plan-check-running"]
+  ]) {
+    assert.deepEqual(await keptBy(await keepAwakeFixture(t, options), nowMs), {
+      read: [["inspector", [reason], null]],
+      close: [[closeReason, false, true]]
+    }, reason);
+  }
+});
+
+// A pin keeps its project open, but what runs under it is still read: a host that lets its machine sleep under a pin
+// must still see the AI task at work there.
+test("the read names what runs under a pinned session, and the idle close still names the pin", async (t) => {
+  const pinned = { pinnedSessionId: "2026-12-01_08-00-00" };
+  for (const [reason, options] of [["ai-task", { aiTask: true }], ["temporary-chat", { temporary: true }], ["plan-check", { planChecking: true }]]) {
+    assert.deepEqual(await keptBy(await keepAwakeFixture(t, { session: pinned, ...options })), {
+      read: [["inspector", ["pin", reason], null]],
+      close: [["pinned-session", false, true]]
+    }, reason);
+  }
+});
+
+// A goal waiting at its AI account's usage limit continues by itself at the reset: the read names when, as no reason
+// of use, and the idle close still keeps its project open, as it keeps any active goal.
+test("a goal waiting at its usage limit gives when it continues and still keeps its project open", async (t) => {
+  const continuesAt = IDLE_NOW_MS + 2 * 60 * 60 * 1000;
+  const projectRuntime = await keepAwakeFixture(t, { goal: { version: 1, active: true, id: "goal-1" }, continuesAt });
+  assert.deepEqual(await keptBy(projectRuntime), {
+    read: [["inspector", [], new Date(continuesAt).toISOString()]],
+    close: [["active-goal-intent", false, true]]
+  });
+  const [read] = (await projectRuntime.projectRuntimeKeepAwakeAll({ nowMs: IDLE_NOW_MS })).projects;
+  assert.deepEqual([read.goalWaiting, read.lastActivityAt], [true, OPENED_AT]);
+});
+
+// The read of a project nothing keeps in use names nothing, and when it was last used.
+test("the read of an idle project names no reason and its last activity", async (t) => {
+  const { projects } = await (await keepAwakeFixture(t)).projectRuntimeKeepAwakeAll({ nowMs: IDLE_NOW_MS });
+  assert.deepEqual(projects.map((project) => [project.projectSlug, project.reasons, project.lastActivityAt, project.wakeAt]),
+    [["inspector", [], OPENED_AT, null]]);
+});
+
+// Colleague tells the terminals service whether one of its turns runs for a project; with the real service, idle cleanup
+// keeps that project open, and closes it once no turn runs.
+test("idle cleanup keeps a project open while Colleague says a turn runs for it", async (t) => {
+  const { outputs } = await startDormancyFixture(t);
+  await outputs.terminals.openProjectRuntime();
+  let running = true;
+  outputs.terminals.setColleagueTurnRunning(async () => running);
+  const later = Date.now() + 31 * 60 * 1000;
+  const working = await outputs.terminals.closeDormantProjectRuntimes({ nowMs: later });
+  assert.deepEqual(working.results.map((result) => [result.reason, result.dormant]), [["colleague-turn-running", false]]);
+  assert.deepEqual((await outputs.terminals.projectRuntimeKeepAwakeAll({ nowMs: later })).projects.map((project) => project.reasons),
+    [["colleague"]]);
+  running = false;
+  const idle = await outputs.terminals.closeDormantProjectRuntimes({ nowMs: later });
+  assert.deepEqual(idle.results.map((result) => [result.reason, result.dormant, result.ok]), [["idle-timeout", true, true]]);
 });

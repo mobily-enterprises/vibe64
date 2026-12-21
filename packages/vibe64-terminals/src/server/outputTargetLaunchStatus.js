@@ -12,7 +12,7 @@ import {
   previewIdentityCommandRunnerForLaunchTerminal,
   previewIdentitySelection
 } from "./launchPreviewAuth.js";
-import { launchWorkerCount, outputTargetFromMetadata, previewStopState } from "./outputTargetMetadata.js";
+import { launchWorkerCount, outputTargetFromMetadata, previewSleepState, previewStopState } from "./outputTargetMetadata.js";
 import { launchTerminalIsRunning } from "./launchPreviewReadiness.js";
 import { latestLaunchTerminal, outputStatusResponseFromPreviewStatus } from "./launchPreviewStatus.js";
 import { readLatestPreviewDiagnostic } from "./launchPreviewDiagnostics.js";
@@ -94,6 +94,20 @@ function createOutputTargetLaunchStatus({
         ? "Preview was stopped during its database step (Prepare), which may be half done. Start it to run the application."
         : "Preview is stopped. Start it to run the application.");
       if (prepareCut) response.preview.reason = "prepare_cut";
+    }
+    // Idle cleanup put a running Preview to sleep: no Stop, so it opens again when someone looks at it, or on Start.
+    // A start under way says starting until its run ends the sleep.
+    const asleepSince = previewSleepState(context.session.metadata).asleepSince;
+    if (
+      asleepSince &&
+      !stopState.stopped &&
+      response.preview.state !== "starting" &&
+      !launchTerminalIsRunning(previewStatus.activeTerminal || {})
+    ) {
+      response.preview.state = "asleep";
+      response.preview.asleepSince = asleepSince;
+      response.preview.message = "Preview is asleep. It opens again when someone looks at it.";
+      response.preview.reason = "asleep";
     }
     // A restart waits for the run it replaces to finish its Prepare steps rather than cut one.
     if (response.preview.state === "starting" && launchCoordination.launchWaitsForPrepare(sessionId)) {

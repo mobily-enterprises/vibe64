@@ -22,6 +22,7 @@ import {
 } from "../../packages/vibe64-execution/src/host/stagingAccounts.js";
 import { helperChildEnv, helperSettings } from "../../packages/vibe64-execution/src/host/commandEnvironment.js";
 import { openManagedExecutionReceipts } from "../../packages/vibe64-execution/src/host/executionReceipts.js";
+import { stopStagingUnit } from "../../packages/vibe64-execution/src/host/serviceOperations.js";
 import {
   STAGING_ACCOUNT_USERNAME_PREFIX,
   DAEMON_USERNAME_PREFIX,
@@ -903,6 +904,25 @@ test("a daemon names, stops, removes and reads only its own workspace's staging 
   }
   assert.throws(() => assertValidStagingUnitName("vibe64-staging-test-shop-0123456789ab.service", { username: "test" }),
     /unsafe staging unit name/u, "only a workspace daemon has staging units");
+});
+
+// A sleeping staging unit is stopped and nothing else: its unit file and boot target stay, so install-start wakes it.
+test("a daemon stops only its own workspace's staging unit, and keeps its unit file and boot target", async () => {
+  const owner = { username: daemonUser("test") };
+  const commands = [];
+  const run = (command, args) => {
+    commands.push([command, ...args].join(" "));
+    return "";
+  };
+  stopStagingUnit("vibe64-staging-test-shop-0123456789ab.service", owner, run);
+  assert.deepEqual(commands, ["systemctl stop vibe64-staging-test-shop-0123456789ab.service"]);
+  assert.throws(() => stopStagingUnit("vibe64-staging-other-shop-0123456789ab.service", owner, run), /unsafe staging unit name/u);
+  assert.equal(commands.length, 1, "another workspace's unit is never stopped");
+
+  const source = await execHelperSource();
+  const operation = source.slice(source.indexOf("function handleStagingUnitOperation("),
+    source.indexOf("function inspectStagingUnit("));
+  assert.match(operation, /if \(action === "stop"\) \{\n {4}stopStagingUnit\(unitName, owner\);\n {4}return;/u);
 });
 
 // Each unit of a multi-service release has its own temporary folder, app/tmp/<first 8 of its key>, so one service's

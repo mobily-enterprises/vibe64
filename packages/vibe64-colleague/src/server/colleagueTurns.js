@@ -310,6 +310,22 @@ function createColleagueTurns({
     return records.snapshot(state);
   }
 
+  /**
+   * Whether a Colleague turn runs for the project: one working in it, or one with no project, which may reach any. Idle
+   * cleanup keeps such a project open.
+   * @param {string} projectSlug
+   */
+  async function runningIn(projectSlug) {
+    for (const pending of serviceState.users.values()) {
+      // A thread that failed to load runs nothing.
+      const state = await pending.catch(() => null);
+      if (!state?.running) continue;
+      const turnProject = state.operationContext?.projectSlug || "";
+      if (!turnProject || turnProject === projectSlug) return true;
+    }
+    return false;
+  }
+
   async function close() {
     serviceState.lifecycle.closed = true;
     // Each thread stops on its own. One that cannot stop cleanly is reported
@@ -358,6 +374,7 @@ function createColleagueTurns({
     send,
     stop,
     wait,
+    runningIn,
     close
   });
 }

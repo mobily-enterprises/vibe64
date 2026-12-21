@@ -73,6 +73,10 @@ function handleStagingUnitOperation(payload = {}) {
     inspectStagingUnit(unitName, owner);
     return;
   }
+  if (action === "stop") {
+    stopStagingUnit(unitName, owner);
+    return;
+  }
   if (action === "remove") {
     removeStagingUnit(unitName, owner);
     return;
@@ -498,6 +502,12 @@ function openUnitRoot(unitRoot = "", rootUid = 0) {
   }
 }
 
+// A staging unit that sleeps: systemd stops it and keeps its unit file and boot target, so install-start, or the
+// next boot, starts it again as it was.
+function stopStagingUnit(unitName = "", owner = {}, run = runRootCommand) {
+  run("systemctl", ["stop", assertValidStagingUnitName(unitName, owner)]);
+}
+
 function removeStagingUnit(unitName = "", owner = {}, unitRoot = helperSystemdUnitRoot()) {
   assertValidStagingUnitName(unitName, owner);
   runRootCommandAllowFailure("systemctl", [
@@ -639,5 +649,6 @@ export {
   relinkSystemdUnits,
   restartManagedServiceUnit,
   runStagingUnit,
-  stopManagedServiceUnit
+  stopManagedServiceUnit,
+  stopStagingUnit
 };

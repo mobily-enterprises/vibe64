@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
-import { configurePlannedRestart } from "@local/vibe64-core/server/plannedRestart";
+import { NO_PLANNED_SLEEP_READINESS, configurePlannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { PLANNED_RESTART_NOTICE_FILE_SETTING } from "@local/vibe64-core/server/plannedRestartNotice";
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
 import { MAIN_CHAT_NOTE_TURN_METADATA_KEY, createMainChatNote } from "./mainChatNote.js";
@@ -31,13 +31,15 @@ function steerOutcome(promise) {
  * @param {import("./types.js").ProjectService} workspace.project
  * @param {object} workspace.sessionAccess the service's session access (serviceSessionAccess.js)
  * @param {string} workspace.systemRoot the editor's own state, where each notice's record is kept
+ * @param {import("@local/vibe64-core/server/plannedRestart").PlannedSleepReadiness} [workspace.plannedSleepReadiness] the
+ *   host's readiness for a planned sleep, which alone lets a sleep's notice refuse crucial operations
  * @param {object} chats
  * @param {object} chats.assistantContext the service's assistant context (serviceAssistantContext.js)
  * @param {import("./types.js").SessionAgentManager} chats.sessionAgent
  * @param {{ sendAgentMessage: Function, startTemporaryConversationTurn: Function }} chats.assistant
  */
 function createServicePlannedRestart(
-  { env, logger, state, project, sessionAccess, systemRoot },
+  { env, logger, state, project, sessionAccess, systemRoot, plannedSleepReadiness = NO_PLANNED_SLEEP_READINESS },
   { assistantContext, sessionAgent, assistant }
 ) {
   const noteMainChat = createMainChatNote({ assistantContext, logger, sendAgentMessage: assistant.sendAgentMessage, sessionAgent });
@@ -45,7 +47,8 @@ function createServicePlannedRestart(
     noticeFile: String(env?.[PLANNED_RESTART_NOTICE_FILE_SETTING] || "").trim(),
     recordsRoot: systemRoot ? path.join(systemRoot, PLANNED_RESTART_RECORDS_DIR) : "",
     logger,
-    startedAtMs: Math.round(performance.timeOrigin)
+    startedAtMs: Math.round(performance.timeOrigin),
+    isSleepReady: notice => plannedSleepReadiness.isSleepReady(notice)
   });
   const warn = (error, fields, message) => logOperationalEvent(logger, "warn", {
     component: "vibe64.planned_restart",

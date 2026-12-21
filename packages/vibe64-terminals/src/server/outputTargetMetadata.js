@@ -1,4 +1,4 @@
-// What a session records about its launched output target and Preview stop, and reading and clearing it.
+// What a session records about its launched output target, Preview stop and Preview sleep, and reading and clearing it.
 
 import { serializeLaunchRestartBaseline } from "./launchRestart.js";
 
@@ -23,6 +23,11 @@ const PREVIEW_STOPPED_METADATA = "output_target_preview_stopped";
 const PREVIEW_STOP_ERROR_METADATA = "output_target_preview_stop_error";
 // Why Vibe64 stopped the Preview itself, in words the Preview shows while it stays stopped; a Start clears it.
 const PREVIEW_STOP_REASON_METADATA = "output_target_preview_stop_reason";
+// When idle cleanup put the running Preview to sleep (an ISO time, else empty), and the public origin its sleeping
+// proxy keeps listening at, so a server restart listens there again. Sleep is no Stop: a Start, a Stop or a wake
+// clears it.
+const PREVIEW_ASLEEP_METADATA = "output_target_preview_asleep";
+const PREVIEW_ASLEEP_ORIGIN_METADATA = "output_target_preview_asleep_origin";
 // The restore a finished browser test leaves waiting for the agent's turn to end (outputTargetPreviewTests.js): the test
 // target it waits over and the person's saved target, as JSON, so a server restart hands that target back.
 const PREVIEW_RESTORE_METADATA = "output_target_preview_restore";
@@ -81,6 +86,33 @@ function previewStopState(metadata = {}) {
 }
 
 /**
+ * Whether idle cleanup left the session's Preview asleep: since when, and the public origin it keeps listening at
+ * ("" for a Preview served on this computer's own port, which a restart cannot keep).
+ * @param {Record<string, string>} [metadata]
+ * @returns {{ asleepSince: string, publicOrigin: string }}
+ */
+function previewSleepState(metadata = {}) {
+  return {
+    asleepSince: String(metadata[PREVIEW_ASLEEP_METADATA] || "").trim(),
+    publicOrigin: String(metadata[PREVIEW_ASLEEP_ORIGIN_METADATA] || "").trim()
+  };
+}
+
+/**
+ * Records the Preview asleep since `asleepSince`, at `publicOrigin`, or, given no time, awake. It never sets stopped.
+ * @param {Vibe64SessionStore} store
+ * @param {string} sessionId
+ * @param {{ asleepSince?: string, publicOrigin?: string }} options
+ */
+async function writePreviewSleepState(store, sessionId, { asleepSince = "", publicOrigin = "" }) {
+  await store.mutateSession(sessionId, async () => {
+    await store.writeMetadataValue(sessionId, PREVIEW_ASLEEP_METADATA, String(asleepSince || ""));
+    await store.writeMetadataValue(sessionId, PREVIEW_ASLEEP_ORIGIN_METADATA, asleepSince ? String(publicOrigin || "") : "");
+  });
+}
+
+/**
+ * Records a Stop, or a Start's end of one; either way the Preview is no longer asleep.
  * @param {Vibe64SessionStore} store
  * @param {string} sessionId
  * @param {object} options
@@ -93,6 +125,8 @@ async function writePreviewStopState(store, sessionId, { stopped, error = "", re
     await store.writeMetadataValue(sessionId, PREVIEW_STOPPED_METADATA, stopped ? "true" : "false");
     await store.writeMetadataValue(sessionId, PREVIEW_STOP_ERROR_METADATA, String(error || ""));
     await store.writeMetadataValue(sessionId, PREVIEW_STOP_REASON_METADATA, String(reason || ""));
+    await store.writeMetadataValue(sessionId, PREVIEW_ASLEEP_METADATA, "");
+    await store.writeMetadataValue(sessionId, PREVIEW_ASLEEP_ORIGIN_METADATA, "");
   });
 }
 
@@ -187,7 +221,9 @@ async function clearLaunchMetadataForTerminal(store, sessionId = "", terminalSes
   if (currentTerminalId !== normalizedTerminalSessionId) {
     return false;
   }
-  const preserveSelection = await store.readMetadataValue(sessionId, PREVIEW_STOPPED_METADATA) === "true";
+  // A stopped or sleeping Preview keeps its saved target for the Start or wake that runs it again.
+  const preserveSelection = await store.readMetadataValue(sessionId, PREVIEW_STOPPED_METADATA) === "true" ||
+    Boolean(String(await store.readMetadataValue(sessionId, PREVIEW_ASLEEP_METADATA) || "").trim());
   return clearLaunchMetadata(store, sessionId, { preserveSelection });
 }
 
@@ -255,10 +291,12 @@ export {
   OUTPUT_METADATA,
   outputTargetFromMetadata,
   previewRestoreFromMetadata,
+  previewSleepState,
   previewStopState,
   savedTargetMetadata,
   writeLaunchMetadata,
   writePreviewRestore,
+  writePreviewSleepState,
   writePreviewStopState,
   writeSavedOutputTarget
 };

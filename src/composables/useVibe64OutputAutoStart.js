@@ -13,9 +13,15 @@ const LAUNCH_STATUS_IDLE_RECOVERY_INITIAL_DELAY_MS = 1200;
 const LAUNCH_STATUS_IDLE_RECOVERY_INTERVAL_MS = 3000;
 const LAUNCH_STATUS_IDLE_RECOVERY_LIMIT = 6;
 
+/** Whether someone can see the page; outside a browser, as in a test, it counts as seen. */
+function documentVisible() {
+  return (globalThis.document?.visibilityState ?? "visible") === "visible";
+}
+
 /**
  * Starting the requested output by itself once the session's outputs have
- * settled: the requested target, or the managed Preview. A recent attempt in
+ * settled and someone can see the page: the requested target, or the managed
+ * Preview, and an asleep Preview once more when it shows. A recent attempt in
  * this tab waits out its cooldown first. While an idle status shows no target
  * yet, the status is refetched a few times, and again when a newer session
  * revision may declare one.
@@ -61,6 +67,10 @@ function useVibe64OutputAutoStart({
     launchStatusIdleRecoveryCount.value >= LAUNCH_STATUS_IDLE_RECOVERY_LIMIT
   ));
   const outputTargetsSettledForAutoStart = ref(false);
+  // Only a tab someone can see starts its Preview by itself (shouldScheduleLaunchAutoStart).
+  const pageVisible = ref(documentVisible());
+  const followPageVisibility = () => { pageVisible.value = documentVisible(); };
+  globalThis.document?.addEventListener("visibilitychange", followPageVisibility);
   let autoStartTimer = 0;
   let autoStartCooldownTimer = 0;
   let scheduledAutoStartKey = "";
@@ -235,6 +245,7 @@ function useVibe64OutputAutoStart({
       key,
       loading: outputTargetsLoadingForAutoStart.value,
       operationBusy: operationBusy.value,
+      pageVisible: pageVisible.value,
       sessionLaunchable: canLoadOutputs.value,
       sessionId: sessionId.value,
       stoppedIntent: previewStoppedIntent.value,
@@ -305,7 +316,8 @@ function useVibe64OutputAutoStart({
     operationBusy.value ? "busy" : "idle",
     resourceAdmissionId.value,
     autoStartTarget.value?.id || "",
-    autoStartCooldownVersion.value
+    autoStartCooldownVersion.value,
+    pageVisible.value ? "page-visible" : "page-hidden"
   ].join("|"), () => {
     const target = autoStartTarget.value;
     const key = `${launchScopeKey.value}:${target?.id || ""}`;
@@ -367,7 +379,13 @@ function useVibe64OutputAutoStart({
     immediate: true
   });
 
+  // A Preview idle cleanup put to sleep starts by itself again, once, as when the tab first showed it: sleep is no Stop.
+  watch(previewState, (state) => {
+    if (state === "asleep") autoStartKey.value = "";
+  });
+
   onBeforeUnmount(() => {
+    globalThis.document?.removeEventListener("visibilitychange", followPageVisibility);
     clearAutoStartTimer();
     clearAutoStartCooldownTimer();
     clearLaunchStatusIdleRecoveryTimer();
