@@ -176,6 +176,10 @@ async function fixture(t, preferences = { mode: "auto" }, {
     listCapabilities: async () => ({ engines: [catalog] }),
     requireAssistantAccessForSelection: async () => {},
     sessionState: async () => ({ turn: { active: false } }),
+    // The running turn's background items (backgroundItems.js) and each stop asked of one, for the tests that give some.
+    backgroundItems: [],
+    stoppedBackgroundItems: [],
+    stopBackgroundTask: async (_sessionId, input) => { agent.stoppedBackgroundItems.push(input.itemId); return { ok: true, stopped: true }; },
     readGoal: async () => ({ goal: null }),
     resolveEphemeralExecutionProfile: async (_scope, input, options) => ({ model: options.assistantSelection.modelId,
       ...defineVibe64AgentExecutionProfileRequest(input), providerId: options.assistantSelection.engineId,
@@ -325,7 +329,7 @@ async function planCommands(f, { checkRunner, planCheckStack, planCheckAnswerBy,
   await commands.bindSession("session-1", { wrapperHostDir: f.context.runtime.stateRoot });
   async function plan(input) {
     const readNative = f.agent.sessionState;
-    f.agent.sessionState = async () => ({ turn: { active: true, id: f.state().turnId } });
+    f.agent.sessionState = async () => ({ turn: { active: true, id: f.state().turnId, backgroundItems: f.agent.backgroundItems } });
     try {
       // As an agent does, a write of the whole Plan or Progress follows a read of every page, whose last gives readThrough.
       const replaces = ["write", "progress-write"].includes(input.operation) && input.readThrough === undefined;
@@ -352,7 +356,7 @@ export async function reportOutcome(f, decision, { progress = true, involved = f
   const state = f.state();
   const plan = involved ? await readWorkPlan(f.context) : null;
   const readNative = f.agent.sessionState;
-  f.agent.sessionState = async () => ({ turn: { active: true, id: state.turnId } });
+  f.agent.sessionState = async () => ({ turn: { active: true, id: state.turnId, backgroundItems: f.agent.backgroundItems } });
   const waits = decision === 'wait' && !Object.hasOwn(extra, 'waitsFor') ? { waitsFor: 'your answer' } : {};
   try {
     return await f.service.recordOutcome('session-1', { messageId: state.messageId, turnId: state.turnId, stage: state.stage,

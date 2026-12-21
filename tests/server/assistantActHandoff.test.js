@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fixture, planCommands, reportOutcome } from "../fixtures/assistantRouting.js";
 import { handActionOver } from "../../packages/vibe64-terminals/src/server/assistantActHandoff.js";
+import { finishedTurnBackgroundNote, stopFinishedTurnBackground } from "../../packages/vibe64-terminals/src/server/backgroundItemStop.js";
 
 // A turn that may only answer (Router's conversation) or only plan, asked to act, hands the request on with
 // `vibe64-helper plan act` instead of refusing it or telling the person to do it themselves: when the turn ends, the
@@ -123,6 +124,39 @@ test("a turn that hands its plan request to Senior and its action on too goes to
   assert.equal(f.sends[1].input.displayMessage, "Senior makes the plan.");
   assert.deepEqual([f.state().resolvedMode, f.state().stage], ["senior", "planning"]);
   assert.equal(f.state().actHandoff, undefined, "the planning turn hands the action on itself once the plan is saved");
+});
+
+// 21 Dec 2026, mercbot-online: Junior ran `plan handoff` three times and said "Senior is making the plan", but its turn
+// held a background `sleep 1700` it had started, and a turn stays open while a background task runs, so the handoff
+// waited for an end that never came and every later message was folded into that turn. A turn that hands its request
+// on, or reports its outcome, is done: Vibe64 stops its background tasks, so none can hold the turn open.
+test("a turn's background tasks never hold its handoff to Senior, its act handoff or its outcome: Vibe64 stops them", async t => {
+  const running = [{ id: "bsleep1", kind: "local_bash", label: "sleep 1700", startedAt: "", status: "running" },
+    { id: "bstopping", kind: "local_bash", label: "npm test", startedAt: "", status: "stopping" }];
+  for (const operation of ["handoff", "act", "outcome"]) {
+    const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+    routed(f, { mode: "junior", reason: operation === "outcome" ? "implementation" : "conversation" });
+    await f.service.send("session-1", accepted, f.context);
+    f.agent.backgroundItems = running;
+    if (operation === "outcome") {
+      await reportOutcome(f, "handoff", { explanation: "Opened the issue." });
+    } else {
+      const { plan } = await planCommands(f);
+      const handed = await plan({ operation });
+      assert.match(handed.message, /Vibe64 stopped this turn's background tasks, which would have held it open: sleep 1700\./u, operation);
+    }
+    assert.deepEqual(f.agent.stoppedBackgroundItems, ["bsleep1"], `${operation}: the running task is stopped, one already stopping is left`);
+  }
+});
+
+test("a background task Vibe64 can't stop is named for the turn to stop itself, and a turn with none hears nothing more", async () => {
+  const agent = { stopBackgroundTask: async (_id, input) => (input.itemId === "stuck" ? { ok: false } : { ok: true, stopped: true }) };
+  const turn = { backgroundItems: [{ id: "sleep", label: "sleep 1700", status: "running" }, { id: "stuck", label: "watch the log", status: "running" }] };
+  const result = await stopFinishedTurnBackground(agent, "session-1", turn, {});
+  assert.deepEqual(result, { stopped: ["sleep 1700"], unstopped: ["watch the log"] });
+  assert.equal(finishedTurnBackgroundNote(result), " Vibe64 stopped this turn's background tasks, which would have held it open: sleep 1700." +
+    " Stop these background tasks yourself before you end, or they hold your turn open: watch the log.");
+  assert.equal(finishedTurnBackgroundNote(await stopFinishedTurnBackground(agent, "session-1", { backgroundItems: [] }, {})), "");
 });
 
 test("a task and a turn that may act hand nothing on with plan act; a turn that may only answer may", async () => {

@@ -3445,6 +3445,16 @@ outcomes. A plan handoff of the same turn wins and drops the act handoff: the
 planning turn hands the action on itself once the plan is saved. A stopped or
 failed turn never uses it.
 
+Each of these is acted on once its turn ends, and an engine keeps a turn open
+while a background task it started runs. So the routing's `handPlanToSenior`,
+`handActionOn` and `recordOutcome` (`endingTurn` in `assistantRouting.js`)
+stop the turn's running background items as soon as they are recorded
+(`stopFinishedTurnBackground` in `backgroundItemStop.js`). The answer names
+what was stopped, and any item that couldn't be, for the turn to stop itself.
+On 21 Dec 2026 in mercbot-online a background `sleep 1700` held Junior's
+handoff to Senior for over ten minutes, and every later message was folded
+into that turn.
+
 A plan stays in Implementation until every item is built. Its implementing
 turn reports the plan finished: handoff, or Senior's own complete, from an
 implementation turn on the active involved plan in Auto or in a Main chat

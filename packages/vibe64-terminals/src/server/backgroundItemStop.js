@@ -84,4 +84,39 @@ async function stopMainBackgroundItem({ conversationRuntime, provider, context, 
   }
 }
 
-export { stopMainBackgroundItem };
+/**
+ * Stops the background items still running in a turn that has handed its request on or reported its outcome. Such a turn
+ * is done, but an engine keeps a turn open while any of its background tasks runs, so one it left behind (21 Dec 2026,
+ * mercbot-online: a `sleep 1700` wait timer) held the turn, the handoff waited for its end, and every later message was
+ * folded into it. An item already stopping is left to finish stopping. Each label is the item's own (backgroundItems.js).
+ * @param {{ stopBackgroundTask: (sessionId: string, input: { itemId: string }, options: object) => Promise<{ ok?: boolean }> }} agent
+ * @param {string} sessionId
+ * @param {{ backgroundItems?: Array<{ id: string, label: string, status: string }> } | null | undefined} turn
+ * @param {object} context the call's trusted context
+ * @returns {Promise<{ stopped: string[], unstopped: string[] }>}
+ */
+async function stopFinishedTurnBackground(agent, sessionId, turn, context) {
+  const stopped = [];
+  const unstopped = [];
+  for (const item of turn?.backgroundItems || []) {
+    if (item.status !== "running") continue;
+    const label = item.label || item.id;
+    const answer = await agent.stopBackgroundTask(sessionId, { itemId: item.id }, context).catch(() => ({ ok: false }));
+    (answer?.ok === false ? unstopped : stopped).push(label);
+  }
+  return { stopped, unstopped };
+}
+
+/**
+ * What the turn that handed on hears of its background tasks: those Vibe64 stopped, and those it couldn't, which the
+ * turn stops itself so its handoff isn't held.
+ * @param {{ stopped?: string[], unstopped?: string[] }} result
+ */
+function finishedTurnBackgroundNote({ stopped = [], unstopped = [] } = {}) {
+  return [
+    stopped.length ? ` Vibe64 stopped this turn's background tasks, which would have held it open: ${stopped.join("; ")}.` : "",
+    unstopped.length ? ` Stop these background tasks yourself before you end, or they hold your turn open: ${unstopped.join("; ")}.` : ""
+  ].join("");
+}
+
+export { finishedTurnBackgroundNote, stopFinishedTurnBackground, stopMainBackgroundItem };

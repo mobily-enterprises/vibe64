@@ -8,6 +8,7 @@ import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { assistantModeLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { PLAN_CHANGING_ROLES, assistantPlanHandsOff, assistantPlanRole } from "./assistantRoutingRequests.js";
+import { finishedTurnBackgroundNote } from "./backgroundItemStop.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 
@@ -50,10 +51,11 @@ function assistantPlanHandoffNotice(request) {
 async function handPlanOver({ sessionId, request, handPlanToSenior }) {
   if (assistantPlanHandsOff(request)) {
     const handoff = { messageId: request.messageId, turnId: request.turnId, operation: "handoff" };
-    await handPlanToSenior(sessionId, handoff, { vibe64User: request.submittedBy || null });
+    const handed = await handPlanToSenior(sessionId, handoff, { vibe64User: request.submittedBy || null });
     return {
       handedTo: "senior",
-      message: "Senior makes the plan in its own turn as soon as yours ends. End your turn now with one short line saying Senior is making the plan."
+      message: "Senior makes the plan in its own turn as soon as yours ends. End your turn now with one short line saying Senior is making the plan." +
+        finishedTurnBackgroundNote(handed)
     };
   }
   if (["junior", "custom"].includes(request?.mode)) {
@@ -125,8 +127,9 @@ async function refusedPlanChange({ sessionId, request, input, error, handPlanToS
   }
   if (error?.code !== "vibe64_work_plan_senior_required") return error;
   if (assistantPlanHandsOff(request)) {
+    let handed;
     try {
-      await handPlanToSenior(sessionId, {
+      handed = await handPlanToSenior(sessionId, {
         messageId: request.messageId,
         turnId: request.turnId,
         operation: input.operation
@@ -145,7 +148,8 @@ async function refusedPlanChange({ sessionId, request, input, error, handPlanToS
       "Senior makes this plan change: in Auto, Vibe64 hands this request to Senior's planning turn as soon as your " +
         "turn ends, and Senior writes the plan from the request and the conversation. Nothing was saved. Next time, " +
         "run vibe64-helper plan handoff instead of writing a plan. End your turn now with one short line saying Senior " +
-        "is making the plan; do not ask the person to switch modes or to ask Senior, and do not repeat the plan command.",
+        "is making the plan; do not ask the person to switch modes or to ask Senior, and do not repeat the plan command." +
+        finishedTurnBackgroundNote(handed),
       "vibe64_work_plan_handed_to_senior",
       { status: 409 }
     );

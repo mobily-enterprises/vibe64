@@ -16,6 +16,7 @@ import { NO_WRITES_WHILE_ASSISTANT_WORKS } from "./writesWhileAssistantWorks.js"
 import { NO_SERVER_RUN } from "./turnInterruptions.js";
 import { compactionOutcomeInstructions, read, worksInParallel } from "./assistantRoutingRequests.js";
 import { withSteerReplyRequest } from "./steerReplies.js";
+import { stopFinishedTurnBackground } from "./backgroundItemStop.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -227,6 +228,21 @@ function createAssistantRouting({
     return compactionOutcomeInstructions(await read(context.runtime.store, sessionId), context.session.metadata);
   }
 
+  /**
+   * What a turn that hands its request on (plan handoff, plan act) or reports its outcome leaves running is stopped: each
+   * is acted on once the turn ends, and an engine keeps a turn open while any background task it started runs (21 Dec
+   * 2026, mercbot-online: a `sleep 1700` held Junior's handoff to Senior, and every later message was folded into that
+   * turn). The answer carries what was stopped, and what wasn't, for the turn to stop itself (backgroundItemStop.js).
+   */
+  function endingTurn(record) {
+    return async (sessionId, input, options) => {
+      const answer = await record(sessionId, input, options);
+      const context = await open(sessionId, options);
+      const native = await agent.sessionState(sessionId, context);
+      return { ...answer, ...await stopFinishedTurnBackground(agent, sessionId, native?.turn, context) };
+    };
+  }
+
   /** Shows a Master pass's new live page in the session's chat (planFinish's masterPassPageShown). */
   async function noteMasterPassPage(sessionId, page) {
     return planFinish.masterPassPageShown(await open(sessionId), page);
@@ -241,9 +257,9 @@ function createAssistantRouting({
     cancelMessage: cancellation.cancelMessage,
     isCancelled: cancellation.isCancelled,
     inspectDelivery: cancellation.inspectDelivery,
-    recordOutcome: outcomes.recordOutcome,
-    handPlanToSenior: outcomes.handPlanToSenior,
-    handActionOn: outcomes.handActionOn,
+    recordOutcome: endingTurn(outcomes.recordOutcome),
+    handPlanToSenior: endingTurn(outcomes.handPlanToSenior),
+    handActionOn: endingTurn(outcomes.handActionOn),
     startPlan: outcomes.startPlan,
     afterTurn: outcomes.afterTurn,
     prepareGoal: goals.prepareGoal,

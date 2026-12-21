@@ -6,6 +6,7 @@
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { assistantModeLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantActHandsOn } from "./assistantRoutingRequests.js";
+import { finishedTurnBackgroundNote } from "./backgroundItemStop.js";
 
 // The acting turn's lead: what the person asked for, from their request and the conversation, and nothing more.
 const ASSISTANT_ACT_HANDOFF_MESSAGE = [
@@ -36,10 +37,12 @@ function assistantActHandoffNotice(request) {
  */
 async function handActionOver({ sessionId, request, handActionOn }) {
   if (assistantActHandsOn(request)) {
-    await handActionOn(sessionId, { messageId: request.messageId, turnId: request.turnId }, { vibe64User: request.submittedBy || null });
+    const handoff = { messageId: request.messageId, turnId: request.turnId };
+    const handed = await handActionOn(sessionId, handoff, { vibe64User: request.submittedBy || null });
     return {
       handedTo: "implementation",
-      message: "Vibe64 continues this request in a turn that may act as soon as yours ends. Do nothing yourself: end your turn now with one short line saying the work starts now."
+      message: "Vibe64 continues this request in a turn that may act as soon as yours ends. Do nothing yourself: end your turn now with one short line saying the work starts now." +
+        finishedTurnBackgroundNote(handed)
     };
   }
   throw vibe64Error(
