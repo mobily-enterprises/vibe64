@@ -4,7 +4,9 @@
 // (readCoverage/readCoverage.js), from what the session's agents and the run's helper agents (those whose brief carries
 // its `Deep run:` line) actually received, judged against the working tree as it is now, so a file changed since its
 // read is read again. The gate keeps its own rules: a part is ticked (`[~]` or `[x]`) only while every one of its files
-// is read in full, and only the person accepts a part as it is, with a reason the plan shows.
+// is read in full, and only the person accepts a part as it is, with a reason the plan shows. A run since a commit keeps
+// its changed ranges where they were when it started, as its plan names them, and follows each to where the lines are
+// now through Git's diff from the commit it started at (`startCommit`), so the run's own fixes never move a range away.
 //
 // A record from release 26 has no window: its reads count from when it started. A record written now still carries the
 // marker's cursors where release 26 reads its own (`reads`), with no reads of its own (`observations`), so release 26
@@ -17,6 +19,7 @@ import { planError } from "./assistantWorkPlanFiles.js";
 import { assignPartFiles, parseDeepRunPlan, partKey } from "./deepRunParts.js";
 import { deepRunInventory, parseRangeEntry, projectSourceFile } from "./deepRunInventory.js";
 import { createReadCoverage, markerCursors } from "./readCoverage/readCoverage.js";
+import { sourceGit } from "./readCoverage/sourceGit.js";
 
 const RECORD_NAME = "deep-run.json";
 // How many files a refusal names before it says how many more.
@@ -91,11 +94,16 @@ async function startRecord(plan, sources, coverage) {
   }
   const startedAt = new Date().toISOString();
   const marker = await coverage.mark();
+  // Where a run since a commit's ranges are: the commit its source is at now (none in a source with no commit yet).
+  const startCommit = plan.scope.kind === "since"
+    ? (await (sources.git || sourceGit)(sources.sourceRoot, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).catch(() => "")).trim()
+    : "";
   return {
     schemaVersion: 2,
     request: plan.request,
     scope: plan.scope,
     startedAt,
+    ...(startCommit ? { startCommit } : {}),
     ...await deepRunInventory({
       sourceRoot: sources.sourceRoot,
       connectedRoots: sources.connectedRoots,
@@ -159,16 +167,61 @@ async function partFiles(plan, record, sources) {
   return assigned.files;
 }
 
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gmu;
+
+/**
+ * Where a file's lines at the run's start commit are now: Git's diff from that commit to the working tree, as a map of
+ * an old line to its line now. A line Git changed maps to the edge of what replaced it, so a range ending in a change
+ * takes it whole; null for a file that was not in that commit, whose lines cannot be followed.
+ * @returns {Promise<((line: number, edge: "start" | "end") => number) | null>}
+ */
+async function lineMap(sourceRoot, git, commit, file) {
+  const known = await git(sourceRoot, ["cat-file", "-e", `${commit}:${file}`]).then(() => true, () => false);
+  if (!known) return null;
+  const diff = await git(sourceRoot, ["diff", "--no-color", "--no-ext-diff", "-U0", commit, "--", file]);
+  const hunks = [...diff.matchAll(HUNK)].map((match) => ({
+    from: Number(match[1]),
+    count: match[2] === undefined ? 1 : Number(match[2]),
+    to: Number(match[3]),
+    added: match[4] === undefined ? 1 : Number(match[4])
+  }));
+  return (line, edge) => {
+    let shift = 0;
+    for (const hunk of hunks) {
+      // An insertion (count 0) comes after its line; a change covers count lines from its first.
+      const last = hunk.count ? hunk.from + hunk.count - 1 : hunk.from;
+      if (hunk.count ? last < line : hunk.from < line) {
+        shift += hunk.added - hunk.count;
+      } else if (hunk.count && hunk.from <= line) {
+        if (edge === "start") return hunk.added ? hunk.to : hunk.to + 1;
+        return hunk.added ? hunk.to + hunk.added - 1 : hunk.to;
+      } else {
+        break;
+      }
+    }
+    return line + shift;
+  };
+}
+
 /**
  * Each part's counts, as the plan shows them, and the read coverage they come from: a file counts once read in full,
  * as it is in the working tree, by the session's agent or a helper whose brief carries the run's request, since the
  * run started; a file no longer in the working tree (the run deleted it) needs no read.
  */
-async function partCounts(plan, files, record, coverage) {
+async function partCounts(plan, files, record, coverage, sources) {
   const all = [...new Set([...files.values()].flat())];
   const paths = [...new Set(all.map((entry) => parseRangeEntry(entry)?.path ?? entry))];
   const covered = await coverage.read({ files: paths, since: runWindow(record), agents: { briefIncludes: record.request } });
   const byPath = new Map(covered.files.map((file) => [file.path, file]));
+  // The run's changed ranges, followed from where they were at its start to where they are now.
+  const maps = new Map();
+  if (record.startCommit && sources) {
+    const changed = [...new Set(record.inventory.map((entry) => parseRangeEntry(entry)?.path).filter(Boolean))];
+    await Promise.all(changed.filter((file) => byPath.get(file)?.exists).map(async (file) => {
+      maps.set(file, await lineMap(sources.sourceRoot, sources.git || sourceGit, record.startCommit, file));
+    }));
+  }
+  const inventory = new Set(record.inventory);
   // A file the run deleted has nothing left to read: it is never missing. A range counts once every line of it, as the
   // file is now (a range past its end ends there), was read; a whole file once it was read in full.
   const read = (entry) => {
@@ -176,8 +229,11 @@ async function partCounts(plan, files, record, coverage) {
     const file = byPath.get(range ? range.path : entry);
     if (!file?.exists) return true;
     if (!range) return file.status === "full";
-    const end = Math.min(range.end, file.lines);
-    return (file.linesRead || []).some(([start, last]) => start <= range.start && last >= end) || range.start > end;
+    const map = inventory.has(entry) ? maps.get(range.path) : null;
+    const from = map ? map(range.start, "start") : range.start;
+    // A range whose lines the run deleted has nothing left to read.
+    const end = Math.min(map ? map(range.end, "end") : range.end, file.lines);
+    return (file.linesRead || []).some(([start, last]) => start <= from && last >= end) || from > end;
   };
   const parts = plan.parts.map((part) => {
     const list = files.get(part);
@@ -287,7 +343,7 @@ async function gateDeepRunChange({ operation, current, nextText, directory, sour
   if (record && record.request !== next.request) record = null;
   record ||= await startRecord(next, sources, coverage);
   const files = await partFiles(next, record, sources);
-  const { parts: counts, covered } = await partCounts(next, files, record, coverage);
+  const { parts: counts, covered } = await partCounts(next, files, record, coverage, sources);
   // The marks before this change, by part: a part the change makes, or reshapes, starts unticked.
   const marks = new Map((before?.parts || []).map((part) => [partKey(part), part.mark]));
   const rising = counts.filter((part, index) => part.mark > (marks.get(partKey(next.parts[index])) ?? 0));
@@ -325,7 +381,7 @@ async function deepRunStatus(current, directory, loadSources) {
     return { request: plan.request, scope: record.scope, inventory: record.inventory.length, problem: error.message, parts: [] };
   }
   await writeRecord(directory, record);
-  const { parts, covered } = await partCounts(plan, files, record, coverage);
+  const { parts, covered } = await partCounts(plan, files, record, coverage, sources);
   return {
     request: plan.request,
     scope: record.scope,
@@ -354,7 +410,7 @@ async function acceptDeepRunPart(current, directory, { item, reason, by }, loadS
   const files = await partFiles(plan, record, sources);
   const part = plan.parts.find((entry) => entry.item === item);
   if (!part) throw planError("That checklist item is not one of the deep run's parts.", "vibe64_deep_run_part_missing");
-  const { parts: [counts] } = await partCounts({ ...plan, parts: [part] }, files, record, coverage);
+  const { parts: [counts] } = await partCounts({ ...plan, parts: [part] }, files, record, coverage, sources);
   const at = new Date().toISOString();
   const acceptance = { key: counts.key, title: part.title, reason, by, at };
   record.accepted = [...record.accepted.filter((entry) => entry.key !== counts.key), acceptance];

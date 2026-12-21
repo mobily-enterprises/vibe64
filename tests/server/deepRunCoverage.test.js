@@ -47,7 +47,9 @@ const PLAN = [
 const git = async (root, args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
 
 // leavesOut: the session's real choice of what a run leaves out, asked of Genesis (deepRunSources.js).
-async function fixture(t, { files = FILES, unmeasured = [], plan = PLAN, leavesOut = false, requestText = "Run every pass deeply.", changes = null } = {}) {
+// committed: the source's files are its first commit, as a session's are, before the run starts.
+async function fixture(t, { files = FILES, unmeasured = [], plan = PLAN, leavesOut = false, requestText = "Run every pass deeply.", changes = null,
+  committed = false } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-deep-run-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const sessionId = "deep-run-session";
@@ -58,6 +60,10 @@ async function fixture(t, { files = FILES, unmeasured = [], plan = PLAN, leavesO
     await writeFile(path.join(source, name), text);
   }
   execFileSync("git", ["init", "-q", source]);
+  if (committed) {
+    execFileSync("git", ["-C", source, "add", "-A"]);
+    execFileSync("git", ["-C", source, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "start"]);
+  }
   const context = { session: { sessionId }, runtime: { store: {
     paths: () => ({ sessionRoot: path.join(root, sessionId), conversationsRoot: path.join(root, sessionId, "conversations") })
   } } };
@@ -456,4 +462,27 @@ test("a run since a commit cuts a range at its file's end and lets a part read a
   await assert.rejects(f.tick(1), /1 of 2 range\(s\) not read with every line: `src\/server\/users\.js:1-1`/u);
   await f.read("src/server/users.js");
   await f.tick(1);
+});
+
+// 21 Dec 2026: a run since a commit keeps its plan's `Files:` lines as they were when it started (BeePollen's plan stays
+// the one the run uses), while its own fixes move the lines below them. A range counts as read once the reads cover where
+// its lines are now, mapped through Git's diff from the commit the run started at; reads of where they were do not.
+test("a run since a commit follows its ranges to where its own changes moved them", async (t) => {
+  const f = await fixture(t, { plan: sincePlan("`src/client/app.js:1-12`, `src/client/app.js:30-40`"), requestText: `Run ${SINCE_REQUEST}`,
+    changes: SINCE_CHANGES, committed: true });
+  const app = await content(f, "src/client/app.js");
+  const lines = app.split("\n");
+  // The run's fix adds five lines after line 20 and rewrites line 35, then commits: range 30-40 is now 35-45.
+  lines.splice(34, 1, "const line35 = 'fixed';");
+  lines.splice(20, 0, ...Array.from({ length: 5 }, (_, index) => `const added${index + 1} = true;`));
+  await writeFile(path.join(f.source, "src/client/app.js"), lines.join("\n"));
+  execFileSync("git", ["-C", f.source, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "fix"]);
+  await f.read("src/client/app.js", { start: 1, limit: 12 });
+  // Lines 30-40 of the file now are not the range's lines.
+  await f.read("src/client/app.js", { start: 30, limit: 11 });
+  await assert.rejects(f.tick(1), /1 of 2 range\(s\) not read with every line: `src\/client\/app\.js:30-40`/u);
+  await f.read("src/client/app.js", { start: 35, limit: 11 });
+  await f.tick(1);
+  const [client] = (await f.status()).parts;
+  assert.deepEqual([client.files, client.readInFull, client.missing], [2, 2, 0]);
 });
