@@ -2719,8 +2719,10 @@ Stop beside it while the turn Pause let finish still runs. Working and Checking
 rows keep Stop and add Pause (Stop: end the turn now, leaving the plan waiting;
 Pause: hold the plan once what runs finishes). Pause and Resume show only where
 the person may act on the chat's plan (`planControls`: the owner's Main chat, a
-lesson's and Fix it with AI's too, with no goal holding it). A half-built plan
-with no record offers Implement plan. Anything the AI needs from the person (an
+lesson's and Fix it with AI's too, with no goal holding it). A plan with no
+record offers Implement plan, built or not, whatever request came last, and a
+question beside a plan not yet approved keeps Implement plan as its action
+(21 Dec 2026, mobilynet: every stop shows its action). Anything the AI needs from the person (an
 answer, an OK, a choice) must be a numbered question; a `wait` is only for
 something outside the chat (another session's commit, a deploy finishing, a
 test machine, a release). A failed final check's automatic fix never waits:
@@ -4208,8 +4210,14 @@ retains the pending action name so its button immediately reports Starting,
 Pausing, Resuming or Checking until delivery settles; duplicate submissions and Stop
 are disabled during that submission.
 
-An Auto plan not yet approved (Plan ready, nothing built) offers View plan and
-Implement plan once what answered since has ended. View plan opens the existing viewer. Implement plan sends a
+A plan not yet approved (Plan ready, nothing built) offers View plan and
+Implement plan once what answered since has ended, in an Auto, Senior or Junior
+chat (`approvable`; a Custom chat's model only reads a plan, and refuses it,
+`plan_requires_role`). In a Senior or Junior Main chat it starts the plan's
+implementation on that role, as Resume does there, never through Router (21
+Dec 2026, mobilynet: a Senior chat's saved plan read "Plan ready: approve it"
+with no way to approve it); a lesson's still goes on in Auto
+(`plan_requires_auto`). View plan opens the existing viewer. Implement plan sends a
 new ordinary human message through the retained conversation owner, without
 consuming the composer draft, and supplies the existing planRevision contract.
 That explicit input chooses implementation deterministically (Junior unless the

@@ -38,7 +38,8 @@ test("a request that ended has no Continue at any stage: Check delivery and Impl
   const unapproved = { ...implementing, built: 0 };
   assert.deepEqual(next({ request: planning, step: unapproved, mode: "auto", busy: "turn" }).primary,
     { kind: "implement", label: "Implement plan", enabled: false, waits: "available when this answer ends", progress: "" });
-  assert.equal(next({ request: planning, step: unapproved, mode: "senior" }).primary, null, "a direct chat's approval is a message");
+  // A Senior or Junior chat's plan is approved the same way (21 Dec 2026, mobilynet: its approval was only a message).
+  assert.equal(next({ request: planning, step: unapproved, mode: "senior" }).primary?.kind, "implement", "a direct chat's plan has Implement plan too");
   // A pressed action shows its own progress, not a wait.
   assert.equal(next({ request: planning, step: unapproved, mode: "auto", pendingAction: "implement" }).primary.progress, "Starting…");
   assert.equal(next({ request: request("review", "uncertain"), pendingAction: "check" }).primary.progress, "Checking…");
@@ -142,9 +143,20 @@ test("decisions come first: questions and Implement plan; a finished plan asks n
     assert.deepEqual([card.state, card.supporting, card.primary?.kind, card.primary?.enabled], ["plan-ready",
       "Implement plan starts Replies join their thread.", "implement", true], label);
   }
-  // Not while that answer runs, nor in a direct chat (whose approval is a message), nor once the plan is finished.
+  // Not while that answer runs, nor in a Custom chat (whose model only reads a plan), nor once the plan is finished.
   assert.notEqual(next({ request: { ...awaiting, status: "working" }, step: unstarted, mode: "auto", busy: "turn" })?.state, "plan-ready");
-  assert.notEqual(next({ request: awaiting, step: unstarted, mode: "senior" })?.state, "plan-ready");
+  assert.equal(next({ request: awaiting, step: unstarted, mode: "custom", planControls: true })?.primary ?? null, null);
+  // 21 Dec 2026, mobilynet: a plan saved in a Senior chat read "Plan ready: approve it to start …" with no Implement
+  // anywhere. Every stop shows its action: a Senior or Junior chat's plan, one with no request of its own (or one that
+  // isn't the plan's), and one whose AI asked a question beside it all offer Implement plan.
+  for (const mode of ["senior", "junior"]) {
+    assert.deepEqual([next({ request: awaiting, step: unstarted, mode }).state, next({ request: awaiting, step: unstarted, mode }).primary?.kind],
+      ["plan-ready", "implement"], mode);
+  }
+  const bare = next({ step: unstarted, mode: "auto", planControls: true });
+  assert.deepEqual([bare.headline, bare.primary?.kind, bare.primary?.enabled], ["Plan ready: approve it to start Replies join their thread", "implement", true]);
+  const asking = next({ request: awaiting, step: unstarted, mode: "auto", planControls: true, questions: 1 });
+  assert.deepEqual([asking.state, asking.primary?.kind], ["needs-you", "implement"]);
   assert.notEqual(next({ request: awaiting, step: { step: "completed" }, mode: "auto" })?.state, "plan-ready");
   const asked = { messageId: "finished-plan", status: "complete", stage: "review", workflow: true, delivery: "accepted",
     resolvedMode: "senior", wholeChecks: { status: "asked", plan: "Threads" } };
@@ -180,15 +192,16 @@ test("with nothing waiting, a plan's line is a fact with no action; a goal waits
 });
 
 // 7 Dec 2026: a plan not running with items built (an older editor's half-built plan, or one whose record a failed
-// archive cleared) showed no way on. Since 15 Dec 2026 it goes on with Implement plan, never Retry.
-test("a plan not running with items built and no record offers Implement plan; one nothing built waits for its approval", () => {
+// archive cleared) showed no way on. Since 15 Dec 2026 it goes on with Implement plan, never Retry; and since 21 Dec 2026
+// so does one nothing of which is built, whatever request came last (mobilynet: no Implement anywhere).
+test("a plan not running and no record offers Implement plan, built or not", () => {
   for (const step of [{ ...implementing }, built]) {
     const ready = next({ step, planControls: true });
     assert.deepEqual([ready.state, ready.primary], ["plan", { kind: "implement", label: "Implement plan", enabled: true, waits: "", progress: "" }], step.step);
     assert.equal(next({ step, planControls: false }).primary, null, `${step.step}: not where the chat can't go on with it`);
     assert.equal(next({ step, planControls: true, busy: "message" }).primary.enabled, false);
   }
-  assert.equal(next({ step: { ...implementing, built: 0 }, planControls: true }).primary, null);
+  assert.equal(next({ step: { ...implementing, built: 0 }, planControls: true }).primary?.kind, "implement");
 });
 
 test("what runs is a fact with Stop, and Pause beside it while a plan works or checks; the precedence keeps one step", () => {

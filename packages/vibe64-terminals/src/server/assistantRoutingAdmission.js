@@ -241,6 +241,19 @@ function requestInput(input) {
 }
 
 /**
+ * Where Implement plan can't start the plan, refused, saying how to go on. It starts it in Main chat on its own role too,
+ * Senior or Junior, as Resume and the person's message carry it on there (21 Dec 2026, mobilynet: a Senior chat's new
+ * plan read "Plan ready: approve it" with no way to approve it). A Custom chat's model only reads a plan, and a plan in
+ * a chat that doesn't review it (a lesson's) goes on in Auto.
+ * @param {string} mode the chat's mode
+ * @param {boolean} reviewsPlan the chat's requests review their plan
+ */
+function refuseImplementPlan(mode, reviewsPlan) {
+  if (mode === "custom") throw notSent("A Custom chat's model only reads a plan: choose Auto, Senior or Junior to implement it.", "vibe64_assistant_routing_plan_requires_role");
+  if (mode !== "auto" && !reviewsPlan) throw failure("Choose Auto to implement its plan. Direct roles work from your message.", "vibe64_assistant_routing_plan_requires_auto");
+}
+
+/**
  * What the plan's next turn at its unfinished implementation asks, when the person's message carries the plan on, or
  * their Resume: the plan's own implementation, at its revision in Auto as Implement plan sends it, led by the person's
  * words (PERSONS_MESSAGE_FIRST), which the chat shows as theirs. Resume has no words to answer.
@@ -832,7 +845,7 @@ function createAssistantRoutingAdmission({
         // chat only notes it, and an unreadable one is none there.
         const plan = mode === "auto" ? await readWorkPlan(context)
           : finishes || planStep ? await readWorkPlan(context).catch(() => null) : null;
-        if (hasPlanRevision && mode !== "auto") throw failure("Choose Auto to implement its plan. Direct roles work from your message.", "vibe64_assistant_routing_plan_requires_auto");
+        if (hasPlanRevision) refuseImplementPlan(mode, ownFinishes);
         if (hasPlanRevision && (!plan || plan.status !== "active" || plan.revision !== input.planRevision)) {
           throw failure("The active plan changed. Read the current plan before sending your request.", "vibe64_assistant_routing_plan_changed");
         }
@@ -859,7 +872,7 @@ function createAssistantRoutingAdmission({
           ...(reviewing ? { planReview: true } : {}),
           reason: explicitTask || passesRun || suiteRun || reviewing ? "review" : checks ? "implementation" : answersFirst ? "conversation" : "",
           reviewsPlan: finishes,
-          workPlan: mode === "auto" || planStep ? plan : null,
+          workPlan: mode === "auto" || planStep || hasPlanRevision ? plan : null,
           schemaVersion: ASSISTANT_ROUTING_REQUEST_SCHEMA,
           observedSelection: selection,
           configuration: pinnedGoal?.configuration || { revision: saved.revision, owner: saved.owner, nonOwner: saved.nonOwner },

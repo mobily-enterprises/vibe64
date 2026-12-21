@@ -6,7 +6,7 @@ import path from "node:path";
 
 import test from "node:test";
 
-import { __testables, readWorkPlan, readWorkPlanPage, manageWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { __testables, readPlanState, readWorkPlan, readWorkPlanPage, manageWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 
 import { codexAuthMarkerPath } from "@local/vibe64-core/server/codexAuthState";
 
@@ -24,6 +24,7 @@ import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/ser
 import { VIBE64_CODEX_ATTACHMENTS_ROOT_ENV, withUploadedAgentAttachment } from "../../packages/vibe64-terminals/src/server/codexAttachments.js";
 
 const request = { messageId: "request-1", message: "Yes, implement it.", submissionKind: "send" };
+const fields = (record, names) => Object.fromEntries(names.map((name) => [name, record?.[name]]));
 // Automatic save on: nothing runs after a turn that completes no plan, and no pass ever runs by itself.
 const AUTO_SAVE_ON = { autoSave: true };
 
@@ -139,11 +140,20 @@ for (const mode of ["senior", "junior"]) {
       else assert.ok((await lstat(file)).isDirectory());
     });
   }
-  test(`a stale Implement action cannot pull direct ${mode} into Auto's workflow`, async (t) => {
+  // 21 Dec 2026, mobilynet: a plan saved in a direct chat read "Plan ready: approve it" with no way to approve it.
+  // Implement plan starts it on the chat's own role, as Resume carries a plan on there, never through Auto's Router.
+  test(`Implement plan starts the plan's implementation in direct ${mode}, on its own role`, async (t) => {
     const f = await fixture(t, { mode });
-    await assert.rejects(f.service.send("session-1", { ...request, planRevision: (await readWorkPlan(f.context)).revision }, f.context), /Choose Auto to implement/);
-    assert.equal(f.sends.length, 0);
-    assert.equal(f.helperCalls(), 0);
+    const plan = await readWorkPlan(f.context);
+    await f.service.send("session-1", { ...request, planRevision: plan.revision }, f.context);
+    assert.equal(f.helperCalls(), 0, "no Router");
+    assert.equal(f.sends.length, 1);
+    assert.deepEqual([f.state().stage, f.state().planInvolved, f.state().resolvedMode, f.sends[0].selection.modelId],
+      ["implementation", true, mode, f.assignments[mode].modelId]);
+    // The person's words go to the chat's own role, as the plan's implementation stage.
+    assert.match(f.sends[0].input.message, /Workflow stage: implementation\./u);
+    assert.match(f.sends[0].input.message, /Yes, implement it\./u);
+    assert.deepEqual(fields(await readPlanState(f.context), ["on", "phase"]), { on: true, phase: "building" });
   });
 }
 

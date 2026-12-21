@@ -424,8 +424,10 @@ in Main chat to reopen the desired archive, identifying its title and date.
 Creating a new plan starts fresh Progress; it does not inherit the previous artifact's evidence. Reopening an archive retains that archive's exact Progress, including when it replaces another current plan.
 If this replaces a current plan, Senior identifies which paired artifact will be archived
 and confirms your choice unless you already authorized replacement. To implement
-an active plan, explicitly request it in chat or select **Implement plan** in the
-waiting Auto Planning notice. The viewer itself has no Implement button.
+an active plan, explicitly request it in chat or select **Implement plan** on the
+card above the message box, which offers it whenever a saved plan waits for
+approval, in an Auto, Senior or Junior chat (that chat's role implements it). The
+viewer itself has no Implement button.
 
 ## Loading, errors and Colleague assistance
 

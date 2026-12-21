@@ -19,7 +19,8 @@ const PAUSED = "Paused · 3 of 6 built";
 // The plan's record (plans/state.json, schemaVersion 2): on, building, and waiting only when it can't go on by itself.
 const record = (fields: object = {}) => ({ schemaVersion: 2, on: true, phase: "building", at: new Date().toISOString(), ...fields });
 const WAITING = record({ waiting: { kind: "question", why: "the AI asked you something", message: "" } });
-const step = (planState: object) => ({ step: "implementation", items: 6, built: 3, tested: 3, working: [], ready: [], blocked: [], waiting: [], planState });
+const step = (planState: object | null, built = 3) => ({ step: "implementation", items: 6, built, tested: built, working: [],
+  ready: built ? [] : [{ item: 1, title: "A build of an own release" }], blocked: [], waiting: [], planState });
 // The reads an open session's page makes beyond mockDirectChatSession's, answered as a ready session (as
 // session-idle-quiet.spec.ts answers them).
 const SESSION_READS = [
@@ -47,13 +48,15 @@ const SESSION_READS = [
     previewTarget: { ...idlePreview, label: "Preview", targetHref: "" } }]
 ] as const;
 
-function planRead(planState: object) {
-  const text = "Status: active\n# Threads report\n\n- [x] Item 1\n- [x] Item 2\n- [x] Item 3\n- [ ] Item 4\n- [ ] Item 5\n- [ ] Item 6\n";
-  const current = { title: "Threads report", status: "active", revision: "a".repeat(64), progressRevision: "b".repeat(64), step: step(planState),
+function planRead(planState: object | null) {
+  // No record: a plan saved and not approved yet, nothing of it built.
+  const built = planState ? 3 : 0;
+  const text = "Status: active\n# Threads report\n\n" + Array.from({ length: 6 }, (_, index) => `- [${index < built ? "x" : " "}] Item ${index + 1}`).join("\n") + "\n";
+  const current = { title: "Threads report", status: "active", revision: "a".repeat(64), progressRevision: "b".repeat(64), step: step(planState, built),
     updatedAt: new Date().toISOString(), updatedHow: "updated", changedSince: { files: 0, more: false } };
   const total = Array.from(text).length;
   return { ok: true, sessionId: directChatSessionId, available: true, status: "active", title: current.title, revision: current.revision,
-    built: 3, checked: 3, total: 6, archiveId: "", current, history: [], text, progressRevision: current.progressRevision,
+    built, checked: built, total: 6, archiveId: "", current, history: [], text, progressRevision: current.progressRevision,
     progressAvailable: false, progressText: "", offset: 0, nextOffset: total, totalCharacters: total, hasMore: false };
 }
 
@@ -61,7 +64,7 @@ function planRead(planState: object) {
  * The session's page with the plan's record `first`, and the conversation owner behind its chat. `plan(next)` moves the
  * record as the server would and announces it (work-plan-changed); `turn(active)` starts or ends the AI's turn.
  */
-async function planWorld(page: Page, first: object) {
+async function planWorld(page: Page, first: object | null) {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   let planState = first;
@@ -74,7 +77,7 @@ async function planWorld(page: Page, first: object) {
     errors,
     conversationOwner,
     sent: conversationOwner.state.messages,
-    plan(next: object) {
+    plan(next: object | null) {
       planState = next;
       conversationOwner.sessionChanged("work-plan-changed");
     },
@@ -217,6 +220,29 @@ for (const viewport of [{ width: 390, phone: true }, { width: 1280, phone: false
         await expect(card).toHaveAttribute("data-state", "running");
         await expect(card.locator(".vibe64-next-step__headline")).toHaveText(WORKING);
         await expectButtons(card, ["Pause", "Stop"]);
+        expect(world.errors).toEqual([]);
+      } finally {
+        await page.close();
+        await world.conversationOwner.close();
+      }
+    });
+
+    // 21 Dec 2026, mobilynet: a saved plan read "Plan ready: approve it to start …" with no Implement anywhere, and the
+    // owner typed "implement". Every stop shows its action: the plan-ready card's Implement plan starts it.
+    test("@plan-waiting a saved plan offers Implement plan on its card, and pressing it starts the plan", async ({ page }, info) => {
+      const world = await planWorld(page, null);
+      try {
+        await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}?session=${directChatSessionId}`);
+        await expect(page.getByLabel("Message AI assistant")).toBeVisible();
+        const card = page.getByTestId("vibe64-next-step");
+        const implement = card.getByRole("button", { name: "Implement plan", exact: true });
+        await expect(implement).toBeVisible();
+        await expect(card.locator(".v-btn--variant-flat")).toHaveCount(1);
+        await expectFits(page, card, viewport.phone);
+        await page.screenshot({ path: info.outputPath(`plan-ready-${viewport.width}.png`), animations: "disabled" });
+        await implement.click();
+        await expect.poll(() => world.sent.length).toBe(1);
+        expect(world.sent[0]).toMatchObject({ planRevision: "a".repeat(64) });
         expect(world.errors).toEqual([]);
       } finally {
         await page.close();

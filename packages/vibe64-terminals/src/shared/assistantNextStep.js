@@ -77,8 +77,8 @@ function requestState(request, { mode, selection, busy, pendingAction, step }) {
     assistantRoutingRequestCanBeReplaced(request, selection));
   const label = previousAttempt ? "Previous assistant delivery unconfirmed" : assistantRoutingStatusLabel(request);
   // A plan the person hasn't approved (Plan ready, nothing built: shared/planState.js), once what answered since has
-  // ended or they stopped it: Implement plan is its next step.
-  const approves = mode === "auto" && step?.step === "implementation" && !step.built && workPlanState(step).state === "ready" &&
+  // ended or they stopped it: Implement plan is its next step, in every role's chat but Custom's (approvable).
+  const approves = approvable(step, mode) &&
     !request.helper && (request.status === "complete" || request.stopped) && ["pending", "accepted"].includes(request.delivery);
   const needsAction = approves || request.delivery === "uncertain" && Boolean(request.followup || previousAttempt);
   // The original unsent message's delivery controls stay on its bubble.
@@ -100,6 +100,16 @@ function requestState(request, { mode, selection, busy, pendingAction, step }) {
   }
   return { shown, label, previousAttempt, action };
 }
+
+/**
+ * Whether Implement plan starts the chat's plan: one nothing of which is built and nothing runs (Plan ready), in an Auto,
+ * Senior or Junior chat, whose role implements it (21 Dec 2026, mobilynet: a plan saved in a Senior chat read "Plan
+ * ready: approve it to start …" with no Implement anywhere). A Custom chat's model only reads a plan.
+ * @param {object | null} step the plan's step (workPlanStep)
+ * @param {string} mode the chat's mode
+ */
+const approvable = (step, mode) => step?.step === "implementation" && !step.built && workPlanState(step).state === "ready" &&
+  !["custom", "fix"].includes(mode);
 
 /** The action a primary button takes, held while other work holds the chat and labelled while it is submitted. */
 function hold(kind, label, { busy, pendingAction, holds = true }) {
@@ -186,7 +196,11 @@ function assistantNextStep({
     if (planOn) {
       return { ...facts("needs-you", "$info", `Waiting for you: ${waitsOn || work}`, `${asked}; your reply carries the plan on.`), secondary: pause("secondary") };
     }
-    return facts("needs-you", "$info", request?.stage ? `Needs you: ${waitsOn || work}` : "The assistant needs you", `${asked}; your reply goes back to it.`);
+    // A plan waiting for approval keeps Implement plan beside the question (every stop shows its action, 21 Dec 2026).
+    return {
+      ...facts("needs-you", "$info", request?.stage ? `Needs you: ${waitsOn || work}` : "The assistant needs you", `${asked}; your reply goes back to it.`),
+      primary: planControls && approvable(step, mode) ? hold("implement", "Implement plan", options) : null
+    };
   }
   if (own?.action?.kind === "implement") {
     // The headline carries what matters, so the card closed to its one line still says it: the items' titles are behind
@@ -276,8 +290,9 @@ function assistantNextStep({
   const line = workPlanStatusLine(step, { request, freshness });
   if (!line) return null;
   // A plan not running with items built and no record (an earlier editor's half-built plan, or one whose record a failed
-  // archive cleared) goes on with Implement plan, as one nothing built does once it is approved.
-  const resumable = planNow?.state === "ready" && (step.step === "review" || step.built > 0);
+  // archive cleared) goes on with Implement plan, and so does one nothing of which is built, whatever request came last
+  // or none (21 Dec 2026: every stop shows its action).
+  const resumable = planNow?.state === "ready" && (step.step === "review" || step.built > 0 || approvable(step, mode));
   if (resumable) return { ...facts("plan", "$checklist", line, ""), primary: planControls ? hold("implement", "Implement plan", options) : null };
   if (planNow?.state !== "done") return facts("plan", "$checklist", line, "");
   return facts("finished", "$checkCircleFilled", "Plan done", "");

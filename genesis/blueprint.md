@@ -1834,7 +1834,8 @@ then offers Make current, which moves it out of History and reopens it as active
 without starting AI. The server refuses to replace an existing current plan.
 Archive moves the exact current document to History without marking it completed;
 both controls wait for active work and review to finish. The plan viewer does not execute work. People can ask in chat or select
-Implement plan on the next step above the message box while Auto Planning waits. That explicit action starts
+Implement plan on the next step above the message box whenever a saved plan waits for approval, in an Auto, Senior or
+Junior chat, where its role implements it. That explicit action starts
 implementation of the exact active saved plan; continuing planning never grants
 implementation permission. Waiting outcomes keep one explanation under Workflow details in chat history;
 the composer shows only actions. Separate delivery and cleanup errors retain recovery details.
