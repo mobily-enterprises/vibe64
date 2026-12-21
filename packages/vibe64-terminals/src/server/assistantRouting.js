@@ -229,12 +229,13 @@ function createAssistantRouting({
   }
 
   /**
-   * What a turn that hands its request on (plan handoff, plan act) or reports its outcome leaves running is stopped: each
-   * is acted on once the turn ends, and an engine keeps a turn open while any background task it started runs (21 Dec
-   * 2026, mercbot-online: a `sleep 1700` held Junior's handoff to Senior, and every later message was folded into that
-   * turn). The answer carries what was stopped, and what wasn't, for the turn to stop itself (backgroundItemStop.js).
+   * What a turn that hands its request on (plan handoff, plan act) leaves running is stopped: the handoff is acted on once
+   * the turn ends, and an engine keeps a turn open while any background task it started runs (21 Dec 2026,
+   * mercbot-online: a `sleep 1700` held Junior's handoff to Senior, and every later message was folded into that turn).
+   * The answer carries what was stopped, and what wasn't, for the turn to stop itself (backgroundItemStop.js). A reported
+   * outcome stops nothing: a turn may report while helpers it means to keep still run.
    */
-  function endingTurn(record) {
+  function handingOn(record) {
     return async (sessionId, input, options) => {
       const answer = await record(sessionId, input, options);
       const context = await open(sessionId, options);
@@ -257,9 +258,9 @@ function createAssistantRouting({
     cancelMessage: cancellation.cancelMessage,
     isCancelled: cancellation.isCancelled,
     inspectDelivery: cancellation.inspectDelivery,
-    recordOutcome: endingTurn(outcomes.recordOutcome),
-    handPlanToSenior: endingTurn(outcomes.handPlanToSenior),
-    handActionOn: endingTurn(outcomes.handActionOn),
+    recordOutcome: outcomes.recordOutcome,
+    handPlanToSenior: handingOn(outcomes.handPlanToSenior),
+    handActionOn: handingOn(outcomes.handActionOn),
     startPlan: outcomes.startPlan,
     afterTurn: outcomes.afterTurn,
     prepareGoal: goals.prepareGoal,

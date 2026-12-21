@@ -129,8 +129,10 @@ test("a turn that hands its plan request to Senior and its action on too goes to
 // 21 Dec 2026, mercbot-online: Junior ran `plan handoff` three times and said "Senior is making the plan", but its turn
 // held a background `sleep 1700` it had started, and a turn stays open while a background task runs, so the handoff
 // waited for an end that never came and every later message was folded into that turn. A turn that hands its request
-// on, or reports its outcome, is done: Vibe64 stops its background tasks, so none can hold the turn open.
-test("a turn's background tasks never hold its handoff to Senior, its act handoff or its outcome: Vibe64 stops them", async t => {
+// on is done: Vibe64 stops its background tasks, so none can hold the handoff. A reported outcome stops nothing: a turn
+// may report while helpers it means to keep still run (mercbot-online's transcript, 21 Dec: outcomes at 13:46, 14:40
+// and 14:49 with its background work running), and stopping them would cut the plan's work off mid-way.
+test("a turn's background tasks never hold its handoff to Senior or its act handoff: Vibe64 stops them, and an outcome stops none", async t => {
   const running = [{ id: "bsleep1", kind: "local_bash", label: "sleep 1700", startedAt: "", status: "running" },
     { id: "bstopping", kind: "local_bash", label: "npm test", startedAt: "", status: "stopping" }];
   for (const operation of ["handoff", "act", "outcome"]) {
@@ -145,7 +147,8 @@ test("a turn's background tasks never hold its handoff to Senior, its act handof
       const handed = await plan({ operation });
       assert.match(handed.message, /Vibe64 stopped this turn's background tasks, which would have held it open: sleep 1700\./u, operation);
     }
-    assert.deepEqual(f.agent.stoppedBackgroundItems, ["bsleep1"], `${operation}: the running task is stopped, one already stopping is left`);
+    assert.deepEqual(f.agent.stoppedBackgroundItems, operation === "outcome" ? [] : ["bsleep1"],
+      `${operation}: a handoff stops the running task and leaves one already stopping; an outcome stops nothing`);
   }
 });
 

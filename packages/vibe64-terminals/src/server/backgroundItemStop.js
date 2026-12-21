@@ -85,8 +85,8 @@ async function stopMainBackgroundItem({ conversationRuntime, provider, context, 
 }
 
 /**
- * Stops the background items still running in a turn that has handed its request on or reported its outcome. Such a turn
- * is done, but an engine keeps a turn open while any of its background tasks runs, so one it left behind (21 Dec 2026,
+ * Stops the background items still running in a turn that has handed its request on. Such a turn is done, but an engine
+ * keeps a turn open while any of its background tasks runs, so one it left behind (21 Dec 2026,
  * mercbot-online: a `sleep 1700` wait timer) held the turn, the handoff waited for its end, and every later message was
  * folded into it. An item already stopping is left to finish stopping. Each label is the item's own (backgroundItems.js).
  * @param {{ stopBackgroundTask: (sessionId: string, input: { itemId: string }, options: object) => Promise<{ ok?: boolean }> }} agent
