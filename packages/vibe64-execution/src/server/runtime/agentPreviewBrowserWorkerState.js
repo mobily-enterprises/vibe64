@@ -6,6 +6,29 @@ import { writeFileAtomic } from "@local/vibe64-atomic-file";
 import { embeddedFunctions } from "../../shared/embeddedFunctions.js";
 import { linuxProcessStat, processEnded } from "./processEnded.js";
 
+/**
+ * The preview browser's launch options. Playwright starts Chromium with --disable-dev-shm-usage, which puts Chrome's
+ * shared memory in TMPDIR, on the disk: gigabytes written an hour while a page is open. Where /dev/shm has room,
+ * the browser keeps it there, in memory. The worker program embeds this function's text, so it uses only its
+ * argument.
+ * @param {(path: string) => { bavail: number, bsize: number }} statfs fs.statfsSync, or a stand-in
+ * @returns {{ headless: true, ignoreDefaultArgs?: string[] }}
+ */
+function previewBrowserLaunchOptions(statfs) {
+  // A headless page's shared memory stays far below 512 MiB; a smaller /dev/shm (Docker gives 64 MB) can make
+  // Chrome crash when it runs out, which is why Playwright moves it to disk by default.
+  const SHARED_MEMORY_MINIMUM_BYTES = 512 * 1024 * 1024;
+  try {
+    const { bavail, bsize } = statfs("/dev/shm");
+    if (Number(bavail) * Number(bsize) >= SHARED_MEMORY_MINIMUM_BYTES) {
+      return { headless: true, ignoreDefaultArgs: ["--disable-dev-shm-usage"] };
+    }
+  } catch {
+    // No /dev/shm (macOS) or no way to read it: Playwright's default.
+  }
+  return { headless: true };
+}
+
 const WORKER_STATE_SOURCE = `const state = Object.create(null);
 let browser = null;
 let context = null;
@@ -170,8 +193,9 @@ function processGroupAlive(groupId) {
 // Whether a process has ended, and the /proc stat reading it takes: the one
 // rule every check of a process uses (processEnded.js beside it), and Vibe64's
 // one atomic file writer, which writes the metadata file, as their text, bound
-// by name since a minified release renames the functions themselves.
-${embeddedFunctions({ linuxProcessStat, processEnded, writeFileAtomic })}
+// by name since a minified release renames the functions themselves. Then the
+// browser's launch options.
+${embeddedFunctions({ linuxProcessStat, processEnded, writeFileAtomic, previewBrowserLaunchOptions })}
 function normalizedBrowserProcessGroups(value = []) {
   const groups = new Map();
   for (const entry of Array.isArray(value) ? value : []) {
@@ -427,7 +451,7 @@ async function ensureBrowser(url = "", {
     await closeBrowser({ forgetSignIn });
     try {
       const kept = await keptSignIn();
-      browser = await chromium.launch({ headless: true });
+      browser = await chromium.launch(previewBrowserLaunchOptions(statfsSync));
       browserProcessGroups = normalizedBrowserProcessGroups([...browserProcessGroups, ...descendantBrowserProcessGroups()]);
       await writeWorkerMetadata();
       context = await browser.newContext(kept ? { storageState: kept.storageState } : {});
@@ -449,4 +473,4 @@ async function ensureBrowser(url = "", {
 
 `;
 
-export { WORKER_STATE_SOURCE };
+export { WORKER_STATE_SOURCE, previewBrowserLaunchOptions };

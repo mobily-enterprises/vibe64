@@ -41,6 +41,7 @@ function createProjectDevelopmentDatabase({
         "vibe64_managed_development_database_name_unavailable"
       );
     }
+    // A reserved name (v64t_, v64b_) is refused where it is saved: the project's record, created or updated.
     const developmentDatabaseName = normalizeDevelopmentDatabaseName(
       await resourceEnvironmentProvider.developmentDatabaseNameForProject({
         projectContextRoot,
@@ -116,15 +117,14 @@ function createProjectDevelopmentDatabase({
         }
         const slug = selection.currentProjectSlug();
         const currentProject = await selection.currentProjectState();
-        let developmentDatabaseName = normalizeDevelopmentDatabaseName(
-          currentProject?.developmentDatabaseName
-        );
-        if (scope === "project" && !developmentDatabaseName) {
-          developmentDatabaseName = await managedProjectDatabaseName({
+        // Only a newly named database is saved: a stored name stays as it is, read but never saved again.
+        const developmentDatabaseName = scope === "project" &&
+          !normalizeDevelopmentDatabaseName(currentProject?.developmentDatabaseName)
+          ? await managedProjectDatabaseName({
             projectContextRoot: selection.requireSelectedTargetRoot(),
             slug
-          });
-        }
+          })
+          : "";
         await projectContext.updateWorkspaceProjectMetadata({
           ...(developmentDatabaseName ? { developmentDatabaseName } : {}),
           developmentDatabaseScope: scope,

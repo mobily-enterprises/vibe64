@@ -6,7 +6,7 @@
 <title>Passes</title>
 <link rel="stylesheet" href="_vibe64/page.css">
 <style>
-  /* What happens now leads the page (the design beepollen's Master pass page showed, 20 Dec 2026). */
+  /* What happens now leads the page (the design beepollen's Master pass page showed, 21 Dec 2026, version 66). */
   .now { border: 1px solid var(--v64-outline); background: var(--v64-surface); border-radius: var(--v64-radius); padding: 20px 22px; margin: 8px 0 20px; }
   .now .eyebrow { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--v64-running); font-weight: 700; }
   .now .eyebrow.attention { color: var(--v64-warning); }
@@ -31,6 +31,22 @@
   .items .ok { color: var(--v64-done); }
   .items .todo { color: var(--v64-on-surface-muted); }
   .items .built { color: var(--v64-running); }
+  .now .v64-callout { margin-bottom: 14px; }
+  .v64-cards > li.is-now { border: 2px solid var(--v64-running); background: var(--v64-running-tint); }
+  .now-line { margin: 6px 0; font-weight: 600; color: var(--v64-running); }
+  /* The running pass's own steps: how far through the pass it is, and how far through the step it is on. */
+  .psteps { list-style: none; padding: 0; margin: 10px 0 4px; display: grid; gap: 6px; }
+  .psteps li { display: grid; grid-template-columns: 26px 1fr auto; align-items: center; gap: 10px; font-size: 14px; color: var(--v64-on-surface-muted); }
+  .psteps .mk { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; border: 2px solid var(--v64-outline); }
+  .psteps .done .mk { background: var(--v64-done-tint); border-color: var(--v64-done); color: var(--v64-done); }
+  .psteps .current { color: var(--v64-on-surface); font-weight: 600; }
+  .psteps .current .mk { background: var(--v64-running); border-color: var(--v64-running); color: var(--v64-surface); }
+  .psteps .n { font-variant-numeric: tabular-nums; font-size: 13px; }
+  .stepbar { display: flex; height: 14px; }
+  .stepbar > .d { background: var(--v64-done); }
+  .stepbar > .r { background: var(--v64-running); }
+  .chk { font-size: 12px; color: var(--v64-on-surface-muted); margin: 2px 0 0; }
+  .steps-title { margin-top: 18px; }
   details summary { cursor: pointer; color: var(--v64-on-surface-muted); font-size: 13px; }
   @media (max-width: 600px) { .now h2 { font-size: 21px; } }
 </style>
@@ -84,6 +100,15 @@
   const items = (entries) => element("ul", { class: "items" }, entries.map((item) =>
     element("li", { class: item.done ? "ok" : item.mark === "built" ? "built" : "todo" }, item.done ? "✓" : item.mark === "built" ? "◐" : "○",
       element("span", {}, item.text))));
+  // A step bar (view.js's stepBarOf): the bar (steps done, then the current step's part) with its head, and, unless
+  // compact, each step.
+  const drawStepBar = (stepBar) => [
+    element("div", { class: "v64-progress stepbar" }, element("i", { class: "d", style: `width: ${stepBar.donePercent}%` }),
+      element("i", { class: "r", style: `width: ${stepBar.percent - stepBar.donePercent}%` })),
+    element("div", { class: "barlabel" }, element("span", {}, element("b", {}, stepBar.head)), element("span", {}, stepBar.label)),
+    stepBar.steps ? element("ol", { class: "psteps" }, stepBar.steps.map((entry) => element("li", { class: entry.state },
+      element("span", { class: "mk" }, entry.mark), element("span", {}, entry.name), element("span", { class: "n" }, entry.amount)))) : null
+  ];
   const checklist = (summary, entries) => entries.length ? element("details", {}, element("summary", {}, summary), items(entries)) : null;
   const table = (selector, head, rows) => document.querySelector(selector).replaceChildren(
     element("tr", {}, head.map((cell) => element("th", {}, cell))), ...rows.map((cells) => element("tr", {}, cells.map((cell) => element("td", {}, cell)))));
@@ -97,25 +122,35 @@
     }
     document.querySelector("#run").hidden = false;
     const now = view.now;
-    document.querySelector("#now").replaceChildren(
+    // A part the view leaves out is null, which replaceChildren would draw as the word "null": it is dropped first,
+    // as element() drops it.
+    document.querySelector("#now").replaceChildren(...[
+      // The exact step in words, from the Master pass ledger, above whatever the run status shows.
+      now.step ? element("div", { class: "v64-callout v64-callout--running" }, element("p", {}, element("b", {}, "Right now:"), " ", now.step)) : null,
       element("div", { class: `eyebrow ${now.tone}` }, now.eyebrow),
       element("h2", {}, now.headline),
       now.why ? element("p", { class: "why" }, now.why) : null,
       ...bar(now.progress),
+      ...(now.stepBar ? drawStepBar(now.stepBar) : []),
+      now.checklistLine ? element("p", { class: "chk" }, now.checklistLine) : null,
       now.items?.length ? checklist("Checklist", now.items) : null,
       now.rows?.length ? element("ul", { class: "runs" }, now.rows.map((row) => element("li", {},
         element("div", { class: "head" }, element("b", {}, row.title), pill(row.pill)), ...bar(row.progress), checklist("Checklist", row.items)))) : null,
+      ...(now.stepByStep ? [element("h3", { class: "v64-section-title steps-title" }, now.stepByStep.title), ...drawStepBar(now.stepByStep.stepBar)] : []),
       now.stepper.length ? element("ol", { class: "steps" }, now.stepper.map((entry) =>
         element("li", { class: entry.state }, element("div", { class: "dot" }, entry.mark), element("span", {}, entry.label)))) : null,
-      ...bar(now.overall && { ...now.overall, status: "done" }));
+      ...bar(now.overall && { ...now.overall, status: "done" })
+    ].filter((child) => child !== null && child !== undefined && child !== false));
     document.querySelector("#tiles").replaceChildren(...view.tiles.map((tile) =>
       element("li", { class: `v64-tile v64-tile--${tile.status}` }, element("b", {}, tile.value), element("span", {}, tile.label))));
     document.querySelector("#needs").replaceChildren(...(view.needs.length ? [element("div", { class: "v64-callout v64-callout--attention" },
       element("p", {}, element("b", {}, "Needs you")), element("ul", {}, view.needs.map((need) => element("li", {}, need))))] : []));
     document.querySelector("#passes-summary").textContent = view.passesSummary;
-    document.querySelector("#passes").replaceChildren(...view.passes.map((pass) => element("li", {},
+    document.querySelector("#passes").replaceChildren(...view.passes.map((pass) => element("li", pass.isNow ? { class: "is-now" } : {},
       element("div", { class: "v64-card-head" }, element("span", { class: "v64-card-title" }, pass.title), pill(pass.pill)),
-      element("p", { class: "v64-card-meta" }, pass.meta),
+      pass.isNow && now.step ? element("p", { class: "now-line" }, `▶ Now: ${now.step}`) : null,
+      ...(pass.stepBar ? drawStepBar(pass.stepBar) : []),
+      pass.meta ? element("p", { class: "v64-card-meta" }, pass.meta) : null,
       pass.checklist ? checklist(pass.checklist.summary, pass.checklist.items) : null,
       pass.catchUps.length ? element("details", {}, element("summary", {}, `${pass.catchUps.length} catch-up run${pass.catchUps.length === 1 ? "" : "s"}`),
         items(pass.catchUps)) : null)));

@@ -27,20 +27,37 @@ const REPORT_LOCK_WAITS = `
       };
 `;
 
+// Across processes, a release wakes the contender through the folder watch: it acquires well before the next fallback
+// check (1 s after it began to wait). Whether that check ever fired is no proof here: a loaded machine can take a second
+// between the contender's wait and the holder's release. The in-process tests prove the fallback never fires.
+const RELEASE_TO_ACQUIRE_MAX_MS = 500;
+
+function stampOf(output, word) {
+  const stamp = Number(new RegExp(`\\b${word} (\\d+)\\n`, "u").exec(output)?.[1]);
+  assert.ok(Number.isSafeInteger(stamp), `${word} carries its time: ${output}`);
+  return stamp;
+}
+
 /**
- * Starts `operation` and resolves `waited` once it has twice found the lock held and waited for its next try: the
- * timers it sets are the lock's waits between tries, its only timer.
+ * Starts `operation` and resolves `waited` once it has found the lock held and waits for its release: its first timer,
+ * set only after it found the lock held twice (before and after it began watching the lock), is the lock's only timer.
+ * `fallbackFired()` says whether that timer, the fallback for a release the folder watch missed, ever fired.
  */
 function watchLockWaits(t, operation) {
   const scope = new AsyncLocalStorage();
   const waited = Promise.withResolvers();
   const realSetTimeout = globalThis.setTimeout;
   let waits = 0;
+  let fired = false;
   t.mock.method(globalThis, "setTimeout", (callback, ms, ...rest) => {
-    if (scope.getStore() && ++waits === 2) waited.resolve();
-    return realSetTimeout(callback, ms, ...rest);
+    if (!scope.getStore()) return realSetTimeout(callback, ms, ...rest);
+    if (++waits === 1) waited.resolve();
+    return realSetTimeout((...args) => {
+      fired = true;
+      return callback(...args);
+    }, ms, ...rest);
   });
-  return { running: scope.run(true, operation), waited: waited.promise };
+  return { running: scope.run(true, operation), waited: waited.promise, fallbackFired: () => fired };
 }
 
 function lockChild(root, mode) {
@@ -51,12 +68,13 @@ function lockChild(root, mode) {
         process.stdout.write("READY\\n");
         await new Promise((resolve) => process.stdin.once("data", resolve));
       }, { timeoutMs: 5000 });
+      process.stdout.write(\`RELEASED \${Date.now()}\\n\`);
     `
     : `
       ${REPORT_LOCK_WAITS}
       import { runProjectSourceExclusive } from ${JSON.stringify(lockModuleUrl)};
       await runProjectSourceExclusive(process.argv[1], async () => {
-        process.stdout.write("ACQUIRED\\n");
+        process.stdout.write(\`ACQUIRED \${Date.now()}\\n\`);
       }, { timeoutMs: 5000 });
     `;
   return spawn(process.execPath, ["--input-type=module", "--eval", source, root], {
@@ -72,12 +90,13 @@ function sessionPolicyLockChild(root, mode) {
         process.stdout.write("READY\\n");
         await new Promise((resolve) => process.stdin.once("data", resolve));
       }, { timeoutMs: 5000 });
+      process.stdout.write(\`RELEASED \${Date.now()}\\n\`);
     `
     : `
       ${REPORT_LOCK_WAITS}
       import { runProjectSessionPolicyExclusive } from ${JSON.stringify(lockModuleUrl)};
       await runProjectSessionPolicyExclusive(process.argv[1], async () => {
-        process.stdout.write("ACQUIRED\\n");
+        process.stdout.write(\`ACQUIRED \${Date.now()}\\n\`);
       }, { timeoutMs: 5000 });
     `;
   return spawn(process.execPath, ["--input-type=module", "--eval", source, root], {
@@ -131,15 +150,16 @@ test("project source operations serialize on one filesystem lock", async (t) => 
     while (!order.length) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    const { running: second, waited } = watchLockWaits(t, () => runProjectSourceExclusive(root, async () => {
+    const { running: second, waited, fallbackFired } = watchLockWaits(t, () => runProjectSourceExclusive(root, async () => {
       order.push("second");
     }));
-    // The second operation has found the lock held, waited, tried again and still waits: it has not started.
+    // The second operation has found the lock held, begun watching it, found it held again and waits: not started.
     await Promise.race([waited, second]);
     assert.deepEqual(order, ["first-start"]);
     releaseFirst();
     await Promise.all([first, second]);
     assert.deepEqual(order, ["first-start", "first-finish", "second"]);
+    assert.equal(fallbackFired(), false, "the release woke the wait through the folder watch, not the fallback timer");
   } finally {
     await rm(root, { force: true, recursive: true });
   }
@@ -154,15 +174,23 @@ test("separate processes contend on the same project source lock", async () => {
     await waitForOutput(holder, "READY");
     contender = lockChild(root, "acquire");
     let contenderAcquired = false;
-    const acquired = waitForOutput(contender, "ACQUIRED").then(() => {
+    let contenderOutput = "";
+    const acquired = waitForOutput(contender, "ACQUIRED").then((output) => {
       contenderAcquired = true;
+      contenderOutput = output;
     });
-    // The contender has found the lock held, waited, tried again and still waits: it has not acquired it.
-    await Promise.race([waitForOutput(contender, "WAITING 2"), acquired]);
+    // The contender has found the lock held, begun watching it, found it held again and waits: not acquired.
+    await Promise.race([waitForOutput(contender, "WAITING 1"), acquired]);
     assert.equal(contenderAcquired, false);
+    const released = waitForOutput(holder, "RELEASED");
     holder.stdin.end("release\n");
-    await acquired;
+    const [holderOutput] = await Promise.all([released, acquired]);
     assert.equal(contenderAcquired, true);
+    const releaseToAcquireMs = stampOf(contenderOutput, "ACQUIRED") - stampOf(holderOutput, "RELEASED");
+    assert.ok(
+      releaseToAcquireMs < RELEASE_TO_ACQUIRE_MAX_MS,
+      `the release woke the wait through the folder watch, not the fallback timer: acquired ${releaseToAcquireMs} ms after it`
+    );
   } finally {
     holder?.kill("SIGTERM");
     contender?.kill("SIGTERM");
@@ -198,15 +226,16 @@ test("session policy operations serialize in one process", async (t) => {
     while (!order.length) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    const { running: second, waited } = watchLockWaits(t, () => runProjectSessionPolicyExclusive(root, async () => {
+    const { running: second, waited, fallbackFired } = watchLockWaits(t, () => runProjectSessionPolicyExclusive(root, async () => {
       order.push("second");
     }));
-    // The second operation has found the lock held, waited, tried again and still waits: it has not started.
+    // The second operation has found the lock held, begun watching it, found it held again and waits: not started.
     await Promise.race([waited, second]);
     assert.deepEqual(order, ["first-start"]);
     releaseFirst();
     await Promise.all([first, second]);
     assert.deepEqual(order, ["first-start", "first-finish", "second"]);
+    assert.equal(fallbackFired(), false, "the release woke the wait through the folder watch, not the fallback timer");
   } finally {
     await rm(root, { force: true, recursive: true });
   }
@@ -221,15 +250,23 @@ test("separate processes contend on the same project session policy lock", async
     await waitForOutput(holder, "READY");
     contender = sessionPolicyLockChild(root, "acquire");
     let contenderAcquired = false;
-    const acquired = waitForOutput(contender, "ACQUIRED").then(() => {
+    let contenderOutput = "";
+    const acquired = waitForOutput(contender, "ACQUIRED").then((output) => {
       contenderAcquired = true;
+      contenderOutput = output;
     });
-    // The contender has found the lock held, waited, tried again and still waits: it has not acquired it.
-    await Promise.race([waitForOutput(contender, "WAITING 2"), acquired]);
+    // The contender has found the lock held, begun watching it, found it held again and waits: not acquired.
+    await Promise.race([waitForOutput(contender, "WAITING 1"), acquired]);
     assert.equal(contenderAcquired, false);
+    const released = waitForOutput(holder, "RELEASED");
     holder.stdin.end("release\n");
-    await acquired;
+    const [holderOutput] = await Promise.all([released, acquired]);
     assert.equal(contenderAcquired, true);
+    const releaseToAcquireMs = stampOf(contenderOutput, "ACQUIRED") - stampOf(holderOutput, "RELEASED");
+    assert.ok(
+      releaseToAcquireMs < RELEASE_TO_ACQUIRE_MAX_MS,
+      `the release woke the wait through the folder watch, not the fallback timer: acquired ${releaseToAcquireMs} ms after it`
+    );
   } finally {
     holder?.kill("SIGTERM");
     contender?.kill("SIGTERM");

@@ -5,6 +5,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { pathInsideOrEqual } from "@local/vibe64-core/server/core";
 import { openFileBeneath, readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import { createFileWake } from "@local/vibe64-execution/server/fileWake";
 import { prepareSessionTempFolder } from "@local/vibe64-runtime/server/sessionTempFolder";
 import { agentControlIdentitySource, vibe64ManagedExecutionProvider } from "@local/vibe64-execution/server";
 import { sessionPathFromUnit } from "@local/vibe64-core/server/sessionSourcePath";
@@ -40,7 +41,10 @@ const AGENT_SESSION_COMMAND_CONTRACT_VERSION = "1";
 
 const AGENT_SESSION_COMMAND_OUTPUT_MAX_BYTES = 20 * 1024 * 1024;
 const AGENT_SESSION_COMMAND_TIMEOUT_MS = 30 * 60 * 1000;
-const AGENT_SESSION_COMMAND_POLL_MS = 25;
+// A wait for a command's result wakes when the runner renames result.txt into place; this timer is only the safety
+// check for a notification the folder watch missed (or could not be set up), never the normal path: createFileWake's
+// pause.
+const AGENT_SESSION_COMMAND_RESULT_FALLBACK_MS = 1000;
 const VIBE64_AGENT_SESSION_COMMAND_CONTRACT_VERSION_ENV = "VIBE64_AGENT_SESSION_COMMAND_CONTRACT_VERSION";
 const VIBE64_AGENT_SESSION_COMMAND_GENERATION_ENV = "VIBE64_AGENT_SESSION_COMMAND_GENERATION";
 const VIBE64_AGENT_SESSION_COMMAND_SESSION_ID_ENV = "VIBE64_AGENT_SESSION_COMMAND_SESSION_ID";
@@ -471,30 +475,51 @@ async function readBoundedFile(filePath = "", maxBytes = AGENT_SESSION_COMMAND_O
 // The runner writes one exit code there.
 const COMMAND_RESULT_MAX_BYTES = 64;
 
+function readCommandResult(resultPath = "") {
+  return readFileBeneath(path.dirname(resultPath), path.basename(resultPath), {
+    ...COMMAND_RUN_FILES,
+    encoding: "utf8",
+    maxBytes: COMMAND_RESULT_MAX_BYTES
+  }).then(toText);
+}
+
+/**
+ * Waits for the exit code the runner writes to `resultPath`, reading it when the run folder says `result.txt`
+ * changed, and every `fallbackMs` in case a notification was missed.
+ * @param {string} resultPath
+ * @param {{ signal?: AbortSignal, timeoutMs?: number, fallbackMs?: number, readResult?: () => Promise<string> }} [options]
+ *   readResult is the test's reader, to count reads; the result file's own read otherwise
+ */
 async function waitForCommandResult(resultPath = "", options = {}) {
   const {
     signal = null,
-    timeoutMs = AGENT_SESSION_COMMAND_TIMEOUT_MS
+    timeoutMs = AGENT_SESSION_COMMAND_TIMEOUT_MS,
+    fallbackMs = AGENT_SESSION_COMMAND_RESULT_FALLBACK_MS,
+    readResult = () => readCommandResult(resultPath)
   } = options;
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (signal?.aborted) {
-      const error = new Error("Vibe64 session command was cancelled.");
-      error.code = "vibe64_agent_session_command_cancelled";
-      throw error;
-    }
-    try {
-      return toText(await readFileBeneath(path.dirname(resultPath), path.basename(resultPath), {
-        ...COMMAND_RUN_FILES,
-        encoding: "utf8",
-        maxBytes: COMMAND_RESULT_MAX_BYTES
-      }));
-    } catch (error) {
-      if (error?.code !== "ENOENT") {
+  // The watch opens before the first read, so a rename between that read and the watch is not missed. Without it
+  // (inotify limit, no folder) the fallback check alone finds the result; the signal's abort wakes the wait too.
+  const result = createFileWake(path.dirname(resultPath), path.basename(resultPath), { signal });
+  try {
+    while (Date.now() < deadline) {
+      if (signal?.aborted) {
+        const error = new Error("Vibe64 session command was cancelled.");
+        error.code = "vibe64_agent_session_command_cancelled";
         throw error;
       }
+      result.reset();
+      try {
+        return await readResult();
+      } catch (error) {
+        if (error?.code !== "ENOENT") {
+          throw error;
+        }
+      }
+      await result.pause(Math.min(fallbackMs, deadline - Date.now()));
     }
-    await new Promise((resolve) => setTimeout(resolve, AGENT_SESSION_COMMAND_POLL_MS));
+  } finally {
+    result.close();
   }
   const error = new Error("Vibe64 session command timed out.");
   error.code = "vibe64_agent_session_command_timeout";

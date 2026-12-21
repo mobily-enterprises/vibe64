@@ -1,7 +1,9 @@
 // What the pass-run page shows, from Genesis's run status (`genesis inspect run`, the page's data.json): what happens
 // now first, then each pass with its own checklist and its catch-up runs folded inside, what needs the person, passes
 // undoing each other, the newest changes and the whole-suite question (the design beepollen's Master pass page showed,
-// 20 Dec 2026). Plain words and numbers only: index.html draws them. Every field of the status may be missing.
+// 21 Dec 2026, version 66: the step running now in words, from the Master pass ledger's nowStep, the pass running now
+// marked in the list, that pass's own steps from the ledger's passSteps, and each pass's commits from the run log's
+// fixCounts when it has them). Plain words and numbers only: index.html draws them. Every field of the status may be missing.
 // The page loads this file beside index.html; tests run it in a sandbox and read globalThis.passRunView.
 (function definePassRunView(scope) {
   const NEWEST_CHANGES = 15;
@@ -21,6 +23,41 @@
     const [status, label] = PILLS[state] || ["neutral", String(state || "unknown").replaceAll("-", " ")];
     return { status, label };
   };
+  const count = (value) => Number.isSafeInteger(value) && value >= 0;
+
+  /**
+   * A pass's step bar (the one shape now.stepBar, a card's stepBar and stepByStep.stepBar have), from its own steps
+   * (the Master pass ledger's passSteps): the current step is the first whose done is below its total (`0 of 0` is
+   * done, never current), k is its index, or the number of steps once every one is done, and the pass is (k + the
+   * current step's done / total) / n through. The bar's done part is k / n. Compact leaves out the list of steps. Null
+   * when there is no valid step. @param {object} passSteps @param {boolean} [compact]
+   */
+  function stepBarOf(passSteps, compact = false) {
+    const steps = list(passSteps?.steps).filter((step) => count(step?.done) && count(step?.total) && step.done <= step.total);
+    const n = steps.length;
+    if (!n) return null;
+    const current = steps.findIndex((step) => step.done < step.total);
+    const k = current < 0 ? n : current;
+    const fraction = (k + (current < 0 ? 0 : steps[current].done / steps[current].total)) / n;
+    const amount = (step) => [`${step.done} of ${step.total}`, step.unit].filter(Boolean).join(" ");
+    const percentage = Math.round(100 * fraction);
+    const view = {
+      head: current < 0 ? `All ${n} steps done` : `Step ${k + 1} of ${n}: ${steps[current].name} · ${amount(steps[current])}`,
+      donePercent: Math.round((100 * k) / n),
+      percent: percentage,
+      label: `${percentage}% of this pass`
+    };
+    if (compact) return view;
+    return {
+      ...view,
+      steps: steps.map((step, index) => ({
+        name: String(step.name ?? ""),
+        amount: amount(step),
+        mark: index < k ? "✓" : String(index + 1),
+        state: index < k ? "done" : index === k ? "current" : ""
+      }))
+    };
+  }
 
   /**
    * @param {object} data the run status, with generatedAt
@@ -51,6 +88,13 @@
     const finished = ["finished", "ended"].includes(data.state);
     const openRound = [...list(data.catchUps)].reverse().find((round) => !round.endedAt) || null;
     const step = data.step || null;
+    // The pass running now, the one the stepper marks current, and the ledger's words for its step.
+    const nowPass = !finished && step?.kind !== "catch-up" ? step?.pass : null;
+    const nowStep = !finished && typeof data.nowStep === "string" && data.nowStep ? data.nowStep : "";
+    // The ledger's steps, only for the pass running now or the pass an open catch-up round follows.
+    const passSteps = !finished && data.passSteps && typeof data.passSteps.pass === "string" &&
+      (data.passSteps.pass === nowPass || (step?.kind === "catch-up" && data.passSteps.pass === openRound?.after)) ? data.passSteps : null;
+    const fixCounts = data.fixCounts && typeof data.fixCounts === "object" ? data.fixCounts : {};
     const roundRuns = (id, ended) => list(byId[id]?.runs).filter((run) =>
       run.kind === "catch-up" && run.round === openRound?.round && Boolean(run.endedAt) === ended);
 
@@ -92,6 +136,7 @@
         };
       });
       const roundDone = list(openRound.passes).filter((id) => roundRuns(id, true).length).length;
+      const after = passSteps && stepBarOf(passSteps);
       now = {
         tone: "running",
         eyebrow: `Now · catch-up round ${openRound.round}`,
@@ -104,17 +149,26 @@
           label: `${roundDone} of ${list(openRound.passes).length} catch-ups finished in this round`,
           right: next ? `Next: ${next.title || next.id}` : ""
         },
-        rows
+        rows,
+        ...(after ? { stepByStep: { title: `${passTitle(openRound.after).replace(/ pass$/iu, "")} pass, step by step`, stepBar: after } } : {})
       };
     } else if (step?.pass) {
       const pass = byId[step.pass];
       const progress = counts(pass, [...list(pass?.runs)].reverse().find((run) => !run.endedAt));
       const index = passes.indexOf(pass);
+      const own = passSteps && stepBarOf(passSteps);
       now = {
         tone: "running",
         eyebrow: master && index >= 0 ? `Now · pass ${index + 1} of ${passes.length}` : "Now",
         headline: passTitle(step.pass),
-        progress: { ...checks(progress, "checklist items"), status: "running" },
+        // The pass's own steps, when the ledger has them, take the checklist bar's place, with the checklist in a line
+        // once its total is known.
+        ...(own ? {
+          stepBar: own,
+          ...(progress.total ? {
+            checklistLine: `Checklist: ${progress.done} of ${progress.total} items ticked (an item is ticked once its fixes are measured and its tests pass)`
+          } : {})
+        } : { progress: { ...checks(progress, "checklist items"), status: "running" } }),
         items: progress.items
       };
     } else {
@@ -134,7 +188,7 @@
       title,
       subtitle: [data.request, `started ${when(data.startedAt)} at ${short(data.startCommit)}`, data.headCommit ? `now at ${short(data.headCommit)}` : "",
         `updated ${when(data.generatedAt)}`].filter(Boolean).join(" · "),
-      now: { ...now, stepper, overall },
+      now: { ...now, ...(nowStep ? { step: nowStep } : {}), stepper, overall },
       tiles: [
         { status: "done", value: `${settled} / ${passes.length}`, label: "Passes done" },
         { status: "running", value: String(list(data.catchUps).length), label: "Catch-up rounds" },
@@ -148,10 +202,18 @@
         const full = runs.find((run) => run.kind === "full");
         const progress = counts(pass, full);
         const behind = pass.behindBy?.commits ? ` · ${pass.behindBy.commits} commits behind` : "";
+        const isNow = Boolean(nowPass) && pass.id === nowPass;
+        // The running pass's card carries its step bar in place of its meta line.
+        const stepBar = isNow && passSteps ? stepBarOf(passSteps, true) : null;
+        // The run log's count is every fix of the pass, its catch-ups' included (Genesis counts each fix to the pass's
+        // latest run, even an ended one), so it says "in all"; the full run's own count is that run's alone.
+        const fixes = count(fixCounts[pass.id]) ? `${fixCounts[pass.id]} fixes in all` : `${full?.fixes ?? 0} fixes`;
         return {
           title: `${index + 1}. ${pass.title || pass.id}`,
-          pill: pill(pass.state),
-          meta: full ? `${progress.done} of ${progress.total || "?"} checklist items · ${full.fixes ?? 0} fixes${full.endedAt ? ` · finished ${when(full.endedAt)}` : " · running"}${behind}`
+          pill: isNow ? { status: "running", label: "now" } : pill(pass.state),
+          isNow,
+          ...(stepBar ? { stepBar } : {}),
+          meta: stepBar ? "" : full ? `${progress.done} of ${progress.total || "?"} checklist items · ${fixes}${full.endedAt ? ` · finished ${when(full.endedAt)}` : " · running"}${behind}`
             : "Not started",
           checklist: progress.items.length ? { summary: `Checklist: ${progress.done} of ${progress.total}`, items: progress.items } : null,
           catchUps: runs.filter((run) => run.kind === "catch-up").map((run) => ({

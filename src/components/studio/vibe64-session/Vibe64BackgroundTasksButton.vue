@@ -28,7 +28,7 @@
     @keydown.esc="closeOnEscape"
   >
     <v-badge
-      class="vibe64-background-tasks-button__badge"
+      class="v64-large-badge"
       :model-value="Boolean(state.count)"
       :content="state.count"
       max="99"
@@ -107,14 +107,6 @@ onBeforeUnmount(() => {
 .vibe64-background-tasks-button:focus-visible {
   outline: var(--v64-focus-ring-width) solid rgb(var(--v-theme-primary));
   outline-offset: var(--v64-focus-ring-offset);
-}
-
-/* Material 3's large badge: 16dp high, label-small, 4dp each side of its number. */
-.vibe64-background-tasks-button__badge :deep(.v-badge__badge) {
-  block-size: var(--v64-space-4);
-  font: var(--v64-type-label-sm);
-  min-inline-size: var(--v64-space-4);
-  padding: 0 var(--v64-space-1);
 }
 
 .vibe64-background-tasks-button--reserved {

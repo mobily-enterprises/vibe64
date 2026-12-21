@@ -12,16 +12,33 @@
     @update:model-value="onOpenChange"
   >
     <template #activator="{ props: activatorProps }">
+      <!-- The star is filled while anything is starred, with their count as the background tasks icon's badge: over
+           the icon's top-end corner, inside the button, so nothing around it moves. -->
       <v-btn
         v-bind="activatorProps"
         aria-haspopup="dialog"
-        :aria-label="`Starred (${pageStars.pages.value.length + bookmarks.files.value.length})`"
+        :aria-label="`Starred (${starredCount})`"
         class="starred-menu__trigger"
-        icon="$star"
+        icon
         size="small"
         title="Your starred pages and files"
         variant="text"
-      />
+      >
+        <!-- No count gives no content: Vuetify hides an empty badge with v-show but still renders its content, so a
+             0 would sit in the page as a hidden "0". -->
+        <v-badge
+          class="v64-large-badge"
+          :model-value="starredCount > 0"
+          :content="starredCount || undefined"
+          max="99"
+          color="error"
+          offset-x="-6"
+          offset-y="-6"
+          aria-live="off"
+        >
+          <v-icon :icon="starredCount > 0 ? '$starFilled' : '$star'" />
+        </v-badge>
+      </v-btn>
     </template>
     <v-card ref="panel" class="starred-menu" rounded="lg" @keydown.esc.stop.prevent="dismiss">
       <div class="starred-menu__header">
@@ -79,6 +96,8 @@ const menu = ref(null);
 const panel = ref(null);
 const pagesList = ref(null);
 const searchField = ref(null);
+// Both lists are empty until they load, so the count is 0 and the badge stays hidden until stars are known.
+const starredCount = computed(() => pageStars.pages.value.length + props.bookmarks.files.value.length);
 const matchingFiles = computed(() => {
   const search = (query.value || "").trim().toLocaleLowerCase();
   return props.bookmarks.files.value.filter((file) => file.path.toLocaleLowerCase().includes(search));
@@ -182,5 +201,4 @@ function openFirstMatch() {
     padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
   }
 }
-
 </style>

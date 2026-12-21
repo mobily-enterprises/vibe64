@@ -1,5 +1,5 @@
 import { isRecord, toText } from "@jskit-ai/kernel/shared/support/normalize";
-import { resourceKindIsDatabase, trimmedValue } from "./resourceEnvironment.js";
+import { DATABASE_TEST_COMPANION_BINDINGS, resourceKindIsDatabase, trimmedValue } from "./resourceEnvironment.js";
 
 // What a browser suite's process opens instead of a database it must not reach: names that explain themselves in the
 // error they cause, on a host that cannot resolve (`.invalid`), and an SQLite file in a folder that does not exist.
@@ -44,7 +44,8 @@ function urlOnDatabase(value, database) {
  * On a test-data target (`testData`) the suite opens its target's database: the browser-test database
  * (BROWSER_TEST_DB_NAME), which is the first app server's copy, on the server and with the credentials the session
  * has. Anywhere else, and for a database without its own browser-test database, every name refuses to connect and
- * says why.
+ * says why. The host's extra test user is left out: a browser suite's workers use only BROWSER_TEST_DB_NAME, so a name
+ * the Env has for it is emptied, which also keeps the generated .env's value from the process.
  * @param {Array<{ resource?: object }>} resources
  * @param {Record<string, string>} environment the project's Env, as the suite's process would otherwise get it
  * @param {{ testData?: boolean }} [options]
@@ -71,6 +72,9 @@ function browserSuiteDatabaseEnvironment(resources = [], environment = {}, { tes
             : value;
       output[name] = onTestDatabase ?? noBrowserSuiteDatabaseValue(resource.kind, semantic);
     }
+  }
+  for (const name of Object.values(DATABASE_TEST_COMPANION_BINDINGS)) {
+    if (Object.hasOwn(environment, name)) output[name] = "";
   }
   return output;
 }

@@ -185,7 +185,9 @@ list's **Starred** section lists them; a file this session does not have shows
 **Not found in this session** until you unstar it. The star button beside the
 chat's message box (**Starred**) lists your starred pages and files with one
 **Search**; choose a file to open it in Files, or press Enter to open the first
-match. Starring pages is described in the Pages guide.
+match. While you have anything starred, that star is filled and a small number
+on its corner says how many pages and files you've starred. Starring pages is
+described in the Pages guide.
 
 ## Use files with the coding agent
 

@@ -8,6 +8,7 @@ import {
   rm,
   stat
 } from "node:fs/promises";
+import { createFileWake } from "@local/vibe64-execution/server/fileWake";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { codedError } from "./codedError.js";
@@ -15,7 +16,9 @@ import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
 const DEFAULT_LOCK_TIMEOUT_MS = 30_000;
 const SESSION_POLICY_LOCK_TIMEOUT_MS = 300_000;
-const LOCK_POLL_MS = 40;
+// A wait for a held lock wakes when the locks folder says the lock file changed (its holder removed it); this timer is
+// only the safety check for a notification the watch missed (or could not be set up): createFileWake's pause.
+const LOCK_RELEASE_FALLBACK_MS = 1000;
 
 function processAlive(pid) {
   if (!Number.isSafeInteger(pid) || pid <= 0) {
@@ -57,10 +60,6 @@ async function removeStaleLock(lockPath) {
   return false;
 }
 
-function sleep(durationMs) {
-  return new Promise((resolve) => setTimeout(resolve, durationMs));
-}
-
 async function acquireProjectOperationLock(projectRuntimeRoot, lockName, options = {}) {
   const {
     operation = "project-source-mutation",
@@ -82,30 +81,42 @@ async function acquireProjectOperationLock(projectRuntimeRoot, lockName, options
   await mkdir(lockRoot, { recursive: true, mode: vibe64SharedModes().inheritingDirectory });
   const token = crypto.randomUUID();
   const deadline = Date.now() + Math.max(1, Number(timeoutMs) || DEFAULT_LOCK_TIMEOUT_MS);
-  while (Date.now() <= deadline) {
-    let handle;
-    try {
-      handle = await open(lockPath, "wx", vibe64SharedModes().file);
-      await handle.writeFile(`${JSON.stringify({
-        operation: normalizeText(operation),
-        pid: process.pid,
-        token
-      })}\n`, "utf8");
-      await handle.close();
-      return {
-        lockPath,
-        token
-      };
-    } catch (error) {
-      // Closing the half-opened handle is cleanup; the open's error decides what happens next.
-      await handle?.close().catch(() => null);
-      if (error?.code !== "EEXIST") {
-        throw error;
+  // Null until the lock is first found held.
+  let release = null;
+  try {
+    while (Date.now() <= deadline) {
+      release?.reset();
+      let handle;
+      try {
+        handle = await open(lockPath, "wx", vibe64SharedModes().file);
+        await handle.writeFile(`${JSON.stringify({
+          operation: normalizeText(operation),
+          pid: process.pid,
+          token
+        })}\n`, "utf8");
+        await handle.close();
+        return {
+          lockPath,
+          token
+        };
+      } catch (error) {
+        // Closing the half-opened handle is cleanup; the open's error decides what happens next.
+        await handle?.close().catch(() => null);
+        if (error?.code !== "EEXIST") {
+          throw error;
+        }
       }
-      if (!await removeStaleLock(lockPath)) {
-        await sleep(LOCK_POLL_MS);
+      if (await removeStaleLock(lockPath)) continue;
+      // The watch opens once the lock is first found held, and the next try comes at once, so a release between
+      // that try and the watch is not missed.
+      if (!release) {
+        release = createFileWake(lockRoot, lockName);
+        continue;
       }
+      await release.pause(Math.min(LOCK_RELEASE_FALLBACK_MS, deadline - Date.now()));
     }
+  } finally {
+    release?.close();
   }
   throw vibe64Error(timeoutErrorMessage, timeoutErrorCode);
 }

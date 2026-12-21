@@ -338,7 +338,17 @@ function projectMetadataPath(projectRecordPath = "") {
   return normalizedRecordPath ? path.resolve(normalizedRecordPath) : "";
 }
 
+// Metadata being saved: a development database name given here is refused when reserved.
 function projectMetadataFromInput(input = {}, options = {}) {
+  return projectMetadataFields(input, options, developmentDatabaseNameFromInput);
+}
+
+// Metadata as a record already holds it: its development database name is read as it is, reserved or not.
+function storedProjectMetadata(metadata = {}) {
+  return projectMetadataFields(metadata, {}, normalizeDevelopmentDatabaseName);
+}
+
+function projectMetadataFields(input, options, readDevelopmentDatabaseName) {
   const {
     defaultRepositoryBranch = "",
     defaultRepositoryMode = ""
@@ -366,9 +376,7 @@ function projectMetadataFromInput(input = {}, options = {}) {
       : {}),
     ...(Object.hasOwn(input, "developmentDatabaseName")
       ? {
-          developmentDatabaseName: normalizeDevelopmentDatabaseName(
-            input.developmentDatabaseName
-          )
+          developmentDatabaseName: readDevelopmentDatabaseName(input.developmentDatabaseName)
         }
       : {}),
     ...(input.deletion ? { deletion: normalizeProjectDeletion(input.deletion) } : {})
@@ -390,6 +398,19 @@ function normalizeDevelopmentDatabaseName(value = "") {
   if (name && !/^[a-z0-9][a-z0-9_]{0,62}$/u.test(name)) {
     const error = new Error(`Invalid development database name: ${name}.`);
     error.code = "vibe64_development_database_name_invalid";
+    throw error;
+  }
+  return name;
+}
+
+// A name being saved. Names starting v64t_ or v64b_ are Vibe64's own test databases, which a host may grant together
+// with every name past them (`<name>_…`), so none is saved. A record that already holds one is still read as it is
+// (storedProjectMetadata), so the catalogue lists every project; a host refuses it when it is used.
+function developmentDatabaseNameFromInput(value = "") {
+  const name = normalizeDevelopmentDatabaseName(value);
+  if (/^v64[tb]_/u.test(name)) {
+    const error = new Error(`Development database name ${name} is reserved: names starting v64t_ or v64b_ are kept for Vibe64's test databases.`);
+    error.code = "vibe64_development_database_name_reserved";
     throw error;
   }
   return name;
@@ -418,8 +439,7 @@ function normalizeProjectMetadata(metadata = {}) {
     error.code = "vibe64_project_metadata_field_unsupported";
     throw error;
   }
-  const normalized = projectMetadataFromInput(metadata);
-  return normalized;
+  return storedProjectMetadata(metadata);
 }
 
 async function readProjectMetadata({
@@ -685,10 +705,11 @@ function githubRemoteRecord(owner = "", repository = "") {
 }
 
 export {
+  assertCatalogueRepositoryMetadata,
   assertCatalogueSlugAllowed,
   assertDirectoryUsable,
-  assertCatalogueRepositoryMetadata,
   DEFAULT_CATALOGUE_REPOSITORY_BRANCH,
+  developmentDatabaseNameFromInput,
   localProjectKeyFromTargetRoot,
   normalizeDevelopmentDatabaseName,
   normalizeDevelopmentDatabaseScope,

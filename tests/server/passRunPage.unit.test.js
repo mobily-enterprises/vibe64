@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { createAssistantRoutingPlanFinish } from "../../packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js";
 import {
@@ -27,12 +30,13 @@ const STATUS = {
   changes: []
 };
 
-function world({ status = STATUS, failInspect = false } = {}) {
+function world({ status = STATUS, failInspect = false, gitDirectory = null } = {}) {
   let clock = Date.parse("2026-12-18T10:00:00Z");
   const metadata = new Map();
   const calls = [];
   const warnings = [];
   const scheduled = [];
+  const gitAsked = [];
   let published = 0;
   // Each page's current version, as the pages service keeps it: every write adds one.
   const versions = new Map([["page-1", 1], ["page-2", 1]]);
@@ -74,10 +78,15 @@ function world({ status = STATUS, failInspect = false } = {}) {
     storeFor: async () => store,
     pageAuthor: async () => ({ id: "alice", name: "Alice" }),
     logger: { warn: (details, message) => warnings.push(message) },
+    gitDirectoryOf: async (sourceRoot) => {
+      gitAsked.push(sourceRoot);
+      if (!gitDirectory) throw new Error("Not a Git repository.");
+      return gitDirectory;
+    },
     now: () => clock,
     schedule: (run, ms) => scheduled.push({ run, ms })
   });
-  return { passRunPages, calls, metadata, warnings, scheduled, versions, advance: (ms) => { clock += ms; } };
+  return { passRunPages, calls, gitAsked, metadata, warnings, scheduled, versions, advance: (ms) => { clock += ms; } };
 }
 
 const decoded = (base64) => JSON.parse(Buffer.from(base64, "base64").toString("utf8"));
@@ -85,6 +94,23 @@ const decoded = (base64) => JSON.parse(Buffer.from(base64, "base64").toString("u
 const pageIds = (w) => Object.fromEntries(Object.entries(JSON.parse(w.metadata.get(PAGES_METADATA) || "{}"))
   .map(([run, entry]) => [run, typeof entry === "string" ? entry : entry.id]));
 const record = (w, run = "master-pass") => JSON.parse(w.metadata.get(PAGES_METADATA) || "{}")[run];
+// The data.json the page was last sent, published with it or alone.
+const lastData = (w) => {
+  const [kind, input] = w.calls.filter(([name]) => ["publish", "data", "layout"].includes(name)).at(-1);
+  return decoded(kind === "data" ? input.data : input.files.at(-1).base64);
+};
+
+// A session's Git directory of its own, with the Master pass ledger when one is given; removed after the test.
+const LEDGER = "genesis/passes/master-pass.md";
+async function gitDirectoryWith(t, ledger = null) {
+  const gitDirectory = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-run-ledger-"));
+  t.after(() => rm(gitDirectory, { recursive: true, force: true }));
+  await mkdir(path.join(gitDirectory, "genesis", "passes"), { recursive: true });
+  if (ledger !== null) await writeFile(path.join(gitDirectory, LEDGER), ledger);
+  return gitDirectory;
+}
+const ledgerText = (now) => ["# Master pass", "", "## Passes", "", "- Now: an older line outside the section", "",
+  "## Running now", "", "- Started: 02:10", `- Now: ${now}`, "- Now: a later line", "", "## Log", ""].join("\n");
 
 test("the page's data is Genesis's run status as it is, with when it was read", () => {
   const now = new Date("2026-12-18T10:00:00Z");
@@ -274,4 +300,153 @@ test("a refresh of several pages keeps every run's record", async () => {
   assert.equal(await w.passRunPages.refreshSoon({ sessionId: "s1", sourceRoot: "/source" }), true);
   assert.deepEqual(Object.keys(JSON.parse(w.metadata.get(PAGES_METADATA))), ["master-pass", "review"]);
   assert.deepEqual([record(w).version, record(w, "review").version], [2, 2]);
+});
+
+// beepollen's Master pass page (21 Dec 2026, version 66) shows the step running now in words, which Genesis's run
+// status lacks: the Master pass ledger's `## Running now` section's first `- Now:` line, read from the session's Git
+// directory, bounded and through no link. Anything missing gives none, never an error.
+test("a Master pass page's data says the step running now in words, from the ledger; another run's page has none", async (t) => {
+  const step = "Speed (pass 6 of 9), fixing: all 23 parts read; findings merged into 8 workstreams";
+  const w = world({ gitDirectory: await gitDirectoryWith(t, ledgerText(`${step.replace("fixing:", "fixing:\t ")}   `)) });
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.equal(lastData(w).nowStep, step);
+  assert.deepEqual(w.gitAsked, ["/source"]);
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source", run: "review" });
+  assert.equal("nowStep" in lastData(w), false);
+  assert.deepEqual(w.gitAsked, ["/source"], "a single pass's page reads no ledger");
+});
+
+test("a ledger without its Running now section, no ledger or no Git directory gives no step, and the page is sent", async (t) => {
+  const cases = [
+    await gitDirectoryWith(t, "# Master pass\n\n## Passes\n\n- Now: not the Running now section\n"),
+    await gitDirectoryWith(t, "# Master pass\n\n## Running now\n\n- Started: 02:10\n\n## Log\n\n- Now: after the section\n"),
+    await gitDirectoryWith(t),
+    null
+  ];
+  for (const gitDirectory of cases) {
+    const w = world({ gitDirectory });
+    await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+    assert.equal(lastData(w).state, "running");
+    assert.equal("nowStep" in lastData(w), false, String(gitDirectory));
+    assert.deepEqual(w.warnings, []);
+  }
+});
+
+test("any heading ends a ledger section: a step or a Now line under a deeper heading is not the section's", async (t) => {
+  const ledger = ["# Master pass", "", "## Running now", "", "### Earlier", "- Now: under a deeper heading", "", "## Steps", "",
+    "Pass: speed-pass", "- [x] Read every part: 23 of 23 parts", "###### Notes", "- [ ] Fix and prove: 7 of 9 findings"].join("\n");
+  const w = world({ gitDirectory: await gitDirectoryWith(t, ledger) });
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.equal("nowStep" in lastData(w), false);
+  assert.deepEqual(lastData(w).passSteps, { pass: "speed-pass", steps: [{ name: "Read every part", done: 23, total: 23, unit: "parts" }] });
+});
+
+test("a step longer than 600 characters is cut to 600, ending with an ellipsis", async (t) => {
+  const w = world({ gitDirectory: await gitDirectoryWith(t, ledgerText("x".repeat(2_000))) });
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  const { nowStep } = lastData(w);
+  assert.equal(nowStep.length, 600);
+  assert.equal(nowStep, `${"x".repeat(599)}…`);
+});
+
+test("a ledger that is a link is never followed", async (t) => {
+  const gitDirectory = await gitDirectoryWith(t);
+  const elsewhere = await gitDirectoryWith(t, ledgerText("read through a link"));
+  await symlink(path.join(elsewhere, LEDGER), path.join(gitDirectory, LEDGER));
+  const w = world({ gitDirectory });
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.equal("nowStep" in lastData(w), false);
+});
+
+// beepollen's Master pass page (21 Dec 2026, version 66) shows the running pass's own steps, from the ledger's
+// `## Steps` section (the format agreed with Genesis: `Pass:`, then the five fixed steps), and counts each pass's
+// commits from the run log's `fix` events. Both are read bounded and through no link, for the Master pass's page only,
+// and anything missing or malformed gives none, never an error.
+const STEPS_SECTION = ["## Steps", "", "Pass: speed-pass", "- [x] Read every part: 23 of 23 parts", "- [~] Fix and prove: 7 of 9 findings",
+  "- [ ] Checkpoint: 0 of 1 run", "- [ ] Catch-ups: 0 of 0 catch-ups", "- [ ] Record: 0 of 1 step"];
+const stepsLedger = (section = STEPS_SECTION) => ["# Master pass", "", "## Running now", "", "- Now: fixing", "", ...section, "", "## Log",
+  "", "- [ ] Later: 1 of 1 thing"].join("\n");
+const EVENTS = "genesis/passes/master-pass.events.jsonl";
+async function gitDirectoryWithLog(t, log, ledger = null) {
+  const gitDirectory = await gitDirectoryWith(t, ledger);
+  if (log !== null) await writeFile(path.join(gitDirectory, EVENTS), log);
+  return gitDirectory;
+}
+
+test("a Master pass page's data has the running pass's steps from the ledger's Steps section", async (t) => {
+  const w = world({ gitDirectory: await gitDirectoryWith(t, stepsLedger()) });
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.deepEqual(lastData(w).passSteps, {
+    pass: "speed-pass",
+    steps: [
+      { name: "Read every part", done: 23, total: 23, unit: "parts" },
+      { name: "Fix and prove", done: 7, total: 9, unit: "findings" },
+      { name: "Checkpoint", done: 0, total: 1, unit: "run" },
+      { name: "Catch-ups", done: 0, total: 0, unit: "catch-ups" },
+      { name: "Record", done: 0, total: 1, unit: "step" }
+    ]
+  });
+  assert.equal(lastData(w).nowStep, "fixing", "one ledger gives both the steps and the step in words");
+});
+
+test("malformed step lines and a done above its total are skipped; no Pass line or no valid step gives no steps", async (t) => {
+  const malformed = ["## Steps", "Pass: review", "- [x] Read every part: 23 of 23 parts", "- [ ] Fix and prove: seven of 9 findings",
+    "- [ ] Checkpoint 0 of 1 run", "* [ ] Catch-ups: 0 of 1 catch-ups", "- [ ] Record: 2 of 1 step", "- [ ] Negative: -1 of 1 step",
+    "- [ ] Fraction: 1.5 of 2 steps"];
+  let w = world({ gitDirectory: await gitDirectoryWith(t, stepsLedger(malformed)) });
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.deepEqual(lastData(w).passSteps, { pass: "review", steps: [{ name: "Read every part", done: 23, total: 23, unit: "parts" }] });
+  for (const section of [STEPS_SECTION.filter((line) => !line.startsWith("Pass:")), ["## Steps", "Pass: review", "- [ ] Record: 2 of 1 step"],
+    ["## Running later", ...STEPS_SECTION.slice(1)]]) {
+    w = world({ gitDirectory: await gitDirectoryWith(t, stepsLedger(section)) });
+    await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+    assert.equal("passSteps" in lastData(w), false, section.join("|"));
+    assert.deepEqual(w.warnings, []);
+  }
+});
+
+test("over 20 steps are cut to 20, and a name or unit to 80 characters", async (t) => {
+  const many = ["## Steps", "Pass: review", `- [ ] ${"n".repeat(200)}: 1 of 2 ${"u".repeat(200)}`,
+    ...Array.from({ length: 30 }, (_, index) => `- [ ] Step ${index}: 0 of 1 step`)];
+  const w = world({ gitDirectory: await gitDirectoryWith(t, stepsLedger(many)) });
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  const { steps } = lastData(w).passSteps;
+  assert.equal(steps.length, 20);
+  assert.equal(steps[0].name, `${"n".repeat(79)}…`);
+  assert.equal(steps[0].unit, `${"u".repeat(79)}…`);
+  assert.equal(steps.at(-1).name, "Step 18");
+});
+
+test("the run log's fix events count each pass's commits; other kinds and broken lines are ignored", async (t) => {
+  const log = [
+    ...Array.from({ length: 3 }, () => ({ kind: "fix", pass: "speed-pass", commit: "c" })),
+    { kind: "fix", pass: "review" },
+    { kind: "start", pass: "review" },
+    { kind: "end", pass: "speed-pass" }
+  ].map((event) => JSON.stringify(event)).join("\n").concat("\n{\"kind\": \"fix\", \"pass\": broken\n");
+  const w = world({ gitDirectory: await gitDirectoryWithLog(t, log) });
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.deepEqual(lastData(w).fixCounts, { "speed-pass": 3, review: 1 });
+  assert.equal("passSteps" in lastData(w), false, "no ledger, no steps, and the counts still come");
+});
+
+test("a run log over 4 MiB or none gives no counts, and the page is sent", async (t) => {
+  const fix = `${JSON.stringify({ kind: "fix", pass: "review" })}\n`;
+  for (const gitDirectory of [await gitDirectoryWithLog(t, fix.repeat(Math.ceil((4 * 1024 * 1024 + 1) / fix.length))), await gitDirectoryWithLog(t, null)]) {
+    const w = world({ gitDirectory });
+    await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+    assert.equal(lastData(w).state, "running");
+    assert.equal("fixCounts" in lastData(w), false);
+    assert.deepEqual(w.warnings, []);
+  }
+});
+
+test("a single pass's page has neither steps nor counts", async (t) => {
+  const log = `${JSON.stringify({ kind: "fix", pass: "review" })}\n`;
+  const w = world({ gitDirectory: await gitDirectoryWithLog(t, log, stepsLedger()) });
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source", run: "review" });
+  assert.equal("passSteps" in lastData(w), false);
+  assert.equal("fixCounts" in lastData(w), false);
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.deepEqual([lastData(w).passSteps.pass, lastData(w).fixCounts], ["speed-pass", { review: 1 }]);
 });

@@ -51,10 +51,12 @@ function render(component, props, slots) {
 }
 const button = (html) => html.match(/<button[^>]*>/u)?.[0] || "";
 const attribute = (tag, name) => tag.match(new RegExp(`\\s${name}="([^"]*)"`, "u"))?.[1];
-/** Vuetify's badge as rendered: whether it shows (v-show) and its text. */
+/** Vuetify's badge as rendered: its own classes (the v-badge element's), whether it shows (v-show) and its text. */
 function badgeOf(html) {
   const [, tag = "", inner = ""] = html.match(/(<span[^>]*class="[^"]*v-badge__badge[^"]*"[^>]*>)([\s\S]*?)<\/span>/u) || [];
-  return { tag, shown: Boolean(tag) && !/display:\s*none/u.test(tag), text: inner.replace(/<!--[\s\S]*?-->/gu, "").trim() };
+  const classes = [...html.matchAll(/\sclass="([^"]*)"/gu)].map((match) => match[1].split(/\s+/u))
+    .find((list) => list.includes("v-badge")) || [];
+  return { classes, tag, shown: Boolean(tag) && !/display:\s*none/u.test(tag), text: inner.replace(/<!--[\s\S]*?-->/gu, "").trim() };
 }
 
 it("keeps every other task listed when one of two is stopped", async () => {
@@ -122,6 +124,8 @@ it("draws the icon as the tests icon is drawn: a small round text icon button, f
   expect(badge).toMatchObject({ shown: true, text: "3" });
   expect(badge.tag).toContain("bg-error");
   expect(badge.tag).toContain('aria-live="off"');
+  // Material 3's large badge, shared with the Starred icon's count (vibe64-m3.css).
+  expect(badge.classes).toContain("v64-large-badge");
   expect(html.indexOf("v-badge")).toBeGreaterThan(html.indexOf("<button"));
 
   items.toggleOpen();

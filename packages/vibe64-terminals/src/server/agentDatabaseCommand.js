@@ -58,7 +58,8 @@ function usageText() {
     "",
     "Test databases:",
     "The session's database server is Vibe64's (or the person's own) and runs outside agent commands. Never start mariadbd, mysqld or postgres in a command: a command ends after 30 minutes, with every process it started.",
-    "Run database tests on the test databases the Stack declares: TEST_DB_NAME for `jskit test --databases` (npm test), BROWSER_TEST_DB_NAME for browser workers. Each test file or worker gets its own copy (<name>_1, <name>_2, ...), made from one schema snapshot and dropped when the run ends; a run that was killed leaves none past the next run's start. Never create other databases for tests."
+    "Run database tests on the test databases the Stack declares: TEST_DB_NAME for `jskit test --databases` (npm test), BROWSER_TEST_DB_NAME for browser workers. Each test file or worker gets its own copy (<name>_1, <name>_2, ...), made from one schema snapshot and dropped when the run ends; a run that was killed leaves none past the next run's start. Never create databases for tests outside TEST_DB_NAME's and BROWSER_TEST_DB_NAME's own names (<name>_...).",
+    "Where the host gives them, TEST_DB_GRANTEE_USER and TEST_DB_GRANTEE_PASSWORD name one extra database user (MariaDB/MySQL), at DB_HOST and DB_PORT like DB_USER, for tests that need a second login, such as proving a grant or a refusal. It has no privileges until a test grants them: GRANT and REVOKE it only on TEST_DB_NAME or a database whose name starts with TEST_DB_NAME followed by _, and never create, drop or rename it. Browser suites get neither."
   ].join("\n") + "\n";
 }
 

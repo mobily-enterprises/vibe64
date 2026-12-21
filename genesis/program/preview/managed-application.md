@@ -124,6 +124,11 @@ repository fixtures use the managed Git pack. Browser workers establish the
 current proxy cookie before exposing a token-free `preview.url` for navigation;
 diagnostic redaction placeholders never become navigation credentials. A saved
 page route cannot override the current launch's token during URL composition.
+The preview browser keeps Chrome's shared memory in `/dev/shm`, in memory, when
+at least 512 MiB is free there; otherwise (a smaller `/dev/shm`, or none, as on
+macOS) it takes Playwright's default `--disable-dev-shm-usage`, which writes it
+under `TMPDIR` on the disk (`previewBrowserLaunchOptions` in
+`agentPreviewBrowserWorkerState.js`).
 Preview Stop drains browser processes while retaining the live assistant's
 command registration; session closure retires that registration. A subsequent
 managed test can therefore run from the same assistant after Stop.
@@ -196,6 +201,7 @@ test targets. External URLs do not acquire this managed Preview transaction.
 - `packages/vibe64-execution/src/server/runtime/agentPlaywrightCommandSource.js`
 - `packages/vibe64-execution/src/server/runtime/agentPreviewWrapperSource.js`
 - `packages/vibe64-execution/src/server/runtime/agentPreviewBrowserWorkerSource.js`
+- `packages/vibe64-execution/src/server/runtime/agentPreviewBrowserWorkerState.js`
 - `tests/server/agentPreviewCommand.unit.test.js`
 - `tests/server/agentPreviewBrowserProcessGroups.unit.test.js`
 - `tests/server/agentPreviewOpenCommand.unit.test.js`
@@ -317,7 +323,8 @@ server, and on development data a database that cannot connect
 (`vibe64_no_database_in_browser_runs` on
 `vibe64-no-database-in-browser-runs.invalid`). So a spec that opens the database
 itself never reaches the development one, whatever the app's generated `.env`
-says (`browserSuiteDatabaseEnvironment.js`). A test-data target's Preview identity
+says, and the host's extra test user, `TEST_DB_GRANTEE_USER` and
+`TEST_DB_GRANTEE_PASSWORD`, is emptied (`browserSuiteDatabaseEnvironment.js`). A test-data target's Preview identity
 command gets the same, since the target's launch records its data mode
 (`outputDataMode`, `launchPreviewAuth.js`); elsewhere it still gets only the
 exchange secret and its aliases.

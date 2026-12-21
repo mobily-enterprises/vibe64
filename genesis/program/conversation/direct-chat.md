@@ -245,7 +245,8 @@ integration checks still run and refresh managed files when necessary.
 Codex's `codexProjectTerminalEnv` requests the existing `reusePrepared` environment
 path: resource readiness and generated Env files are read afresh, and missing or
 changed preparation falls back to the normal source-locked preparation owner.
-No environment values are cached across requests. Its startup gate and Main
+No environment values are cached across requests; only the Stack's environment
+inspection is reused, per project, until a Stack file changes. Its startup gate and Main
 context read current session metadata without the unused Git conflict projection;
 workspace existence, removal/closing, account and native-delivery checks remain.
 Claude and OpenCode already use environment inspection rather than resource
@@ -2912,6 +2913,29 @@ which draws what `passRunPage/view.js` makes of the status, sent as `data.json`.
   and catch-up runs, passes undoing each other, the newest 15 changes and the
   whole-suite question. Each pass's checklist is its `checklist.items` (text,
   done), else the run's `checklists` map by pass id. Every field may be missing.
+- **Master pass ledger and run log:** a Master pass's page also reads, from the
+  session's Git directory (`git rev-parse --absolute-git-dir`), bounded and
+  through no link, the ledger `genesis/passes/master-pass.md` (64 KiB) and the
+  run log `genesis/passes/master-pass.events.jsonl` (4 MiB); anything missing,
+  unreadable or malformed gives none of it, never an error. A ledger section
+  runs from its `## <heading>` line to the next heading of any level. Its
+  `## Running now` section's first `- Now:` line (one line, at most 600
+  characters) is `nowStep`: the page leads with **Right now:** and that step,
+  highlights the running pass's card (`is-now`) with a `now` pill and a
+  **▶ Now:** line, and never ticks it. Its `## Steps` section (the format
+  agreed for genesis-compiler 1.10.63's genesis-master-pass skill, so a ledger
+  written by an earlier Genesis has none: `Pass: <id>`, then one
+  `- [<mark>] <name>: <done> of <total> <unit>` line for each of the five
+  steps, the mark informational; at most 20 steps, names and units 80
+  characters, a line that doesn't match or whose done is above its total
+  skipped) is `passSteps`: for the pass running now, or the pass an open
+  catch-up round follows, the page shows which step it is on and how far
+  through the pass it is, in place of the checklist bar (the checklist then in
+  one line), and a compact bar on its card in place of its meta line. The first
+  step whose done is below its total is current; `0 of 0` counts as done. The
+  run log's `fix` events by pass are `fixCounts`: a pass's card then reads
+  **N fixes in all**, since Genesis counts every fix to the pass's latest run,
+  its catch-ups' included; without it the card keeps the full run's **N fixes**.
 - **Session metadata:** each run's page is kept in `pass_run_pages` as
   `{ id, version, layout, handMade }`, where `layout` is the two files' hash;
   an earlier editor kept the id alone.

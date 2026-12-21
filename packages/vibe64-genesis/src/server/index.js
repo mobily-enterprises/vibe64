@@ -5,8 +5,9 @@ import {
   VIBE64_ARCHITECTURE_INSPECTION_SECTION
 } from "./architectureInspection.js";
 import { vibe64ArchitectureLayout, VIBE64_ARCHITECTURE_LAYOUT_SECTION } from "./architectureLayout.js";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -519,8 +520,132 @@ async function inspectGenesisVerification(options = {}) {
   return { stackHash, commands };
 }
 
-function inspectGenesisEnvironment(options = {}) {
-  return exactGenesisInspection(inspectEnvironment, GENESIS_CONTRACTS.environment, options);
+// readable-check: allow no-process-state - per-process: the most recently used environment inspections, at most ENVIRONMENT_INSPECTIONS_KEPT, reused while their inputs are unchanged
+const environmentInspections = new Map();
+// Production's plan inspects a fresh temporary project each time, so only the most recently used are kept.
+const ENVIRONMENT_INSPECTIONS_KEPT = 32;
+// The project's own files Genesis's environment inspection reads (traced): its Stack, its package.json (whose name
+// says whether it is Genesis's own source) and its Stack customizations, and the record npm rewrites on every install
+// or update of node_modules, where a Stack package may resolve from. The release's own Stack packages never change
+// while this process runs.
+const GENESIS_ENVIRONMENT_PROJECT_FILES = Object.freeze([GENESIS_STACK_PATH, "package.json", "node_modules/.package-lock.json"]);
+const GENESIS_STACK_CUSTOMIZATION_FOLDER = "genesis/stack";
+// Genesis's own source: its Stack packages are the project's working files, which no signature covers.
+const GENESIS_OWN_PACKAGE_NAMES = new Set(["genesis-compiler", "genesis-stack"]);
+
+function missingFileError(error) {
+  return error?.code === "ENOENT" || error?.code === "ENOTDIR";
+}
+
+async function fileSignature(file) {
+  try {
+    const { ino, size, mtimeNs, ctimeNs } = await stat(file, { bigint: true });
+    return `${ino}:${size}:${mtimeNs}:${ctimeNs}`;
+  } catch (error) {
+    if (missingFileError(error)) return "missing";
+    throw error;
+  }
+}
+
+// Each file the inspection reads, by its stat (a link's target, which is what Genesis reads), a missing one (or a link to
+// none) as missing: a write, a rename into place or a new customization changes it.
+async function environmentInputsSignature(projectRoot) {
+  const customizations = await readdir(path.join(projectRoot, GENESIS_STACK_CUSTOMIZATION_FOLDER)).catch((error) => {
+    if (missingFileError(error)) return [];
+    throw error;
+  });
+  const files = [
+    ...GENESIS_ENVIRONMENT_PROJECT_FILES,
+    GENESIS_STACK_CUSTOMIZATION_FOLDER,
+    ...customizations.sort().map((name) => `${GENESIS_STACK_CUSTOMIZATION_FOLDER}/${name}`)
+  ];
+  const signatures = await Promise.all(files.map((file) => fileSignature(path.join(projectRoot, file))));
+  return files.map((file, index) => `${file}=${signatures[index]}`).join("\n");
+}
+
+async function isGenesisOwnSource(projectRoot) {
+  try {
+    return GENESIS_OWN_PACKAGE_NAMES.has(JSON.parse(await readFile(path.join(projectRoot, "package.json"), "utf8"))?.name);
+  } catch {
+    return false;
+  }
+}
+
+function sortedValue(value) {
+  if (Array.isArray(value)) return value.map(sortedValue);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, sortedValue(value[key])]));
+}
+
+function deepFrozen(value) {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.values(value).forEach(deepFrozen);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function forgetEnvironmentInspection(key, entry) {
+  if (environmentInspections.get(key) === entry) environmentInspections.delete(key);
+}
+
+// The cached inspection for its inputs' key, or a new one; either becomes the most recently used. The key is a
+// sha256 of the inputs, so no Env value is held in memory by the cache's keys. An entry answers only calls by its own
+// inspector: a test's stand-in never answers a real call, nor Genesis a stand-in's.
+function environmentInspection(inspection, inputs, inspector) {
+  const key = createHash("sha256").update(inputs).digest("hex");
+  let entry = environmentInspections.get(key);
+  environmentInspections.delete(key);
+  if (entry?.inspector !== inspector) {
+    entry = {
+      key,
+      inspector,
+      result: runGenesisOperation(inspector, inspection)
+        .then((result) => deepFrozen(exactGenesisContract(result, GENESIS_CONTRACTS.environment)))
+    };
+    entry.result.catch(() => forgetEnvironmentInspection(key, entry));
+  }
+  environmentInspections.set(key, entry);
+  if (environmentInspections.size > ENVIRONMENT_INSPECTIONS_KEPT) {
+    environmentInspections.delete(environmentInspections.keys().next().value);
+  }
+  return entry;
+}
+
+/**
+ * The Stack's environment, as Genesis inspects it. Every command a session starts reads it, so one inspection per
+ * set of inputs is reused, frozen, while its options and the project files it reads are unchanged; calls that arrive
+ * while it runs share it, and one that fails or passes its caller's deadline is not kept, nor begun by a call already
+ * past its deadline. Genesis's own source is inspected afresh every time.
+ * @param {object} [options]
+ * @param {{ timeoutMs?: number, inspector?: Function }} [testSeam] Tests only: a shorter deadline, and a stand-in
+ *   for Genesis's inspection. Callers pass nothing.
+ */
+function inspectGenesisEnvironment(options = {}, { timeoutMs = GENESIS_USER_PATH_TIMEOUT_MS, inspector = inspectEnvironment } = {}) {
+  const projectRoot = normalizeText(options.projectRoot);
+  if (!path.isAbsolute(projectRoot)) return exactGenesisInspection(inspectEnvironment, GENESIS_CONTRACTS.environment, options);
+  let entry;
+  let abandoned = false;
+  return withinGenesisDeadline(async () => {
+    const inspection = await projectRootInspection(options);
+    const ownSource = await isGenesisOwnSource(projectRoot);
+    // Read before the inspection, so a change made while it runs is seen by the next call.
+    const inputs = ownSource ? "" : `${JSON.stringify(sortedValue(inspection))}\n${await environmentInputsSignature(projectRoot)}`;
+    // Its caller has gone: an inspection begun now would be kept with no deadline left to forget it.
+    if (abandoned) return undefined;
+    if (ownSource) {
+      return deepFrozen(exactGenesisContract(await runGenesisOperation(inspector, inspection), GENESIS_CONTRACTS.environment));
+    }
+    entry = environmentInspection(inspection, inputs, inspector);
+    return entry.result;
+  }, timeoutMs).catch((error) => {
+    // Past the deadline the inspection may never settle: the next call starts its own rather than joining it.
+    if (error?.code === "vibe64_genesis_timeout") {
+      abandoned = true;
+      if (entry) forgetEnvironmentInspection(entry.key, entry);
+    }
+    throw error;
+  });
 }
 
 function inspectGenesisProject(options = {}) {

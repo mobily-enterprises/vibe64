@@ -10,8 +10,10 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
 import { MASTER_PASS_TASK } from "./masterPassRecord.js";
+import { runGit } from "./sessionSourceCommands.js";
 
 // Where the session keeps its pages, one per run, beside its other host metadata, never in the source:
 // `{ "master-pass": { id, version, layout, handMade } }`, the version Vibe64 last wrote and the layout (index.html's hash)
@@ -24,6 +26,22 @@ const RUN_NAME = /^[a-z][a-z0-9-]{0,40}$/u;
 // The page's layout: index.html draws what view.js makes of data.json.
 const LAYOUT_FILES = Object.freeze(["index.html", "view.js"]);
 const LAYOUT_FOLDER = new URL("./passRunPage/", import.meta.url);
+// The Master pass's ledger in the session's Git directory (the genesis-master-pass skill's "Keep the Master ledger"):
+// its `## Running now` section's first `- Now:` line says the step in words, and its `## Steps` section the running pass's
+// five steps with their counts, which Genesis's run status lacks.
+const LEDGER_PATH = "genesis/passes/master-pass.md";
+const LEDGER_MAX_BYTES = 64 * 1024;
+const NOW_STEP_MAX_CHARACTERS = 600;
+// `## Steps`: `Pass: <pass id>`, then one `- [<mark>] <name>: <done> of <total> <unit>` line per step (the mark is
+// informational; the numbers decide).
+const STEPS_PASS_LINE = /^Pass:\s*([a-z][a-z0-9-]{0,40})\s*$/u;
+const STEP_LINE = /^- \[[^\]]?\]\s+(.+?):\s+(\d+) of (\d+)(?:\s+(.+?))?\s*$/u;
+const STEP_TEXT_MAX_CHARACTERS = 80;
+const STEPS_MAX = 20;
+// The Master pass's run log (Genesis's `passes log`), one JSON event per line: its `fix` events count each pass's
+// commits, including fixes logged after a run ended, which the run status's per-run counts can miss.
+const EVENTS_PATH = "genesis/passes/master-pass.events.jsonl";
+const EVENTS_MAX_BYTES = 4 * 1024 * 1024;
 
 const PASSES_GROUP_HELP = `Usage: vibe64-helper passes page [--run <master-pass|pass id>]
 
@@ -34,9 +52,91 @@ each run has a page of its own. The first call for a run publishes its page and 
 data. Once a page exists, Vibe64 also updates it after each change to a deep run's plan, at most every 30 seconds.
 A Master pass's page needs no command: Vibe64 publishes it when the Master pass starts and shows its link in the chat.`;
 
-/** The page's data: Genesis's run status as it is, and when it was read. @param {object} status @param {Date} now */
-function passRunPageData(status, now) {
-  return { ...status, generatedAt: now.toISOString() };
+/**
+ * The page's data: Genesis's run status as it is, what the Master pass's ledger and run log add when they say it (the
+ * step in words, the running pass's steps, each pass's fix count), and when it was read.
+ * @param {object} status @param {Date} now
+ * @param {{ nowStep?: string, passSteps?: object | null, fixCounts?: object | null }} [master]
+ */
+function passRunPageData(status, now, { nowStep = "", passSteps = null, fixCounts = null } = {}) {
+  return {
+    ...status,
+    ...(nowStep ? { nowStep } : {}),
+    ...(passSteps ? { passSteps } : {}),
+    ...(fixCounts ? { fixCounts } : {}),
+    generatedAt: now.toISOString()
+  };
+}
+
+/** Text in one line, at most `max` characters, ending with an ellipsis when cut. @param {string} text @param {number} max */
+function oneLine(text, max) {
+  const characters = Array.from(String(text).replace(/\s+/gu, " ").trim());
+  return characters.length > max ? `${characters.slice(0, max - 1).join("")}…` : characters.join("");
+}
+
+/**
+ * The lines of one ledger section, from its `## <heading>` line to the next heading of any level; null without it.
+ * @param {string} ledger @param {string} heading
+ */
+function ledgerSection(ledger, heading) {
+  const lines = String(ledger).split(/\r?\n/u);
+  const start = lines.findIndex((line) => line.replace(/\s+$/u, "") === `## ${heading}`);
+  if (start < 0) return null;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^#{1,6}\s/u.test(line));
+  return end < 0 ? rest : rest.slice(0, end);
+}
+
+/**
+ * The ledger's step in words: its `## Running now` section's first `- Now:` line, without the prefix, in one line of
+ * plain text and at most 600 characters; empty when the ledger has no such section or line. @param {string} ledger
+ */
+function ledgerNowStep(ledger) {
+  const line = ledgerSection(ledger, "Running now")?.find((entry) => entry.startsWith("- Now:"));
+  return line ? oneLine(line.slice("- Now:".length), NOW_STEP_MAX_CHARACTERS) : "";
+}
+
+/**
+ * The ledger's `## Steps` section: `{ pass, steps: [{ name, done, total, unit }] }`, at most 20 steps, names and units
+ * at most 80 characters. A step line that doesn't match, or whose done is above its total, is skipped (`0 of 0` is a
+ * step done); without a `Pass:` line or any valid step there are none (null). @param {string} ledger
+ */
+function ledgerPassSteps(ledger) {
+  let pass = "";
+  const steps = [];
+  for (const line of ledgerSection(ledger, "Steps") || []) {
+    const named = STEPS_PASS_LINE.exec(line);
+    if (named) {
+      pass ||= named[1];
+      continue;
+    }
+    const step = STEP_LINE.exec(line);
+    if (!step || steps.length >= STEPS_MAX) continue;
+    const [done, total] = [Number(step[2]), Number(step[3])];
+    if (!Number.isSafeInteger(total) || done > total) continue;
+    steps.push({ name: oneLine(step[1], STEP_TEXT_MAX_CHARACTERS), done, total, unit: oneLine(step[4] || "", STEP_TEXT_MAX_CHARACTERS) });
+  }
+  return pass && steps.length ? { pass, steps } : null;
+}
+
+/** Each pass's `fix` events in the run log, by pass id; lines that aren't JSON are ignored; null with none. @param {string} log */
+function runLogFixCounts(log) {
+  const counts = new Map();
+  for (const line of String(log).split(/\r?\n/u)) {
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (event?.kind === "fix" && typeof event.pass === "string" && event.pass) counts.set(event.pass, (counts.get(event.pass) || 0) + 1);
+  }
+  return counts.size ? Object.fromEntries(counts) : null;
+}
+
+/** The session's own Git directory, as Git names it: a session's `.git` can be a file. @param {string} sourceRoot */
+async function sessionGitDirectory(sourceRoot) {
+  return (await runGit(sourceRoot, ["rev-parse", "--absolute-git-dir"], [sourceRoot])).trim();
 }
 
 const encoded = (value) => Buffer.from(JSON.stringify(value)).toString("base64");
@@ -59,25 +159,56 @@ async function readPageIds(store, sessionId) {
  * @param {(store: object, sessionId: string) => Promise<{ id: string, name: string }>} dependencies.pageAuthor who the
  *   page is by, as the pages command names it
  * @param {{ warn: Function }} dependencies.logger
+ * @param {(sourceRoot: string) => Promise<string>} [dependencies.gitDirectoryOf] the session's Git directory, where
+ *   the Master pass ledger is
  * @param {() => number} [dependencies.now]
  * @param {(run: () => unknown, ms: number) => unknown} [dependencies.schedule] runs the update a change inside the 30
  *   seconds waits for, once they pass
  */
-function createPassRunPages({ readPages, inspectRun, storeFor, pageAuthor, logger, now = Date.now, schedule = laterUnref }) {
+function createPassRunPages({
+  readPages,
+  inspectRun,
+  storeFor,
+  pageAuthor,
+  logger,
+  gitDirectoryOf = sessionGitDirectory,
+  now = Date.now,
+  schedule = laterUnref
+}) {
   const lastRefresh = new Map();
   const waiting = new Set();
 
   /**
+   * What the Master pass's ledger and run log add to the page, each read once, bounded and through no link: the step
+   * in words and the running pass's steps from the ledger, each pass's fix count from the log. Anything missing or
+   * unreadable gives none of it: the page shows the run without it.
+   */
+  async function readMasterPassExtras(sourceRoot) {
+    const gitDirectory = await gitDirectoryOf(sourceRoot).catch(() => null);
+    if (!gitDirectory) return {};
+    const read = (relativePath, maxBytes) => readFileBeneath(gitDirectory, relativePath, {
+      area: "the session's Git directory",
+      encoding: "utf8",
+      links: "none",
+      maxBytes
+    }).catch(() => "");
+    const [ledger, log] = await Promise.all([read(LEDGER_PATH, LEDGER_MAX_BYTES), read(EVENTS_PATH, EVENTS_MAX_BYTES)]);
+    return { nowStep: ledgerNowStep(ledger), passSteps: ledgerPassSteps(ledger), fixCounts: runLogFixCounts(log) };
+  }
+
+  /**
    * One run's page with the run's status now. A new run's page is published with Vibe64's layout. An existing one gets
    * Vibe64's newer layout only while nobody else changed the page since Vibe64 last wrote it; a page someone changed
-   * (an AI's or a person's own layout, as beepollen's Master pass page was, 20 Dec 2026) keeps its layout for good and
-   * gets only its data.json, with a warning when Vibe64's layout is newer, and the page answers `keptLayout`. A page
-   * that is gone or archived is published again.
+   * (an AI's or a person's own layout, as beepollen's Master pass page was, 21 Dec 2026, version 66) keeps its layout for
+   * good and gets only its data.json (its own layout ignores what it doesn't draw, such as nowStep or passSteps), with a warning
+   * when Vibe64's layout is newer, and the page answers `keptLayout`. A page that is gone or archived is published again.
    */
   async function sendPage({ sessionId, sourceRoot, run, store, pageIds }) {
     const pages = readPages();
     if (!pages) throw vibe64Error("Vibe64 pages are unavailable here.", "vibe64_passes_pages_unavailable");
-    const data = encoded(passRunPageData(await inspectRun({ projectRoot: sourceRoot, run }), new Date(now())));
+    const status = await inspectRun({ projectRoot: sourceRoot, run });
+    const master = run === "master-pass" ? await readMasterPassExtras(sourceRoot) : {};
+    const data = encoded(passRunPageData(status, new Date(now()), master));
     const by = await pageAuthor(store, sessionId);
     const readLayout = async (name) => ({ path: name, content: await readFile(new URL(name, LAYOUT_FOLDER)) });
     const layoutFiles = await Promise.all(LAYOUT_FILES.map(readLayout));

@@ -80,6 +80,10 @@ that turn without dropping either half. No saved history is rewritten.
 - `packages/vibe64-terminals/src/server/assistantHelperTurn.js`
 - `packages/vibe64-terminals/src/server/agentSessionCommand.js`
 - `packages/vibe64-terminals/src/server/agentSessionCommandRun.js`
+- `packages/vibe64-execution/src/server/fileWake.js`
+- `tests/server/fileWake.unit.test.js`
+- `tests/server/sessionCommandResultWait.unit.test.js`
+- `tests/server/shortPollRule.unit.test.js`
 - `packages/vibe64-terminals/src/server/agentCommandDatabaseServers.js`
 - `tests/server/agentCommandDatabaseServers.unit.test.js`
 - `packages/vibe64-terminals/src/server/helperCommandGroups.js`
@@ -978,7 +982,15 @@ snapshot and drops it when the run ends; the app, its watchers and its workers
 run in Preview. The session's instructions say so, and so does
 `vibe64-helper database --help`. A command that reaches the limit answers with
 what it wrote, then why it ended and where such work runs
-(`sessionCommandTimeoutFailure`, exit 124). While a command runs, its
+(`sessionCommandTimeoutFailure`, exit 124). The editor waits for a command's
+result on a watch of its run folder, reading `result.txt` when the runner
+renames it into place, with a check every second only for a notification the
+watch missed or could not set up (`createFileWake`, which the project source
+lock's wait uses too, `tests/server/fileWake.unit.test.js`);
+`tests/server/sessionCommandResultWait.unit.test.js` covers the wait, and
+`tests/server/shortPollRule.unit.test.js` refuses an editor server check under
+250 ms not listed with its reason, and a watched wait's fallback
+(`*_FALLBACK_MS`) under a second. While a command runs, its
 processes are read every 5 seconds (`agentCommandDatabaseServers.js`): its own
 systemd unit's control group and the groups below it where a host gives each
 command one, which setsid and a daemon's fork never leave, and otherwise its

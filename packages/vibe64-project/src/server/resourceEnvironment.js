@@ -24,6 +24,13 @@ const PROJECT_RESOURCE_ENVIRONMENT_TOKEN = "vibe64.project.resource-environment"
 const DATABASE_TOOL_ENVIRONMENT_CONTRACT = "vibe64.database-tool-environment.v1";
 const DATABASE_RESOURCE_KINDS = new Set(["mysql", "postgresql", "sqlite"]);
 const DATABASE_TEST_BINDINGS = Object.freeze({ browserTestDatabase: "BROWSER_TEST_DB_NAME", testDatabase: "TEST_DB_NAME" });
+// The host's extra test user, which a database's tests may grant and revoke on their own test databases: companions
+// of the test binding that a host may supply for a resource that binds `testDatabase`, under fixed names with no Stack
+// declaration. Its password is a secret, as every semantic ending in Password is.
+const DATABASE_TEST_COMPANION_BINDINGS = Object.freeze({
+  testGranteePassword: "TEST_DB_GRANTEE_PASSWORD",
+  testGranteeUser: "TEST_DB_GRANTEE_USER"
+});
 // Redis: what an application's servers share live updates and other short-lived
 // state through. A host may serve one.
 const REDIS_RESOURCE_KIND = "redis";
@@ -158,12 +165,20 @@ function normalizedSemanticValues(value = {}) {
   }));
 }
 
+/** The test binding's companions a database resource takes from its host: all of them when it binds `testDatabase`. */
+function databaseTestCompanionBindings(resource = {}) {
+  return DATABASE_RESOURCE_KINDS.has(resource.kind) && Object.hasOwn(objectRecord(resource.optionalBindings) || {}, "testDatabase")
+    ? DATABASE_TEST_COMPANION_BINDINGS
+    : {};
+}
+
 function declaredSemantics(resource = {}) {
   return new Set([
     ...(Array.isArray(resource.environmentAlternatives)
       ? resource.environmentAlternatives.flatMap((alternative) => Object.keys(alternative?.bindings || {}))
       : []),
-    ...Object.keys(objectRecord(resource.optionalBindings) || {})
+    ...Object.keys(objectRecord(resource.optionalBindings) || {}),
+    ...Object.keys(databaseTestCompanionBindings(resource))
   ]);
 }
 
@@ -558,8 +573,10 @@ function normalizeResourceEnvironment(resources, provided, options = {}) {
     const allowEmpty = Array.isArray(alternative.allowEmpty) ? alternative.allowEmpty : [];
     const bindings = {
       ...alternative.bindings,
-      ...Object.fromEntries(Object.entries(objectRecord(declaration.resource.optionalBindings) || {})
-        .filter(([semantic]) => Object.hasOwn(values, semantic)))
+      ...Object.fromEntries(Object.entries({
+        ...objectRecord(declaration.resource.optionalBindings),
+        ...databaseTestCompanionBindings(declaration.resource)
+      }).filter(([semantic]) => Object.hasOwn(values, semantic)))
     };
     for (const [semantic, name] of Object.entries(bindings)) {
       assertSafeResourceEnvironmentName(name);
@@ -764,6 +781,7 @@ const __testables = Object.freeze({ normalizeDatabaseToolEnvironment });
 export {
   BUCKET_RESOURCE_KIND,
   BUCKET_STORAGE_DRIVER,
+  DATABASE_TEST_COMPANION_BINDINGS,
   DATABASE_TOOL_ENVIRONMENT_CONTRACT,
   LOCAL_PROJECT_RESOURCES,
   PROJECT_RESOURCE_ENVIRONMENT_TOKEN,

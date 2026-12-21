@@ -938,7 +938,9 @@ Genesis record each pass that settled at the commit it had seen through, by the 
 that names that request (`masterPassRecord.js`, `finishEndedMasterPass`), with the chat's note and its Retry. It serves
 `vibe64-helper passes page`, a Vibe64 page per run of Genesis's run status that the session publishes and keeps up to
 date as a deep run's plan changes (`passRunPage.js`), and publishes itself, with its link in the chat, when a Master
-pass's first deep-run plan is written; the pages themselves stay the Pages subsystem's.
+pass's first deep-run plan is written; a Master pass's page also reads the Master pass ledger and run log in the
+session's Git directory (`genesis/passes/master-pass.md`, `master-pass.events.jsonl`) for the step in words, the running
+pass's steps and each pass's fix count; the pages themselves stay the Pages subsystem's.
 
 ### Source
 - Directory `packages/vibe64-terminals`

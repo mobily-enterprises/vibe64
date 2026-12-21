@@ -13,6 +13,8 @@ chat's Starred menu at once.
 - `packages/vibe64-pages/src/client/Vibe64PageStarButton.vue`
 - `packages/vibe64-pages/src/client/Vibe64StarredPagesList.vue`
 - `src/components/studio/vibe64-session/Vibe64StarredMenu.vue`
+- `src/styles/vibe64-m3.css`
+- `tests/client/vibe64StarredMenuBadge.vitest.js`
 
 ## Public contract
 
@@ -34,6 +36,13 @@ chat's Starred menu at once.
   chat card's, the viewer's (current pages only) and each Current row of the
   Pages list, where starred pages come first. A star shows its change at once
   and rereads the saved list if saving fails.
+- The chat's **Starred** button counts starred pages and files together: while
+  any is starred its star is filled and Material 3's large badge (the
+  background tasks icon's, `.v64-large-badge`, on the error colour) at the
+  icon's top-end corner shows the count, `99+` past 99, and its name reads
+  `Starred (<count>)`. With none, or before both lists have loaded, it is the
+  outline star with no badge, never "0". The badge sits inside the button, so
+  the button's size and its neighbours never move.
 - The chat's **Starred** menu (a popover, or a bottom sheet on a phone) lists
   starred pages above starred files with one search over both; Enter opens the
   first match. The starred list loads when the chat does. As the menu opens it

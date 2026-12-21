@@ -64,7 +64,9 @@ To open a starred page, choose the star button beside the chat's message box
 (**Starred**). It lists your starred pages under **Pages**, above your starred
 files under **Files**, and **Search** finds either by name. Choose a page and it
 opens beside the chat straight away; choose a file and it opens in Files. On a
-phone the list opens from the bottom of the screen.
+phone the list opens from the bottom of the screen. While you have anything
+starred, that star is filled and a small number on its corner says how many
+pages and files you've starred.
 
 In the Pages list, your starred pages come first under **Current**, each with a
 filled star. An archived page leaves your starred pages and comes back when it

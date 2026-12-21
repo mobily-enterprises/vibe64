@@ -170,15 +170,21 @@ whole app instead, file by file, and says so.
 A Master pass has a live page from the start, without asking: as soon as its
 first pass writes its plan, Vibe64 publishes **Passes: Master pass**, a page
 everyone on the project can open, and the chat shows **Master pass started**
-with its link. The page leads with what is happening now: the pass running,
-with its checklist and how far through it is, or **Re-checking what <pass>
-changed** during a catch-up round, with each catch-up's own checklist. Then
-**N of M passes done**, a step for each pass, or **Every pass is done** at the end.
-Below that it shows:
+with its link. The page leads with what is happening now: **Right now:** and
+the step in words, as the Master pass's own notes say it, then the pass
+running, with its checklist and how far through it is, or **Re-checking what
+<pass> changed** during a catch-up round, with each catch-up's own checklist.
+When the notes list the running pass's steps, the page shows which step it is
+on (**Step 2 of 5: Fix and prove · 7 of 9 findings**, say) and how far through
+the pass it is, with each step ticked or not; a step with nothing to do (0 of 0)
+counts as done. Then **N of M passes done**, a step for each pass, or **Every
+pass is done** at the end. Below that it shows:
 - **Needs you**, when the run needs you: an open question, something the run
   lists for you, or the whole test suite waiting for your OK.
 - Each pass with its state, its own checklist, items ticked or not, and its
-  catch-up runs folded inside it.
+  catch-up runs folded inside it. The pass running now is highlighted, with a
+  **now** pill, its step in words and a small bar of its steps. A pass's
+  commits read **N fixes in all** when they count its catch-ups' fixes too.
 - Passes undoing each other's changes.
 - The newest 15 changes, with a count of the rest.
 - The whole test suite's answer.

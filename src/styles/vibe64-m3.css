@@ -148,3 +148,12 @@ body.vibe64-learn-mode .shell-layout__app-bar {
   outline: var(--v64-focus-ring-width) solid rgb(var(--v-theme-primary));
   outline-offset: -2px;
 }
+
+/* A v-badge opts in to Material 3's large badge: 16dp high, label-small, 4dp
+   each side of its number (the background tasks and Starred icons' counts). */
+.v64-large-badge .v-badge__badge {
+  block-size: var(--v64-space-4);
+  font: var(--v64-type-label-sm);
+  min-inline-size: var(--v64-space-4);
+  padding: 0 var(--v64-space-1);
+}

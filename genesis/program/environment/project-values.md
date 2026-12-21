@@ -13,6 +13,8 @@ host provide managed system values separately.
 - `packages/vibe64-project/src/server/settingsAssistantContracts.js`
 - `tests/server/vibe64SettingsActionTools.unit.test.js`
 - `packages/vibe64-project/src/server/resourceEnvironment.js`
+- `packages/vibe64-project/src/server/browserSuiteDatabaseEnvironment.js`
+- `packages/vibe64-core/src/server/studioProjectRecords.js`
 - `packages/vibe64-genesis/src/shared/resourceKinds.js`
 - `tests/server/redisBucketResources.unit.test.js`
 - `tests/server/secretsResource.unit.test.js`
@@ -381,6 +383,23 @@ and every environment fills the same seven names
 `BROWSER_TEST_DB_NAME`, the names the test runners read
 (`validateDatabaseTestBindings`): a project that bound `TEST_DB_NAMES` got a
 test database no test opened, so any other name or semantic is refused.
+A resource that binds `testDatabase` also takes, undeclared, the host's extra
+test user, `testGranteeUser` and `testGranteePassword` under the fixed names
+`TEST_DB_GRANTEE_USER` and `TEST_DB_GRANTEE_PASSWORD`
+(`DATABASE_TEST_COMPANION_BINDINGS`, its password a secret), where a host
+gives them: a login with no privileges until the project's tests grant it some
+on their own test databases. A browser suite gets neither
+(`browserSuiteDatabaseEnvironment` empties them). A project's development
+database name may not be saved starting `v64t_` or `v64b_`
+(`developmentDatabaseNameFromInput` in `studioProjectRecords.js`,
+`vibe64_development_database_name_reserved`), whatever a save's options, and
+whether the person or a host's `developmentDatabaseNameForProject` gave it:
+those names are kept for test databases, which a host may grant together with
+every name past them (`<name>_…`). A record that already holds one is still
+read as it is (`storedProjectMetadata`), so the catalogue lists every project;
+sharing that project's database (`projectDevelopmentDatabase.js`) keeps the
+name without saving it again, and a host refuses the name when it provisions
+it.
 `resourceDeclarationDiagnostics` names each missing and each unknown
 semantic, so a host can refuse a declaration in the person's words before it
 provisions anything, and `preferredAlternative` gives a host a declaration's
