@@ -122,7 +122,10 @@ it("offers Implement plan and View plan only for a plan ready to start, once wha
   for (const step of [null, { ...READY, built: 1 }, { ...READY, planState: record() }]) {
     expect(await render(value, null, { step })).not.toContain("Implement plan");
   }
-  expect(await render(value, null, { mode: "senior", step: READY })).not.toContain("Implement plan");
+  // A Senior or Junior chat's ready plan offers it too (21 Dec 2026, mobilynet: every stop shows its action); a Custom
+  // chat's model only reads a plan.
+  expect(await render(value, null, { mode: "senior", step: READY })).toContain("Implement plan");
+  expect(await render(value, null, { mode: "custom", step: READY })).not.toContain("Implement plan");
   const busy = await render(value, null, { busy: "turn", step: READY });
   expect(busy).toMatch(/disabled[^>]*>[\s\S]*?Implement plan/u);
   // A held action says why beside it, and the button points at that reason.
