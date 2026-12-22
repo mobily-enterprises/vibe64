@@ -1,7 +1,7 @@
 <script setup>
-// The only place publishing is confirmed: the person sees exactly what goes
-// where, unlocks their keys if needed, and presses Publish. Chat can ask for
-// this dialog but cannot press it.
+// Where the person confirms publishing on the page: they see exactly what goes
+// where, unlock their keys if needed, and press Publish. Chat never opens or
+// presses it.
 import { computed, ref, watch } from "vue";
 import { destinationAccent, destinationIcon, packageLabeller, shortCommit } from "./publishFormat.js";
 
@@ -11,7 +11,6 @@ const props = defineProps({
   targetIds: { type: Array, default: () => [] },
   acknowledged: { type: Array, default: () => [] },
   state: { type: Object, default: null },
-  requestedBy: { type: String, default: "" },
   call: { type: Function, required: true }
 });
 const emit = defineEmits(["update:modelValue", "started", "plan-changed"]);
@@ -63,8 +62,7 @@ async function publish() {
       <div class="publish-confirm__hero">
         <span class="publish-confirm__badge"><v-icon icon="$rocketLaunch" size="28" /></span>
         <h2>Publish to {{ count }} {{ count === 1 ? "place" : "places" }}?</h2>
-        <p v-if="requestedBy === 'assistant'">Your Colleague asked for this release. Nothing goes out until you press Publish.</p>
-        <p v-else>People will be able to install these versions. Published versions cannot be taken back.</p>
+        <p>People will be able to install these versions. Published versions cannot be taken back.</p>
       </div>
       <v-card-text class="publish-confirm__body">
         <div class="publish-confirm__meta">

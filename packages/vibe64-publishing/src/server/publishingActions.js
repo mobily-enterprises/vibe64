@@ -35,7 +35,6 @@ const PUBLISHING_ACTIONS = Object.freeze({
   CHECKS_RUN: "vibe64.publication.checks.run",
   BASELINE_PUSH: "vibe64.publication.baseline.push",
   DRYRUN_RUN: "vibe64.publication.dryrun.run",
-  CONFIRMATION_DISMISS: "vibe64.publication.confirmation.dismiss",
   CONFIRMATION_OPEN: "vibe64.publication.confirmation.open",
   RELEASE_CONFIRM: "vibe64.publication.release.confirm",
   // The person's own typed yes to the AI's Publish the packages question (personActs.js PERSON_ACTS names it), as their
@@ -144,14 +143,6 @@ function createPublishingActions({ publishing }) {
       input: publishingPlanHashInput,
       extensions: { assistant: publishingTool("dryrun.run"), vibe64: PROJECT_OPERATION },
       execute: (input) => publishing.dryRun(input)
-    }),
-    Object.freeze({
-      ...VIBE64_COMMAND,
-      id: PUBLISHING_ACTIONS.CONFIRMATION_DISMISS,
-      input: publishingStateInput,
-      channels: PERSON_ONLY,
-      extensions: { vibe64: PROJECT_OPERATION },
-      execute: () => publishing.dismissRequest()
     }),
     Object.freeze({
       ...VIBE64_COMMAND,

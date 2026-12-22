@@ -481,8 +481,9 @@ orchestration (prepare a version change for Save, plan, preflight, dry run,
 the person's own confirmation, build once, tag the saved commit, fan out and
 read back), publishing targets and release history kept as local project state, and
 the person's publishing keys, recovery kit and toolchain licence acceptance in
-the editor's private state. Assistants may read, prepare, plan, dry-run and ask;
-only the person's page request confirms. It composes the host-neutral building
+the editor's private state. Assistants may read, prepare, plan and dry-run, and
+never ask to publish; only the person confirms, with Publish on the page or their
+own typed yes in the Main chat. It composes the host-neutral building
 blocks in `packages/vibe64-packaging` (including the passphrase key store and
 recovery kit) and
 the Packaging contract owned by the Genesis boundary.

@@ -43,7 +43,6 @@ test("state.read shows targets, versions and key status, never key contents or p
     keys: { exists: true, unlocked: false, entries: [{ id: "account:npm-main", label: "npm", token: "npm_SECRET" }], recoveryKit: { createdAt: "2026-10-23T09:00:00Z", entryIds: ["account:npm-main"] } },
     toolchains: { java: { javaHome: "/home/ada/.cache/vibe64/jdk" } },
     checks: { status: "passed" },
-    pendingConfirmation: null,
     releases: [{ id: "r-20261023-100000-abcdef", kind: "release", status: "succeeded", planId: "c41d", versions: { sdk: "1.2.0" }, createdAt: "2026-10-23T10:00:00Z" }],
     activeRelease: null
   };

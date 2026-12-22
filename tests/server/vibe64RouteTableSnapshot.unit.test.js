@@ -38,7 +38,6 @@ DELETE /api/app/:slug/vibe64/database/sessions/:sessionId/snippets/:snippetId pu
 DELETE /api/app/:slug/vibe64/pages/:pageId public app 16384 vibe64.pages.delete
 DELETE /api/app/:slug/vibe64/project-files/:area/file public app 2097152 vibe64.source-editor.file-area.delete
 DELETE /api/app/:slug/vibe64/publishing/accounts/:accountId public app 65536 vibe64.publication.account.remove
-DELETE /api/app/:slug/vibe64/publishing/confirmation/request public app 65536 vibe64.publication.confirmation.dismiss
 DELETE /api/app/:slug/vibe64/publishing/share public app 65536 vibe64.publication.share.stop
 DELETE /api/app/:slug/vibe64/publishing/targets/:targetId public app 65536 vibe64.publication.target.remove
 DELETE /api/app/:slug/vibe64/sessions/:sessionId/agent-attachments/:attachmentId public app - vibe64.terminals.agent-attachment.delete

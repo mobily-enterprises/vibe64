@@ -37,7 +37,7 @@ void refresh();
 const dialogs = ref({ add: false, release: false, confirm: false, keys: false, kit: false, licence: false, install: false });
 const addPreset = ref("");
 const addAccountKind = ref("");
-const confirmation = ref({ plan: null, targetIds: [], acknowledged: [], requestedBy: "" });
+const confirmation = ref({ plan: null, targetIds: [], acknowledged: [] });
 const install = ref({ releaseId: "", targetId: "", title: "", version: "" });
 const pageError = ref("");
 const working = ref("");
@@ -55,7 +55,6 @@ const checks = computed(() => state.value?.checks || null);
 const packagingReady = computed(() => state.value?.packaging?.status === "ready");
 const running = computed(() => (state.value?.releases || []).find((release) => release.id === state.value?.activeRelease) ||
   (state.value?.releases || []).find((release) => release.status === "running") || null);
-const pending = computed(() => state.value?.pendingConfirmation || null);
 const keysIcon = computed(() => state.value?.keys?.unlocked ? "$lockOpen" : "$encrypted");
 const history = ref(null);
 
@@ -128,8 +127,8 @@ const createKey = (target) => act(`key:${target.id}`, async () => {
   await call(`/targets/${encodeURIComponent(target.id)}/install-key`);
 });
 
-function openConfirm({ plan, targetIds, acknowledged = [], requestedBy = "" }) {
-  confirmation.value = { plan, targetIds, acknowledged, requestedBy };
+function openConfirm({ plan, targetIds, acknowledged = [] }) {
+  confirmation.value = { plan, targetIds, acknowledged };
   dialogs.value.release = false;
   dialogs.value.confirm = true;
 }
@@ -138,14 +137,6 @@ function planAgain() {
   dialogs.value.confirm = false;
   dialogs.value.release = true;
 }
-
-// An assistant asked for a release: show the person the current plan for it.
-const reviewRequest = () => act("review", async () => {
-  const { plan } = await call("/plan", { body: { targetIds: pending.value.targetIds }, refreshAfter: false });
-  if (plan.planHash !== pending.value.planHash) throw new Error("The saved work changed since this was asked for. Open Release to review the new plan.");
-  openConfirm({ plan, targetIds: pending.value.targetIds, requestedBy: "assistant" });
-});
-const dismissRequest = () => act("dismiss", () => call("/confirmation/request", { method: "DELETE" }));
 
 // Finishing needs the very plan the person confirmed; when anything in it
 // changed, the honest next step is a new release from the saved work.
@@ -201,16 +192,6 @@ function openInstall({ releaseId, targetId }) {
     <v-skeleton-loader v-if="!state && !loadError" type="article, card" />
 
     <template v-if="state">
-      <div v-if="pending" class="publish-banner publish-banner--ask" role="status">
-        <v-icon icon="$smartToy" size="22" />
-        <div>
-          <strong>Your Colleague asked to publish plan {{ pending.planId }}</strong>
-          <span>Nothing is published until you review and confirm it here.</span>
-        </div>
-        <v-btn :loading="working === 'dismiss'" rounded="pill" variant="text" @click="dismissRequest">Dismiss</v-btn>
-        <v-btn :loading="working === 'review'" color="primary" rounded="pill" variant="flat" @click="reviewRequest">Review</v-btn>
-      </div>
-
       <div v-if="running" class="publish-banner publish-banner--running" role="status">
         <v-icon icon="$clockLoader" class="publish-banner__spin" size="22" />
         <div>
@@ -363,7 +344,6 @@ function openInstall({ releaseId, targetId }) {
       :acknowledged="confirmation.acknowledged"
       :call="call"
       :plan="confirmation.plan"
-      :requested-by="confirmation.requestedBy"
       :state="state"
       :target-ids="confirmation.targetIds"
       @plan-changed="planAgain"
@@ -391,7 +371,7 @@ function openInstall({ releaseId, targetId }) {
   border-radius: var(--v64-shape-lg, 16px);
   display: grid;
   gap: 8px 14px;
-  grid-template-columns: 22px minmax(0, 1fr) auto auto;
+  grid-template-columns: 22px minmax(0, 1fr);
   padding: 14px 16px;
 }
 
@@ -406,15 +386,9 @@ function openInstall({ releaseId, targetId }) {
   font: var(--v64-type-body-md);
 }
 
-.publish-banner--ask {
-  background: rgb(var(--v-theme-primary-container));
-  color: rgb(var(--v-theme-on-primary-container));
-}
-
 .publish-banner--running {
   background: rgb(var(--v-theme-surface-container));
   border: 1px solid color-mix(in srgb, rgb(var(--v-theme-primary)) 30%, rgb(var(--v-theme-outline-variant)));
-  grid-template-columns: 22px minmax(0, 1fr);
 }
 
 .publish-banner__spin {
@@ -684,15 +658,6 @@ function openInstall({ releaseId, targetId }) {
 @media (max-width: 760px) {
   .publish-saved {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .publish-banner {
-    grid-template-columns: 22px minmax(0, 1fr);
-  }
-
-  .publish-banner > .v-btn {
-    grid-column: 2;
-    justify-self: start;
   }
 }
 </style>

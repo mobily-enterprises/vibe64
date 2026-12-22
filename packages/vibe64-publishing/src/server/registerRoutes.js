@@ -147,12 +147,6 @@ function registerRoutes(http, { localhostCheckBypassed, projectContext, publishi
     bodyLimit: PUBLISHING_BODY_LIMIT,
     statusCode: publishingStatusCode
   });
-  routes.actionRoute("DELETE", "/publishing/confirmation/request", {
-    actionId: PUBLISHING_ACTIONS.CONFIRMATION_DISMISS,
-    summary: "Dismiss a confirmation an assistant asked for.",
-    bodyLimit: PUBLISHING_BODY_LIMIT,
-    statusCode: publishingStatusCode
-  });
   routes.actionRoute("POST", "/publishing/releases", {
     actionId: PUBLISHING_ACTIONS.RELEASE_CONFIRM,
     buildInput: requestBody,

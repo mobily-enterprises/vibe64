@@ -1,7 +1,7 @@
 // The Packages page: it reads the project's publishing state, shows each target
 // with what it still needs, and publishes only through the person's own
 // confirmation (unlock, open the confirmation, redeem it) for the plan shown.
-import { createRenderer, createSSRApp, nextTick, ssrContextKey } from "vue";
+import { createRenderer, createSSRApp, nextTick, onServerPrefetch, ssrContextKey } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { createVuetify } from "vuetify";
 import { afterEach, expect, it, vi } from "vitest";
@@ -54,7 +54,6 @@ function publishingState(overrides = {}) {
     keys: { exists: true, unlocked: false, entries: [], recoveryKit: null },
     toolchains: { java: { ready: false }, androidSdk: { ready: false }, androidLicence: null, install: null },
     checks: { status: "passed" },
-    pendingConfirmation: null,
     releases: [],
     activeRelease: null,
     destinations: DESTINATIONS,
@@ -71,33 +70,23 @@ it("is the Packages page: its header names it as its Dashboard link does, where 
   expect(html).not.toMatch(/__title"[^>]*>Publish</u);
 });
 
-it("reads the project's publishing state and asks the person to review an assistant's request", async () => {
-  const calls = [];
-  const state = publishingState({ pendingConfirmation: { planHash: PLAN.planHash, planId: "aaaa", targetIds: ["sdk-npm"], requestedBy: "assistant" } });
-  const request = vi.fn(async (suffix, options = {}) => {
-    calls.push([options.method || "GET", suffix, options.body]);
-    if (suffix === "/plan") return { ok: true, plan: PLAN };
-    return state;
-  });
-  const page = mount(PublishPage, { request, dashboardContext: { sessionId: "s1" } });
+it("never shows a request to publish: no assistant asks to (the owner, 22 Dec 2026), whatever the state carries", async () => {
+  const asked = { planHash: PLAN.planHash, planId: "aaaa", targetIds: ["sdk-npm"], requestedBy: "assistant" };
+  // The page as a server renders it once its state has loaded.
+  const loaded = { ...PublishPage, setup(props, context) {
+    onServerPrefetch(() => new Promise((resolve) => setTimeout(resolve)));
+    return PublishPage.setup(props, context);
+  } };
+  const html = await render(loaded, { request: vi.fn(async () => publishingState({ pendingConfirmation: asked })), dashboardContext: {} });
+  expect(html).toContain("Releases use your saved work");
+  expect(html).not.toMatch(/asked to publish|Colleague asked/u);
+});
+
+it("reads the project's publishing state", async () => {
+  const page = mount(PublishPage, { request: vi.fn(async () => publishingState()), dashboardContext: { sessionId: "s1" } });
   await vi.waitFor(() => expect(page.state).toBeTruthy());
   expect(page.targets.map((target) => target.id)).toEqual(["sdk-npm"]);
   expect(page.activityByTarget["sdk-npm"]).toEqual({ running: false, version: "", failure: null });
-
-  await page.reviewRequest();
-  expect(calls.at(-1)).toEqual(["POST", "/plan", { targetIds: ["sdk-npm"] }]);
-  expect(page.dialogs.confirm).toBe(true);
-  expect(page.confirmation.requestedBy).toBe("assistant");
-  expect(calls.some(([, suffix]) => suffix === "/confirmation" || suffix === "/releases"), "reviewing confirms nothing").toBe(false);
-});
-
-it("refuses an assistant's request whose plan no longer matches the saved work", async () => {
-  const state = publishingState({ pendingConfirmation: { planHash: `sha256:${"b".repeat(64)}`, planId: "bbbb", targetIds: ["sdk-npm"] } });
-  const page = mount(PublishPage, { request: async (suffix) => (suffix === "/plan" ? { ok: true, plan: PLAN } : state) });
-  await vi.waitFor(() => expect(page.state).toBeTruthy());
-  await page.reviewRequest();
-  expect(page.dialogs.confirm).toBe(false);
-  expect(page.pageError).toMatch(/saved work changed/u);
 });
 
 it("publishes only by unlocking, opening the person's confirmation and redeeming it for the shown plan", async () => {

@@ -14,7 +14,6 @@ const PUBLISHING_STATE = {
   keys: { exists: false, unlocked: false, entries: [], recoveryKit: null },
   toolchains: { java: { ready: false }, androidSdk: { ready: false }, androidLicence: null, install: null },
   checks: null,
-  pendingConfirmation: null,
   releases: [],
   activeRelease: null,
   destinations: [],

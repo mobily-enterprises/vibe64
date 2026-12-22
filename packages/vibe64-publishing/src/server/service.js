@@ -230,7 +230,7 @@ function createPublishingService({
         logger,
         now
       });
-      projects.set(runtimeRoot, { targets, history, verification, confirmations, orchestrator });
+      projects.set(runtimeRoot, { targets, history, verification, orchestrator });
     }
     return projects.get(runtimeRoot);
   }
@@ -416,10 +416,6 @@ function createPublishingService({
     }));
   }
 
-  function dismissRequest() {
-    return publishingResult(async () => ({ pendingConfirmation: await projectRuntime().confirmations.dismissRequest() }));
-  }
-
   function openConfirmation(input, context) {
     return publishingResult(() => projectRuntime().orchestrator.openConfirmation({
       planHash: input.planHash,
@@ -585,7 +581,6 @@ function createPublishingService({
     runChecks,
     pushSavedWork,
     dryRun,
-    dismissRequest,
     openConfirmation,
     confirmRelease,
     confirmAnswered,

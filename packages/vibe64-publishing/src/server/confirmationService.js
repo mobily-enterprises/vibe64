@@ -11,14 +11,12 @@ import {
   publishConfirmationTokenMatches,
   redeemPublishConfirmation
 } from "@local/vibe64-packaging/server/confirmationToken";
-import { publishPlanDisplayId } from "@local/vibe64-packaging/server/plan";
 import { PACKAGES_PAGE } from "@local/vibe64-core/shared/pageNames";
 
 import { readJsonFile, serialized, writeJsonFile } from "./state/jsonFile.js";
 import { publishingError } from "./publishingError.js";
 
 const CONFIRMATIONS_CONTRACT = "vibe64.publishing-confirmations.v1";
-const PLAN_HASH = /^sha256:[0-9a-f]{64}$/u;
 const KEEP = 20;
 
 /**
@@ -48,7 +46,7 @@ function createConfirmationService({
   const exclusive = serialized();
 
   async function read() {
-    const value = await readJsonFile(file, () => ({ contract: CONFIRMATIONS_CONTRACT, records: [], pendingRequest: null }));
+    const value = await readJsonFile(file, () => ({ contract: CONFIRMATIONS_CONTRACT, records: [] }));
     if (value?.contract !== CONFIRMATIONS_CONTRACT) {
       throw publishingError("Saved confirmations are not readable.", "vibe64_publishing_confirmations_unreadable");
     }
@@ -56,45 +54,7 @@ function createConfirmationService({
   }
 
   async function write(value) {
-    await writeJsonFile(file, { ...value, contract: CONFIRMATIONS_CONTRACT, records: value.records.slice(-KEEP) });
-  }
-
-  async function pendingRequest() {
-    return (await read()).pendingRequest || null;
-  }
-
-  /**
-   * An assistant (or the person) asks for the confirmation prompt to open for
-   * this plan and its targets. Nothing runs; the Packages page shows the request.
-   */
-  function request({ planHash, targetIds, requestedBy = "assistant" } = {}) {
-    return exclusive(async () => {
-      if (!PLAN_HASH.test(planHash || "")) {
-        throw publishingError("A confirmation request needs the plan hash.", "vibe64_publishing_confirmation_invalid");
-      }
-      if (!Array.isArray(targetIds) || !targetIds.length || !targetIds.every((id) => typeof id === "string" && id)) {
-        throw publishingError("A confirmation request needs the plan's target ids.", "vibe64_publishing_confirmation_targets_required");
-      }
-      const value = await read();
-      value.pendingRequest = {
-        planHash,
-        planId: publishPlanDisplayId(planHash),
-        targetIds: [...targetIds],
-        requestedBy: requestedBy === "person" ? "person" : "assistant",
-        requestedAt: new Date(now()).toISOString()
-      };
-      await write(value);
-      return value.pendingRequest;
-    });
-  }
-
-  function dismissRequest() {
-    return exclusive(async () => {
-      const value = await read();
-      value.pendingRequest = null;
-      await write(value);
-      return null;
-    });
+    await writeJsonFile(file, { contract: CONFIRMATIONS_CONTRACT, records: value.records.slice(-KEEP) });
   }
 
   /**
@@ -134,7 +94,6 @@ function createConfirmationService({
       }
       const redeemed = redeemPublishConfirmation({ token, planHash, actor, record: value.records[index], now: now() });
       value.records[index] = redeemed;
-      if (value.pendingRequest?.planHash === planHash) value.pendingRequest = null;
       await write(value);
       return redeemed;
     });
@@ -142,9 +101,6 @@ function createConfirmationService({
 
   return Object.freeze({
     file,
-    pendingRequest,
-    request,
-    dismissRequest,
     open,
     redeem
   });

@@ -125,12 +125,11 @@ function createReleaseOrchestrator({
     } catch (error) {
       releaseProblem = error?.message || "The saved project could not be read.";
     }
-    const [targetList, { records, latest }, keyStatus, toolchainStatus, pending] = await Promise.all([
+    const [targetList, { records, latest }, keyStatus, toolchainStatus] = await Promise.all([
       targets.list(),
       lastOutcomes(),
       keys.status(),
-      toolchains.status(),
-      confirmations.pendingRequest()
+      toolchains.status()
     ]);
     const checks = baseline.commit ? await verification.status(baseline.commit) : null;
     const packages = release?.packaging?.status === "ready"
@@ -172,7 +171,6 @@ function createReleaseOrchestrator({
       },
       toolchains: toolchainStatus,
       checks,
-      pendingConfirmation: pending,
       releases: records.slice(0, 30).map(summarizeRelease),
       activeRelease: runs.activeReleaseId()
     };
@@ -430,23 +428,6 @@ function createReleaseOrchestrator({
   }
 
   /**
-   * An assistant (or the page) asks for the confirmation prompt for this plan.
-   */
-  async function requestPublish({ planHash, targetIds = [], requestedBy = "assistant" }) {
-    const current = await requireCurrentPlan({ planHash, targetIds });
-    const request = await confirmations.request({
-      planHash: current.planHash,
-      targetIds: current.plan.targets.map(({ id }) => id),
-      requestedBy
-    });
-    return {
-      pendingConfirmation: request,
-      planId: current.planId,
-      message: `The person confirms this plan on the ${PACKAGES_PAGE} page. Nothing is published until they do.`
-    };
-  }
-
-  /**
    * The person opens the confirmation on the Packages page.
    */
   async function openConfirmation({ planHash, targetIds = [], acknowledged = [], actor }) {
@@ -553,7 +534,6 @@ function createReleaseOrchestrator({
     readLogs,
     readRelease,
     readState,
-    requestPublish,
     settle: runs.settle,
     suggestRelease
   });

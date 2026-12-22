@@ -277,20 +277,9 @@ test("the person's typed yes publishes the current plan as them, and leaves to t
   assert.deepEqual([record.status, record.confirmedBy, record.planHash], ["succeeded", "ada", (await fresh.orchestrator.plan()).planHash]);
 });
 
-test("an assistant can only ask; the person confirms the exact current plan", async (t) => {
-  const { orchestrator, calls, targets, confirmations } = await fixture(t);
-  const subset = await orchestrator.plan({ targetIds: ["sdk-npm"] });
-  await orchestrator.requestPublish({ planHash: subset.planHash, targetIds: ["sdk-npm"] });
-  const askedSubset = (await orchestrator.readState()).pendingConfirmation;
-  assert.deepEqual(askedSubset.targetIds, ["sdk-npm"], "the request keeps the targets it was asked for");
-  assert.equal(askedSubset.planId, subset.planId);
-  assert.equal((await orchestrator.plan({ targetIds: askedSubset.targetIds })).planHash, askedSubset.planHash, "the page reviews the very plan that was asked for");
-
+test("the person confirms the exact current plan; an assistant opens and confirms none", async (t) => {
+  const { orchestrator, calls, targets } = await fixture(t);
   const plan = await orchestrator.plan();
-  const asked = await orchestrator.requestPublish({ planHash: plan.planHash });
-  assert.equal(asked.pendingConfirmation.planHash, plan.planHash);
-  assert.equal((await orchestrator.readState()).pendingConfirmation.requestedBy, "assistant");
-  assert.equal(calls.publishes.length, 0, "asking publishes nothing");
   await assert.rejects(orchestrator.openConfirmation({ planHash: plan.planHash, actor: { kind: "assistant", id: "assistant" } }), { code: "VIBE64_PUBLISH_CONFIRMATION_NOT_PERSON" });
 
   const { token } = await orchestrator.openConfirmation({ planHash: plan.planHash, actor: PERSON });
@@ -302,7 +291,6 @@ test("an assistant can only ask; the person confirms the exact current plan", as
   await targets.remove("py-pypi");
   await assert.rejects(orchestrator.confirmRelease({ planHash: plan.planHash, token, actor: PERSON }), { code: "VIBE64_PUBLISH_CONFIRMATION_PLAN_CHANGED" });
   assert.equal(calls.publishes.length, 0);
-  assert.equal((await confirmations.pendingRequest()).planHash, plan.planHash, "the request waits until the person acts");
 });
 
 test("preflight blocks a release whose checks did not pass, and a dry run publishes nothing", async (t) => {
