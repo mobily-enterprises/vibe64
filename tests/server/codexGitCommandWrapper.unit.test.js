@@ -61,6 +61,8 @@ async function prepareWrappers(root, sessionId, answer = () => ({ ok: true, exit
     sessionId,
     stateRoot: root
   });
+  // The editor puts its own git in place once its native client is settled; this test's client goes in after.
+  await prepared.gitClient;
   const git = path.join(prepared.hostWrapperDir, "git");
   if (client.native) {
     await copyFile(nativeClient, git);

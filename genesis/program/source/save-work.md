@@ -456,7 +456,10 @@ first line of `cc --version`; each editor process builds a key at most once and
 keeps the program at `<attachments root>/codex-git-command/.native/<first 16 of
 the key>/git`, reusing a kept one only when it prints that key for
 `--vibe64-client-version`. Each session's folder gets its own copy as `git`, so
-a removed `.native` folder breaks no session. Where there is no `cc` or the
+a removed `.native` folder breaks no session. A session's prepare never waits for
+the build (5 s on a fresh machine, which once moved a fresh editor's Preview
+start into the canary's release check, 22 Dec 2026): its `git` is the Node
+script until the native client is ready, then the native one. Where there is no `cc` or the
 build fails, `git` stays the Node script and the editor logs `Managed git uses
 the Node client: <reason>` once; `gh` and `vibe64-github` are always the Node
 script (`buildCodexGitCommandClient`, `nativeGitClient` and `writeWrappers` in

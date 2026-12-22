@@ -784,7 +784,7 @@ async function prepareCodexGitCommand({
     env
   });
   const options = { env, sessionId: normalizedSessionId, stateRoot };
-  await writeWrappers({ ...options, logger: commandService.logger });
+  const { gitClient } = await writeWrappers({ ...options, logger: commandService.logger });
   const socketPath = commandSocketHostPath(options);
   const server = await commandServers.ensure({ commandService, sessionId: normalizedSessionId, socketPath });
   await writeControlFile(options, server);
@@ -792,6 +792,7 @@ async function prepareCodexGitCommand({
     controlGenerationId: server.generationId,
     env: commandEnvironment({ ...options, generationId: server.generationId, token: server.token }),
     hostSocketPath: socketPath,
+    gitClient,
     hostWrapperDir: commandHostDir(options),
     ok: true
   };

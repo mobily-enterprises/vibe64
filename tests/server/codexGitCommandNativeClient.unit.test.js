@@ -66,6 +66,7 @@ test("a prepare installs the native client as the session's git, gh stays the No
   const sessions = ["native-a", "native-b"];
   try {
     const first = await prepareCodexGitCommand({ commandService, env, sessionId: sessions[0], stateRoot: root });
+    assert.equal(await first.gitClient, "native");
     const git = await readFile(path.join(first.hostWrapperDir, "git"));
     assert.equal(git.subarray(0, 4).toString("latin1"), "\x7fELF");
     for (const command of ["gh", "vibe64-github"]) {
@@ -77,6 +78,7 @@ test("a prepare installs the native client as the session's git, gh stays the No
     assert.equal(await builds(), built0 + 1);
 
     const second = await prepareCodexGitCommand({ commandService, env, sessionId: sessions[1], stateRoot: root });
+    assert.equal(await second.gitClient, "native");
     assert.notEqual(second.hostWrapperDir, first.hostWrapperDir);
     assert.deepEqual(await readFile(path.join(second.hostWrapperDir, "git")), git);
     assert.equal(await builds(), built0 + 1);
@@ -111,6 +113,26 @@ test("a changed generated header is a new key, built into its own folder", async
   assert.equal(await builds(), built0 + 1);
 });
 
+// The canary's release check, 22 Dec 2026: a fresh editor's first session waited 5 s in its prepare for the native
+// client's build, which moved the editor's own Preview start into the moment the check clicked Start preview. A prepare
+// never waits for the build: the session's git is the Node script until the native client is ready, then the native one.
+test("a prepare never waits for the native client's build: git is the Node script until the build is done", async () => {
+  const { writeWrappers } = await freshEditor("slow-compiler");
+  const slowBin = path.join(root, "slow-bin");
+  await mkdir(slowBin, { recursive: true });
+  await writeFile(path.join(slowBin, "cc"), `#!/bin/sh\nsleep 2\nexec '${path.join(root, "bin", "cc")}' "$@"\n`);
+  await chmod(path.join(slowBin, "cc"), 0o755);
+  const slow = { VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(root, "slow-attachments"), PATH: `${slowBin}${path.delimiter}${process.env.PATH}` };
+  const options = { env: slow, sessionId: "slow-a", stateRoot: root, logger: silentLogger };
+  const gitPath = path.join(commandHostDir(options), "git");
+  const startedAt = Date.now();
+  const written = await writeWrappers(options);
+  assert.ok(Date.now() - startedAt < 1500, `the wrappers were written in ${Date.now() - startedAt} ms, not after the build`);
+  assert.match(await readFile(gitPath, "utf8"), /^#!/u, "git is the Node script while the native client builds");
+  assert.equal(await written.gitClient, "native");
+  assert.equal((await readFile(gitPath)).subarray(0, 4).toString("latin1"), "\x7fELF");
+});
+
 test("with no C compiler on PATH, git is the Node script and the editor says so once", async () => {
   const { writeWrappers } = await freshEditor("no-compiler");
   const said = [];
@@ -118,7 +140,7 @@ test("with no C compiler on PATH, git is the Node script and the editor says so 
   const noCompiler = { VIBE64_CODEX_ATTACHMENTS_ROOT: env.VIBE64_CODEX_ATTACHMENTS_ROOT, PATH: path.join(root, "empty") };
   const built0 = await builds();
   for (const sessionId of ["node-a", "node-b"]) {
-    await writeWrappers({ env: noCompiler, sessionId, stateRoot: root, logger });
+    assert.equal(await (await writeWrappers({ env: noCompiler, sessionId, stateRoot: root, logger })).gitClient, "node");
     const sessionDir = commandHostDir({ env: noCompiler, sessionId, stateRoot: root });
     const git = await readFile(path.join(sessionDir, "git"), "utf8");
     assert.match(git, /^#!/u);

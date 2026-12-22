@@ -547,8 +547,9 @@ async function nativeGitClient({ env, responseDeadlineMs }) {
 
 /**
  * Writes the session's wrappers: git is the native client, copied into the session's folder, or the Node script when
- * the editor has none; gh and vibe64-github are the Node script.
- * @param {{ env: RuntimeEnv, sessionId?: string, stateRoot?: string, logger?: { info: Function } }} options
+ * the editor has none or is still building it; gh and vibe64-github are the Node script. Returns at once; `gitClient`
+ * settles ("native" or "node") once the session's git is the one it stays.
+ * @param {{ env: RuntimeEnv, sessionId?: string, stateRoot?: string, logger?: { info: Function, warn: Function } }} options
  */
 async function writeWrappers(options) {
   const dir = commandHostDir(options);
@@ -556,17 +557,31 @@ async function writeWrappers(options) {
     recursive: true
   });
   const source = wrapperScriptSource(controlFileHostPath(options));
-  const git = await nativeGitClient({ env: options.env }).then(({ program }) => program, (error) => {
+  const gitPath = wrapperHostPath(options, "git");
+  // A session never waits for the native client's build (seconds, the first time on a machine): until it is ready,
+  // a new session's git is the Node script; once it is, or once the editor knows it has none, git is what it can be.
+  const git = await readFile(gitPath).catch(() => null);
+  await Promise.all(CODEX_GIT_COMMAND_WRAPPER_NAMES.map(async (command) => {
+    if (command !== "git") await writeExecutableFileIfChanged(wrapperHostPath(options, command), source);
+    else if (!git) await writeExecutableFileIfChanged(gitPath, source);
+  }));
+  const gitClient = nativeGitClient({ env: options.env }).then(({ program }) => ({ client: "native", content: program }), (error) => {
     if (!nodeClientReported) {
       nodeClientReported = true;
       options.logger?.info(`Managed git uses the Node client: ${error?.message || error}`);
     }
-    return source;
+    return { client: "node", content: source };
+  }).then(async ({ client, content }) => {
+    // A session removed meanwhile gets no git back.
+    if (!(await stat(dir).then(() => true, () => false))) return client;
+    await writeExecutableFileIfChanged(gitPath, content);
+    return client;
+  }).catch((error) => {
+    // Nothing awaits this but tests: a failed write keeps the git the session has.
+    options.logger?.warn(`Managed git could not write the session's git: ${error?.message || error}`);
+    return "unchanged";
   });
-  await Promise.all(CODEX_GIT_COMMAND_WRAPPER_NAMES.map(async (command) => {
-    const filePath = wrapperHostPath(options, command);
-    await writeExecutableFileIfChanged(filePath, command === "git" ? git : source);
-  }));
+  return { gitClient };
 }
 
 /**
