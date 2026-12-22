@@ -8,7 +8,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
-import { createRuntimePackage, RUNTIME_ENTRIES } from "../../tooling/release/runtime-package.mjs";
+import { createRuntimePackage, RUNTIME_ENTRIES, VERBATIM_FOLDERS } from "../../tooling/release/runtime-package.mjs";
 import { buildNodeBundle, SERVER_BUNDLE_EXTERNALS } from "../../tooling/release/server-build.mjs";
 import { verifyRuntime } from "../../tooling/release/verify-runtime.mjs";
 import { endChildInput } from "./childInputTestHelpers.js";
@@ -191,6 +191,32 @@ test("every program a server module locates at run time ships as a runtime entry
     "node_modules/@local/vibe64-usage-recording/runtime/php/build.mjs"
   ]) assert.ok(located.includes(known), `the scan finds ${known}`);
   assert.deepEqual(located.filter((entry) => !RUNTIME_ENTRIES.includes(entry)), []);
+});
+
+// A release copies a package's data files but no script, unless a runtime entry or a verbatim folder: passRunPage.js
+// reads its page layout, index.html and view.js, from the folder beside it, and the release dropped view.js (22 Dec 2026),
+// so no new "Passes" page could be made. Every folder a server module reads by its own URL that holds a script ships
+// verbatim.
+test("every folder a server module reads as files, scripts included, ships verbatim", async () => {
+  const listed = Object.entries(VERBATIM_FOLDERS).flatMap(([name, folders]) => folders.map((folder) => `${name}/${folder}`));
+  const found = [];
+  for (const name of await readdir(path.join(sourceRoot, "packages"))) {
+    const packageRoot = path.join(sourceRoot, "packages", name);
+    const manifest = JSON.parse(await readFile(path.join(packageRoot, "package.json"), "utf8").catch(() => "null"));
+    if (!manifest?.name) continue;
+    for (const filename of await serverFiles(packageRoot)) {
+      if (!/\.[cm]?js$/u.test(filename)) continue;
+      const source = await readFile(filename, "utf8");
+      for (const [, folder] of source.matchAll(/new URL\("(\.{1,2}\/[^"]*\/)", import\.meta\.url\)/gu)) {
+        const directory = path.resolve(path.dirname(filename), folder);
+        const files = await readdir(directory, { recursive: true }).catch(() => []);
+        if (!files.some((file) => /\.[cm]?js$/u.test(file))) continue;
+        found.push(`${manifest.name}/${path.relative(packageRoot, directory).split(path.sep).join("/")}`);
+      }
+    }
+  }
+  assert.ok(found.includes("@local/vibe64-terminals/src/server/passRunPage"), found.join(", "));
+  assert.deepEqual(found.filter((folder) => !listed.includes(folder)), []);
 });
 
 test("every Genesis server export ships as a runtime entry", async () => {
@@ -380,11 +406,21 @@ test("runtime release relocates, runs native and browser services, and packs wit
     const installed = path.join(root, "relocated");
     await rename(staged, installed);
     await verifyRuntime(installed);
-    // The browser extension ships as its files, scripts and pages included: the editor zips that folder for each download.
-    const extensionFolder = "node_modules/@local/vibe64-browser-loan/extension";
-    const extensionFiles = (await readdir(path.join(appRoot, extensionFolder), { recursive: true })).sort();
+    // The browser extension and the "Passes" page's layout ship as their files, scripts and pages included: the editor
+    // zips the one for each download and publishes the other as each pass page.
+    const extensionFiles = (await readdir(path.join(appRoot, "node_modules/@local/vibe64-browser-loan/extension"), { recursive: true }));
     assert.ok(["manifest.json", "background.js", "popup.html"].every(file => extensionFiles.includes(file)), extensionFiles.join(", "));
-    assert.deepEqual((await readdir(path.join(installed, extensionFolder), { recursive: true })).sort(), extensionFiles);
+    const layoutFiles = await readdir(path.join(appRoot, "node_modules/@local/vibe64-terminals/src/server/passRunPage"));
+    assert.ok(["index.html", "view.js"].every(file => layoutFiles.includes(file)), layoutFiles.join(", "));
+    assert.deepEqual((await readdir(path.join(installed, "node_modules/@local/vibe64-terminals/src/server/passRunPage"))).sort(),
+      [...layoutFiles].sort(), "the pass page's layout ships whole");
+    for (const [name, folders] of Object.entries(VERBATIM_FOLDERS)) {
+      for (const folder of folders) {
+        const relative = `node_modules/${name}/${folder}`;
+        assert.deepEqual((await readdir(path.join(installed, relative), { recursive: true }).catch(() => [])).sort(),
+          (await readdir(path.join(appRoot, relative), { recursive: true })).sort(), `${relative} ships whole`);
+      }
+    }
     await assert.rejects(execute(process.execPath, [path.join(installed, "bin/run.js"), "training"]),
       error => error.code === 1 && /Usage: vibe64 training validate/u.test(error.stderr));
     assert.equal(await readFile(path.join(installed, "docs/training-content.md"), "utf8"),

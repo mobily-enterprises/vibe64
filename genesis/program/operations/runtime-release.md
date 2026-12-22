@@ -430,6 +430,13 @@ process leader and verifies its adapter lifetime without invoking a provider,
 and loads the working-turns reader from the relocated runtime as a host does. Pure JavaScript already included in
 the bundles is not declared as an additional complete runtime dependency.
 Package metadata, licenses and non-code assets remain in small bundled packages.
+A folder a module reads from disk as files, scripts included, ships whole
+(`VERBATIM_FOLDERS`: the browser extension, which the editor zips, and the
+"Passes" page's layout, `passRunPage/index.html` and `view.js`, which it
+publishes); the packager refuses a release that lacks any of their files, and
+`runtimePackage.unit.test.js` refuses a folder a server module reads by its own
+URL that holds a script and is not listed (22 Dec 2026: the release dropped
+`view.js`, so no new pass page could be made).
 Native modules and packages with dynamic runtime loading remain explicit pinned
 npm dependencies. Their installed sizes are separate from the Vibe64 tarball.
 

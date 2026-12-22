@@ -49,10 +49,16 @@ const RUNTIME_ENTRIES = [
   "node_modules/@local/vibe64-usage-recording/runtime/node/preload.mjs",
   "node_modules/@local/vibe64-usage-recording/runtime/php/build.mjs"
 ];
-// Folders a package ships verbatim, scripts and pages included, by package name: packages/vibe64-browser-loan/extension/
-// is the browser extension, browser code that the editor zips from its folder beside the module for its download
-// (browserExtensionZip.js), so it ships as files and is never bundled.
-const VERBATIM_FOLDERS = Object.freeze({ "@local/vibe64-browser-loan": "extension" });
+// Folders a package ships verbatim, scripts and pages included, by package name and folder in it: what a module reads
+// from disk as files, never imports. packages/vibe64-browser-loan/extension/ is the browser extension, browser code that
+// the editor zips from its folder beside the module for its download (browserExtensionZip.js); the terminals' passRunPage/
+// is the "Passes" page's layout, its index.html and view.js, which passRunPage.js reads and publishes (22 Dec 2026: the
+// release dropped view.js, a script, so no new pass page could be made). A test refuses a folder a module reads by its
+// own URL that holds scripts and is not listed here (runtimePackage.unit.test.js).
+const VERBATIM_FOLDERS = Object.freeze({
+  "@local/vibe64-browser-loan": ["extension"],
+  "@local/vibe64-terminals": ["src/server/passRunPage"]
+});
 const builtins = new Set(builtinModules.flatMap(name => [name, `node:${name}`]));
 const json = async filename => JSON.parse(await readFile(filename, "utf8"));
 const writeJson = (filename, value) => writeFile(filename, `${JSON.stringify(value, null, 2)}\n`);
@@ -225,7 +231,8 @@ async function createRuntimePackage({ appRoot, releaseAppRoot, extraEntries = []
       filter(filename) {
         if (compiledEntries.has(path.relative(appRoot, filename).split(path.sep).join("/"))) return false;
         const relative = path.relative(source, filename);
-        if (Object.hasOwn(VERBATIM_FOLDERS, name) && relative.split(path.sep)[0] === VERBATIM_FOLDERS[name]) return true;
+        const inFolder = (folder) => `${relative.split(path.sep).join("/")}/`.startsWith(`${folder}/`);
+        if ((VERBATIM_FOLDERS[name] || []).some(inFolder)) return true;
         if (relative.split(path.sep).some(part => ["node_modules", "test", "tests", "__tests__", "docs", "examples", "client"].includes(part))) return false;
         return !/\.(?:[cm]?js|[cm]?ts|map|vue|jsx|tsx)$/u.test(filename) && path.basename(filename) !== "package.json";
       }
@@ -237,6 +244,18 @@ async function createRuntimePackage({ appRoot, releaseAppRoot, extraEntries = []
     });
     dependencies[name] = manifest.version;
     bundled.add(name);
+  }
+  // Every verbatim folder of a package the release holds is in it whole: a release missing one of its files fails here,
+  // never at the first page or download that reads it.
+  for (const [name, folders] of Object.entries(VERBATIM_FOLDERS)) {
+    if (!bundled.has(name)) continue;
+    for (const folder of folders) {
+      const relative = path.join("node_modules", name, folder);
+      const wanted = await readdir(path.join(appRoot, relative), { recursive: true }).catch(() => []);
+      const shipped = new Set(await readdir(path.join(releaseAppRoot, relative), { recursive: true }).catch(() => []));
+      const missing = wanted.filter((file) => !shipped.has(file));
+      if (missing.length) throw new Error(`The release lacks ${missing.map((file) => `${relative}/${file}`).join(", ")}.`);
+    }
   }
   // Entry-only packages may contain no imported code (for example a native hook).
   for (const entry of [...RUNTIME_ENTRIES, ...extraEntries]) {
@@ -274,4 +293,4 @@ async function createRuntimePackage({ appRoot, releaseAppRoot, extraEntries = []
   return { releaseAppRoot, externalDependencies: [...externals].sort(), bundledPackages: [...bundled].sort() };
 }
 
-export { buildRuntimeBundles, createRuntimePackage, RUNTIME_ENTRIES };
+export { buildRuntimeBundles, createRuntimePackage, RUNTIME_ENTRIES, VERBATIM_FOLDERS };
