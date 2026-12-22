@@ -2,7 +2,6 @@ import { parseNumberedQuestionPrompt } from "@jskit-ai/assistant-core/shared/con
 import { latestAssistantQuestionsAwaitingUserReply } from "@local/vibe64-runtime/shared/conversationQuestions";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { messageWithMainChatNote } from "./mainChatNote.js";
-import { nestedActionExecutor } from "./nestedActionExecutor.js";
 
 // The acts only the person does (the owner, 22 Dec 2026): Save the session's work (unless the person's own
 // Automatically save is on, their standing yes, with which the AI's `vibe64-helper session save` saves:
@@ -51,6 +50,18 @@ const SAVE_SESSION_WORK = "vibe64.sessions.work.save";
 const YES = /^(?:yes|accept(?:ed)?(?: it)?(?: as it is)?)\b/iu;
 const ANSWER_LINE = /^\s*\[(\d+)\]\s*(.*)$/u;
 const ACCEPT_ASKS = /^Accept\s+[“"][^”"]+[”"]\s+as it is\?/iu;
+
+/**
+ * An action as the person whose context it carries: the nested action resolves that person's authority itself, so
+ * the outer action's resolved authority stays behind.
+ * @param {import("@jskit-ai/kernel/server/types").ActionCatalogue} actionCatalogue
+ */
+function nestedActionExecutor(actionCatalogue) {
+  return (actionId, input, context = {}) => {
+    const { vibe64Action: _authority, actor: _actor, projectSlug, ...rest } = context;
+    return actionCatalogue.execute({ actionId, input: { ...input, projectSlug }, context: { ...rest, projectSlug } });
+  };
+}
 
 /** The act's question as the AI writes it, for its instructions. */
 const personActQuestion = ({ asks, about }) => `\`[1] ${asks} ${about}\``;
