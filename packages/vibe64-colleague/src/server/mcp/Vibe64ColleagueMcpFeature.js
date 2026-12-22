@@ -23,7 +23,7 @@ const Vibe64ColleagueMcpFeature = defineFeature({
     fastify: "runtime.fastify",
     http: "runtime.http",
     logger: "runtime.logger",
-    // Saving and secrets through the person's one-time page.
+    // Secrets through the person's one-time page.
     secureRequests: "vibe64.secure-requests"
   },
   optional: {

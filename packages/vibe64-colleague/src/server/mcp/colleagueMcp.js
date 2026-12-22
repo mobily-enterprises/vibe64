@@ -51,8 +51,9 @@ const INSTRUCTIONS = [
   "A plan waiting for the person (needsUser, waitsFor) goes on only with the person's own message; a paused plan only with their Resume.",
   "watch tells you when a chat replies, asks, finishes, fails or saves, as notifications/message (logger \"vibe64.watch\")",
   "on this connection; wait_for_events gives the same events to a client that does not show notifications. Never poll.",
-  "Saving needs the person's confirmation and secrets go only through Vibe64's own one-time pages; access, Env values,",
-  "publishing, Staging and Production, releases, account, billing and permissions stay in the Vibe64 editor."
+  "Save is the person's own: tell them to answer the session's Save question in its chat, or press Save; no tool or message",
+  "of yours saves. Secrets go only through Vibe64's own one-time pages; access, Env values, publishing, Staging and",
+  "Production, releases, account, billing and permissions stay in the Vibe64 editor."
 ].join(" ");
 
 /** The person as the assistant host knows them: by username, or null for the standalone editor's own person. */

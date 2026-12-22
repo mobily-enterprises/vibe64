@@ -66,7 +66,7 @@ function registerSecureRequestsRoutes(http, { localhostCheckBypassed, projectCon
       decision: requestBody(request)?.decision,
       ...(typeof requestBody(request)?.value === "string" ? { value: requestBody(request).value } : {})
     }),
-    summary: "Answer a secure request as the signed-in person: give its secret, confirm, or decline."
+    summary: "Answer a secure request as the signed-in person: give its secret, or decline."
   });
 }
 

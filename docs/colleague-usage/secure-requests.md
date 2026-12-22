@@ -1,11 +1,16 @@
-# Secrets and confirmations an assistant asks you for
+# Secrets an assistant asks you for
 
 When Colleague, or another agent connected to Vibe64 (an MCP client such as
-Claude Code), needs a secret value (an API key, a token or a password) or needs
-you to approve Save of a session, it never asks in a chat. It makes a **secure
-request**: you answer it in Vibe64 itself, the value goes straight to where it
-is kept, and the assistant is told only the outcome. No AI model ever sees the
-value, and nothing is saved until you confirm.
+Claude Code), needs a secret value (an API key, a token or a password), it
+never asks in a chat. It makes a **secure request**: you answer it in Vibe64
+itself, the value goes straight to where it is kept, and the assistant is told
+only the outcome. No AI model ever sees the value.
+
+Save is not a secure request: no assistant asks for it on a card. You save a
+session yourself, by answering its AI's Save question in the session's chat
+(`[1] Save this session's work? …`) with **Yes**, or with **Save** (see
+[Acts only you do, by your answer in the chat](ai-save-and-update.md#acts-only-you-do-by-your-answer-in-the-chat)).
+Colleague and connected agents tell you to do that; nothing they send saves.
 
 ## Where you answer
 
@@ -54,24 +59,10 @@ you typed, to try again. If the place refuses you (for example only the
 workspace owner changes Staging Env), the request ends as refused and the asker
 is told why; nothing is kept.
 
-## Confirm a Save
-
-The card shows **<asker> asks you to confirm Save**, why, and what Save will do:
-which changes of which project go where (for example `2 changed files` to
-`example/shop, branch main`).
-
-- **Confirm**: Vibe64 runs the session's ordinary Save, as you, to that
-  destination. The asker is told it saved, or why Save did not finish (for
-  example the session is behind main and needs **Update this session**).
-- **Decline**: nothing is saved.
-
-A request that expires does nothing. Save still checks everything it always
-does: if the destination changed since the card was shown, Save refuses.
-
 ## What the assistant sees
 
-Only the request's outcome: set, declined, confirmed (with Save's result),
-failed, refused or expired. Never the value. A request is answered once: a used
+Only the request's outcome: set, declined, refused or expired. Never the
+value. A request is answered once: a used
 or expired one is refused, and the assistant asks again if it still needs it.
 
 ## A secret pasted into a chat
@@ -89,8 +80,8 @@ was issued.
 ## What Colleague can do
 
 Colleague asks for a secret with its secret card (naming the value, what it is
-for and where it goes) and for a Save with its confirmation card, then hears the
-outcome. It can explain a card and where its value goes. It never sees, gives or
-declines a value, and never saves a session itself: you answer every card
+for and where it goes), then hears the outcome. It can explain a card and where
+its value goes. It never sees, gives or declines a value: you answer every card
 yourself. An agent connected through MCP shows you the request's link and
-likewise hears only the outcome.
+likewise hears only the outcome. Neither saves a session: each tells you to
+answer the session's Save question in its chat, or to press **Save**.

@@ -3,15 +3,14 @@ import { deepFreeze } from "@jskit-ai/kernel/shared/support/deepFreeze";
 import { NOT_A_TOOL, PROJECT_OPERATION, WORKSPACE_OPERATION } from "@local/vibe64-core/server/actionContext";
 import { VIBE64_COMMAND, VIBE64_QUERY } from "@local/vibe64-core/shared/actionFields";
 import { SECRET_QUESTION_LIMITS } from "../../shared/secretQuestions.js";
-import { SECURE_REQUEST_ACTIONS, SECURE_REQUEST_DESTINATIONS, SECURE_REQUEST_LIMITS } from "../../shared/secureRequests.js";
+import { SECURE_REQUEST_DESTINATIONS, SECURE_REQUEST_LIMITS } from "../../shared/secureRequests.js";
 import { shortText as text } from "../secretQuestions/secretQuestionsActions.js";
 
-// Secure requests' operations. Colleague asks with its two tools and reads the outcome; the person answers from the
-// card or the request's page, never through a tool, so no assistant ever handles a value. The service checks every
+// Secure requests' operations. Colleague asks for a secret with its one tool and reads the outcome; the person answers
+// from the card or the request's page, never through a tool, so no assistant ever handles a value. The service checks every
 // rule and says what is missing without repeating a value; the schemas only bound what arrives.
 
 const ACTION_REQUEST_SECRET = "vibe64.secure-requests.secret.request";
-const ACTION_REQUEST_CONFIRMATION = "vibe64.secure-requests.confirmation.request";
 const ACTION_READ_SECURE_REQUEST = "vibe64.secure-requests.read";
 const ACTION_LIST_SECURE_REQUESTS = "vibe64.secure-requests.pending.list";
 const ACTION_ANSWER_SECURE_REQUEST = "vibe64.secure-requests.answer";
@@ -29,14 +28,6 @@ const secretRequestInputValidator = deepFreeze({
     sessionId
   })
 });
-const confirmationRequestInputValidator = deepFreeze({
-  mode: "create",
-  schema: createSchema({
-    action: { type: "string", enum: [...SECURE_REQUEST_ACTIONS], required: true },
-    purpose,
-    sessionId: { ...sessionId, required: true }
-  })
-});
 const requestReadInputValidator = deepFreeze({ mode: "create", schema: createSchema({ requestId }) });
 const pendingListInputValidator = deepFreeze({
   mode: "create",
@@ -48,7 +39,7 @@ const answerInputValidator = deepFreeze({
   mode: "create",
   schema: createSchema({
     requestId,
-    decision: { type: "string", enum: ["give", "confirm", "decline"], required: true },
+    decision: { type: "string", enum: ["give", "decline"], required: true },
     value: { type: "string", noTrim: true, maxLength: SECRET_QUESTION_LIMITS.valueBytes * 2, required: false }
   })
 });
@@ -56,7 +47,7 @@ const answerInputValidator = deepFreeze({
 const answerBodyValidator = deepFreeze({
   mode: "create",
   schema: createSchema({
-    decision: { type: "string", enum: ["give", "confirm", "decline"], required: true },
+    decision: { type: "string", enum: ["give", "decline"], required: true },
     value: { type: "string", noTrim: true, maxLength: SECRET_QUESTION_LIMITS.valueBytes * 2, required: false }
   })
 });
@@ -76,12 +67,7 @@ const requestOutput = {
     expiresAt: text(64),
     answeredAt: text(64),
     asker: { type: "object", required: false, schema: createSchema({ kind: text(32), name: text(SECURE_REQUEST_LIMITS.askerNameCharacters * 2) }) },
-    secret: { type: "object", required: false, schema: createSchema({ name: text(256), destination: text(32), sessionId: text(256) }) },
-    confirmation: {
-      type: "object",
-      required: false,
-      schema: createSchema({ action: text(32), sessionId: text(256), destination: text(4096), changes: text(1024) })
-    }
+    secret: { type: "object", required: false, schema: createSchema({ name: text(256), destination: text(32), sessionId: text(256) }) }
   })
 };
 const toolOutput = Object.freeze({
@@ -123,29 +109,13 @@ function createSecureRequestsActions({ secureRequestTools }) {
       execute: (input, context) => secureRequestTools.requestSecret(input, { context })
     }),
     Object.freeze({
-      ...VIBE64_COMMAND,
-      id: ACTION_REQUEST_CONFIRMATION,
-      input: confirmationRequestInputValidator,
-      extensions: {
-        assistant: {
-          description: "Ask the person to confirm a consequential action on a card in your chat (and its one-time page). "
-            + "action save: Save the exact session's work (sessionId), to the destination the card shows. Nothing happens "
-            + "until they press Confirm; Decline or expiry does nothing. purpose says why, in a line. You are told the "
-            + "outcome: saved (with Save's result), failed, declined or expired. This is the only way you save a session.",
-          output: toolOutput
-        },
-        vibe64: PROJECT_OPERATION
-      },
-      execute: (input, context) => secureRequestTools.requestConfirmation(input, { context })
-    }),
-    Object.freeze({
       ...VIBE64_QUERY,
       id: ACTION_READ_SECURE_REQUEST,
       input: requestReadInputValidator,
       extensions: {
         assistant: {
-          description: "Read one secure request you made, by requestId: its state (pending, set, declined, confirmed, "
-            + "failed, refused or expired) and its outcome line. It never holds a value.",
+          description: "Read one secure request you made, by requestId: its state (pending, set, declined, refused or "
+            + "expired) and its outcome line. It never holds a value.",
           output: toolOutput
         },
         vibe64: WORKSPACE_OPERATION
@@ -173,7 +143,6 @@ export {
   ACTION_ANSWER_SECURE_REQUEST,
   ACTION_LIST_SECURE_REQUESTS,
   ACTION_READ_SECURE_REQUEST,
-  ACTION_REQUEST_CONFIRMATION,
   ACTION_REQUEST_SECRET,
   answerBodyValidator,
   createSecureRequestsActions,

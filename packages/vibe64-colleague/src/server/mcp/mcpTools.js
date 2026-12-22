@@ -13,9 +13,9 @@ import { vibe64SessionDisplayTitle } from "@local/vibe64-runtime/shared/sessionT
 
 // The tools of Colleague's MCP door. Each runs the same application actions Colleague's own tools and the editor's
 // pages run, under the person's current access (their action context, resolved afresh for every action), so it
-// checks exactly what they would. Saving a session and giving a secret go through secure requests, which the person
-// answers on Vibe64's own page; what stays the person's (access, reading secrets and Env values, publishing, Staging
-// and Production, releases, account, billing and permissions) has no tool here.
+// checks exactly what they would. Giving a secret goes through a secure request, which the person answers on Vibe64's
+// own page; what stays the person's (Save, access, reading secrets and Env values, publishing, Staging and Production,
+// releases, account, billing and permissions) has no tool here.
 
 const ACTIONS = Object.freeze({
   SESSIONS_LIST: "vibe64.sessions.list",
@@ -29,6 +29,9 @@ const ACTIONS = Object.freeze({
 const UI_ONLY = "stays in the Vibe64 editor: the person does it there, signed in";
 /** What has no tool, by the names an agent may try, and why. */
 const REFUSED_TOOLS = Object.freeze({
+  // The owner, 22 Dec 2026: Save is the person's typed yes to the session's Save question (personActs.js), never a tool's.
+  save_session: "Save is the person's own: no tool saves, and no message you send does. Tell them to answer the session's Save "
+    + "question in its chat, or press Save.",
   grant_access: `Granting access, such as a ticket's Allow, ${UI_ONLY}.`,
   read_secret: `Reading secrets ${UI_ONLY}.`,
   set_secret: "A secret is never a tool argument: ask for it with request_secret, which the person answers on Vibe64's own page.",
@@ -249,23 +252,23 @@ function createMcpTools({
   }
 
   /**
-   * A tool that needs the person (a secret, or a confirmation) answers with MCP's URL elicitation: the secure
-   * requests owner opens a one-time Vibe64 page for the person this call acts for, the client shows its link, the
-   * person answers there, and the result tells only the request's state and its one-line outcome, never a value.
+   * A tool that needs the person (a secret) answers with MCP's URL elicitation: the secure requests owner opens a
+   * one-time Vibe64 page for the person this call acts for, the client shows its link, the person answers there, and
+   * the result tells only the request's state and its one-line outcome, never a value.
    * A client without URL elicitation gets MCP's URL elicitation required error carrying the same link. A client with it
    * is told when the request ends (set, refused, declined or expired), whenever that is: MCP's
    * notifications/elicitation/complete with the elicitation's id, so a client that shows the link until the page is
    * done stops waiting, whether this call still waits or has answered pending.
    * @param {object} call
-   * @param {object} ask the secure request: kind, projectSlug, purpose, and its secret or confirmation
+   * @param {object} ask the secure request: kind, projectSlug, purpose, and its secret
    * @param {string} message what the client shows beside the link
    */
   async function viaSecureRequest(call, ask, message) {
-    const [actor, context] = await Promise.all([personActor(call.access), personContext(call.access)]);
+    const actor = await personActor(call.access);
     const { request, path } = await secureRequests.create({
       ...ask,
       asker: { kind: "mcp", name: call.access.clientName.slice(0, 80) }
-    }, { actor, context });
+    }, { actor });
     const url = new URL(path, call.origin).href;
     if (!call.server.getClientCapabilities()?.elicitation?.url) {
       throw new UrlElicitationRequiredError([{ mode: "url", message, url, elicitationId: request.id }]);
@@ -536,28 +539,10 @@ function createMcpTools({
       }
     },
     {
-      name: "save_session",
-      title: "Save a session",
-      description: "Ask the person to confirm Saving a session: they confirm on a one-time Vibe64 page this answer links to " +
-        "(MCP URL elicitation), and you are told only the outcome.",
-      inputSchema: object({ projectSlug: PROJECT, sessionId: SESSION }, ["projectSlug", "sessionId"]),
-      run(call, args) {
-        const projectSlug = text(args, "projectSlug");
-        const sessionId = text(args, "sessionId");
-        const message = `${call.access.clientName} asks you to confirm saving this session.`;
-        return viaSecureRequest(call, {
-          kind: "confirmation",
-          projectSlug,
-          purpose: `Save session ${sessionId}`,
-          confirmation: { action: "save", sessionId }
-        }, message);
-      }
-    },
-    {
       name: "read_request",
       title: "Read a request",
-      description: "A secure request's state by the requestId save_session or request_secret answered: pending, set, confirmed, " +
-        "declined, refused, failed or expired, with its one-line outcome; never a value. Only the person it asks can read it.",
+      description: "A secure request's state by the requestId request_secret answered: pending, set, declined, refused or " +
+        "expired, with its one-line outcome; never a value. Only the person it asks can read it.",
       inputSchema: object({ requestId: stringField("The requestId the request answered.", { minLength: 1, maxLength: 100 }) }, ["requestId"]),
       annotations: { readOnlyHint: true },
       async run(call, args) {

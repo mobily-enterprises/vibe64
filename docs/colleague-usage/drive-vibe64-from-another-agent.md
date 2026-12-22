@@ -68,13 +68,12 @@ same page, and you approve it.
   suite), fails or is saved, or when a watch source changes (such as a project's release
   on its **Packages** page). Events arrive as MCP notifications on the agent's
   open connection, as they happen; nothing polls. A watch only reports.
-- **save_session** and **request_secret**: ask you to confirm Save of a
-  session, or for a secret value (an API key, a password) for the session's AI,
-  the project's Development or Staging Env, or Production. The agent's client
-  shows a one-time Vibe64 link (MCP's URL elicitation); you open it, sign in and
-  answer, as [Secrets and confirmations an assistant asks you for](secure-requests.md)
-  describes. The agent learns only the outcome (set, confirmed, declined,
-  refused, failed or expired), never the value. A client without URL
+- **request_secret**: asks you for a secret value (an API key, a password) for
+  the session's AI, the project's Development or Staging Env, or Production.
+  The agent's client shows a one-time Vibe64 link (MCP's URL elicitation); you
+  open it, sign in and answer, as [Secrets an assistant asks you for](secure-requests.md)
+  describes. The agent learns only the outcome (set, declined, refused or
+  expired), never the value. A client without URL
   elicitation gets the same link in its error, and one that doesn't show the
   link within a minute gets it in its answer (state `pending`): either gives
   you the link. When you finish on the page, Vibe64 tells the agent's client
@@ -94,10 +93,18 @@ by you.
 
 Granting access (such as a ticket's **Allow**), reading secrets and Env values,
 publishing, Staging and Production, releases, and account, billing and
-permission changes stay in the editor. The agent is told so if it tries. A
-Save happens only when you confirm it on its page, and a secret only when you
-type it there: a secret is never a tool argument, so no AI model sees it, and
-an agent that sends one as an argument is refused and nothing is done with it.
+permission changes stay in the editor. The agent is told so if it tries.
+
+Save is yours too: the agent has no tool that saves, and a message or answer it
+sends never saves, even an answer to the session's Save question. When the
+session's work should be saved, the agent tells you to answer that question
+(`[1] Save this session's work? …`) in the session's chat, or to press **Save**
+([Acts only you do, by your answer in the chat](ai-save-and-update.md#acts-only-you-do-by-your-answer-in-the-chat)).
+An agent that still calls `save_session` is told the same.
+
+A secret is set only when you type it on its page: a secret is never a tool
+argument, so no AI model sees it, and an agent that sends one as an argument is
+refused and nothing is done with it.
 
 ## Revoke an agent
 

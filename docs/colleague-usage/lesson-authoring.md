@@ -63,11 +63,12 @@ remain explicit requirements before claiming a reviewed course release.
 After coding settles, inspect **Changes** and the exact repository/branch
 reported by the session. **Save** captures ALL current work, not selected files.
 A managed Vibe64 Git Save updates its canonical project; a GitHub Save pushes to
-the reviewed repository branch. Colleague asks for Save with a confirmation card
-after an explicit Save instruction, and only your **Confirm** runs it
-([Secrets and confirmations an assistant asks you for](secure-requests.md)). It
-cannot bypass active-agent, stale-source, account or required-PR rules, or discard
-unrelated work to make Save pass. An ambiguous target stays unresolved.
+the reviewed repository branch. Colleague never saves: it tells you to answer the
+session's Save question in its chat, or to press **Save**, and only your own
+answer or button runs it
+([Acts only you do, by your answer in the chat](ai-save-and-update.md#acts-only-you-do-by-your-answer-in-the-chat)).
+Save cannot bypass active-agent, stale-source, account or required-PR rules, or
+discard unrelated work to make Save pass. An ambiguous target stays unresolved.
 On mobile, reveal the project and use its Dashboard section chooser for Changes
 or Pull requests. The same native Save/PR permissions and review apply.
 

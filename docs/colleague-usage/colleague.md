@@ -246,11 +246,14 @@ is not repeated. See [Colleague upgrade recovery](colleague-upgrade-recovery.md)
 ## Secrets and Save
 
 Colleague never asks for a secret value (an API key, a token or a password) in
-its chat, and never saves a session by itself. It shows a card above its
-message box instead: a masked field for a secret, which goes straight to where
-the value is kept, or **Confirm** and **Decline** for a Save. It is told only
-the outcome. See
-[Secrets and confirmations an assistant asks you for](secure-requests.md).
+its chat. It shows a card above its message box instead, with a masked field
+that sends the value straight to where it is kept, and it is told only the
+outcome. See [Secrets an assistant asks you for](secure-requests.md).
+
+Colleague never saves a session, and nothing it sends saves one. When a
+session's work should be saved, it tells you to answer that session's Save
+question in its chat (`[1] Save this session's work? …`), or to press **Save**
+(see [Acts only you do, by your answer in the chat](ai-save-and-update.md#acts-only-you-do-by-your-answer-in-the-chat)).
 
 ## Ask Colleague to coordinate
 

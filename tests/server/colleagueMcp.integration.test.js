@@ -22,7 +22,6 @@ import { NO_PRODUCTION_ENVIRONMENT } from "../../packages/vibe64-terminals/src/s
 import { createSecureRequestsService } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsService.js";
 import { createSecureRequestsActions } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsActions.js";
 import { createSecureRequestTools } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestTools.js";
-import { nestedActionExecutor } from "../../packages/vibe64-terminals/src/server/secureRequests/SecureRequestsFeature.js";
 import { registerMcpOAuthRoutes } from "../../packages/vibe64-colleague/src/server/mcp/mcpOAuth.js";
 import { mainConversationRequestContext } from "../../packages/vibe64-sessions/src/server/mainConversationAuthority.js";
 import { CHECK_FAILED_AFTER_FIX, PLAN_WAITING_WHY } from "../../packages/vibe64-terminals/src/shared/planState.js";
@@ -38,8 +37,8 @@ import {
 
 // Colleague's MCP door end to end with the official MCP SDK client over real HTTP: MCP's OAuth sign-in (protected
 // resource metadata, dynamic registration, PKCE, the person's approval through the editor's own actions), the tools
-// over the application's actions, a watch's reply delivered as a notification on the open stream, and Save and secrets
-// through the real secure requests service, answered by the person as its page answers. The session layer is a
+// over the application's actions, a watch's reply delivered as a notification on the open stream, and secrets through
+// the real secure requests service, answered by the person as its page answers. The session layer is a
 // stand-in chat that answers each message and publishes the session's change event, as the editor does, and the
 // host's Staging Env is a stand-in store; the host's access rule is a stand-in for a host's context contributor:
 // requestless work resolves its person afresh through the context's resolver (as a host's assistant runtime does), and
@@ -65,7 +64,6 @@ const interrupts = [];
 let logReads = 0;
 let secureRequests;
 let clock = Date.parse("2026-12-05T10:00:00.000Z");
-const saves = [];
 const staging = new Map();
 const ELICIT_TIMEOUT_MS = 1500;
 const workReads = { total: 0, inFlight: 0, most: 0 };
@@ -159,11 +157,6 @@ function standInActions() {
       }, 30);
       void publishSession(input.sessionId);
       return { ok: true, messageId: input.messageId };
-    }, "command"),
-    scoped("vibe64.sessions.work.save", (input, context) => {
-      session(input, context);
-      saves.push({ sessionId: input.sessionId, by: context.testUser.username, destinationReview: input.destinationReview });
-      return { ok: true, saveCommit: "abc123" };
     }, "command"),
     scoped("vibe64.sessions.agent-turn.interrupt", (input, context) => {
       session(input, context);
@@ -295,7 +288,6 @@ before(async () => {
       productionEnvironmentProvider: NO_PRODUCTION_ENVIRONMENT
     }),
     secretQuestions: {},
-    executeAction: nestedActionExecutor(actions),
     publish: event => events.publish(event),
     inProject: (_slug, operation) => operation(),
     now: () => clock
@@ -489,9 +481,12 @@ function answerOnPage(client, username, answer) {
 }
 
 const answerAs = (decision, value) => (requestId, username) => secureRequests.answer(requestId, { decision, ...(value ? { value } : {}) },
-  { actor: people.get(username), projectSlug: "shop", context: asBrowser(username) });
+  { actor: people.get(username), projectSlug: "shop" });
 
-test("a save watch, and Save runs only on the person's Confirm: Decline and expiry do nothing", { timeout: 30000 }, async t => {
+// Save is the person's own answer in the session's chat, or the Save button (the owner, 22 Dec 2026): an agent watches a
+// Save but asks for none. A request the person declines or lets expire sets nothing, and a client without URL
+// elicitation is given the link and hears the outcome by watching the request.
+test("a save watch; save_session asks for nothing; a declined or expired request sets nothing; a client without URL elicitation gets the link", { timeout: 30000 }, async t => {
   const { client } = await signIn("Elicitor", "ada", { elicitation: true });
   t.after(() => client.close());
   const saved = new Promise(resolve => client.setNotificationHandler(LoggingMessageNotificationSchema, n => resolve(n.params.data)));
@@ -502,37 +497,40 @@ test("a save watch, and Save runs only on the person's Confirm: Decline and expi
   assert.equal(event.condition, "save");
   assert.match(event.summary, /Save is running/u);
 
-  const asked = answerOnPage(client, "ada", answerAs("confirm"));
-  const confirmed = await call(client, "save_session", { projectSlug: "shop", sessionId: "s1" });
-  assert.equal(confirmed.value.state, "confirmed");
-  assert.equal(confirmed.value.outcome, "Saved 2 changed files to example/shop, branch main.");
-  assert.equal(asked[0].mode, "url");
-  assert.equal(asked[0].url, `${origin}/app/requests/${confirmed.value.requestId}`);
-  assert.equal(asked[0].elicitationId, confirmed.value.requestId);
-  assert.deepEqual(saves, [{ sessionId: "s1", by: "ada", destinationReview: { ...DESTINATION, sessionId: "s1" } }]);
-  const { request } = await secureRequests.read(confirmed.value.requestId, { actor: people.get("ada") });
-  assert.deepEqual(request.asker, { kind: "mcp", name: "Elicitor" });
+  const pending = async () => (await secureRequests.listPending({ actor: people.get("ada") })).requests.length;
+  const before = await pending();
+  const save = await call(client, "save_session", { projectSlug: "shop", sessionId: "s1" });
+  assert.equal(save.isError, true);
+  assert.match(save.value, /^Save is the person's own: .*answer the session's Save question in its chat, or press Save/u);
+  assert.equal(await pending(), before, "save_session asks for nothing");
 
-  answerOnPage(client, "ada", answerAs("decline"));
-  const declined = await call(client, "save_session", { projectSlug: "shop", sessionId: "s1" });
+  const ask = { projectSlug: "shop", name: "SHOP_API_TOKEN", purpose: "The shop's API", destination: "staging" };
+  const asked = answerOnPage(client, "ada", answerAs("decline"));
+  const declined = await call(client, "request_secret", ask);
   assert.equal(declined.value.state, "declined");
-  assert.equal(saves.length, 1, "a declined Save saves nothing");
+  assert.equal(declined.value.outcome, "The person declined SHOP_API_TOKEN.");
+  assert.equal(asked[0].mode, "url");
+  assert.equal(asked[0].url, `${origin}/app/requests/${declined.value.requestId}`);
+  assert.equal(asked[0].elicitationId, declined.value.requestId);
+  const { request } = await secureRequests.read(declined.value.requestId, { actor: people.get("ada") });
+  assert.deepEqual(request.asker, { kind: "mcp", name: "Elicitor" });
+  assert.equal(staging.has("SHOP_API_TOKEN"), false, "a declined request sets nothing");
 
-  // Nobody answers: once its time is up the request ends as expired, and nothing is saved.
+  // Nobody answers: once its time is up the request ends as expired, and nothing is set.
   answerOnPage(client, "ada", async (requestId, username) => {
     clock += 16 * 60 * 1000;
     await secureRequests.read(requestId, { actor: people.get(username) });
   });
-  const expired = await call(client, "save_session", { projectSlug: "shop", sessionId: "s1" });
+  const expired = await call(client, "request_secret", ask);
   assert.equal(expired.value.state, "expired");
-  assert.equal(saves.length, 1, "an expired Save saves nothing");
+  assert.equal(staging.has("SHOP_API_TOKEN"), false, "an expired request sets nothing");
 
   // A client without URL elicitation is told which page to open, with MCP's URL elicitation required error; the
   // outcome reaches it through the secure-request watch source.
   const { client: plain } = await signIn("Plain", "ada");
   t.after(() => plain.close());
   let link = "";
-  await assert.rejects(plain.callTool({ name: "save_session", arguments: { projectSlug: "shop", sessionId: "s1" } }), error => {
+  await assert.rejects(plain.callTool({ name: "request_secret", arguments: ask }), error => {
     link = error.data?.elicitations?.[0]?.url || "";
     return error.code === ErrorCode.UrlElicitationRequired && link.startsWith(`${origin}/app/requests/`);
   });
@@ -540,11 +538,11 @@ test("a save watch, and Save runs only on the person's Confirm: Decline and expi
   const answered = new Promise(resolve => plain.setNotificationHandler(LoggingMessageNotificationSchema, n => resolve(n.params.data)));
   assert.ok((await call(plain, "list_watch_sources")).value.sources.some(source => source.source === "secure-request"));
   await call(plain, "watch", { projectSlug: "shop", source: "secure-request", input: { requestId }, condition: "answered" });
-  await answerAs("confirm")(requestId, "ada");
+  await answerAs("give", "s3ntinel-plain-client")(requestId, "ada");
   const outcome = await answered;
   assert.equal(outcome.source, "secure-request");
-  assert.match(outcome.summary, /^Saved 2 changed files/u);
-  assert.equal(saves.length, 2);
+  assert.equal(outcome.summary, "SHOP_API_TOKEN is set in Staging Env.");
+  assert.deepEqual(staging.get("SHOP_API_TOKEN"), { value: "s3ntinel-plain-client", secret: true, by: "ada" });
 });
 
 test("a Staging secret through URL elicitation: its value reaches Staging Env alone, never a tool, log, chat or event", { timeout: 30000 }, async t => {

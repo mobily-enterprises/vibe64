@@ -6,10 +6,10 @@ import { secureRequestDestinationLabel } from "@local/vibe64-terminals/shared/se
 import { requestStudio } from "@/lib/studioUrls.js";
 
 // One secure request an asker (Colleague, or an MCP client by its name) made of the signed-in person, as a tonal card
-// like a session's secret question (Vibe64SecretQuestions.vue): what it asks and why, then for a secret a masked field
-// and Decline and Set, for a confirmation what it will do and Decline and Confirm, the one filled button. The value
-// goes from this field straight to its destination in the answer's body; the field forgets it once it is set, and the
-// asker is told only the outcome. Only the signed-in person answers: the route takes who answers from their sign-in.
+// like a session's secret question (Vibe64SecretQuestions.vue): the secret it asks for and why, a masked field, and
+// Decline and Set, the one filled button. The value goes from this field straight to its destination in the answer's
+// body; the field forgets it once it is set, and the asker is told only the outcome. Only the signed-in person answers:
+// the route takes who answers from their sign-in.
 const props = defineProps({
   secureRequest: { type: Object, required: true },
   send: { type: Function, default: requestStudio }
@@ -20,15 +20,12 @@ const value = ref("");
 const pending = ref("");
 const error = ref("");
 const encoder = new TextEncoder();
-const secret = computed(() => props.secureRequest.kind === "secret");
 const tooLong = computed(() => encoder.encode(value.value).length > SECRET_QUESTION_LIMITS.valueBytes);
 const ready = computed(() => Boolean(value.value.trim()) && !tooLong.value);
-const title = computed(() => secret.value
-  ? `${props.secureRequest.asker.name} asks for ${props.secureRequest.secret.name}`
-  : `${props.secureRequest.asker.name} asks you to confirm Save`);
+const title = computed(() => `${props.secureRequest.asker.name} asks for ${props.secureRequest.secret.name}`);
 const expires = computed(() => new Date(props.secureRequest.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
 
-/** @param {"give" | "confirm" | "decline"} decision */
+/** @param {"give" | "decline"} decision */
 async function answer(decision) {
   if (pending.value || (decision === "give" && !ready.value)) return;
   pending.value = decision;
@@ -56,35 +53,29 @@ async function answer(decision) {
     class="vibe64-secure-request mb-2"
     :aria-labelledby="titleId"
     data-vibe64-secure-request
-    @submit.prevent="answer(secret ? 'give' : 'confirm')"
+    @submit.prevent="answer('give')"
   >
-    <v-icon class="vibe64-secure-request__icon" :icon="secret ? '$passkey' : '$check'" size="20" aria-hidden="true" />
+    <v-icon class="vibe64-secure-request__icon" icon="$passkey" size="20" aria-hidden="true" />
     <div class="vibe64-secure-request__text">
       <p :id="titleId" class="text-title-small">{{ title }}</p>
       <p class="text-body-medium">{{ secureRequest.purpose }}</p>
-      <template v-if="secret">
-        <p class="text-body-small vibe64-secure-request__muted">
-          It goes to {{ secureRequestDestinationLabel(secureRequest.secret.destination) }} for {{ secureRequest.projectSlug }},
-          never into a chat or to any AI. {{ secureRequest.asker.name }} is told only whether it is set.
-        </p>
-        <v-text-field
-          v-model="value"
-          class="vibe64-secure-request__field"
-          type="password"
-          autocomplete="new-password"
-          :name="`secure-${secureRequest.secret.name}`"
-          :label="`Value for ${secureRequest.secret.name}`"
-          variant="outlined"
-          density="compact"
-          spellcheck="false"
-          :error-messages="tooLong ? [`Keep it to ${SECRET_QUESTION_LIMITS.valueBytes / 1024} KiB.`] : []"
-          :disabled="Boolean(pending)"
-        />
-      </template>
-      <p v-else class="text-body-small vibe64-secure-request__muted">
-        Saves {{ secureRequest.confirmation.changes || "this session's work" }} of {{ secureRequest.projectSlug }} to
-        {{ secureRequest.confirmation.destination }}. Nothing happens unless you confirm.
+      <p class="text-body-small vibe64-secure-request__muted">
+        It goes to {{ secureRequestDestinationLabel(secureRequest.secret.destination) }} for {{ secureRequest.projectSlug }},
+        never into a chat or to any AI. {{ secureRequest.asker.name }} is told only whether it is set.
       </p>
+      <v-text-field
+        v-model="value"
+        class="vibe64-secure-request__field"
+        type="password"
+        autocomplete="new-password"
+        :name="`secure-${secureRequest.secret.name}`"
+        :label="`Value for ${secureRequest.secret.name}`"
+        variant="outlined"
+        density="compact"
+        spellcheck="false"
+        :error-messages="tooLong ? [`Keep it to ${SECRET_QUESTION_LIMITS.valueBytes / 1024} KiB.`] : []"
+        :disabled="Boolean(pending)"
+      />
       <p class="text-body-small vibe64-secure-request__muted">Expires at {{ expires }}.</p>
       <p v-if="error" class="text-body-small text-error" role="alert">{{ error }}</p>
     </div>
@@ -93,14 +84,14 @@ async function answer(decision) {
         Decline
       </v-btn>
       <v-btn
-        v-pending="pending === 'give' || pending === 'confirm'"
+        v-pending="pending === 'give'"
         type="submit"
         size="small"
         color="primary"
         variant="flat"
-        :disabled="(secret && !ready) || Boolean(pending)"
+        :disabled="!ready || Boolean(pending)"
       >
-        {{ secret ? "Set" : "Confirm" }}
+        Set
       </v-btn>
     </div>
   </form>

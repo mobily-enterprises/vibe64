@@ -358,8 +358,8 @@ onBeforeUnmount(() => {
           </template>
           <template #composer="{ adapter: { composer } }">
             <div class="vibe64-colleague__composer-region">
-              <!-- Colleague's secure requests (a secret, a Save to confirm), each a card above the message box, read while
-                   Colleague shows. -->
+              <!-- Colleague's secure requests (a secret), each a card above the message box, read while Colleague
+                   shows. -->
               <Vibe64SecureRequests v-if="bodyVisible" asker="colleague" :send="props.request" />
               <!-- Keep the dialog from handling Tab again after the input focuses Send. -->
               <AssistantPromptInput

@@ -14,19 +14,14 @@ const loadError = ref("");
 const loading = ref(false);
 const STATE_TEXT = Object.freeze({
   set: "Set.",
-  confirmed: "Confirmed.",
   declined: "Declined.",
-  failed: "It did not finish.",
   refused: "Refused.",
   expired: "Expired."
 });
 const ended = computed(() => secureRequest.value && secureRequest.value.state !== "pending");
-// The page's one line fits what it asks: a secret goes to its destination, a confirmation (a save) is only answered.
-const introduction = computed(() => {
-  if (secureRequest.value?.kind === "secret") return "Answer it here: a secret goes straight to where it is kept, never to any AI.";
-  if (secureRequest.value?.kind === "confirmation") return "Confirm it here: the AI is told only whether you confirmed.";
-  return "";
-});
+// The page's one line, once it has read the request: a secret goes to its destination.
+const introduction = computed(() => (secureRequest.value
+  ? "Answer it here: a secret goes straight to where it is kept, never to any AI." : ""));
 
 async function load() {
   loading.value = true;
@@ -58,7 +53,7 @@ watch(() => props.requestId, load, { immediate: true });
     <v-alert v-else-if="loadError" border="start" type="error" variant="tonal">{{ loadError }}</v-alert>
     <template v-else-if="secureRequest">
       <Vibe64SecureRequestCard v-if="!ended" :secure-request="secureRequest" :send="send" @answered="answered" />
-      <v-alert v-else border="start" :type="['set', 'confirmed'].includes(secureRequest.state) ? 'success' : 'info'" variant="tonal">
+      <v-alert v-else border="start" :type="secureRequest.state === 'set' ? 'success' : 'info'" variant="tonal">
         <p class="text-title-small">{{ STATE_TEXT[secureRequest.state] || secureRequest.state }}</p>
         <p class="text-body-medium">{{ secureRequest.outcome }}</p>
         <p class="text-body-small">{{ secureRequest.asker.name }} is told only this. You can close this page.</p>

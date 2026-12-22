@@ -1,16 +1,16 @@
 // Secure requests: what an asker (Colleague, or an MCP client by its name) asks the signed-in person for in Vibe64's own
-// UI, so that no AI model ever sees a secret value and nothing consequential happens silently. A secret request names a
-// value and where it goes; a confirmation names an action (for now Save of a session). The person answers on a card in
-// Colleague's chat or on the request's one-time page; the asker is told only the outcome. This file holds the names the
-// server, the pages and the asker share; the server owns the requests (server/secureRequests/).
+// UI, so that no AI model ever sees a secret value. A request names a secret value and where it goes; nothing else is
+// asked this way (the owner, 22 Dec 2026: Save is the person's own answer in the session's chat, or the Save button).
+// The person answers on a card in Colleague's chat or on the request's one-time page; the asker is told only the outcome.
+// This file holds the names the server, the pages and the asker share; the server owns the requests
+// (server/secureRequests/).
 
-const SECURE_REQUEST_KINDS = Object.freeze(["secret", "confirmation"]);
+const SECURE_REQUEST_KINDS = Object.freeze(["secret"]);
 // Where a secret goes: the session AI's private file (secret questions), Development Env, Staging Env, or Production
 // secrets at the host's provider. Each is written through that store's own write path and permission.
 const SECURE_REQUEST_DESTINATIONS = Object.freeze(["session", "development", "staging", "production"]);
-const SECURE_REQUEST_ACTIONS = Object.freeze(["save"]);
 const SECURE_REQUEST_ASKERS = Object.freeze(["colleague", "mcp"]);
-const SECURE_REQUEST_STATES = Object.freeze(["pending", "set", "declined", "confirmed", "failed", "refused", "expired"]);
+const SECURE_REQUEST_STATES = Object.freeze(["pending", "set", "declined", "refused", "expired"]);
 const SECURE_REQUEST_LIMITS = Object.freeze({
   purposeCharacters: 200,
   askerNameCharacters: 80,
@@ -59,21 +59,19 @@ function secretArgumentRefusal(names) {
 /**
  * @typedef {object} SecureRequestView what the person and the asker read of a request: never a value
  * @property {string} id
- * @property {"secret" | "confirmation"} kind
+ * @property {"secret"} kind
  * @property {string} projectSlug
  * @property {string} purpose
  * @property {{ kind: "colleague" | "mcp", name: string }} asker
  * @property {string} createdAt
  * @property {string} expiresAt
- * @property {{ name: string, destination: string, sessionId: string } | null} secret
- * @property {{ action: "save", sessionId: string, destination: string, changes: string } | null} confirmation
- * @property {"pending" | "set" | "declined" | "confirmed" | "failed" | "refused" | "expired"} state
+ * @property {{ name: string, destination: string, sessionId: string }} secret
+ * @property {"pending" | "set" | "declined" | "refused" | "expired"} state
  * @property {string} outcome one line for the asker, never a value
  * @property {string} answeredAt
  */
 
 export {
-  SECURE_REQUEST_ACTIONS,
   SECURE_REQUEST_ASKERS,
   SECURE_REQUEST_CHANGED_EVENT,
   SECURE_REQUEST_DESTINATIONS,

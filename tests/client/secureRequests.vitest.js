@@ -13,10 +13,8 @@ import SecureRequestScreen from "../../src/components/studio/Vibe64SecureRequest
 
 const secretRequest = (extra = {}) => ({ id: "req-1", kind: "secret", projectSlug: "shop", purpose: "Stripe's test key",
   asker: { kind: "mcp", name: "Claude Code" }, createdAt: "2026-12-05T10:00:00.000Z", expiresAt: "2026-12-05T10:15:00.000Z",
-  secret: { name: "STRIPE_SECRET_KEY", destination: "staging", sessionId: "" }, confirmation: null,
+  secret: { name: "STRIPE_SECRET_KEY", destination: "staging", sessionId: "" },
   state: "pending", outcome: "Waiting for the person.", answeredAt: "", ...extra });
-const saveRequest = () => secretRequest({ id: "req-2", kind: "confirmation", secret: null,
-  confirmation: { action: "save", sessionId: "s-1", destination: "example/shop, branch main", changes: "2 changed files" } });
 
 let app;
 let emitted;
@@ -67,24 +65,18 @@ it("sets a secret in the answer's body, forgets it from the field, and sends not
   expect(sent.at(-1)).toEqual({ url: "/api/app/shop/vibe64/secure-requests/req-1/answer", method: "POST", body: { decision: "decline" } });
 });
 
-it("confirms a Save with no value at all", async () => {
-  const sent = [];
-  const state = mount(SecureRequestCard, { secureRequest: saveRequest(), send: async (url, options) => { sent.push({ url, ...options }); return { ok: true }; } });
-  expect(state.title).toBe("Claude Code asks you to confirm Save");
-  await state.answer("confirm");
-  expect(sent).toEqual([{ url: "/api/app/shop/vibe64/secure-requests/req-2/answer", method: "POST", body: { decision: "confirm" } }]);
-});
-
 it("masks the value in a field no saved sign-in fills, and says it never reaches a chat or an AI", () => {
   const source = readFileSync(new URL("../../src/components/studio/Vibe64SecureRequestCard.vue", import.meta.url), "utf8").replace(/\s+/gu, " ");
   expect(source).toMatch(/type="password" autocomplete="new-password"/u);
   expect(source).toContain("never into a chat or to any AI");
-  expect(source).toContain("Nothing happens unless you confirm.");
 });
 
 it("lists the person's requests from one asker, reads them again on each change, and drops an answered one", async () => {
   const calls = [];
-  const send = async (url, options) => { calls.push({ url, ...options }); return { ok: true, requests: [secretRequest(), saveRequest()] }; };
+  const send = async (url, options) => {
+    calls.push({ url, ...options });
+    return { ok: true, requests: [secretRequest(), secretRequest({ id: "req-2", secret: { name: "MAIL_PASSWORD", destination: "development", sessionId: "" } })] };
+  };
   const state = mount(SecureRequests, { asker: "colleague", send });
   await nextTick();
   await settle();
@@ -112,17 +104,15 @@ it("the page shows the card while it waits, then its outcome, and a refusal in i
   expect(state.loadError).toBe("This request is for another person: only the person it asks can open or answer it.");
 });
 
-// A save's confirmation (MCP save_session) shows on the same page, where a line about secrets made no sense: the line
-// fits the request's kind.
-it("the page's line fits the request: the secret line only for a secret, a plain confirm line for a save", async () => {
-  const replies = [{ ok: true, request: secretRequest() }, { ok: true, request: saveRequest() }];
-  const send = async () => replies.shift();
+// The page's one line shows once it has read the request (16 Dec 2026), and a request is a secret (22 Dec 2026).
+it("the page's line is the secret line once the request is read, and none before", async () => {
+  let reply = () => {};
+  const send = () => new Promise((resolve) => { reply = resolve; });
   const state = mount(SecureRequestScreen, { requestId: "req-1", send });
+  expect(state.introduction).toBe("");
+  reply({ ok: true, request: secretRequest() });
   await settle();
   expect(state.introduction).toBe("Answer it here: a secret goes straight to where it is kept, never to any AI.");
-  await state.load();
-  expect(state.introduction).toBe("Confirm it here: the AI is told only whether you confirmed.");
-  expect(state.introduction).not.toMatch(/secret/u);
 });
 
 it("Colleague's chat shows its cards above the message box", () => {

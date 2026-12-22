@@ -6,12 +6,10 @@ import test from "node:test";
 import Fastify from "fastify";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { createServiceToolCatalog } from "@jskit-ai/assistant-core/server";
-import { createSchema } from "@jskit-ai/kernel/shared/validators";
-import { NOT_A_TOOL, PROJECT_OPERATION, createVibe64ActionPolicy, registerVibe64ActionContext } from "@local/vibe64-core/server/actionContext";
+import { createVibe64ActionPolicy, registerVibe64ActionContext } from "@local/vibe64-core/server/actionContext";
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { flushSessionTimeline } from "@local/vibe64-core/server/sessionTimeline";
 import { readSessionTimeline } from "@local/vibe64-core/server/sessionTimelineCli";
-import { VIBE64_COMMAND, VIBE64_QUERY } from "@local/vibe64-core/shared/actionFields";
 import { removeSessionTempFolder, sessionSecretsPath } from "@local/vibe64-runtime/server/sessionTempFolder";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { SECRET_QUESTIONS_METADATA, readSecretQuestions } from "@local/vibe64-terminals/shared/secretQuestions";
@@ -25,14 +23,14 @@ import { createSecureRequestsActions } from "../../packages/vibe64-terminals/src
 import { createSecureRequestsService } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsService.js";
 import { createSecureRequestTools } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestTools.js";
 import { registerSecureRequestsRoutes } from "../../packages/vibe64-terminals/src/server/secureRequests/registerSecureRequestsRoutes.js";
-import { nestedActionExecutor } from "../../packages/vibe64-terminals/src/server/secureRequests/SecureRequestsFeature.js";
 import { secureRequestWatchSource } from "../../packages/vibe64-colleague/src/server/secureRequestWatch.js";
+import { createMcpTools } from "../../packages/vibe64-colleague/src/server/mcp/mcpTools.js";
 import { testRouteApp } from "./vibe64RouteTestHelpers.js";
 
 // Secure requests end to end on real session records and real action routes: Colleague asks with its tools, the person
 // answers on the request's routes as the signed-in person, each secret goes to its destination's own write and the
-// asker reads only the outcome, a confirmation runs Save only on Confirm, and every refusal changes nothing. The value
-// is a sentinel searched for in every place a model, a chat, a history or a log could hold it.
+// asker reads only the outcome, and every refusal changes nothing. The value is a sentinel searched for in every place
+// a model, a chat, a history or a log could hold it.
 
 const SESSION = "2026-12-05_10-00-00";
 const SLUG = "shop";
@@ -40,7 +38,6 @@ const OWNER = Object.freeze({ uid: 1, username: "olga", role: "owner" });
 const ADA = Object.freeze({ uid: 7, username: "ada", role: "member" });
 const START = Date.parse("2026-12-05T10:00:00.000Z");
 const SENTINEL = "s3ntinel-0d5c7a2e-secure-request-value";
-const DESTINATION = Object.freeze({ sessionId: SESSION, mode: "github", repository: "example/shop", branch: "main" });
 
 /** A host's Staging Env or Production Env as a host's providers may write them: the workspace owner alone changes them. */
 function ownerOnlyStore(label) {
@@ -91,7 +88,6 @@ async function fixture(t, { production = true } = {}) {
   const published = [];
   const notes = [];
   const developmentWrites = [];
-  const saves = [];
   const staging = ownerOnlyStore("Staging Env");
   const productionStore = ownerOnlyStore("Production Env");
   const inProject = (slug, operation) => runWithProjectRequestContext({ slug, projectRuntimeRoot: runtimeRoot }, operation);
@@ -125,29 +121,11 @@ async function fixture(t, { production = true } = {}) {
       productionEnvironmentProvider: production ? productionStore.provider : NO_PRODUCTION_ENVIRONMENT
     }),
     secretQuestions,
-    executeAction: nestedActionExecutor(actions),
     publish: async (event) => { published.push(event); },
     inProject,
     now
   });
   t.after(() => secureRequests.close());
-  // Sessions' Save and its inspection, as the session feature declares them: each records the person it runs as.
-  const review = createSchema({ sessionId: { type: "string", required: true }, mode: { type: "string", required: true },
-    repository: { type: "string", required: true }, branch: { type: "string", required: true } });
-  const sessionActions = [
-    Object.freeze({ ...VIBE64_QUERY, id: "vibe64.sessions.work.inspect",
-      input: { mode: "create", schema: createSchema({ sessionId: { type: "string", required: true } }) },
-      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
-      execute: async (input) => ({ ok: true, sessionId: input.sessionId, unsaved: true, changes: "2 changed files", destination: DESTINATION })
-    }),
-    Object.freeze({ ...VIBE64_COMMAND, id: "vibe64.sessions.work.save",
-      input: { mode: "create", schema: createSchema({ sessionId: { type: "string", required: true },
-        destinationReview: { type: "object", schema: review, required: true } }) },
-      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
-      execute: async (input) => { saves.push({ by: input.vibe64User.username, destinationReview: input.destinationReview }); return { ok: true, saveCommit: "abc123" }; }
-    })
-  ];
-  actions.register({ contributorId: "sessions", domain: "vibe64-sessions", actions: sessionActions });
   actions.register({ contributorId: "secret-questions", domain: "vibe64-secret-questions", actions: createSecretQuestionsActions({ secretQuestions }) });
   const definitions = createSecureRequestsActions({ secureRequestTools: createSecureRequestTools(secureRequests) });
   actions.register({ contributorId: "secure-requests", domain: "vibe64-secure-requests", actions: definitions });
@@ -174,7 +152,7 @@ async function fixture(t, { production = true } = {}) {
   const query = (actionId, input, person = OWNER) => actions.execute({ actionId, input,
     context: { channel: "automation", surface: "app", requestMeta: { request: { vibe64User: person } } } });
   return {
-    root, store, source, secretQuestions, secureRequests, actions, definitions, logs, published, notes, developmentWrites, saves,
+    root, store, source, secretQuestions, secureRequests, actions, definitions, logs, published, notes, developmentWrites,
     staging, production: productionStore, tool, query,
     advance: (ms) => { clock += ms; },
     read: (id, person = "olga") => server.inject({ method: "GET", url: `/api/vibe64/secure-requests/${id}`, headers: as(person) }),
@@ -282,33 +260,26 @@ test("a secret goes to Development Env, Production secrets or the session AI's f
   assert.equal(body(used).code, "vibe64_secure_request_used");
 });
 
-test("a Save confirmation saves only on Confirm, as the person, to the destination the card showed; Decline and expiry do nothing", async (t) => {
+// The owner, 22 Dec 2026: Save is the person's own act, done by their typed yes to the session's Save question in its
+// chat (personActs.js) or by the Save button. Colleague asks for no Save, in-app or over MCP: a secure request is a secret.
+test("Colleague asks for no Save: no tool asks for one in-app or over MCP, and a confirmation request is refused", async (t) => {
   const f = await fixture(t);
-  const ask = () => f.tool("vibe64.secure-requests.confirmation.request", { action: "save", sessionId: SESSION, purpose: "Save the checkout work" });
-
-  const confirmed = await ask();
-  assert.deepEqual(confirmed.request.confirmation, { action: "save", sessionId: SESSION, destination: "example/shop, branch main", changes: "2 changed files" });
-  assert.match(confirmed.text, /confirm Save of this session's work to example\/shop, branch main/u);
-  assert.deepEqual(f.saves, [], "asking saves nothing");
-  const refusedGive = await f.answer(confirmed.requestId, { decision: "give", value: "x" });
-  assert.equal(refusedGive.statusCode, 400);
-  const done = body(await f.answer(confirmed.requestId, { decision: "confirm" }));
-  assert.equal(done.request.state, "confirmed");
-  assert.equal(done.request.outcome, "Saved 2 changed files to example/shop, branch main.");
-  assert.deepEqual(f.saves, [{ by: "olga", destinationReview: DESTINATION }]);
-  assert.equal((await f.answer(confirmed.requestId, { decision: "confirm" })).statusCode, 409, "once only");
-
-  const declined = await ask();
-  assert.equal(body(await f.answer(declined.requestId, { decision: "decline" })).request.state, "declined");
-  const expired = await ask();
-  const waited = f.secureRequests.waitForOutcome(expired.requestId, { actor: OWNER });
-  f.advance(SECURE_REQUEST_LIMITS.defaultTtlMs);
-  const late = await f.answer(expired.requestId, { decision: "confirm" });
-  assert.equal(late.statusCode, 410);
-  assert.equal(body(late).code, "vibe64_secure_request_expired");
-  assert.equal((await waited).request.state, "expired");
-  assert.deepEqual((await f.watch(expired.requestId)).conditionsMet, ["answered"]);
-  assert.equal(f.saves.length, 1, "only the confirmed one saved");
+  const inApp = createServiceToolCatalog(f.actions, { maxDirectTools: 100 }).resolveToolSet({ channel: "automation", surface: "app" })
+    .tools.map(({ actionId }) => actionId || "").filter((id) => /confirm|save/iu.test(id));
+  // The MCP door's list and a refused name need none of its other owners.
+  const mcp = createMcpTools({ secureRequests: f.secureRequests });
+  const overMcp = mcp.list().map(({ name }) => name).filter((name) => /confirm|save/iu.test(name));
+  // Asked as the MCP door asked for a Save until then, with the person's action context: refused by its kind.
+  const context = { channel: "automation", surface: "app", requestMeta: { request: { vibe64User: OWNER } } };
+  const confirmation = await f.secureRequests.create({ kind: "confirmation", projectSlug: SLUG, purpose: "Save the checkout work",
+    asker: { kind: "mcp", name: "Claude Code" }, confirmation: { action: "save", sessionId: SESSION } }, { actor: OWNER, context })
+    .then(({ request }) => `made, ${request.state}`, (error) => error.code);
+  assert.deepEqual({ inApp, overMcp, confirmation }, { inApp: [], overMcp: [], confirmation: "vibe64_secure_request_invalid" });
+  // An agent that still calls save_session is told where the person saves, and nothing is asked.
+  const refused = await mcp.callTool("save_session", { projectSlug: SLUG, sessionId: SESSION }, {});
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0].text, /^Save is the person's own: .*answer the session's Save question in its chat, or press Save/u);
+  assert.deepEqual((await f.secureRequests.listPending({ actor: OWNER })).requests, []);
 });
 
 test("refused: another person, a used or expired request, another project, a destination the person can't write, a destination this Vibe64 lacks", async (t) => {
@@ -356,23 +327,21 @@ test("refused: another person, a used or expired request, another project, a des
   for (const line of f.logs) assert.equal(line.includes(SENTINEL), false, "a refusal never logs the value");
 });
 
-test("Colleague has the two asking tools and reads outcomes; answering and listing are the person's, never a tool", (t) => {
+test("Colleague has the one asking tool and reads outcomes; answering and listing are the person's, never a tool", (t) => {
   const definitions = createSecureRequestsActions({ secureRequestTools: {} });
   const tools = Object.fromEntries(definitions.map((action) => [action.id, action.extensions.assistant]));
   assert.match(tools["vibe64.secure-requests.secret.request"].description, /^Ask the person, on a secure card in your chat/u);
-  assert.match(tools["vibe64.secure-requests.confirmation.request"].description, /^Ask the person to confirm a consequential action/u);
   assert.match(tools["vibe64.secure-requests.read"].description, /never holds a value/u);
   assert.equal(tools["vibe64.secure-requests.answer"].exclude, true, "no assistant ever answers or handles a value");
   assert.equal(tools["vibe64.secure-requests.pending.list"].exclude, true);
   t.diagnostic(`${definitions.length} actions`);
-  // Colleague's catalogue offers a tool only with an output schema: the asks, the read and the session's own ask are offered.
+  // Colleague's catalogue offers a tool only with an output schema: the secret ask, the read and the session's own ask are offered.
   const actions = createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: true }) });
   actions.register({ contributorId: "secure-requests", domain: "vibe64-secure-requests", actions: definitions });
   actions.register({ contributorId: "secret-questions", domain: "vibe64-secret-questions", actions: createSecretQuestionsActions({ secretQuestions: {} }) });
   const offered = createServiceToolCatalog(actions, { maxDirectTools: 100 }).resolveToolSet({ channel: "automation", surface: "app" })
     .tools.map(({ actionId }) => actionId).filter(Boolean).sort();
-  assert.deepEqual(offered, ["vibe64.secure-requests.confirmation.request", "vibe64.secure-requests.read",
-    "vibe64.secure-requests.secret.request", "vibe64.sessions.secret.ask"]);
+  assert.deepEqual(offered, ["vibe64.secure-requests.read", "vibe64.secure-requests.secret.request", "vibe64.sessions.secret.ask"]);
   // An MCP tool given a secret value as an argument refuses it by name, naming the request flow, never the value.
   const refusal = secretArgumentRefusal(["STRIPE_SECRET_KEY"]);
   assert.deepEqual(Object.keys(refusal), ["ok", "code", "error"]);

@@ -55,8 +55,9 @@ as yours, and Claude is told it is a note from Vibe64, not from you. An Update t
 its turn with that note, because its own command already told it; the note still
 leads your next message. A Save the AI ran itself sends no note at all: its
 command's answer already said what was saved and which files Save regenerated. Colleague can explain these notices; Update still
-needs your instruction to Colleague, and a Save it asks for needs your **Confirm**
-on its card ([Secrets and confirmations an assistant asks you for](secure-requests.md)). These steps apply on
+needs your instruction to Colleague, and Colleague never saves: it tells you to
+answer the session's Save question in its chat, or to press **Save** (see
+[Acts only you do, by your answer in the chat](#acts-only-you-do-by-your-answer-in-the-chat)). These steps apply on
 desktop and mobile.
 
 ## The session's AI updates the session itself

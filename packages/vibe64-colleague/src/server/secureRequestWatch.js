@@ -6,7 +6,7 @@ const ACTION_READ_SECURE_REQUEST = "vibe64.secure-requests.read";
 
 /**
  * What a watcher (Colleague, or an agent through its MCP door) watches of a secure request it made: only its outcome
- * (set, declined, confirmed, failed, refused or expired), read through the request's own read operation as the
+ * (set, declined, refused or expired), read through the request's own read operation as the
  * watching person, whose context the host resolves (a person's request, or an agent's person resolved afresh), never
  * a value.
  * @param {{ actions: import("@jskit-ai/kernel/server/types").ActionCatalogue }} dependencies
@@ -30,10 +30,10 @@ function secureRequestWatchSource({ actions }) {
   return Object.freeze({
     id: "secure-request",
     label: "Secure request",
-    description: "A secret or a confirmation you asked the person for with secure-requests: whether they answered, and "
-      + "its outcome (never a value).",
+    description: "A secret you asked the person for with secure-requests: whether they answered, and its outcome "
+      + "(never a value).",
     input: { projectSlug: "The exact project slug.", requestId: "The requestId the request returned." },
-    conditions: { answered: "The person set, declined or confirmed it, or it expired (reported at once if it already did)." },
+    conditions: { answered: "The person set or declined it, or it expired (reported at once if it already did)." },
     entity: "secure-request",
     read
   });

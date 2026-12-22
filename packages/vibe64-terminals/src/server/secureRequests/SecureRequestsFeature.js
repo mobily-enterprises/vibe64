@@ -8,7 +8,6 @@ import { createSecureRequestsActions } from "./secureRequestsActions.js";
 import { createSecureRequestsService } from "./secureRequestsService.js";
 import { createSecureRequestTools } from "./secureRequestTools.js";
 import { registerSecureRequestsRoutes } from "./registerSecureRequestsRoutes.js";
-import { nestedActionExecutor } from "../nestedActionExecutor.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEvents} RuntimeEvents */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
@@ -18,9 +17,9 @@ import { nestedActionExecutor } from "../nestedActionExecutor.js";
 /** @typedef {import("../types.js").ProductionEnvironmentProvider} ProductionEnvironmentProvider */
 
 
-// Secure requests: an asker (Colleague, or an MCP client) asks the signed-in person for a secret or a confirmation,
-// answered in Vibe64's own UI; the value goes straight to its store (the session's secret questions, or an Env through
-// envScopes.js, the same writes vibe64-helper env uses), and the asker reads only the outcome.
+// Secure requests: an asker (Colleague, or an MCP client) asks the signed-in person for a secret, answered in Vibe64's
+// own UI; the value goes straight to its store (the session's secret questions, or an Env through envScopes.js, the same
+// writes vibe64-helper env uses), and the asker reads only the outcome.
 const SecureRequestsFeature = defineFeature({
   id: "vibe64.secure-requests",
   domain: "vibe64-secure-requests",
@@ -48,9 +47,8 @@ const SecureRequestsFeature = defineFeature({
    * @param {object} capabilities.secretQuestions
    * @param {StagingEnvironmentProvider | null} capabilities.stagingEnvironmentProvider
    * @param {ProductionEnvironmentProvider | null} capabilities.productionEnvironmentProvider
-   * @param {import("@jskit-ai/kernel/server/types").FeatureSetupContext} context
    */
-  setup({ env, events, http, project, secretQuestions, stagingEnvironmentProvider, productionEnvironmentProvider }, { actionCatalogue }) {
+  setup({ env, events, http, project, secretQuestions, stagingEnvironmentProvider, productionEnvironmentProvider }) {
     const secureRequests = createSecureRequestsService({
       envScopes: createEnvScopes({
         project,
@@ -58,7 +56,6 @@ const SecureRequestsFeature = defineFeature({
         productionEnvironmentProvider: productionEnvironmentProvider ?? NO_PRODUCTION_ENVIRONMENT
       }),
       secretQuestions,
-      executeAction: nestedActionExecutor(actionCatalogue),
       publish: (event) => events.publish(event),
       inProject: (projectSlug, operation) => project.runInProjectContext(projectSlug, operation)
     });
@@ -87,4 +84,4 @@ const SecureRequestsFeature = defineFeature({
   }
 });
 
-export { SecureRequestsFeature, nestedActionExecutor };
+export { SecureRequestsFeature };

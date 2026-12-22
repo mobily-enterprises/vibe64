@@ -33,7 +33,6 @@ import { NO_PRODUCTION_ENVIRONMENT } from "../../packages/vibe64-terminals/src/s
 import { createSecureRequestsActions } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsActions.js";
 import { createSecureRequestsService } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsService.js";
 import { createSecureRequestTools } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestTools.js";
-import { nestedActionExecutor } from "../../packages/vibe64-terminals/src/server/secureRequests/SecureRequestsFeature.js";
 import { CHECK_FAILED_AFTER_FIX, PLAN_WAITING_WHY } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { withMainChatOperations } from "./vibe64SessionsTestHelpers.js";
 import { __testables as codexAppServerHelperThreadsTestables } from "@local/vibe64-runtime/server/codexAppServerHelperThreads";
@@ -449,9 +448,10 @@ test("a secret pasted into Colleague's chat is redacted before the model or the 
   }
   // The same message again is the same request, as the person's retry sends it.
   assert.equal((await f.send(pasted)).ok !== false, true);
-  // Colleague is told to ask through the secure card, never in the chat, and to save only through a confirmation.
+  // Colleague is told to ask through the secure card, never in the chat, and never to save: the person answers the
+  // session's Save question or presses Save (the owner, 22 Dec 2026).
   assert.match(colleagueInstructions, /secure-requests\.secret\.request/u);
-  assert.match(colleagueInstructions, /secure-requests\.confirmation\.request/u);
+  assert.match(colleagueInstructions, /You never save a session.*tell the person to answer the session's Save question in its chat, or press Save/u);
   assert.match(colleagueInstructions, /Never ask for a secret value .* in the chat/u);
 });
 
@@ -470,7 +470,7 @@ test("through Colleague, a Staging Env secret is set on its card: no message, to
   const published = [];
   secureRequests = createSecureRequestsService({
     envScopes: createEnvScopes({ project: {}, stagingEnvironmentProvider, productionEnvironmentProvider: NO_PRODUCTION_ENVIRONMENT }),
-    secretQuestions: {}, executeAction: nestedActionExecutor(f.actions), publish: async (event) => { published.push(event); },
+    secretQuestions: {}, publish: async (event) => { published.push(event); },
     inProject: (_slug, operation) => operation()
   });
   t.after(() => secureRequests.close());

@@ -3,7 +3,6 @@ import { vibe64Error } from "@local/vibe64-core/server/core";
 import { normalizeProjectSlug } from "@local/vibe64-core/server/studioProjectContext";
 import { timelineActor } from "@local/vibe64-core/server/sessionTimeline";
 import {
-  SECURE_REQUEST_ACTIONS,
   SECURE_REQUEST_ASKERS,
   SECURE_REQUEST_CHANGED_EVENT,
   SECURE_REQUEST_DESTINATIONS,
@@ -15,18 +14,12 @@ import {
 import { questionName, questionValue } from "../secretQuestions/secretQuestionsService.js";
 
 // Secure requests' owner (shared/secureRequests.js holds the names): an asker (Colleague, or an MCP client) asks the
-// person it acts for for a secret value or a confirmation; the person answers in Vibe64's own UI, and the asker reads
-// only the outcome. A secret goes from the person's answer straight to its destination's own write (envScopes.js, or the
-// session's secret questions) and is kept nowhere: not in the request, an event, a log or an answer. A confirmation runs
-// the named action as the person who confirmed it, through that action's own checks. Requests live in this process for
+// person it acts for for a secret value; the person answers in Vibe64's own UI, and the asker reads only the outcome. A
+// secret goes from the person's answer straight to its destination's own write (envScopes.js, or the session's secret
+// questions) and is kept nowhere: not in the request, an event, a log or an answer. Requests live in this process for
 // minutes (an editor restart ends every one, as an expiry does) and are answered once, by their own person.
 
 /** @typedef {import("../../shared/secureRequests.js").SecureRequestView} SecureRequestView */
-
-const SAVE_ACTION = "save";
-// The session operations a Save confirmation runs, by their ids: Sessions requires this package, so it can't be imported.
-const INSPECT_SESSION_WORK = "vibe64.sessions.work.inspect";
-const SAVE_SESSION_WORK = "vibe64.sessions.work.save";
 // A destination's refusal of the person (a host's owner-only Env) ends the request; any other failure leaves it
 // waiting, so the person can try again or decline.
 const PERSON_REFUSALS = new Set(["vibe64_owner_required", "vibe64_operation_owner_required"]);
@@ -64,17 +57,10 @@ const unknownRequest = () => vibe64Error(
   { status: 404 }
 );
 
-/** Where a Save goes, in the person's words. @param {{ mode?: string, repository?: string, branch?: string }} destination */
-function saveDestinationText(destination = {}) {
-  return destination.mode === "github" ? `${destination.repository}, branch ${destination.branch}` : "this project's main";
-}
-
 /**
  * @param {object} dependencies
  * @param {{ environmentForScope: (scope: string) => any }} dependencies.envScopes the project's Envs (envScopes.js)
  * @param {{ ask: Function, give: Function, decline: Function, list: Function }} dependencies.secretQuestions
- * @param {(actionId: string, input: object, context: object) => Promise<any>} dependencies.executeAction an action, as
- *   the context's person
  * @param {(event: object) => Promise<unknown>} dependencies.publish the runtime's events.publish
  * @param {(projectSlug: string, operation: () => Promise<any>) => Promise<any>} dependencies.inProject runs a read of
  *   the session's secret questions in its project
@@ -84,7 +70,6 @@ function saveDestinationText(destination = {}) {
 function createSecureRequestsService({
   envScopes,
   secretQuestions,
-  executeAction,
   publish,
   inProject,
   now = Date.now,
@@ -107,15 +92,7 @@ function createSecureRequestsService({
       asker: { ...record.asker },
       createdAt: record.createdAt,
       expiresAt: record.expiresAt,
-      secret: record.secret ? { ...record.secret } : null,
-      confirmation: record.confirmation
-        ? {
-            action: record.confirmation.action,
-            sessionId: record.confirmation.sessionId,
-            destination: record.confirmation.destination,
-            changes: record.confirmation.changes
-          }
-        : null,
+      secret: { ...record.secret },
       state: record.state,
       outcome: record.outcome,
       answeredAt: record.answeredAt
@@ -199,38 +176,14 @@ function createSecureRequestsService({
     return { name, destination, sessionId };
   }
 
-  async function confirmationTarget({ action, sessionId: rawSessionId } = {}, projectSlug, context) {
-    oneOf(action, SECURE_REQUEST_ACTIONS, "A confirmation's action");
-    const sessionId = sessionIdOf(rawSessionId, "Save saves one session's work");
-    const inspection = await executeAction(INSPECT_SESSION_WORK, { sessionId }, { ...context, projectSlug });
-    if (inspection?.ok === false) {
-      throw vibe64Error(
-        String(inspection.error || "This session's work could not be inspected."),
-        String(inspection.code || "vibe64_secure_request_save_unavailable"),
-        { status: 409 }
-      );
-    }
-    if (!inspection?.unsaved) {
-      throw vibe64Error("This session has no work to save.", "vibe64_session_save_no_changes", { status: 409 });
-    }
-    return {
-      action: SAVE_ACTION,
-      sessionId,
-      destinationReview: inspection.destination,
-      destination: saveDestinationText(inspection.destination),
-      changes: String(inspection.changes || "")
-    };
-  }
-
   /**
-   * Asks the person `actor` for a secret or a confirmation. The person sees it on Colleague's card (an asker Colleague)
-   * and on the page `path`; a secret for a session's AI shows on that session's card too.
+   * Asks the person `actor` for a secret. The person sees it on Colleague's card (an asker Colleague) and on the page
+   * `path`; a secret for a session's AI shows on that session's card too.
    * @param {object} input
-   * @param {{ actor: object | null, context?: object }} options `context` is the asker's action context, which a
-   *   confirmation inspects the session with
+   * @param {{ actor: object | null }} options
    * @returns {Promise<{ ok: true, request: SecureRequestView, path: string }>}
    */
-  async function create(input = {}, { actor = null, context = {} } = {}) {
+  async function create(input = {}, { actor = null } = {}) {
     const kind = oneOf(input.kind, SECURE_REQUEST_KINDS, "A request's kind");
     let projectSlug;
     try {
@@ -256,9 +209,8 @@ function createSecureRequestsService({
         { status: 409 }
       );
     }
-    const secret = kind === "secret" ? await secretTarget(input.secret) : null;
-    const confirmation = kind === "confirmation" ? await confirmationTarget(input.confirmation, projectSlug, context) : null;
-    if (secret?.destination === "session") {
+    const secret = await secretTarget(input.secret);
+    if (secret.destination === "session") {
       // The session's own card, as vibe64-helper secret ask shows it: either card answers it.
       await inProject(projectSlug, () => secretQuestions.ask(secret.sessionId, { name: secret.name, label: purpose, from: "colleague", actor }));
     }
@@ -273,7 +225,6 @@ function createSecureRequestsService({
       createdAt: at(),
       expiresAt: new Date(now() + ttlMs).toISOString(),
       secret,
-      confirmation,
       state: "pending",
       outcome: "Waiting for the person.",
       answeredAt: "",
@@ -325,7 +276,7 @@ function createSecureRequestsService({
 
   /** A session secret the person answered on the session's own card: the request ends as that card's answer did. */
   async function followSessionCard(record) {
-    if (record.state !== "pending" || record.secret?.destination !== "session" || record.answering) return;
+    if (record.state !== "pending" || record.secret.destination !== "session" || record.answering) return;
     const listed = await inProject(record.projectSlug, () => secretQuestions.list(record.secret.sessionId)).catch(() => null);
     // A session that can't be read now leaves the request as it is; its answer reads it again.
     if (!Array.isArray(listed?.questions) || record.state !== "pending" || record.answering) return;
@@ -338,7 +289,7 @@ function createSecureRequestsService({
   /** A change of session `sessionId`: each request waiting on its card reads the card again. @param {string} sessionId */
   function followSession(sessionId) {
     const waiting = [...requests.values()].filter((record) => record.state === "pending"
-      && record.secret?.destination === "session" && record.secret.sessionId === sessionId);
+      && record.secret.destination === "session" && record.secret.sessionId === sessionId);
     return Promise.all(waiting.map(followSessionCard));
   }
 
@@ -356,28 +307,14 @@ function createSecureRequestsService({
     return `${name} is set in ${secureRequestDestinationLabel(destination)}.`;
   }
 
-  async function confirm(record, context) {
-    const { sessionId, destinationReview } = record.confirmation;
-    let result;
-    try {
-      result = await executeAction(SAVE_SESSION_WORK, { sessionId, destinationReview }, { ...context, projectSlug: record.projectSlug });
-    } catch (error) {
-      result = { ok: false, error: error?.message };
-    }
-    if (result?.ok === false) {
-      return ["failed", `Save did not finish: ${String(result.error || result.message || "it failed.")}`];
-    }
-    return ["confirmed", `Saved ${record.confirmation.changes ? `${record.confirmation.changes} ` : ""}to ${record.confirmation.destination}.`];
-  }
-
   /**
-   * The person's answer: give a secret's value, confirm, or decline. Once only, by the request's own person, in its own
-   * project; the value goes to its destination and nowhere else.
+   * The person's answer: give a secret's value, or decline. Once only, by the request's own person, in its own project;
+   * the value goes to its destination and nowhere else.
    * @param {string} id
-   * @param {{ decision: "give" | "confirm" | "decline", value?: string }} answer
-   * @param {{ actor: object | null, projectSlug: string, context?: object }} options
+   * @param {{ decision: "give" | "decline", value?: string }} answer
+   * @param {{ actor: object | null, projectSlug: string }} options
    */
-  async function answer(id, { decision, value } = {}, { actor = null, projectSlug = "", context = {} } = {}) {
+  async function answer(id, { decision, value } = {}, { actor = null, projectSlug = "" } = {}) {
     const record = personsRequest(id, actor);
     if (projectSlug !== record.projectSlug) throw unknownRequest();
     await followSessionCard(record);
@@ -387,26 +324,22 @@ function createSecureRequestsService({
     if (record.state !== "pending" || record.answering) {
       throw vibe64Error("This request is already answered: each is answered once.", "vibe64_secure_request_used", { status: 409 });
     }
-    const allowed = record.kind === "secret" ? ["give", "decline"] : ["confirm", "decline"];
-    oneOf(decision, allowed, "The answer");
+    oneOf(decision, ["give", "decline"], "The answer");
     const secretValue = decision === "give" ? questionValue(value) : "";
     record.answering = true;
     try {
       if (decision === "decline") {
-        if (record.secret?.destination === "session") {
+        if (record.secret.destination === "session") {
           await secretQuestions.decline(record.secret.sessionId, { name: record.secret.name, actor });
         }
-        end(record, "declined", record.kind === "secret" ? `The person declined ${record.secret.name}.` : "The person declined, so nothing happened.");
-      } else if (decision === "give") {
+        end(record, "declined", `The person declined ${record.secret.name}.`);
+      } else {
         try {
           end(record, "set", await writeSecret(record, secretValue, actor));
         } catch (error) {
           if (!PERSON_REFUSALS.has(error?.code)) throw error;
           end(record, "refused", String(error.message || "The destination refused this person."));
         }
-      } else {
-        const [state, outcome] = await confirm(record, context);
-        end(record, state, outcome);
       }
     } finally {
       record.answering = false;

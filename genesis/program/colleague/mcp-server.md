@@ -57,10 +57,13 @@ An answer is built exactly as the question panel builds it (assistant-core's num
 text). Every send, answer and stop is logged as done via MCP by the person.
 
 Saving a session, granting access, secrets and Env values, publishing, Staging and Production, releases, account,
-billing and permissions have no tool; their names answer that they stay in the editor. A tool argument named like a
-secret is refused with the secure requests' own `secretArgumentRefusal`, and opens no request. `save_session` and
-`request_secret` ask through the `vibe64.secure-requests` capability: `create` as the person (the assistant host's
-`resolvePerson`) with their action context, then MCP's URL elicitation of the request's page (`elicitation/create` with
+billing and permissions have no tool; their names answer that they stay in the editor. Save is the person's own act
+(the owner, 22 Dec 2026: their typed yes to the session's Save question, `personActs.js`, or the Save button): the
+name `save_session` answers that the agent tells the person to answer that question in the session's chat, or press
+Save, and an MCP send or answer never does it (`personTyped` refuses the `orchestrator` context). A tool argument named
+like a secret is refused with the secure requests' own `secretArgumentRefusal`, and opens no request. `request_secret`
+asks through the `vibe64.secure-requests` capability: `create` as the person (the assistant host's
+`resolvePerson`), then MCP's URL elicitation of the request's page (`elicitation/create` with
 `mode: "url"`, or the URL elicitation required error for a client without it), then `waitForOutcome`, which resolves
 when the request ends, and only its state and one-line outcome are returned. A client with URL elicitation is sent
 MCP's `notifications/elicitation/complete` (protocol 2025-11-25, `{ elicitationId }` the request's id) once the request
