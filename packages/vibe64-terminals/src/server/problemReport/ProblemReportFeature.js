@@ -3,7 +3,7 @@ import { isLocalhostCheckBypassEnabled } from "@local/vibe64-core/server/localho
 import { currentOsUser } from "@local/vibe64-core/server/osUserIdentity";
 import { createSessionChangedPublisher } from "@local/vibe64-core/server/sessionRealtimeEvents";
 import { getStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
-import { VIBE64_SYSTEM_ROOT_ENV } from "@local/vibe64-core/server/studioRoots";
+import { VIBE64_SYSTEM_ROOT_ENV, studioAppVersion } from "@local/vibe64-core/server/studioRoots";
 import { createProblemConsentsService } from "./problemConsentsService.js";
 import { createProblemReportActions } from "./problemReportActions.js";
 import { NO_PROBLEM_REPORT_HOST, PROBLEM_REPORT_HOST_TOKEN } from "./problemReportHost.js";
@@ -74,7 +74,8 @@ const ProblemReportFeature = defineFeature({
       systemRoot: String(env[VIBE64_SYSTEM_ROOT_ENV] || ""),
       consents: problemConsents,
       runInProject: (projectSlug, operation) => project.runInProjectContext(projectSlug, operation),
-      logger
+      logger,
+      appVersion: studioAppVersion({ env })
     });
     // readable-check: allow setter-seam - cycle: vibe64.problem-reports requires vibe64.terminals
     terminals.setProblemReports(problemReports);

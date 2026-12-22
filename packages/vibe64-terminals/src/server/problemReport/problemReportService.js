@@ -82,19 +82,6 @@ function installedVersion(name) {
   return version;
 }
 
-/** The app's own version: the package.json at the root of the app these packages run in, as turnInterruptions reads it. */
-function appVersion() {
-  if (versions.has("app")) return versions.get("app");
-  let version = null;
-  try {
-    version = String(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8")).version || "") || null;
-  } catch {
-    version = null;
-  }
-  versions.set("app", version);
-  return version;
-}
-
 /** `value` as one line: its whitespace runs are one space. @param {unknown} value */
 function oneLine(value) {
   return String(value ?? "").replace(/\s+/gu, " ").trim();
@@ -164,6 +151,8 @@ function withinSize(bundle) {
  * @param {(projectSlug: string, operation: () => Promise<unknown>) => Promise<unknown>} [dependencies.runInProject] runs
  *   an operation in a project's request context, as a session's card is written
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
+ * @param {string | null} [dependencies.appVersion] the app's version (studioAppVersion): its root's, as a release
+ *   names it, never one read from this module's own place, which a release bundles where no package.json is
  * @param {() => number} [dependencies.now]
  */
 function createProblemReportService({
@@ -174,6 +163,7 @@ function createProblemReportService({
   consents,
   runInProject = (_projectSlug, operation) => operation(),
   logger,
+  appVersion = null,
   now = Date.now
 }) {
   /** @type {Map<string, { person: string, bundle: any, secrets: string[], place: any, expiresAt: number }>} */
@@ -248,7 +238,7 @@ function createProblemReportService({
       place,
       note: "",
       versions: {
-        app: appVersion(),
+        app: appVersion,
         jskit: installedVersion("@jskit-ai/kernel"),
         genesis: installedVersion("genesis-compiler"),
         node: process.version,

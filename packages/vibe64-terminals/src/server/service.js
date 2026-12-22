@@ -2,6 +2,7 @@ import path from "node:path";
 import { GENESIS_USER_PATH_TIMEOUT_MS, inspectGenesisSkills } from "@local/vibe64-genesis/server";
 import { createCodexProviderConnectionStore } from "@local/vibe64-core/server/codexProviderConnections";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { studioAppVersion } from "@local/vibe64-core/server/studioRoots";
 import { readClaudeCodeAuthStatus } from "@local/studio-terminal-core/server/claudeRuntime";
 import { claudeConfigRoot } from "./claudeCodeProcess.js";
 import { codexRuntimeContext } from "@local/studio-terminal-core/server/codexRuntimeContext";
@@ -304,7 +305,7 @@ function createService({
   const codexProviderOptions = selfTargetCodexAppServerProviderOptions({ codexTerminalController, env });
   const codexProviderConnections = createCodexProviderConnectionStore({ systemRoot: codexProviderOptions.systemRoot });
   // This process's run: each turn it sends names it, so the next run can tell the turns it left and how it ended.
-  const serverRun = createServerRun({ systemRoot: codexProviderOptions.systemRoot, logger });
+  const serverRun = createServerRun({ systemRoot: codexProviderOptions.systemRoot, version: studioAppVersion({ env }), logger });
   const providerUsage = serviceProviderUsage({ state, codexProviderConnections, logger, fetchProviderUsage });
   /*
    * The parts that call back into each other: a turn's follow-up reaches routing, goals and temporary chats, which

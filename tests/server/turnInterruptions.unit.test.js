@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { studioAppVersion } from "@local/vibe64-core/server/studioRoots";
 import { CRASH_KIND, crashRecordId, readVibe64CrashRecords, writeCrashRecordSync } from "@local/vibe64-core/server/crashRecords";
 import {
   TURN_RESUME_LOOP_WINDOW_MS,
@@ -38,7 +39,7 @@ test("a server run tells how the run before it ended: an orderly stop, an update
   await stopped.recordPlannedStop("server-shutdown");
   const crashed = createServerRun({ systemRoot: root, now: () => start + 1000 });
   await crashed.started;
-  const now = createServerRun({ systemRoot: root, now: () => start + 2000 });
+  const now = createServerRun({ systemRoot: root, version: "0.1.86", now: () => start + 2000 });
   await now.started;
   assert.equal(await now.endOf(now.id), null, "this run has not ended");
   assert.deepEqual(await now.endOf(stopped.id), { cause: "restart", at: JSON.parse(await readFile(path.join(root, "server-runs", `${stopped.id}.json`), "utf8")).stoppedAt });
@@ -79,6 +80,21 @@ test("an orderly stop is on its run's record as it begins, before a stop past it
   await stopping;
   const next = createServerRun({ systemRoot: root });
   assert.equal((await next.endOf(run.id)).cause, "restart");
+});
+
+// 22 Dec 2026: a hosted release bundles this module where no package.json is, so every run recorded version null and an
+// update read as a restart. The version is the app root's, which a host's release names itself in.
+test("a server run records the app's version, read from the app root wherever the modules are", async t => {
+  const root = await systemRoot(t);
+  const appRoot = path.join(root, "app");
+  await mkdir(appRoot);
+  await writeFile(path.join(appRoot, "package.json"), JSON.stringify({ name: "composed", version: "0.1.86+abcdef0" }));
+  const env = { VIBE64_APP_ROOT: appRoot };
+  assert.equal(studioAppVersion({ env }), "0.1.86+abcdef0");
+  assert.equal(studioAppVersion({ env: { VIBE64_APP_ROOT: path.join(root, "none") } }), null, "no package.json: unknown");
+  const run = createServerRun({ systemRoot: root, version: studioAppVersion({ env }) });
+  await run.started;
+  assert.equal(JSON.parse(await readFile(path.join(root, "server-runs", `${run.id}.json`), "utf8")).version, "0.1.86+abcdef0");
 });
 
 test("a server run keeps the last runs' records and never the oldest beyond them", async t => {

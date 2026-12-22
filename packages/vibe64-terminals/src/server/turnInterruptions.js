@@ -57,30 +57,18 @@ async function processStart(pid) {
   }
 }
 
-/** The app's version, read once from the package.json at the repository root; null when unreadable. */
-let appVersion;
-async function readAppVersion() {
-  if (appVersion !== undefined) return appVersion;
-  try {
-    const manifest = JSON.parse(await readFile(new URL("../../../../package.json", import.meta.url), "utf8"));
-    appVersion = typeof manifest.version === "string" && manifest.version ? manifest.version : null;
-  } catch {
-    appVersion = null;
-  }
-  return appVersion;
-}
-
 /**
  * This editor process's run: its record in `<systemRoot>/server-runs`, written as it starts; its planned stop; how an
  * earlier run ended, seen from this one; and how many of the turns a crash interrupted it resumed, which the crash's
  * record keeps. Without a system root nothing is written and an earlier run reads as unknown.
- * @param {{ systemRoot?: string, now?: () => number, logger?: object }} options
+ * @param {{ systemRoot?: string, version?: string | null, now?: () => number, logger?: object }} options version: the
+ *   app's (studioAppVersion), which tells an update from a restart; null when unknown
  */
-function createServerRun({ systemRoot = "", now = Date.now, logger = null } = {}) {
+function createServerRun({ systemRoot = "", version = null, now = Date.now, logger = null } = {}) {
   const id = randomUUID();
   const startedAt = new Date(now()).toISOString();
   const folder = systemRoot ? path.join(systemRoot, SERVER_RUNS_DIR) : "";
-  const record = { id, pid: process.pid, processStart: null, startedAt, version: null, stoppedAt: null, stopReason: "" };
+  const record = { id, pid: process.pid, processStart: null, startedAt, version: version || null, stoppedAt: null, stopReason: "" };
   const fileOf = runId => path.join(folder, `${runId}.json`);
   // Each crash this run met: how many of its interrupted turns it resumed, and the count's latest write.
   const crashResumes = new Map();
@@ -114,7 +102,6 @@ function createServerRun({ systemRoot = "", now = Date.now, logger = null } = {}
   let startDone = false;
   // Writes this run's record, finds the one before it and removes the oldest beyond those kept. Never throws.
   const started = (async () => {
-    record.version = await readAppVersion();
     record.processStart = await processStart(process.pid);
     try {
       await write();

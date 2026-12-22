@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import os from "node:os";
@@ -77,6 +78,23 @@ function resolveStudioAppRoot({
   fallbackRoot = process.cwd()
 }) {
   return normalizeRoot(explicitRoot || env[VIBE64_APP_ROOT_ENV], fallbackRoot);
+}
+
+/**
+ * The version of the Vibe64 application this process runs: the `version` of its app root's package.json, where a
+ * host's release names itself (the server's root, as every feature's env carries it); null when there is none. Read
+ * from the root, never from a module's own place: a release bundles the modules where no package.json is (22 Dec 2026:
+ * every hosted run recorded a null version, so an update read as a plain restart).
+ * @param {{ env: RuntimeEnv }} options
+ * @returns {string | null}
+ */
+function studioAppVersion({ env }) {
+  try {
+    const { version } = JSON.parse(readFileSync(path.join(resolveStudioAppRoot({ env }), "package.json"), "utf8"));
+    return typeof version === "string" && version ? version : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -260,5 +278,6 @@ export {
   resolveVibe64SystemRoot,
   resolveStudioAppRoot,
   resolveStudioTargetRoot,
-  runtimeProfileIsLocal
+  runtimeProfileIsLocal,
+  studioAppVersion
 };

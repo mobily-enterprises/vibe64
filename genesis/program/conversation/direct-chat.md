@@ -6893,7 +6893,9 @@ state only; operation history and server recovery are unchanged.
 Every editor process has a run record, `<systemRoot>/server-runs/<id>.json`
 (`createServerRun` in
 [turnInterruptions.js](../../../packages/vibe64-terminals/src/server/turnInterruptions.js)):
-its pid and that process's start time, when it started, its version, and the
+its pid and that process's start time, when it started, its version (the app
+root's package.json, `studioAppVersion`, where a host's release names itself;
+never read from a module's own place, which a release bundles), and the
 planned stop shutdown records before anything stops
 ([serviceShutdown.js](../../../packages/vibe64-terminals/src/server/serviceShutdown.js)),
 written synchronously as the stop begins: a stop past its deadline exits at once (`server.js`), before an

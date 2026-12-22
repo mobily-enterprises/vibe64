@@ -193,7 +193,8 @@ async function harness(t, { host = testHost(), hosted = true } = {}) {
       })
     }
   });
-  const problemReports = createProblemReportService({ sessions, host, reporter: createReporter(hosted), systemRoot, consents, logger: silentLogger });
+  const problemReports = createProblemReportService({ sessions, host, reporter: createReporter(hosted), systemRoot, consents,
+    logger: silentLogger, appVersion: "0.1.86+abcdef0" });
   const projectContext = {
     projectsRoot: path.join(root, "projects"),
     currentPracticeProjectScope: () => null,
@@ -308,6 +309,8 @@ test("the collect route's bundle carries the session's facts and none of the pla
   assert.equal(bundle.host[0].state, "failed");
   assert.equal(bundle.host[0].fields.nested, undefined);
   assert.equal(bundle.versions.host.platform, "11.0.0");
+  // The app's version is the one its server read from the app root (a release's), never one beside this module.
+  assert.equal(bundle.versions.app, "0.1.86+abcdef0");
   assert.equal(bundle.client.errors.length, 1);
   assert.equal(bundle.client.userAgent, "UnitBrowser/1.0", "ordinary values stay as they are");
 });

@@ -114,10 +114,11 @@ async function buildRuntimeBundles({ appRoot, releaseAppRoot, extraEntries = [],
  * Assembles a release from build inputs and explicit external dependencies. Source checkouts and their node_modules
  * are never pruned or rewritten.
  * @param {{ appRoot: string, releaseAppRoot: string, extraEntries?: string[], extraExternals?: string[],
- *   runtimeDependencies?: string[], minify?: boolean }} options
+ *   runtimeDependencies?: string[], minify?: boolean, version?: string }} options version: the release's own, which a
+ *   host names (its commit, say) and the editor records as what runs (studioAppVersion); the app's package.json's otherwise
  */
 // readable-check: allow dependency-default - data: extra entry paths and external package names, none for a release without extras
-async function createRuntimePackage({ appRoot, releaseAppRoot, extraEntries = [], extraExternals = [], runtimeDependencies = [], minify = true }) {
+async function createRuntimePackage({ appRoot, releaseAppRoot, extraEntries = [], extraExternals = [], runtimeDependencies = [], minify = true, version = "" }) {
   appRoot = path.resolve(appRoot);
   releaseAppRoot = path.resolve(releaseAppRoot);
   if (releaseAppRoot === appRoot || appRoot.startsWith(`${releaseAppRoot}${path.sep}`)) {
@@ -252,7 +253,7 @@ async function createRuntimePackage({ appRoot, releaseAppRoot, extraEntries = []
   }
   const sourceManifest = await json(path.join(appRoot, "package.json"));
   await writeJson(path.join(releaseAppRoot, "package.json"), {
-    name: sourceManifest.name, version: sourceManifest.version || "0.0.0", private: sourceManifest.private,
+    name: sourceManifest.name, version: version || sourceManifest.version || "0.0.0", private: sourceManifest.private,
     description: sourceManifest.description, type: "module", engines: sourceManifest.engines,
     bin: { vibe64: "bin/run.js" },
     files: ["app.json", "bin", "config", "dist", ...RELEASE_DOCS, serverEntry],

@@ -11,6 +11,8 @@ import { planRunState } from "../../packages/vibe64-terminals/src/shared/planSta
 import { fixture, planDocument, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { completePlan, finish, implement, tickItems } from "../fixtures/assistantPlanFlow.js";
 
+const APP_VERSION = "0.1.86";
+
 // Where the plan's record leaves it: working, checking, waiting or paused (planRunState).
 const runState = async (f) => planRunState(await readPlanState(f.context));
 /** The person's Resume of the fixture's built plan, paused before its Review and Deslop: that review starts. */
@@ -42,7 +44,8 @@ const NOTE = /\n\n\[Vibe64 note: your previous turn was interrupted\. [^\n]*\]\n
 async function runningTurn(t, options = {}, { stopWhileSending = false } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-turn-resume-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const first = createServerRun({ systemRoot: root });
+  // Each run names the app's version, as the service gives it (studioAppVersion): an earlier release's differs.
+  const first = createServerRun({ systemRoot: root, version: APP_VERSION });
   await first.started;
   const f = await fixture(t, { mode: "senior" }, { serverRun: first, ...options });
   if (stopWhileSending) {
@@ -66,7 +69,7 @@ async function runningTurn(t, options = {}, { stopWhileSending = false } = {}) {
     runFile: run => path.join(root, "server-runs", `${run.id}.json`),
     /** The next server: its own run beside the earlier ones. */
     async next(overrides = {}) {
-      const run = createServerRun({ systemRoot: root });
+      const run = createServerRun({ systemRoot: root, version: APP_VERSION });
       await run.started;
       return { run, routing: f.restart({ serverRun: run, ...overrides }) };
     },
