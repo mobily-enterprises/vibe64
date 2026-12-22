@@ -33,9 +33,12 @@ const SHELL_TOOLS = new Set(["exec_command", "shell", "shell_command", "local_sh
 // Claude Code's preview of an output it saved: the agent saw only the preview.
 const SAVED_OUTPUT = /^<persisted-output>\s*Output too large[^\n]*Full output saved to: (\S+)/u;
 
-/** A file's lines, as a reader numbers them (a final newline ends the last line, it opens none). */
+/**
+ * A file's lines, as a reader numbers them (a final newline ends the last line, it opens none): a line ends at LF or
+ * CRLF, its CR not its own, as the tools show it (PR-YP2CH49B, 23 Dec 2026: a CRLF file's full Read never counted).
+ */
 function fileLines(text) {
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/u);
   if (lines.at(-1) === "") lines.pop();
   return lines;
 }
@@ -451,7 +454,7 @@ async function numberedReadRange(file, content) {
   if (typeof file !== "string" || !path.isAbsolute(file)) return null;
   const returned = [];
   let start = null;
-  for (const line of textOf(content).split("\n")) {
+  for (const line of textOf(content).split(/\r?\n/u)) {
     const numbered = /^ *(\d+)\t(.*)$/u.exec(line);
     if (!numbered || (start !== null && Number(numbered[1]) !== start + returned.length)) break;
     start ??= Number(numbered[1]);

@@ -42,7 +42,7 @@ function openCodeReturned(output) {
   const content = /<content>\n([\s\S]*?)\n?<\/content>/u.exec(text(output))?.[1] ?? "";
   const returned = [];
   let start = null;
-  for (const line of content.split("\n")) {
+  for (const line of content.split(/\r?\n/u)) {
     const numbered = OPENCODE_LINE.exec(line);
     if (!numbered || (start !== null && Number(numbered[1]) !== start + returned.length)) break;
     start ??= Number(numbered[1]);

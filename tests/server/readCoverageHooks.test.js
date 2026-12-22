@@ -80,6 +80,28 @@ test("Claude Code: a helper's Read and a wrapped Bash print count as they happen
     ["claude", "helper", f.transcripts.helpers[0], 1, 3, 3, true]);
 });
 
+// PR-YP2CH49B, 23 Dec 2026: Claude Code's Read shows a CRLF file's lines without their CR, and the file's own lines kept
+// it, so a full Read of mobile/android/gradlew.bat never counted. `cat` prints the CR; the line is the same either way.
+test("Claude Code: a full Read or cat of a file with CRLF or mixed line ends counts as one with LF does", async (t) => {
+  const f = await fixture(t);
+  await writeFile(path.join(f.source, "gradlew.bat"), "@echo off\r\nset A=1\r\n\r\nexit /b 0\r\n");
+  await writeFile(path.join(f.source, "mixed.txt"), "one\r\ntwo\nthree\r\n");
+  const read = (name, content, lines) => f.record("claude", {
+    hook_event_name: "PostToolUse", tool_name: "Read", transcript_path: f.main, cwd: f.source,
+    tool_input: { file_path: path.join(f.source, name) },
+    tool_response: { type: "text", file: { filePath: path.join(f.source, name), content, numLines: lines, startLine: 1, totalLines: lines } }
+  });
+  assert.equal(await read("gradlew.bat", "@echo off\nset A=1\n\nexit /b 0\n", 5), 1);
+  assert.equal(await read("mixed.txt", "one\ntwo\nthree\n", 4), 1);
+  await writeFile(path.join(f.source, "shell.bat"), "rem a\r\nrem b\r\n");
+  assert.equal(await f.record("claude", {
+    hook_event_name: "PostToolUse", tool_name: "Bash", transcript_path: f.main, cwd: f.source,
+    tool_input: { command: "cat shell.bat" }, tool_response: { stdout: "rem a\r\nrem b\r\n", stderr: "", interrupted: false }
+  }), 1);
+  assert.deepEqual(await f.status({ files: ["gradlew.bat", "mixed.txt", "shell.bat"] }),
+    { "gradlew.bat": "full", "mixed.txt": "full", "shell.bat": "full" });
+});
+
 test("output an engine did not show the model whole, and lines that are not the file's, record nothing", async (t) => {
   const f = await fixture(t);
   const long = `${f.numbered("src/a.js")}\n${"x".repeat(30_001)}`;

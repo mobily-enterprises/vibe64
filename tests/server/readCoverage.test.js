@@ -51,7 +51,8 @@ async function fixture(t, { unmeasured = [], resolveTurn = async () => null } = 
   const read = async (name, { start = 1, limit = 2000, file = main, structured = true } = {}) => {
     const full = path.isAbsolute(name) ? name : path.join(source, name);
     const text = await readFile(full, "utf8");
-    const lines = text.split("\n");
+    // Claude Code shows a line without its end, CRLF as LF.
+    const lines = text.split(/\r?\n/u);
     if (lines.at(-1) === "") lines.pop();
     const returned = lines.slice(start - 1, start - 1 + limit);
     const shown = !structured && text.endsWith("\n") && start - 1 + limit >= lines.length ? [...returned, ""] : returned;
@@ -101,6 +102,22 @@ test("says which files were received in full, partly or not at all, with each re
   assert.equal(files["src/b.js"].reads.length, 2);
   assert.equal(files["src/c.js"].status, "none");
   assert.deepEqual(files["src/missing.js"], { path: "src/missing.js", exists: false, lines: null, status: "none", linesReceived: 0, linesRead: [], staleReads: 0, reads: [] });
+});
+
+// PR-YP2CH49B, 23 Dec 2026, Mercbot's Master pass: a deep run's part was refused three times for
+// mobile/android/gradlew.bat (112 lines, CRLF) after two full Reads, as a file's lines kept their CR while the Read
+// tool's lines, CRLF shown as LF, had none. A line ends at LF or CRLF, wherever it is read.
+test("a full read of a file with CRLF or mixed line ends counts as one with LF does, by the Read tool or the shell", async (t) => {
+  const f = await fixture(t);
+  await writeFile(path.join(f.source, "gradlew.bat"), "@echo off\r\nset A=1\r\n\r\nexit /b 0\r\n");
+  await writeFile(path.join(f.source, "mixed.txt"), "one\r\ntwo\nthree\r\n");
+  await writeFile(path.join(f.source, "shell.bat"), "rem a\r\nrem b\r\n");
+  await f.read("gradlew.bat");
+  await f.read("mixed.txt");
+  await f.bash("cat shell.bat", "rem a\r\nrem b\r\n");
+  const files = byPath(await f.coverage.read({ files: ["gradlew.bat", "mixed.txt", "shell.bat"] }));
+  assert.deepEqual(["gradlew.bat", "mixed.txt", "shell.bat"].map((name) => [files[name].status, files[name].lines, files[name].linesReceived]),
+    [["full", 4, 4], ["full", 3, 3], ["full", 2, 2]]);
 });
 
 // A deep run since a commit names changed ranges (`path:start-end`), and a range counts once every line of it was read:
