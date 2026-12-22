@@ -80,7 +80,7 @@ session's card instead of in the chat: see
 agent connected through MCP, ask for a secret Development Env, Staging Env or
 Production value on a secure card, never in a chat, and Colleague's Env tool
 refuses a secret value: see
-[Secrets and confirmations an assistant asks you for](secure-requests.md).
+[Secrets an assistant asks you for](secure-requests.md).
 
 When the application needs a generated secret, such as an application key, the
 coding agent generates it with the framework's own command and stores it as a
