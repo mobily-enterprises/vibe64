@@ -93,6 +93,8 @@ import {
  * @param {ResolveAssistantConnection} dependencies.resolveConnection
  * @param {TrackShutdownWork} dependencies.trackShutdownWork
  * @param {typeof verifyOpenCodeApiKey} [dependencies.verifyConnectionCommand]
+ * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] the host's, whose answer to whether a test
+ *   machine takes the workspace's checks each conversation's guidance carries (openCodeHostPreparation.js)
  */
 function createOpenCodeSessionRegistration({
   agentDatabaseCommand,
@@ -118,7 +120,8 @@ function createOpenCodeSessionRegistration({
   recordGitActor = recordSessionGitCommandActor,
   resolveConnection,
   trackShutdownWork,
-  verifyConnectionCommand = verifyOpenCodeApiKey
+  verifyConnectionCommand = verifyOpenCodeApiKey,
+  checkRunner
 }) {
   const publishSessionChanged = publishMainConversationEvent.bind(
     null,
@@ -155,7 +158,8 @@ function createOpenCodeSessionRegistration({
     prepareCommandEnvironment,
     project,
     resolveConnection,
-    sharedRuntime
+    sharedRuntime,
+    checkRunner
   });
   const presentation = createOpenCodeConversationPresentation({
     getAssistantManager,

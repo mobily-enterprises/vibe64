@@ -1,7 +1,13 @@
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { runsBrowserChecksNow } from "./planItemChecks.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
+/** @typedef {import("./types.js").CheckRunner} CheckRunner */
+
+// How long a session's guidance waits for the host's answer to whether a test machine takes its checks: one that
+// answers later is no, so a machines' listing that hangs costs a chat's guidance at most this.
+const TEST_MACHINES_ANSWER_MS = 2_000;
 
 /**
  * The engine-neutral Vibe64 guidance input of a session conversation. Codex,
@@ -63,4 +69,29 @@ function reportHostGuidanceCut(logger, fields) {
   }, "Genesis cut Vibe64's session guidance to fit its limit; the conversation has Genesis's guidance and Vibe64's up to the cut.");
 }
 
-export { reportGenesisGuidanceUnavailable, reportHostGuidanceCut, sessionGuidanceInput };
+/**
+ * Whether a test machine takes the workspace's checks now, as the host's check runner answers (its runsBrowserChecks(),
+ * within TEST_MACHINES_ANSWER_MS): false without a runner, or when it throws or answers later. Asked each time, since a
+ * workspace's test machines come and go.
+ * @param {CheckRunner | null} checkRunner
+ */
+function readTestMachineChecks(checkRunner) {
+  return runsBrowserChecksNow(checkRunner, TEST_MACHINES_ANSWER_MS);
+}
+
+/**
+ * A session conversation's guidance input with the host's answer: `checksOnTestMachines` while a test machine takes the
+ * workspace's checks, absent otherwise (a context registered with it loses it once none does). Each engine adds it
+ * where it registers or renders the guidance, which it does asynchronously (Claude's chat guidance, Codex's thread
+ * binding and instructions, OpenCode's registry), never where it builds the input, which Codex and OpenCode do in
+ * synchronous getters. A scoped helper's ephemeral context is returned as it is.
+ * @param {object} promptContext
+ * @param {boolean} checksOnTestMachines
+ */
+function withTestMachineChecks(promptContext, checksOnTestMachines) {
+  if (promptContext?.scope !== "session") return promptContext;
+  const { checksOnTestMachines: _earlier, ...session } = promptContext.session;
+  return { ...promptContext, session: checksOnTestMachines ? { ...session, checksOnTestMachines: true } : session };
+}
+
+export { readTestMachineChecks, reportGenesisGuidanceUnavailable, reportHostGuidanceCut, sessionGuidanceInput, withTestMachineChecks };

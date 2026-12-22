@@ -39,6 +39,12 @@ const FULL_TEST_SUITE_SETTING = "Run full test suite after plan";
 const PARALLEL_WORK_SHARED_STATE = "Pieces that share files, a database or test database, or a Preview or browser "
   + "target, or that need another piece's result, still run one after another, or each in its own worktree where the "
   + "source allows.";
+// A helper's brief carries the session guidance's rule for checks while a test machine takes the workspace's checks
+// (owner, 22 Dec 2026: a pass's helpers ran test files on the workspace's own machine while its test machine idled):
+// the guidance has the paragraph only then (vibe64-genesis' TEST_MACHINE_CHECKS_INSTRUCTION), so these lines, the same
+// on every host, name it by its opening words.
+const PARALLEL_WORK_CHECKS = "Where your session guidance has its \"Checks on test machines:\" paragraph, put that "
+  + "paragraph in each helper's brief.";
 // Helpers run inside the turn that started them: a turn that ends while one still runs ends its request, and the
 // helper's work no longer belongs to it (11 Dec 2026, whs2: the turn building Plan B ended to wait for its helper on
 // steps 1 and 2, which ended the request; a restart then stopped the helper).
@@ -50,8 +56,9 @@ const PARALLEL_WORK_WITHIN_TURN = "Wait for every helper inside this turn: end y
 const WORK_IN_PARALLEL_LINE = "Work in parallel without compromising quality. Before starting, split everything there "
   + "is to do into its smallest independent pieces: reading and research by area, each part of the change, each test "
   + "file or suite, each review lens, each proof. Give each piece its own helper or subagent, as many as there are "
-  + `pieces, all at once; you only split, join and check. ${PARALLEL_WORK_SHARED_STATE} Every required check still `
-  + "runs, and each test keeps its own data. Read and check each helper's work before it counts. "
+  + `pieces, all at once; you only split, join and check. ${PARALLEL_WORK_CHECKS} ${PARALLEL_WORK_SHARED_STATE} `
+  + "Every required check still runs, and each test keeps its own data. Read and check each helper's work before it "
+  + "counts. "
   + PARALLEL_WORK_WITHIN_TURN;
 
 /**
@@ -135,7 +142,8 @@ function assistantWorkflowEnding(request, autoSave) {
 // reads it. The Work in parallel line says how any work splits; this adds the plan's items.
 const PLAN_ITEMS_TOGETHER = "Split the plan finely: its items are small and name their real dependencies, so as many "
   + "as possible are ready together. Work every ready item at the same time, each with its own helper or subagent, and "
-  + `inside each item split again into subagents. ${PARALLEL_WORK_SHARED_STATE} ${PARALLEL_WORK_WITHIN_TURN}`;
+  + `inside each item split again into subagents. ${PARALLEL_WORK_CHECKS} ${PARALLEL_WORK_SHARED_STATE} `
+  + PARALLEL_WORK_WITHIN_TURN;
 
 // What a plan may leave undone: only what this session can't do. Every implementing role and every step reads it.
 const PLAN_LEFTOVERS_RULE = "What this session can fix is fixed before the plan completes, whether or not it is in this step's scope: development data and files you created, small defects you found (a barely visible focus ring), a step that fails (a compose that fails while Preview runs). A failing or flaky test is a defect to fix until it passes every run, never a Leftover. The plan's one Leftovers list in Progress holds only what needs the person (a choice, a real device, an account, a click) or what this session can't reach (another repository, a setting only the owner can change), each with its reason; a choice becomes a numbered question with a recommended answer. Never offer to make a plan for what is left.";
@@ -196,6 +204,7 @@ export {
   AUTO_SAVE_SETTING,
   FULL_TEST_SUITE_ID,
   FULL_TEST_SUITE_SETTING,
+  PARALLEL_WORK_CHECKS,
   PLAN_ITEMS_TOGETHER,
   PLAN_ITEM_COVERAGE,
   PLAN_LEFTOVERS_RULE,

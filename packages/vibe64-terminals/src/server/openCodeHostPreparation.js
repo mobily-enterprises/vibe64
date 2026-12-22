@@ -10,7 +10,7 @@ import { requireCompletedNativeConversationReplacement } from "./assistantChange
 import { learningSessionExecutionRoot } from "./mainConversationContext.js";
 import { prepareOpenCodeSessionCommandEnvironment } from "./agentCommandEnvironment.js";
 import { openCodeFingerprint, recordOpenCodeSessionIdentity } from "./openCodeConversationStorage.js";
-import { sessionGuidanceInput } from "./sessionGuidanceInput.js";
+import { readTestMachineChecks, sessionGuidanceInput, withTestMachineChecks } from "./sessionGuidanceInput.js";
 import { openCodeError, throwVibe64OpenCodeError } from "./terminalShared.js";
 import { openCodeModel } from "@jskit-ai/assistant-core/server/opencode-process";
 import { normalizeObject, toText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -94,6 +94,8 @@ function requireOpenCodeConnection(value = null, modelProviderId = "") {
  * @param {ProjectService} dependencies.project
  * @param {ResolveAssistantConnection} dependencies.resolveConnection
  * @param {OpenCodeSharedRuntime} dependencies.sharedRuntime
+ * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] the host's, asked as the registry is written
+ *   whether a test machine takes the workspace's checks (sessionGuidanceInput.js)
  */
 function createOpenCodeHostPreparation({
   agentDatabaseCommand,
@@ -110,7 +112,8 @@ function createOpenCodeHostPreparation({
   prepareCommandEnvironment,
   project,
   resolveConnection,
-  sharedRuntime
+  sharedRuntime,
+  checkRunner
 }) {
   const { processes, temporaryConversations } = sharedRuntime;
   const sessionEnvironments = new Map();
@@ -149,8 +152,12 @@ function createOpenCodeHostPreparation({
     };
   }
 
+  // The registry OpenCode's Genesis plugin reads each conversation's guidance from (opencodeSessionEnvironmentPlugin.js):
+  // every session context in it carries the host's answer as it is written, since the temporary conversations' contexts
+  // are built in a synchronous getter.
   async function writeSessionEnvironmentRegistry() {
     const { registryPath } = sharedRoots();
+    const checksOnTestMachines = await readTestMachineChecks(checkRunner);
     const temporaryEnvironments = [...temporaryConversations.values()]
       .filter((entry) => entry.promptContext && toText(entry.conversationId))
       .map((entry) => {
@@ -167,7 +174,10 @@ function createOpenCodeHostPreparation({
     await sharedRuntime.writeBindings(registryPath, sessionEnvironments, [
       ...sessionEnvironments.values(),
       ...temporaryEnvironments
-    ]);
+    ].map((environment) => ({
+      ...environment,
+      promptContext: withTestMachineChecks(environment.promptContext, checksOnTestMachines)
+    })));
   }
 
   async function configuredConnections(context = {}, options = {}, selected = null) {

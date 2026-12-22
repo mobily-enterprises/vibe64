@@ -19,6 +19,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { genesisCommandShimDirectory } from "@local/vibe64-genesis/server";
+import { TEST_MACHINE_CHECKS_INSTRUCTION, vibe64Driver } from "../../packages/vibe64-genesis/src/server/promptContext.js";
 import { WORK_IN_PARALLEL_LINE } from "@local/vibe64-runtime/shared/assistantFinishing";
 
 import {
@@ -2523,6 +2524,31 @@ test("OpenCode receives the same complete session command boundary as Codex", as
     },
     upstreamSessionId: conversation.conversationId
   });
+});
+
+// 22 Dec 2026: helper agents ran `npm test -- <file>` on a workspace's own machine while its test machine idled
+// (testMachineChecksGuidance.unit.test.js). OpenCode asks the host's check runner each time it writes the registry its
+// Genesis plugin reads every conversation's guidance from.
+test("OpenCode main and temporary chats are told to run every check on a test machine only while the host says one takes them", async (t) => {
+  const runner = (answer) => ({ runNamedFiles: async () => ({}), runWhole: async () => ({}), runsBrowserChecks: async () => answer });
+  for (const [label, checkRunner, told] of [["a test machine takes checks", runner(true), true], ["none does", runner(false), false]]) {
+    const harness = await controllerHarness({ withCommandBoundary: true, checkRunner });
+    t.after(async () => {
+      await harness.controller.closeAllForProject();
+      await rm(harness.root, { force: true, recursive: true });
+    });
+    const options = { runtime: harness.runtime, session: harness.session };
+    await harness.controller.ensureSession("session-1", { ...options, vibe64User: { username: "ada" } });
+    const conversation = await harness.controller.createConversation("session-1", {}, options);
+    await harness.controller.runDetachedChatTurn("session-1", { conversationId: conversation.conversationId, prompt: "Run one temporary task" }, options);
+    const sessionProcess = harness.processStarts.find((entry) => entry.options.execution.operationId === "opencode-server");
+    const registry = JSON.parse(await readFile(sessionProcess.options.sessionEnvironmentRegistry, "utf8"));
+    const temporary = registry.sessions.find((entry) => entry.upstreamSessionId === conversation.conversationId);
+    for (const [kind, entry] of [["main", registry.sessions[0]], ["temporary", temporary]]) {
+      assert.equal(entry.promptContext.conversationKind, kind);
+      assert.equal(vibe64Driver(entry.promptContext).includes(TEST_MACHINE_CHECKS_INSTRUCTION), told, `OpenCode ${kind}, ${label}`);
+    }
+  }
 });
 
 test("OpenCode distinguishes an admitted renewal handover from a failed model response", async (t) => {

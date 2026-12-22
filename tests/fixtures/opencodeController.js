@@ -69,6 +69,7 @@ async function controllerHarness({
   readConversationStorage = null,
   readConversationStoragePage = async () => ({ data: [], nextCursor: null }),
   catalogProviders = providerResult,
+  checkRunner = null,
   commandEnvironmentGate = null,
   gitActorFailure = null,
   helperResponse = '{"subject":"Add durable OpenCode sessions"}',
@@ -407,6 +408,7 @@ async function controllerHarness({
   }
 
   const controllerOptions = {
+    checkRunner,
     getAssistantManager: () => null,
     logger,
     env: {

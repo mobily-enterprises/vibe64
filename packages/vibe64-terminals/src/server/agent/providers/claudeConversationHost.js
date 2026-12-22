@@ -77,6 +77,8 @@ const TRANSPORT = VIBE64_ASSISTANT_TRANSPORT_IDS.CLAUDE_STREAM_JSON;
  * @param {AgentPagesCommandService} dependencies.agentPagesCommand
  * @param {AgentPreviewCommandService} dependencies.agentPreviewCommand
  * @param {AgentSessionCommandService} dependencies.agentSessionCommand
+ * @param {import("../../types.js").CheckRunner | null} [dependencies.checkRunner] the host's, whose answer to whether a
+ *   test machine takes the workspace's checks each chat's guidance carries
  */
 function createClaudeConversationHost({
   env,
@@ -105,7 +107,8 @@ function createClaudeConversationHost({
   agentEnvCommand,
   agentPagesCommand,
   agentPreviewCommand,
-  agentSessionCommand
+  agentSessionCommand,
+  checkRunner
 }) {
   const publishSessionChanged = publishMainConversationEvent.bind(
     null,
@@ -151,7 +154,8 @@ function createClaudeConversationHost({
       agentEnvCommand,
       agentPagesCommand,
       agentPreviewCommand,
-      agentSessionCommand
+      agentSessionCommand,
+      checkRunner
     });
   const conversations = createClaudeConversationOwner({
     configRoot,

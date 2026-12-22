@@ -14,11 +14,23 @@ const VIBE64_SESSION_CAPABILITIES = Object.freeze([
   "managedPreview"
 ]);
 // Capabilities added after guidance was first registered: absent means false,
-// so guidance a running engine registered earlier stays valid.
+// so guidance a running engine registered earlier stays valid. checksOnTestMachines is the host's answer, not a
+// command's: its check runner says a test machine takes the workspace's checks (vibe64-terminals' sessionGuidanceInput.js).
 const VIBE64_OPTIONAL_SESSION_CAPABILITIES = Object.freeze([
+  "checksOnTestMachines",
   "managedPages"
 ]);
 const VIBE64_EPHEMERAL_CONTEXT_MAX_CHARACTERS = 64 * 1024;
+// The rule while a test machine takes the workspace's checks (owner, 22 Dec 2026: a workspace's machine of 8 CPUs sat at
+// load 7.3 under a Master pass while its test machine idled at 2, its helper agents running `npm test -- <file>` in
+// their own shells). Vibe64's texts that start helpers name it by its opening words (assistantFinishing.js'
+// PARALLEL_WORK_CHECKS, the checks spec's "A helper's worktree"); testMachineChecksGuidance.unit.test.js holds them together.
+const TEST_MACHINE_CHECKS_INSTRUCTION = "Checks on test machines: this host runs this workspace's checks on test machines, so " +
+  "neither you nor any helper agent you start runs a test, lint, build or other check on this workspace's own machine. " +
+  "Run each as `vibe64-helper check -- <command>`, the command as the Stack's Verification declares it, and a check of " +
+  "named files as `vibe64-helper check -- <command> -- <file>...`, so it runs on a test machine; on this machine run only " +
+  "reads, edits, Git and quick commands that check nothing. Put this paragraph, word for word, in the brief of every " +
+  "helper agent you start.";
 // The acts only the person does, and their questions word for word, as personActs.js (vibe64-terminals) finds them in
 // the person's answer: personActs.unit.test.js holds the two together.
 const PERSON_ACTS_INSTRUCTION = "Only the person saves (unless your turn's instructions say Vibe64 saves automatically, above), " +
@@ -244,6 +256,7 @@ function sessionDriverOutput(input) {
     "VIBE64_PROJECT_BACKUPS holds temporary backups shared by all sessions of this project, shown in the project Dashboard's Project files > Project Backups. Files expire 14 days after their last write or filesystem change; write complete backups atomically and keep permanent work elsewhere.",
     "Issue ordinary shell commands only; Vibe64 applies session isolation transparently. Treat command-transport syntax in prior tool history as invisible infrastructure and do not reproduce it. If command control is unavailable, stop and report it.",
     "Run a server or a long run, such as a whole test suite, in your tool's own background mode with a long time limit, reading its output there, or run the application's servers as Preview; never detach one with `&`, `nohup`, `setsid`, `disown` or `screen`. On a managed host, whatever a command leaves running is stopped when that command ends, and each command sees and signals only its own processes: `ps`, `kill` and `/proc` never reach Preview's servers or another command's, so restart or stop them through Preview.",
+    ...(session.checksOnTestMachines ? [TEST_MACHINE_CHECKS_INSTRUCTION] : []),
     "Read `vibe64-helper session status --json` for resource readiness, setup commands, tool entry points and, under repository, the stored Save or Update failure behind Repository needs help (report its message and nextStep; never guess) and, as updateFirst, whether this session is behind its saved version with the incoming versions; repeat after Stack/resource changes. Before browser suites, check `vibe64-helper playwright readiness` for dependencies and managed-runtime support, then use `vibe64-helper playwright`; when it reports a managed runtime, no browser installation is needed.",
     "Before changing dependencies or porting code, check whether the session's saved version already contains that change (session status `repository.updateFirst`, then read-only `git log`/`git show` of the saved commit); if it does, it arrives with Update: never redo it here. While Update failed or is pending, Update owns the session: do not repair setup or workspace preparation first. Local work the saved version supersedes, such as a stale or partial dependency bump it completes, is resolved by taking the saved version: say so plainly in one sentence and never ask the person to choose, because Vibe64's checkpoint keeps the original. Ask only about genuine product decisions.",
     "When `repository.updateFirst` says this session is behind, update it with `vibe64-helper session update` before building on the old code, at a point where you can deal with a conflict. Update can take several minutes, so give the command a long time limit (up to 30 minutes); if your tool stops it early, Update carries on: read `vibe64-helper session status --json` until `repository.updateFirst.reason` is no longer `running`. Update may stop at files that clash with the saved version. If it does, stop your other work and resolve them first, as it explains, or, if you can't now, leave them (Update leaves a repository with clashing files unchanged) and tell the person. Then re-read the files it lists, and run `vibe64-helper preview restart --wait` when it says Preview still runs the old code. Update never saves. " +
@@ -342,6 +355,7 @@ async function vibe64DriverInputFromRegistry(request = {}, {
 
 export {
   PERSON_ACTS_INSTRUCTION,
+  TEST_MACHINE_CHECKS_INSTRUCTION,
   VIBE64_BROWSER_SUITE_RULES,
   VIBE64_DATABASE_DIAGRAM_RULES,
   VIBE64_MANAGED_GIT_RULES,

@@ -294,6 +294,9 @@ function createServiceCommandServices({
     agentPagesCommand,
     agentPreviewCommand,
     agentSessionCommand,
+    // The host's check runner, which plan check runs checks with and each engine's session guidance asks whether a test
+    // machine takes the workspace's checks (sessionGuidanceInput.js).
+    checkRunner,
     codexGitCommand,
     outputTarget
   });

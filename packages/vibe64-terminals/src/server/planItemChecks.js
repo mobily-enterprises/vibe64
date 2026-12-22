@@ -936,6 +936,6 @@ async function recordNamedCheck(context, session, check) {
 
 export {
   NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, connectedCopiesOf, namedCheckRecord, namedChecksPassed,
-  playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, redFailed, refuseStaleChecks, runNamed, staleItems,
-  sweepPlanCheckCopies, treeIdentity, wholeCheckRefusal
+  playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, redFailed, refuseStaleChecks, runNamed, runsBrowserChecksNow,
+  staleItems, sweepPlanCheckCopies, treeIdentity, wholeCheckRefusal
 };

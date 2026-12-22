@@ -13,7 +13,10 @@ import { AI_PURPOSE_AGENT_TURN, AI_PURPOSE_HELPER_SHARED, aiHelperPurpose } from
 import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { claudeFlagSettings } from "./claudeCodeProcess.js";
 import { loadProjectExecutionEnv } from "./projectExecutionEnv.js";
-import { reportGenesisGuidanceUnavailable, reportHostGuidanceCut, sessionGuidanceInput } from "./sessionGuidanceInput.js";
+import {
+  readTestMachineChecks, reportGenesisGuidanceUnavailable, reportHostGuidanceCut, sessionGuidanceInput, withTestMachineChecks
+} from "./sessionGuidanceInput.js";
+import { NO_CHECK_RUNNER } from "./planItemChecks.js";
 import { settledSessionGuidance } from "./settledSessionGuidance.js";
 import { claudeConversationError, claudeTerminalNamespace } from "./terminalShared.js";
 import { sessionIsClosing } from "@local/vibe64-runtime/server/sessionLifecycle";
@@ -104,6 +107,8 @@ async function markClaudeTerminalReady(env, credentialHome, workdir) {
  * @param {AgentPagesCommandService} dependencies.agentPagesCommand
  * @param {AgentPreviewCommandService} dependencies.agentPreviewCommand
  * @param {AgentSessionCommandService} dependencies.agentSessionCommand
+ * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] the host's, asked as each chat's guidance is
+ *   built whether a test machine takes the workspace's checks (sessionGuidanceInput.js)
  */
 function createClaudeConversationEnvironment({
   env,
@@ -120,28 +125,29 @@ function createClaudeConversationEnvironment({
   agentEnvCommand,
   agentPagesCommand,
   agentPreviewCommand,
-  agentSessionCommand
+  agentSessionCommand,
+  checkRunner = NO_CHECK_RUNNER
 }) {
-  function guidanceInstructions(entry, workdir) {
-    return settledSessionGuidance({ workdir, promptContext: sessionGuidance(entry) }, {
+  async function guidanceInstructions(entry, workdir) {
+    return settledSessionGuidance({ workdir, promptContext: await sessionGuidance(entry) }, {
       onGenesisUnavailable: reportGenesisGuidanceUnavailable(logger, { engineId: ENGINE, sessionId: entry.context.sessionId }),
       onHostGuidanceCut: reportHostGuidanceCut(logger, { engineId: ENGINE, sessionId: entry.context.sessionId })
     });
   }
 
-  function sessionGuidance(entry) {
-    return sessionGuidanceInput({
+  async function sessionGuidance(entry) {
+    return withTestMachineChecks(sessionGuidanceInput({
       conversationKind: entry.main ? "main" : "temporary",
       env,
       commands: { agentDatabaseCommand, agentEnvCommand, agentPagesCommand, agentPreviewCommand, codexGitCommand }
-    });
+    }), await readTestMachineChecks(checkRunner));
   }
 
   async function sessionGuidanceEnvironment(entry) {
     if (await learningSessionExecutionRoot(entry.context.runtime, entry.context.sessionId)) return {};
     const runtimeRoot = codexAppServerRuntimeBaseDir({ env });
     const registry = await vibe64HostContextRegistry(runtimeRoot);
-    await registry.register(entry.id, sessionGuidance(entry), entry.context.workdir);
+    await registry.register(entry.id, await sessionGuidance(entry), entry.context.workdir);
     return vibe64HostContextEnvironment(runtimeRoot);
   }
 

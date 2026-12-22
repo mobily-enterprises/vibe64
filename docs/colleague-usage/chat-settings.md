@@ -211,9 +211,13 @@ share files, a database or test database, or a Preview or browser target, or
 that need another piece's result, still run one after another, or in their own
 worktree where the source allows. Every required check still runs, each test
 keeps its own data, and the agent reads and checks each helper's work before it
-counts. A plan's steps add that its items are small, with their real
-dependencies, so as many as possible are ready together, and that inside each
-item the implementer splits again into subagents. Off, the requests carry
+counts. While a test machine takes the workspace's checks, each helper's brief
+also carries the AI's **Checks on test machines** paragraph, so the helper runs
+its checks on a test machine too ([The AI's own checks on a test
+machine](full-test-suite.md#the-ais-own-checks-on-a-test-machine)). A plan's
+steps add that its items are small, with their real dependencies, so as many as
+possible are ready together, and that inside each item the implementer splits
+again into subagents. Off, the requests carry
 nothing about it.
 
 A change applies from the next request: a turn already running keeps what it

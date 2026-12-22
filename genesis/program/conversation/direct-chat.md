@@ -2546,7 +2546,9 @@ Deslop), which sets `workInParallel` on it from the chat's switch
 (Codex, Claude Code, OpenCode, `mainConversationMessages.js`) ends a new turn's
 prompt with `WORK_IN_PARALLEL_LINE` (split everything first into its smallest
 independent pieces, one helper or subagent each, all at once, without giving up
-quality) after Genesis renders its own
+quality, each helper's brief carrying the session guidance's "Checks on test
+machines:" paragraph where it has one, `PARALLEL_WORK_CHECKS`; see
+[Genesis context](../understanding/genesis-context.md)) after Genesis renders its own
 (`withParallelWork`): Genesis finds a pass's run by the request's last
 paragraph, so the line never goes inside the request. A steer joins its running
 turn as it is, and a slash command goes as typed.
@@ -3551,9 +3553,11 @@ and a direct chat's complete of an involved plan outside its Review and Deslop
 is refused (`vibe64_assistant_workflow_plan_handoff_required`).
 Plan guidance and implementation turns carry `PLAN_ITEMS_TOGETHER`: items are
 small with their real dependencies, every ready item runs at the same time with
-its own helper or subagent and is split again into subagents, and pieces that
-share files, a database or a Preview, or need another's result, run in turn (the
-same words as `WORK_IN_PARALLEL_LINE`, from `PARALLEL_WORK_SHARED_STATE`);
+its own helper or subagent and is split again into subagents, each helper's
+brief carrying the "Checks on test machines:" paragraph where the session
+guidance has one, and pieces that share files, a database or a Preview, or need
+another's result, run in turn (the same words as `WORK_IN_PARALLEL_LINE`, from
+`PARALLEL_WORK_CHECKS` and `PARALLEL_WORK_SHARED_STATE`);
 delivery adds a note naming every
 ready item to start now (`workPlanStartNote`: every item it depends on built,
 not blocked, not already working) and any item blocked on the person, which

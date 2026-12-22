@@ -83,6 +83,9 @@ function createServiceAgentProviders({
     agentPagesCommand,
     agentPreviewCommand,
     agentSessionCommand,
+    // The host's, or none: each engine's session guidance carries its answer to whether a test machine takes the
+    // workspace's checks (sessionGuidanceInput.js).
+    checkRunner,
     codexGitCommand
   } = commands;
   const mainConversations = createConversationRuntime({
@@ -137,7 +140,8 @@ function createServiceAgentProviders({
     afterCompaction,
     runNativeDetachedConversation,
     trackShutdownWork: state.trackShutdownWork,
-    runtimeProfile
+    runtimeProfile,
+    checkRunner
   });
   // OpenCode lists and resolves the owner's custom endpoint beside its own saved
   // connections. A change of address, model or context is a new route.
@@ -186,7 +190,8 @@ function createServiceAgentProviders({
     resolveConnection: (context) => context?.modelProviderId === CUSTOM_AI_PROVIDER_ID
       ? openCodeCustomConnection() : state.assistantRuntime.resolveConnection(context),
     runNativeDetachedConversation,
-    trackShutdownWork: state.trackShutdownWork
+    trackShutdownWork: state.trackShutdownWork,
+    checkRunner
   });
   const sessionAttachments = createSessionAttachments({ project, env, logger });
   const claudeProvider = createClaudeConversationHost({
@@ -206,7 +211,8 @@ function createServiceAgentProviders({
     agentSessionCommand,
     accountStatus: readClaudeAccountStatus,
     connectionStatus: (context) => state.assistantRuntime.claudeConnectionStatus(context),
-    trackShutdownWork: state.trackShutdownWork
+    trackShutdownWork: state.trackShutdownWork,
+    checkRunner
   });
   const providerAccess = createServiceProviderAccess({
     state,

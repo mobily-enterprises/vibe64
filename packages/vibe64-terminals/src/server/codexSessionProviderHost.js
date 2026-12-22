@@ -22,7 +22,9 @@ import { codexThreadIdForWorkdir } from "./codexConversationStorage.js";
 import { codexAgentSettingsFromSession, codexThreadModelProvider } from "./codexRuntimeHost.js";
 import { codexTerminalNamespace } from "./terminalShared.js";
 import { subscribeUnixCommandControlChanges } from "./unixJsonCommand.js";
-import { reportGenesisGuidanceUnavailable, reportHostGuidanceCut } from "./sessionGuidanceInput.js";
+import {
+  readTestMachineChecks, reportGenesisGuidanceUnavailable, reportHostGuidanceCut, withTestMachineChecks
+} from "./sessionGuidanceInput.js";
 import { settledSessionGuidance } from "./settledSessionGuidance.js";
 import { learningSessionExecutionRoot } from "./mainConversationContext.js";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
@@ -96,10 +98,13 @@ function runWithCodexAppServerProjectContext(projectContext, operation) {
  * @param {CodexProviderConnectionStore} host.providerConnections
  * @param {RuntimeEnv} host.env
  * @param {RuntimeLogger} host.logger
+ * @param {import("./types.js").CheckRunner | null} [host.checkRunner] the host's, asked as a thread's context is bound
+ *   and its instructions read whether a test machine takes the workspace's checks (sessionGuidanceInput.js): Codex
+ *   builds the context in synchronous getters, and every one of them reaches it here
  * @param {CodexAppServerRunOwner} host.runOwner read when a preparation runs, after the owner exists
  */
 function createCodexSessionProviderHost(host) {
-  const { runtimeHost, sessionRuntimeHost, sessionEnvironment, providerConnections, env, logger } = host;
+  const { runtimeHost, sessionRuntimeHost, sessionEnvironment, providerConnections, env, logger, checkRunner } = host;
   const { codexAppServerProviderKey, codexAppServerProviderKeyFields } = runtimeHost;
   const { createRuntimeForSession, createStoreForSession } = sessionRuntimeHost;
   const { codexManagedCommandEnv, vibe64SessionContextInput } = sessionEnvironment;
@@ -152,15 +157,17 @@ function createCodexSessionProviderHost(host) {
             const binding = params.hostContext
               ? { promptContext: params.hostContext, workdir: params.cwd }
               : registry.get(threadId);
-            return binding ? await settledSessionGuidance(binding, {
+            if (!binding) return undefined;
+            const promptContext = withTestMachineChecks(binding.promptContext, await readTestMachineChecks(checkRunner));
+            return await settledSessionGuidance({ ...binding, promptContext }, {
               onGenesisUnavailable: reportGenesisGuidanceUnavailable(logger, { engineId: "codex", sessionId }),
               onHostGuidanceCut: reportHostGuidanceCut(logger, { engineId: "codex", sessionId })
-            }) : undefined;
+            });
           },
           bindThreadContext: async (threadId, hostContext, params) => {
             if (await learningSessionExecutionRoot(learningRuntime, sessionId)) return;
             const registry = await vibe64HostContextRegistry(runtimeRoot);
-            await registry.register(threadId, hostContext, params.cwd);
+            await registry.register(threadId, withTestMachineChecks(hostContext, await readTestMachineChecks(checkRunner)), params.cwd);
           },
           prepareAuth: (requestedProvider) => runWithCodexAppServerProjectContext(projectContext, async () => {
             if (curatedCodexProvider(requestedProvider)) {
@@ -232,11 +239,9 @@ function createCodexSessionProviderHost(host) {
         const workdir = learningRoot || normalizeText(params.cwd || options.workdir) || sessionSourcePath(session);
         if (!learningRoot) {
           const registry = await vibe64HostContextRegistry(runtimeRoot);
-          await registry.register(
-            threadId,
-            vibe64SessionContextInput(threadId === codexThreadIdForWorkdir(session, workdir) ? "main" : "temporary"),
-            workdir
-          );
+          const kind = threadId === codexThreadIdForWorkdir(session, workdir) ? "main" : "temporary";
+          const promptContext = withTestMachineChecks(vibe64SessionContextInput(kind), await readTestMachineChecks(checkRunner));
+          await registry.register(threadId, promptContext, workdir);
         }
         const agentSettings = codexAgentSettingsFromSession(session);
         return {

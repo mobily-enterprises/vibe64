@@ -22,7 +22,7 @@ import { readClaudeCodeAuthStatus } from "../../packages/studio-terminal-core/sr
 import { __testables as claudeConversationAccountsTestables, createClaudeConversationAccounts } from "../../packages/vibe64-terminals/src/server/claudeConversationAccounts.js";
 import { assertCanUseVibe64Assistant } from "../../packages/vibe64-runtime/src/shared/assistantAccess.js";
 import { __testables as assistantSelectionTestables, defineVibe64AssistantCapabilities, defineVibe64AssistantSelection, resolveVibe64AssistantSelection } from "../../packages/vibe64-runtime/src/shared/assistantSelection.js";
-import { vibe64DriverInputFromRegistry } from "../../packages/vibe64-genesis/src/server/promptContext.js";
+import { TEST_MACHINE_CHECKS_INSTRUCTION, vibe64DriverInputFromRegistry } from "../../packages/vibe64-genesis/src/server/promptContext.js";
 import { assertPagesGuidance } from "../fixtures/pagesGuidanceRules.js";
 import { assertPlanCommandGuidance } from "../fixtures/planCommandGuidanceRules.js";
 import { createConversationRuntime } from "@jskit-ai/assistant-core/server/conversation";
@@ -431,6 +431,31 @@ test("Claude main and temporary chats' composed system guidance tells them about
   assert.equal(f.processes.length, 2);
   for (const [index, kind] of ["main", "temporary"].entries()) {
     assertPagesGuidance(assert, f.processes[index].options.instructionArguments[1], `Claude ${kind}`);
+  }
+});
+
+// 22 Dec 2026: helper agents ran `npm test -- <file>` on a workspace's own machine while its test machine idled
+// (testMachineChecksGuidance.unit.test.js). Claude asks the host's check runner each time it builds a chat's guidance.
+test("Claude main and temporary chats are told to run every check on a test machine only while the host says one takes them", async (t) => {
+  const runner = (answer) => ({ runNamedFiles: async () => ({}), runWhole: async () => ({}), runsBrowserChecks: async () => answer });
+  for (const [label, extra, told] of [["a test machine takes checks", { checkRunner: runner(true) }, true],
+    ["none does", { checkRunner: runner(false) }, false], ["no check runner", {}, false]]) {
+    const f = await fixture(t);
+    const provider = createClaudeSessionAgentProvider({ ...f.providerOptions, ...extra });
+    await provider.sendMessage(f.context, { message: "First", messageId: "main-checks" });
+    const temporary = await provider.createConversation(f.context);
+    await provider.startConversationTurn(f.context, {
+      conversationId: temporary.conversationId, message: "Temporary", messageId: "temporary-checks"
+    });
+    assert.equal(f.processes.length, 2);
+    for (const [index, kind] of ["main", "temporary"].entries()) {
+      const { options } = f.processes[index];
+      assert.equal(options.instructionArguments[1].includes(TEST_MACHINE_CHECKS_INSTRUCTION), told, `Claude ${kind}, ${label}`);
+      const registered = await vibe64DriverInputFromRegistry({
+        data: JSON.parse(options.env.GENESIS_HOST_CONTEXT_RESOLVER_DATA), providerSessionId: options.sessionId, scope: "session"
+      });
+      assert.equal(registered.session.checksOnTestMachines === true, told, `Claude ${kind}'s Genesis hooks, ${label}`);
+    }
   }
 });
 

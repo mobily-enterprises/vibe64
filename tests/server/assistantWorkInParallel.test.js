@@ -48,8 +48,10 @@ test("the line splits everything into the smallest pieces, one subagent each, wi
   // A helper still running when the turn ends is no longer the request's (whs2, 11 Dec 2026).
   const withinTurn = "Wait for every helper inside this turn: end your turn only once each one you started has finished and you have checked its work, since work still running when your turn ends is no longer this request's.";
   assert.ok(WORK_IN_PARALLEL_LINE.endsWith(` ${sharedState} Every required check still runs, and each test keeps its own data. Read and check each helper's work before it counts. ${withinTurn}`));
+  // Each helper's brief carries the session guidance's rule for checks on test machines, where it has one (22 Dec 2026).
+  const helperChecks = "Where your session guidance has its \"Checks on test machines:\" paragraph, put that paragraph in each helper's brief.";
   assert.equal(PLAN_ITEMS_TOGETHER, "Split the plan finely: its items are small and name their real dependencies, so as many as possible are ready together. " +
-    `Work every ready item at the same time, each with its own helper or subagent, and inside each item split again into subagents. ${sharedState} ${withinTurn}`);
+    `Work every ready item at the same time, each with its own helper or subagent, and inside each item split again into subagents. ${helperChecks} ${sharedState} ${withinTurn}`);
 });
 
 test("a plain message with no plan, a question or a fix, goes out with the split line too", async (t) => {

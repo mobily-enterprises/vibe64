@@ -137,6 +137,31 @@ live while it runs: one compact row above the message box with what runs, where
 and its newest output line, which opens the output in a terminal. Its own guide
 describes it; standalone Vibe64 shows no row.
 
+## The AI's own checks on a test machine
+
+While a test machine takes your workspace's checks, the AI's instructions in
+Main chat and in temporary chats carry one more paragraph, **Checks on test
+machines**: the AI, and every helper agent it starts, runs no test, lint, build
+or other check on the workspace's own machine. It runs each one through the
+host's check, `vibe64-helper check -- <command>` with a command the Stack's
+Verification declares, or for chosen files
+`vibe64-helper check -- <command> -- <file>...`, so it runs on a test machine.
+On the workspace's machine it only
+reads, edits, uses Git and runs quick commands that check nothing. The AI puts
+the same paragraph in each helper's brief, as **Work in parallel** and a plan's
+steps tell it to. In the chat, its checks show as `vibe64-helper check -- …`
+commands, not `npm test` or `npx eslint`, and the workspace's machine stays
+free for Preview and the chat while they run.
+
+The AI's instructions ask the host each time they are built: as each Claude
+chat's next message goes, as a Codex thread starts or resumes and as it takes
+its next message, and as OpenCode prepares a session or starts a conversation.
+A test machine you
+attach or remove reaches the AI then. Where no test machine takes the
+workspace's checks, or the host has none, the paragraph isn't there and nothing
+changes. Nothing refuses a command: this is an instruction to the AI, and the
+host's own check still decides what it runs.
+
 ## When it fails
 
 The first failure doesn't wait for you. The chat notes **The plan's final

@@ -183,6 +183,8 @@ const CODEX_APP_SERVER_DAEMON_WELLBEING_MS = 15000;
  * @param {TrackShutdownWork} dependencies.trackShutdownWork
  * @param {typeof runVibe64Command} [dependencies.runCommand]
  * @param {object | null} dependencies.runtimeProfile the server's runtime profile, or none
+ * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] the host's, whose answer to whether a test
+ *   machine takes the workspace's checks each thread's guidance carries (codexSessionProviderHost.js)
  */
 function createCodexSessionRegistration({
   connectionStatus,
@@ -211,7 +213,8 @@ function createCodexSessionRegistration({
   publishSessionChanged,
   trackShutdownWork,
   runCommand = runVibe64Command,
-  runtimeProfile
+  runtimeProfile,
+  checkRunner
 }) {
   const initialCodexRuntime = codexRuntimeContext({
     env,
@@ -288,6 +291,7 @@ function createCodexSessionRegistration({
     providerConnections,
     env,
     logger,
+    checkRunner,
     /**
      * The native owner consumes these preparations only after construction.
      */

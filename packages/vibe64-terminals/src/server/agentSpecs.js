@@ -188,6 +188,7 @@ Wherever it runs, a check gets this and nothing more, so write checks that need 
 
 - A check run from a worktree inside the session's source gets that worktree's tree (its commit and working changes) in place of the source's. A host that runs checks on another machine sends one there only from the source or a worktree inside it; from any other folder it keeps the check where the session is, on the session's test databases, which every such run shares.
 - So give each helper agent that runs checks its own worktree inside the source, in a folder Git ignores: \`git worktree add .worktrees/<name>\` after adding \`/.worktrees/\` to the source's \`.git/info/exclude\` (Save records a worktree Git doesn't ignore as an embedded repository), and run its checks from there, never from a worktree in \`TMPDIR\`. Where the host has other machines, each check there gets databases of its own, so helpers' database tests run side by side.
+- Where the host runs this workspace's checks on test machines, the session guidance says so in its "Checks on test machines:" paragraph: a helper runs each test, lint, build or other check as \`vibe64-helper check\` from its worktree, never in its own shell, so put that paragraph in every helper's brief.
 
 ## The Verification that declares the whole suite
 

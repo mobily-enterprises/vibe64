@@ -14,6 +14,7 @@ Genesis without creating another interpretation of the application.
 - `packages/vibe64-terminals/src/server/mainConversationMessages.js`
 - `packages/vibe64-terminals/src/server/codexConversationPreparation.js`
 - `packages/vibe64-terminals/src/server/codexSessionEnvironment.js`
+- `packages/vibe64-terminals/src/server/sessionGuidanceInput.js`
 - `packages/vibe64-terminals/src/server/serviceAssistantPreparation.js`
 - `packages/vibe64-genesis/src/server/index.js`
 - `packages/vibe64-genesis/src/server/promptContext.js`
@@ -104,6 +105,29 @@ Save records a worktree Git doesn't ignore as an embedded repository). A host
 that runs checks on another machine sends a check there only from the source or
 a worktree inside it; one from a worktree in `TMPDIR` stays where the session
 is, on the session's test databases.
+
+While a test machine takes the workspace's checks, the session guidance of Main
+chat and temporary chats carries one more paragraph,
+`TEST_MACHINE_CHECKS_INSTRUCTION` ("Checks on test machines: ..."): the AI and
+every helper agent it starts run no test, lint, build or other check on the
+workspace's own machine, each going through `vibe64-helper check -- <command>`
+with a command the Stack's Verification declares (named files: that command,
+`--` and the files), and the AI puts the paragraph in each helper's brief. It
+is the optional session capability `checksOnTestMachines`: absent means false,
+so guidance an engine registered earlier stays valid. Its value is the host's
+check runner's `runsBrowserChecks()`, asked within 2 s each time an engine
+registers or renders a session's guidance (`readTestMachineChecks` and
+`withTestMachineChecks` in `sessionGuidanceInput.js`), never kept: Claude as it
+builds a chat's guidance, Codex as it binds a thread's context and reads its
+instructions (`codexSessionProviderHost.js`, since Codex builds the context in
+synchronous getters), and OpenCode as it writes the registry its Genesis plugin
+reads. No answer, a runner without the method, or one that throws or answers
+later is false, and a context registered with it loses it once none takes
+checks. Vibe64's texts that start or place helpers are the same on every host,
+so they name the paragraph by its opening words: `PARALLEL_WORK_CHECKS` in
+`WORK_IN_PARALLEL_LINE` and `PLAN_ITEMS_TOGETHER` (`assistantFinishing.js`),
+and a bullet of the checks spec's **A helper's worktree**. Nothing refuses a
+command: it is an instruction only.
 
 
 Code indexing uses Genesis's parser management interface. Standalone first use
