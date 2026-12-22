@@ -13,6 +13,7 @@
 // A record from release 26 has no window: its reads count from when it started. A record written now still carries the
 // marker's cursors where release 26 reads its own (`reads`), with no reads of its own (`observations`), so release 26
 // reads it as a run starting at that marker; a later release drops them.
+import { parseNumberedQuestionPrompt } from "@jskit-ai/assistant-core/shared/conversation";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
@@ -268,6 +269,13 @@ function unmeasuredReason(covered) {
   return covered.transcripts.main + covered.transcripts.helpers ? "" : " Vibe64 found no transcript of this conversation to measure.";
 }
 
+// How the AI asks the person to accept a part as it is (unreadRefusal), and how Vibe64 finds that question again.
+const ACCEPT_QUESTION_FORM = "`[1] Accept “<the part's title>” as it is? <why it can't be read in full>`";
+const ACCEPT_QUESTION = /^Accept\s+[“"]([^”"]+)[”"]\s+as it is\?\s*(.*)$/iu;
+// The person's yes: their answer starts with yes or accept; anything after it is their reason.
+const ACCEPT_ANSWER = /^(?:yes|accept(?:ed)?(?: it)?(?: as it is)?)\b[\s,.:;!\u2013\u2014-]*(.*)$/iu;
+const ANSWER_LINE = /^\s*\[(\d+)\]\s*(.*)$/u;
+
 /**
  * The refusal for parts ticked while files lack a full read: each part, its files without one, and the way on.
  * @param {object[]} parts partCounts rows
@@ -280,7 +288,8 @@ function unreadRefusal(parts, covered) {
       `${lines.join("; ")}.${unmeasuredReason(covered)} Read each file whole, and each range from its first line to its ` +
       "last (Read, or cat, nl -ba or sed -n ranges that join up); grep, rg, head and searches never count, and a file " +
       "changed since its read is read again. A part too big to read is split into smaller parts, never searched. Only " +
-      "the person can accept a part as it is, from the plan. Nothing changed.",
+      `the person can accept a part as it is: ask them in your reply, as a numbered question, ${ACCEPT_QUESTION_FORM}; ` +
+      "their own answer decides, and Vibe64 records their yes as the part's acceptance. Nothing changed.",
     "vibe64_deep_run_unread",
     { parts: parts.map((part) => ({ title: part.title, missing: part.missingFiles.slice(0, 50) })) }
   );
@@ -397,6 +406,37 @@ async function deepRunStatus(current, directory, loadSources) {
   };
 }
 
+/** Whether a message may answer yes to an accept question at all, read before anything else is (partsAcceptedByAnswer). */
+const answerMayAccept = (answer) => String(answer || "").split(/\r?\n/u)
+  .some((line) => ACCEPT_ANSWER.test(line.replace(ANSWER_LINE, "$2").trim()));
+
+/**
+ * The parts the person accepts as they are by their own answer to the AI's open numbered question (the owner, 22 Dec
+ * 2026: no button in the plan view; the person's answer is the acceptance): each question asked in ACCEPT_QUESTION_FORM
+ * about a part of the plan, by its title, answered `[N] Yes …` or `[N] Accept …`, or, where the AI asked that one
+ * question, the whole answer so. Their reason is their words after the yes, else the AI's why; a no, no answer, or a
+ * title no part has, accepts nothing.
+ * @param {string} asking the AI's question the chat's answer fields offer (latestAssistantQuestionsAwaitingUserReply)
+ * @param {string} answer the person's own message
+ * @param {string} planText the current plan, whose parts the question names
+ * @returns {{ item: number, reason: string }[]}
+ */
+function partsAcceptedByAnswer(asking, answer, planText) {
+  const parts = parseDeepRunPlan(planText).parts || [];
+  const questions = parseNumberedQuestionPrompt(asking).questions || [];
+  const answers = new Map(String(answer || "").split(/\r?\n/u).map((line) => ANSWER_LINE.exec(line)).filter(Boolean)
+    .map(([, number, value]) => [Number(number), value.trim()]));
+  if (!answers.size && questions.length === 1) answers.set(Number(questions[0].number), String(answer || "").trim());
+  return questions.flatMap((question) => {
+    const asked = ACCEPT_QUESTION.exec(String(question.label || "").trim());
+    const yes = asked && ACCEPT_ANSWER.exec(answers.get(Number(question.number)) || "");
+    const part = yes && parts.find((entry) => entry.title === asked[1].trim());
+    if (!part) return [];
+    const reason = (yes[1].trim() || asked[2].trim() || "Accepted as it is in answer to the AI's question.").slice(0, 500);
+    return [{ item: part.item, reason }];
+  });
+}
+
 /**
  * The person's acceptance of a part as it is: kept in the record, keyed by the files the part covers, so a part
  * reshaped later is judged again. Returns the accepted part's title and counts.
@@ -423,4 +463,6 @@ async function acceptDeepRunPart(current, directory, { item, reason, by }, loadS
   return { ...counts, accepted: { reason, by, at } };
 }
 
-export { acceptDeepRunPart, deepRunStatus, gateDeepRunChange, readRecord, removeRecord, writeRecord };
+export {
+  acceptDeepRunPart, answerMayAccept, deepRunStatus, gateDeepRunChange, partsAcceptedByAnswer, readRecord, removeRecord, writeRecord
+};

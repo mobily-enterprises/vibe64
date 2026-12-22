@@ -70,11 +70,8 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       ["GET", "/sessions/:sessionId/work-plan", "work-plan.read", "readSessionWorkPlan", { offset: 0, limit: 1000 }],
       ["POST", "/sessions/:sessionId/work-plan/archive", "work-plan.archive", "archiveSessionWorkPlan", { expectedRevision: "a".repeat(64), expectedProgressRevision: "" }],
       ["POST", "/sessions/:sessionId/work-plan/restore", "work-plan.restore", "restoreSessionWorkPlan", { archiveId: "b".repeat(64) }],
-      // Only the person accepts a deep run's part as it is: no assistant has this action (its tool is excluded below).
       // Read coverage is read only, for the editor: not an assistant tool.
       ["GET", "/sessions/:sessionId/read-coverage", "read-coverage.read", "readSessionReadCoverage", { files: "src/*.js", at: "HEAD" }],
-      ["POST", "/sessions/:sessionId/work-plan/accept-part", "work-plan.accept-part", "acceptSessionDeepRunPart",
-        { item: 1, reason: "Generated code.", expectedRevision: "a".repeat(64), expectedProgressRevision: "" }],
       ["POST", "/sessions/:sessionId/agent-session", "agent-session.prepare", "prepareAgentSession", { onScreen: true }],
       // Only the person's Retry records an ended Master pass again: not an assistant tool.
       ["POST", "/sessions/:sessionId/master-pass/record-retry", "master-pass.record-retry", "retrySessionMasterPassRecord", {}]
@@ -122,7 +119,7 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       "project-runtime.close", "project-runtime.open", "prompt-hints.cancel", "prompt-hints.generate", "read-coverage.read",
       "temporary-conversation.create", "temporary-conversation.delete", "temporary-conversation.list", "temporary-conversation.read",
       "temporary-conversation.stop", "temporary-conversation.turn.start", "temporary-conversation.update",
-      "work-plan-queue.move", "work-plan-queue.read", "work-plan-queue.remove", "work-plan-queue.resume", "work-plan.accept-part",
+      "work-plan-queue.move", "work-plan-queue.read", "work-plan-queue.remove", "work-plan-queue.resume",
       "work-plan.archive", "work-plan.read", "work-plan.restore"
     ].map((operation) => `vibe64.terminals.${operation}`));
     for (const [method, suffix, operation, serviceMethod, data] of cases) {
@@ -181,9 +178,7 @@ test("terminal and output HTTP operations share validated actions and fresh auth
     const count = calls.length;
     for (const [operation, input] of [
       ["work-plan.restore", { sessionId: "session-1" }],
-      ["work-plan.accept-part", { sessionId: "session-1", item: 1, expectedRevision: "a".repeat(64), expectedProgressRevision: "" }],
       ["read-coverage.read", { sessionId: "session-1" }],
-      ["work-plan.accept-part", { sessionId: "session-1", item: -1, reason: "x", expectedRevision: "a".repeat(64), expectedProgressRevision: "" }],
       ["work-plan.restore", { sessionId: "session-1", archiveId: "../current" }],
       ["work-plan.restore", { sessionId: "session-1", archiveId: "a".repeat(64), archiveCurrent: true }],
       ["agent-goal.update", { sessionId: "session-1" }], ["agent-goal.update", { sessionId: "session-1", action: "complete" }],

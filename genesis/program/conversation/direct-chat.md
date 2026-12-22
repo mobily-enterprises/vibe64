@@ -2913,9 +2913,20 @@ a file changed since its read is read again, and a file the run deleted needs
 no read. A part whose mark rises, and every part at complete, is refused
 (vibe64_deep_run_unread) naming its files without a full read, saying a part
 too big to read is split, never searched; an engine Vibe64 cannot measure
-(OpenCode) is named. Only the person accepts a part as it is: the plan viewer's
-Accept as is (`work-plan/accept-part`, no assistant tool) records the reason in
-the run's record and in Progress under "Accepted as is". The agent's plan read
+(OpenCode) is named. Only the person accepts a part as it is, by their own answer
+to the AI's numbered question the refusal tells it to ask (`[N] Accept
+“<the part's title>” as it is? <why>`): before the person's message is routed,
+`acceptPartsFromAnswer` (serviceAgentConversations.js) reads the AI's open
+question, the one the chat's answer fields offer
+(`latestAssistantQuestionsAwaitingUserReply`), and the answer (`partsAcceptedByAnswer` in
+deepRunCoverage.js: `[N] Yes …` or `[N] Accept …`, the whole message for a single
+question; a title no part of the current plan has accepts nothing), and records each yes with the person's name and reason (their words
+after the yes, else the AI's why) in the run's record and in Progress under
+"Accepted as is" (`acceptDeepRunPartAsIs`), whether the AI is busy or not. A
+message from Colleague, another session or a lesson, Check delivery and plan
+actions accept nothing, and no route, action or assistant tool accepts a part;
+the plan viewer shows each acceptance ("Accepted by <name>: <reason>") with no
+button (22 Dec 2026). The agent's plan read
 and the viewer get each part's counts (files, read in full, missing) as
 `deepRun`.
 

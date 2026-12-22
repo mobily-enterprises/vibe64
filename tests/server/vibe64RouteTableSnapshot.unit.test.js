@@ -333,7 +333,6 @@ POST /api/app/:slug/vibe64/sessions/:sessionId/temporary-conversations/:conversa
 POST /api/app/:slug/vibe64/sessions/:sessionId/temporary-conversations/:conversationId/turns public app - vibe64.terminals.temporary-conversation.turn.start
 POST /api/app/:slug/vibe64/sessions/:sessionId/updates/apply public app - vibe64.sessions.updates.start
 POST /api/app/:slug/vibe64/sessions/:sessionId/updates/check public app - vibe64.sessions.updates.check
-POST /api/app/:slug/vibe64/sessions/:sessionId/work-plan/accept-part public app - vibe64.terminals.work-plan.accept-part
 POST /api/app/:slug/vibe64/sessions/:sessionId/work-plan/archive public app - vibe64.terminals.work-plan.archive
 POST /api/app/:slug/vibe64/sessions/:sessionId/work-plan/queue/:entryId/move public app - vibe64.terminals.work-plan-queue.move
 POST /api/app/:slug/vibe64/sessions/:sessionId/work-plan/queue/resume public app - vibe64.terminals.work-plan-queue.resume

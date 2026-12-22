@@ -1,29 +1,14 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed } from "vue";
 
 // A deep run's parts as Vibe64 counts them from its agents' recorded reads: each part's files, how many were read in
-// full and how many are missing. A part with missing files is ticked only once they are read, or once the person
-// accepts it as it is here, with a reason the plan then shows.
+// full and how many are missing. A part with missing files is ticked only once they are read, or once the person accepts
+// it as it is by answering the AI's question in the chat; the plan shows who accepted it and why, as information only.
 const props = defineProps({
-  deepRun: { type: Object, required: true },
-  canAccept: Boolean,
-  pending: Boolean
+  deepRun: { type: Object, required: true }
 });
-const emit = defineEmits(["accept"]);
-const accepting = ref(null);
-const reason = ref("");
-const reasonValid = computed(() => reason.value.trim().length > 0 && reason.value.length <= 500);
 const parts = computed(() => props.deepRun.parts || []);
 const missingTotal = computed(() => parts.value.reduce((total, part) => total + (part.accepted ? 0 : part.missing), 0));
-function startAccept(part) {
-  accepting.value = part;
-  reason.value = "";
-}
-function accept() {
-  if (!accepting.value || !reasonValid.value) return;
-  emit("accept", { item: accepting.value.item, reason: reason.value.trim() });
-  accepting.value = null;
-}
 </script>
 
 <template>
@@ -45,12 +30,6 @@ function accept() {
       <v-list-item v-for="part in parts" :key="part.key" rounded="lg" border class="deep-run-part mb-2 px-3 py-2">
         <div class="d-flex align-start flex-wrap ga-2">
           <span class="deep-run-title text-body-medium">{{ part.title }}</span>
-          <v-btn
-            v-if="canAccept && part.missing && !part.accepted" size="small" variant="text" :disabled="pending"
-            :aria-label="`Accept ${part.title} as it is`" @click="startAccept(part)"
-          >
-            Accept as is
-          </v-btn>
         </div>
         <div class="d-flex align-center flex-wrap ga-2 mt-1" role="status">
           <span class="text-body-small on-surface-variant">Files {{ part.files }}</span>
@@ -74,23 +53,6 @@ function accept() {
         </details>
       </v-list-item>
     </v-list>
-    <v-dialog :model-value="Boolean(accepting)" max-width="520" @update:model-value="accepting = $event ? accepting : null">
-      <v-card v-if="accepting" rounded="xl">
-        <v-card-title class="text-title-large">Accept “{{ accepting.title }}” as it is?</v-card-title>
-        <v-card-text>
-          <p class="text-body-medium mb-4">
-            {{ accepting.missing }} of its {{ accepting.files }} files were not read in full. Its tick then goes through
-            without them, and the plan shows your reason.
-          </p>
-          <v-textarea v-model="reason" label="Reason" counter="500" rows="3" auto-grow autofocus :rules="[() => reasonValid || 'Say why, in 500 characters or fewer.']" />
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="accepting = null">Cancel</v-btn>
-          <v-btn color="primary" variant="flat" :disabled="!reasonValid" @click="accept">Accept as is</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
   </section>
 </template>
 

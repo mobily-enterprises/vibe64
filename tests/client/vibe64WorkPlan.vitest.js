@@ -550,15 +550,16 @@ it("names the plan files Vibe64 cannot use above History, which still lists ever
   expect(f.state().planFileWarning).toBe("");
 });
 
-// A deep run's parts as Vibe64 counts them from its agents' recorded reads, and the person's Accept as is.
+// A deep run's parts as Vibe64 counts them from its agents' recorded reads, and who accepted one as it is: the person's
+// answer to the AI's question in the chat accepts it (22 Dec 2026), so the plan view offers no Accept button.
 const deepRun = { request: "Review the whole app deeply.", inventory: 30, unmeasured: [], parts: [
   { item: 0, title: "Part 1: screens", files: 28, readInFull: 20, missing: 8, missingFiles: ["src/pages/home.vue"], key: "a", accepted: null },
   { item: 1, title: "Part 2: server", files: 2, readInFull: 1, missing: 1, missingFiles: ["server/index.js"], key: "b",
     accepted: { reason: "Generated code.", by: "Ada", at: "2026-12-06T10:00:00Z" } }
 ] };
 
-it("shows each deep run part's files, read in full and missing, and who accepted one as it is and why", async () => {
-  const deepRunApp = createSSRApp(DeepRunParts, { deepRun, canAccept: true });
+it("shows each deep run part's files, read in full and missing, and who accepted one as it is and why, with no button", async () => {
+  const deepRunApp = createSSRApp(DeepRunParts, { deepRun });
   deepRunApp.use(createVuetify({ ssr: true }));
   const html = (await renderToString(deepRunApp)).replace(/<!--[\s\S]*?-->/gu, "");
   expect(html).toContain("30 files in its inventory, without generated files, as .gitattributes marks them");
@@ -566,23 +567,7 @@ it("shows each deep run part's files, read in full and missing, and who accepted
   expect(html).toMatch(/Files 28<\/span>.*Read in full 20<\/span>.*Missing 8/su);
   expect(html).toContain("src/pages/home.vue");
   expect(html).toContain("Accepted by Ada: Generated code.");
-  // Only a part with files missing and not yet accepted offers Accept as is.
-  expect(html.match(/aria-label="Accept [^"]+ as it is"/gu)).toEqual(['aria-label="Accept Part 1: screens as it is"']);
-});
-
-it("accepts a part as it is at the shown revision, with the person's reason, and reports a refusal", async () => {
-  const revision = "c".repeat(64);
-  const f = mount({ ...active, deepRun, current: { status: "active", revision, progressRevision: "d".repeat(64) } });
-  f.state().open = true;
-  mocks.request.mockResolvedValueOnce({ ok: true, notice: "Accepted “Part 1: screens” as it is." });
-  await f.state().acceptPart({ item: 0, reason: "Generated screens." });
-  expect(mocks.request).toHaveBeenLastCalledWith("/api/projects/fixture/sessions/one/work-plan/accept-part", { method: "POST",
-    body: { item: 0, reason: "Generated screens.", expectedRevision: revision, expectedProgressRevision: "d".repeat(64) } });
-  expect(f.state().notice).toBe("Accepted “Part 1: screens” as it is.");
-  mocks.request.mockRejectedValueOnce(new Error("The plan changed. Look at it again before accepting the part."));
-  await f.state().acceptPart({ item: 0, reason: "Generated screens." });
-  expect(mocks.report).toHaveBeenCalledWith(expect.objectContaining({ source: "vibe64.work-plan.accept-part",
-    message: "The plan changed. Look at it again before accepting the part." }));
+  expect(html).not.toMatch(/<button|Accept as is<\/span>|aria-label="Accept /u);
 });
 
 it("an item shows Built, tests pass only from a check Vibe64 recorded, and a refused check says why and how to fix it", async () => {

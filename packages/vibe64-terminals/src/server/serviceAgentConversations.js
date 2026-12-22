@@ -1,8 +1,11 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { nativeConversationBindings } from "./nativeConversationRetirement.js";
 import {
-  PLAN_STATE_CHANGED, acceptDeepRunPartAsIs, manageWorkPlan, queueHead, readDeepRunStatus, readWorkPlanPage
+  PLAN_STATE_CHANGED, acceptDeepRunPartAsIs, manageWorkPlan, queueHead, readDeepRunStatus, readWorkPlan, readWorkPlanPage
 } from "./assistantWorkPlan.js";
+import { answerMayAccept, partsAcceptedByAnswer } from "./deepRunCoverage.js";
+import { fromAnotherSession, fromColleague } from "./assistantRoutingRequests.js";
+import { latestAssistantQuestionsAwaitingUserReply } from "@local/vibe64-runtime/shared/conversationQuestions";
 import { createServiceWorkPlanQueue } from "./serviceWorkPlanQueue.js";
 import { workPlanTitleInText } from "../shared/assistantWorkPlan.js";
 import { personName } from "./assistantRoutingPlanQueue.js";
@@ -36,6 +39,41 @@ import { sessionHasActiveAiTask } from "./temporaryConversationRules.js";
 // or Update hold for minutes; the hosted edge ends a request after about a minute. Thirty seconds leaves the upload
 // time to store its file and answer with the holder's worded, retryable refusal, which the composer sends again.
 const ATTACHMENT_UPLOAD_LOCK_WAIT_MS = 30_000;
+
+/**
+ * The person's own answer to the AI's numbered question asking to accept a deep run's part as it is
+ * (partsAcceptedByAnswer), the question the chat's answer fields offer, is the acceptance (the owner, 22 Dec 2026: no
+ * button in the plan view, and a person's act is never blocked by the AI being busy): recorded with their name and
+ * their reason (acceptDeepRunPartAsIs), before their message goes to the AI. A message not the person's own
+ * (Colleague's, another session's, a lesson's, a plan action or Check delivery) accepts nothing, nor can any assistant
+ * tool. What it accepted, or why it couldn't, is the plan's notice; the message goes on either way.
+ * @param {{ assistantContext: object, deepRunHomes: object, publishAgentSessionChanged: Function }} owners
+ * @param {string} sessionId
+ * @param {{ message?: string, turnMetadata?: { source?: string }, reviewAction?: string, planAction?: string }} input
+ * @param {{ vibe64User?: object }} [options]
+ */
+async function acceptPartsFromAnswer({ assistantContext, deepRunHomes, publishAgentSessionChanged }, sessionId, input, options = {}) {
+  if (fromColleague(input) || fromAnotherSession(input) || input.turnMetadata?.source || input.reviewAction || input.planAction ||
+    !answerMayAccept(input.message)) return;
+  const context = await assistantContext.assistantSessionOptions(sessionId, options);
+  const question = latestAssistantQuestionsAwaitingUserReply(await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 }));
+  const current = question ? await readWorkPlan(context) : null;
+  const accepted = current?.status === "active" ? partsAcceptedByAnswer(question, input.message, current.text) : [];
+  const by = personName(currentProjectRequestContext()?.vibe64User || options.vibe64User);
+  const sessionRoot = context.runtime.store.paths(sessionId).sessionRoot;
+  const sources = async () => deepRunSources(context.session, deepRunHomes, sessionRoot);
+  for (const { item, reason } of accepted) {
+    let notice;
+    try {
+      const plan = await readWorkPlan(context);
+      const revisions = { expectedRevision: plan?.revision, expectedProgressRevision: plan?.progressRevision || "" };
+      notice = (await acceptDeepRunPartAsIs(context, { item, reason, ...revisions }, by, sources)).notice;
+    } catch (error) {
+      notice = `Part ${item} was not accepted: ${error.message}`;
+    }
+    await publishAgentSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: notice } });
+  }
+}
 
 /** @typedef {import("./types.js").ServiceSessionAccess} ServiceSessionAccess */
 /** @typedef {import("./types.js").ServiceAssistantContext} ServiceAssistantContext */
@@ -504,21 +542,9 @@ function createServiceAgentConversations({
     return context.runtime.store.paths(context.sessionId || context.session.sessionId).sessionRoot;
   }
 
-  function acceptSessionDeepRunPart(sessionId, input) {
-    return vibe64Result(async () => {
-      const person = currentProjectRequestContext()?.vibe64User || {};
-      const by = [person.preferredName, person.displayName, person.name, person.username]
-        .map((value) => String(value || "").trim()).find(Boolean) || "the person";
-      const context = await assistantContext.assistantSessionOptions(sessionId);
-      const result = await acceptDeepRunPartAsIs(
-        context,
-        input,
-        by,
-        async () => deepRunSources(context.session, deepRunHomes, sessionStateRoot(context))
-      );
-      await publishAgentSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice } });
-      return { ok: true, sessionId, notice: result.notice, revision: result.revision, progressRevision: result.progressRevision };
-    });
+  /** The person's answer accepting a deep run's part as it is, read before their message goes on (acceptPartsFromAnswer). */
+  function acceptAnswerParts(sessionId, input, options) {
+    return acceptPartsFromAnswer({ assistantContext, deepRunHomes, publishAgentSessionChanged }, sessionId, input, options);
   }
 
   /** The person's Retry of an ended Master pass's record in its passes, which Genesis failed to make. */
@@ -651,7 +677,7 @@ function createServiceAgentConversations({
     replaceAgentConversation,
     resolveEphemeralAgentExecutionProfile,
     restoreSessionWorkPlan,
-    acceptSessionDeepRunPart,
+    acceptPartsFromAnswer: acceptAnswerParts,
     retrySessionMasterPassRecord,
     readSessionReadCoverage,
     retireAgentConversationHistory,

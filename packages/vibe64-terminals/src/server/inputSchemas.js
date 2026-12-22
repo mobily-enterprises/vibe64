@@ -292,14 +292,6 @@ const workPlanRestoreInputValidator = validator({
   sessionId: sessionIdField,
   archiveId: { ...requiredText, minLength: 64, maxLength: 64 }
 });
-// The person's acceptance of a deep run's part as it is: the item, and the reason the plan shows.
-const workPlanAcceptPartInputValidator = validator({
-  sessionId: sessionIdField,
-  item: { type: "integer", min: 0, max: 10000, required: true },
-  reason: { ...requiredText, maxLength: 500 },
-  expectedRevision: { ...requiredText, minLength: 64, maxLength: 64 },
-  expectedProgressRevision: { ...workPlanProgressRevision, required: true }
-});
 // A read-coverage query from the editor: its files (paths or globs, one per line), the commit to judge at (the working
 // tree without one), and at most one window and a brief filter.
 const readCoverageInputValidator = validator({
@@ -369,7 +361,6 @@ export {
   workPlanReadInputValidator,
   workPlanArchiveInputValidator,
   workPlanRestoreInputValidator,
-  workPlanAcceptPartInputValidator,
   workPlanQueueReadInputValidator,
   workPlanQueueMoveInputValidator,
   workPlanQueueRemoveInputValidator,

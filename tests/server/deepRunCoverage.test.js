@@ -14,6 +14,8 @@ import {
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { claudeTranscripts, codexTranscripts } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverageReads.js";
 import { deepRunLeavesOut } from "../../packages/vibe64-terminals/src/server/deepRunSources.js";
+import { answerMayAccept, partsAcceptedByAnswer } from "../../packages/vibe64-terminals/src/server/deepRunCoverage.js";
+import { createServiceAgentConversations } from "../../packages/vibe64-terminals/src/server/serviceAgentConversations.js";
 
 // Live, 5 Dec 2026: in a "run all passes" deep run, helper agents only searched a part's 28 screen files (~4,400 lines),
 // said so, and the session agent ticked the part anyway. Measured from the agents' recorded tool calls, Security had read
@@ -330,6 +332,57 @@ test("only the person accepts a part as it is, with a reason the plan shows; com
   await f.agent("write", "review", { text: proven });
   await f.agent("complete", "review");
   assert.equal((await readWorkPlan(f.context)).status, "completed");
+});
+
+// 22 Dec 2026 (the owner): a deep run's "accept as it is" is no button in the plan view any more, which the AI being busy
+// greyed out. The AI asks the person in the chat, as a numbered question naming the part's title, and the person's own
+// answer is the acceptance, kept with their name and reason as before. Only their yes counts.
+test("the AI's question asks to accept a part by its title, and only a yes to it accepts that part", () => {
+  const asking = "Part 2 can't be read in full.\n\n[1] Accept “Part 2: client” as it is? Its big file is generated.\n" +
+    "[2] Should I go on with the cross-subsystem pass?";
+  assert.deepEqual(partsAcceptedByAnswer(asking, "[1] Yes, the build writes it\n[2] Yes", PLAN),
+    [{ item: 1, reason: "the build writes it" }]);
+  assert.deepEqual(partsAcceptedByAnswer(asking, "[1] Accept it as it is\n[2] No", PLAN),
+    [{ item: 1, reason: "Its big file is generated." }], "no reason of the person's: the AI's why");
+  for (const answer of ["[1] No, read it\n[2] Yes", "[2] Yes", "Yes", "[1] Yesterday's file? Read it"]) {
+    assert.deepEqual(partsAcceptedByAnswer(asking, answer, PLAN), [], answer);
+  }
+  // One question: the whole message answers it. A title no part has accepts nothing.
+  assert.deepEqual(partsAcceptedByAnswer("[1] Accept “Part 1: server” as it is? Two files.", "yes", PLAN), [{ item: 0, reason: "Two files." }]);
+  assert.deepEqual(partsAcceptedByAnswer("[1] Accept “Part 9: nothing” as it is?", "yes", PLAN), []);
+  assert.ok(answerMayAccept("[1] Yes") && answerMayAccept("Accept it") && !answerMayAccept("[1] No") && !answerMayAccept("Why?"));
+});
+
+test("the person's own yes accepts the part with their name and reason, busy AI or not; no one else's answer does, and no route does", async (t) => {
+  const f = await fixture(t);
+  await f.read("src/client/app.js");
+  f.context.session.metadata = { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: f.source };
+  const asking = "[1] Accept “Part 2: client” as it is? Its big file is generated.";
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: "m-0", text: REQUEST }, assistant: { messageId: "a-0", text: asking },
+    messages: [{ role: "user", messageId: "m-0", text: REQUEST }, { role: "assistant", messageId: "a-0", text: asking }] }];
+  const notices = [];
+  const conversations = createServiceAgentConversations({
+    deepRunHomes: { claudeConfigRoot: () => path.join(f.root, "claude-home"), codexHome: path.join(f.root, "codex-home") },
+    assistantContext: { assistantSessionOptions: async () => f.context },
+    publishAgentSessionChanged: async (_id, event) => notices.push(event.payload.planNotice)
+  });
+  const answer = (message, input = {}) => conversations.acceptPartsFromAnswer(f.context.session.sessionId,
+    { messageId: `m-${notices.length + 1}`, message, ...input }, { vibe64User: { preferredName: "Ada", username: "ada" } });
+  const client = async () => (await f.status()).parts[1].accepted;
+  // Colleague's answer, another session's, a lesson's, Check delivery and a no accept nothing.
+  await answer("[1] Yes", { turnMetadata: { source: "orchestrator", orchestrator: { client: "Colleague", forPerson: "Ada" } } });
+  await answer("[1] Yes", { turnMetadata: { projectMessage: { sourceProject: "shop", sourceSession: "other" } } });
+  await answer("[1] Yes", { turnMetadata: { source: "lesson" } });
+  await answer("[1] Yes", { reviewAction: "retry" });
+  await answer("[1] No, read it in full first.");
+  assert.deepEqual([await client(), notices], [null, []]);
+  // The person's own yes: nothing about the AI's turn is read, so a busy AI holds nothing up.
+  await answer("[1] Yes, the build writes it");
+  assert.deepEqual(notices, ["Accepted “Part 2: client” as it is."]);
+  const accepted = await client();
+  assert.deepEqual([accepted.by, accepted.reason], ["Ada", "the build writes it"]);
+  assert.match((await readWorkPlan(f.context)).progressText, /accepted as is by Ada on .*Reason: the build writes it/u);
+  assert.equal(typeof conversations.acceptSessionDeepRunPart, "undefined", "no operation of its own accepts a part");
 });
 
 test("an engine whose reads Vibe64 cannot measure is refused, saying so", async (t) => {

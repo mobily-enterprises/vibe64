@@ -22,7 +22,6 @@ import {
   workPlanReadInputValidator,
   workPlanArchiveInputValidator,
   workPlanRestoreInputValidator,
-  workPlanAcceptPartInputValidator,
   workPlanQueueReadInputValidator,
   workPlanQueueMoveInputValidator,
   workPlanQueueRemoveInputValidator,
@@ -77,7 +76,6 @@ const ACTION_READ_WORK_PLAN_QUEUE = "vibe64.terminals.work-plan-queue.read";
 const ACTION_MOVE_QUEUED_PLAN = "vibe64.terminals.work-plan-queue.move";
 const ACTION_REMOVE_QUEUED_PLAN = "vibe64.terminals.work-plan-queue.remove";
 const ACTION_RESUME_WORK_PLAN_QUEUE = "vibe64.terminals.work-plan-queue.resume";
-const ACTION_ACCEPT_DEEP_RUN_PART = "vibe64.terminals.work-plan.accept-part";
 const ACTION_RETRY_MASTER_PASS_RECORD = "vibe64.terminals.master-pass.record-retry";
 const ACTION_READ_COVERAGE = "vibe64.terminals.read-coverage.read";
 const ACTION_PREPARE_AGENT_SESSION = "vibe64.terminals.agent-session.prepare";
@@ -344,14 +342,6 @@ function createTerminalActions({ terminals }) {
       input: readCoverageInputValidator,
       extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
       execute: (input) => terminals.readSessionReadCoverage(input.sessionId, input)
-    }),
-    // Only the person accepts a deep run's part as it is: no assistant, Colleague included, has this tool.
-    Object.freeze({
-      ...VIBE64_COMMAND,
-      id: ACTION_ACCEPT_DEEP_RUN_PART,
-      input: workPlanAcceptPartInputValidator,
-      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
-      execute: (input) => terminals.acceptSessionDeepRunPart(input.sessionId, input)
     }),
     // The person's Retry of an ended Master pass's record in its passes: no assistant has this tool.
     Object.freeze({
@@ -690,7 +680,6 @@ export {
   ACTION_READ_WORK_PLAN,
   ACTION_RECORD_PREVIEW_DIAGNOSTIC,
   ACTION_RESTORE_WORK_PLAN,
-  ACTION_ACCEPT_DEEP_RUN_PART,
   ACTION_RETRY_MASTER_PASS_RECORD,
   ACTION_READ_COVERAGE,
   ACTION_SELECT_PREVIEW_IDENTITY,

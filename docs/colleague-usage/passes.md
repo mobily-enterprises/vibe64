@@ -219,13 +219,20 @@ inventory's size and, for each part, **Files**, **Read in full** and
 
 ### Accept a part as it is
 
-Only you can let a part through without its files read in full. In the plan,
-select **Accept as is** on that part, write why in **Reason**, and select
-**Accept as is**. The part's tick then goes through, the part shows **Accepted
-as is** with your reason, and Progress records it under **Accepted as is**, so
-it stays on the plan in History. The AI can't accept a part, and neither can
-Colleague. If the part's files change (the AI splits it, say), the new part is
-judged again.
+Only you can let a part through without its files read in full. When a part
+can't be read in full, the AI asks you in the chat, as a numbered question such
+as **[1] Accept “Part 7: catalogue” as it is? Its settled.js is 291,375
+lines.** Answer **Yes** (or **Accept**), with your reason after it if you like,
+and Vibe64 records your answer as the acceptance, with your name and your
+reason (the AI's why when you give none); **No** accepts nothing. You can
+answer while the AI is working: your answer is never held up. The part's tick
+then goes through, the plan shows **Accepted as is** and **Accepted by** you
+with the reason, and Progress records it under **Accepted as is**, so it stays
+on the plan in History. The plan itself has no Accept button. The AI can't
+accept a part, and neither can Colleague: only your own message counts. If the
+part's files change (the AI splits it, say), the new part is judged again. A
+file the project marks generated never needs accepting: it is not in the
+inventory.
 
 ## When a pass is finished
 

@@ -49,7 +49,6 @@ import {
   ACTION_READ_WORK_PLAN,
   ACTION_RECORD_PREVIEW_DIAGNOSTIC,
   ACTION_RESTORE_WORK_PLAN,
-  ACTION_ACCEPT_DEEP_RUN_PART,
   ACTION_RETRY_MASTER_PASS_RECORD,
   ACTION_READ_COVERAGE,
   ACTION_SELECT_PREVIEW_IDENTITY,
@@ -270,11 +269,6 @@ function registerRoutes(http, { fastify, localhostCheckBypassed, projectContext,
     actionId: ACTION_RETRY_MASTER_PASS_RECORD,
     buildInput: (request) => sessionInput(request),
     summary: "Record again in its passes what the session's ended Master pass did, after Genesis failed to."
-  });
-  routes.actionRoute("POST", "/sessions/:sessionId/work-plan/accept-part", {
-    actionId: ACTION_ACCEPT_DEEP_RUN_PART,
-    buildInput: (request) => withoutVibe64User(bodyWithSessionId(request)),
-    summary: "The person accepts a deep run's part as it is, with a reason the plan shows."
   });
 
   routes.actionRoute("POST", "/sessions/:sessionId/agent-session", {

@@ -217,20 +217,34 @@ function projectRuntimeSurface(projectRuntime, logger) {
 }
 
 /**
- * The session plan's operations: read a page of it, archive it or make an archived plan current, accept a deep run's
- * part as it is, and read or change its queue (read, Move up or down, Remove, Resume queue).
+ * The person's message, as the sessions feature sends it, after Vibe64 reads it for an answer accepting a deep run's
+ * part as it is (agentConversations.acceptPartsFromAnswer): recorded first, busy AI or not, and never holding the
+ * message back.
+ */
+function answersAccepting(assistant, agentConversations, logger) {
+  return async (sessionId, input, options) => {
+    await agentConversations.acceptPartsFromAnswer(sessionId, input, options).catch((error) => logger.warn({
+      event: "vibe64.deep_run.answer_unread", sessionId, error: error?.message
+    }, "The person's answer to a deep run's question could not be read."));
+    return assistant.sendAgentMessage(sessionId, input, options);
+  };
+}
+
+/**
+ * The session plan's operations: read a page of it, archive it or make an archived plan current, and read or change its
+ * queue (read, Move up or down, Remove, Resume queue). A deep run's part is accepted as it is by the person's answer
+ * (serviceAgentConversations.js acceptPartsFromAnswer), never by an operation of its own.
  * @param {import("./serviceSessionWork.js").ServiceAgentConversations} agentConversations
  */
 function workPlanSurface(agentConversations) {
   const {
-    readSessionWorkPlan, archiveSessionWorkPlan, restoreSessionWorkPlan, acceptSessionDeepRunPart,
+    readSessionWorkPlan, archiveSessionWorkPlan, restoreSessionWorkPlan,
     readSessionWorkPlanQueue, moveSessionQueuedPlan, removeSessionQueuedPlan, resumeSessionWorkPlanQueue
   } = agentConversations;
   return {
     readSessionWorkPlan,
     archiveSessionWorkPlan,
     restoreSessionWorkPlan,
-    acceptSessionDeepRunPart,
     readSessionWorkPlanQueue,
     moveSessionQueuedPlan,
     removeSessionQueuedPlan,
@@ -809,7 +823,7 @@ function createService({
     generateSessionPromptHints: assistant.generateSessionPromptHints,
     cancelSessionPromptHints: assistant.cancelSessionPromptHints,
     resumeIntegrationContinuation: assistant.resumeIntegrationContinuation,
-    sendAgentMessage: assistant.sendAgentMessage,
+    sendAgentMessage: answersAccepting(assistant, agentConversations, logger),
     pauseMainGoal,
     resumeMainGoal,
     blockMainGoal,
