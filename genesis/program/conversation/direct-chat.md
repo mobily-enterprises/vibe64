@@ -2902,7 +2902,10 @@ the part naming it most specifically. When the plan is made
 (`deepRunCoverage.js`), Vibe64 records the run's inventory in
 `deep-run.json` beside the plan: the files Git shows in the source and each
 connected copy (`../connected/<name>/…`), without Genesis's own files,
-lockfiles, links and binaries, or the files changed since the commit
+lockfiles, links, binaries and the files the project marks generated (the
+`linguist-generated` attribute in its `.gitattributes`, set or any value but
+`false`, as GitHub's linguist reads it; one `git check-attr` call a batch), or
+the files changed since the commit, generated ones left out the same way
 (`deepRunInventory.js`). A Review run, as Genesis words Review's deep requests
 (its pass list's runs and since-base request), leaves out the files each
 repository declares as tests in its Stack's `## Test locations` (Genesis's

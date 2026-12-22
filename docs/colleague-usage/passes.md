@@ -139,9 +139,13 @@ the changes since a commit you name, part by part. The AI saves it as a plan:
 its first line names the run (`Deep run: …`), and each part lists its files.
 When the plan is made, Vibe64 records the run's **inventory**: every file the
 run covers, from Git, connected repositories included, without lockfiles,
-Genesis's own files and binary files. The parts must cover the inventory
-exactly: Vibe64 refuses a plan that leaves a file out, names a file that is not
-there, or puts one file in two parts, and names the files.
+Genesis's own files, binary files and the files the project marks generated
+(`linguist-generated` in its `.gitattributes`, as GitHub reads it: for example
+`src/catalogue/settled.js linguist-generated`). A generated file is never read
+line by line, so no part ever asks you to accept one as it is. The parts must
+cover the inventory exactly: Vibe64 refuses a plan that leaves a file out,
+names a file that is not there, or puts one file in two parts, and names the
+files.
 
 A part is ticked only when Vibe64 has proven every one of its files was **read
 in full**. Vibe64 works this out from the tool calls the AI and its helper

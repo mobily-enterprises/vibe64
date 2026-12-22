@@ -561,7 +561,7 @@ it("shows each deep run part's files, read in full and missing, and who accepted
   const deepRunApp = createSSRApp(DeepRunParts, { deepRun, canAccept: true });
   deepRunApp.use(createVuetify({ ssr: true }));
   const html = (await renderToString(deepRunApp)).replace(/<!--[\s\S]*?-->/gu, "");
-  expect(html).toContain("30 files in its inventory");
+  expect(html).toContain("30 files in its inventory, without generated files, as .gitattributes marks them");
   expect(html).toContain("8 not read in full");
   expect(html).toMatch(/Files 28<\/span>.*Read in full 20<\/span>.*Missing 8/su);
   expect(html).toContain("src/pages/home.vue");

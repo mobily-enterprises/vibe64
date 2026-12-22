@@ -83,3 +83,33 @@ test("a since run's inventory is Genesis's changed ranges, or the whole app's fi
   assert.deepEqual(fallback.inventory, ["app.js", "other.js", "small.js"]);
   await assert.rejects(deepRunInventory({ sourceRoot: repo.root, scope, git }), /changed ranges/u);
 });
+
+// 22 Dec 2026 (daniela's Master pass): its Review blocked on a 291,375-line file `npm run catalogue:settle` makes, which
+// no agent reads line by line and only the person could accept as it is. A project marks such a file generated the way
+// GitHub reads it, linguist's `linguist-generated` attribute in `.gitattributes`, and the inventory leaves it out: no
+// size or line length decides. Set, or any value but `false`, marks it; `-linguist-generated` and `=false` unmark it.
+test("files .gitattributes marks linguist-generated leave the inventory, whole or since a commit; an unmarked file of any size stays", async (t) => {
+  const repo = await repository(t);
+  const git = async (root, args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  await repo.write(".gitattributes", [
+    "settled.js linguist-generated", "marked-true.js linguist-generated=true", "unmarked.js -linguist-generated",
+    "marked-false.js linguist-generated=false", ""
+  ].join("\n"));
+  for (const name of ["settled.js", "marked-true.js", "unmarked.js", "marked-false.js"]) await repo.write(name, lines(20, name));
+  await repo.write("app.js", lines(60, "line"));
+  await repo.write("big.js", lines(30_000, "big"));
+  const base = repo.commit("first");
+  const kept = [".gitattributes", "app.js", "big.js", "marked-false.js", "unmarked.js"];
+  assert.deepEqual((await deepRunInventory({ sourceRoot: repo.root, scope: { kind: "whole" }, git })).inventory, kept);
+  // Since a commit: a change to a generated file is no range of the run's.
+  await repo.write("settled.js", lines(20, "settled.js").replace("settled.js 10\n", "regenerated 10\n"));
+  await repo.write("app.js", lines(60, "line").replace("line 30\n", "line thirty\n"));
+  repo.commit("regenerate and change one line");
+  const scope = { kind: "since", commit: base };
+  const changes = () => listGenesisProjectChanges({ projectRoot: repo.root, since: base });
+  assert.deepEqual((await deepRunInventory({ sourceRoot: repo.root, scope, changes, git })).inventory, ["app.js:20-40"]);
+  // Falling back to the whole app, it leaves them out the same way.
+  const fallback = await deepRunInventory({ sourceRoot: repo.root, scope, git,
+    changes: async () => ({ files: [], fallback: true, share: 0.9 }) });
+  assert.deepEqual([fallback.fallback, fallback.inventory], [true, kept]);
+});
