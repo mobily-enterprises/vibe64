@@ -6,7 +6,8 @@
 // when a person names them: the Visual identity and the UI masterclass pass; and the Master pass, which runs
 // the others in its order. Once a pass has completed, Genesis also offers its since-last run (passRuns below).
 // genesisPasses.integration.test.js checks them against the installed Genesis, sizes aside, or, for a Genesis
-// up to 1.10.41, against EARLIER_GENESIS_IDENTITY_PASS and EARLIER_GENESIS_MASTER_PASS.
+// up to 1.10.41, against EARLIER_GENESIS_IDENTITY_PASS and EARLIER_GENESIS_MASTER_PASS; the Master pass's order is
+// the installed Genesis's own there, and here only a stand-in's.
 const SIZE = Object.freeze({ files: 212, lines: 18450 });
 const sized = (label) => `${label} (212 files, 18,450 lines)`;
 const sinceBase = (title) => Object.freeze({

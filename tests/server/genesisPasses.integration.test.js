@@ -29,14 +29,19 @@ const LISTED = [...GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS];
 /**
  * The list and Master pass the installed Genesis gives: the fixture's, or, from a Genesis up to 1.10.41, which recommends
  * the Visual identity once a first working version exists and runs it in a Master pass that names none, the earlier ones.
- * Vibe64 runs the Visual identity only when a person names it from either.
+ * Vibe64 runs the Visual identity only when a person names it from either. The order the Master pass runs its passes in
+ * is the installed Genesis's own, as Genesis lists it (`order`, read with listGenesisPasses): the fixture holds which
+ * passes it runs, never their order, which Genesis changes (1.10.65 runs the Speed pass before the Quality pass).
  * @param {{ passes: { id: string, recommend: { when: string } }[] }} listed
+ * @param {string[]} order the Master pass's passes, in the order the installed Genesis lists them
  */
-function installedGenesis(listed) {
+function installedGenesis(listed, order) {
   const earlier = listed.passes.some(({ id, recommend }) => id === "identity-pass" && recommend.when === "first-version");
+  const master = earlier ? EARLIER_GENESIS_MASTER_PASS : GENESIS_MASTER_PASS;
+  assert.deepEqual([...order].sort(), [...master.passes].sort(), "the Master pass runs the passes the fixture names");
   return earlier
-    ? { passes: LISTED.map((pass) => pass.id === "identity-pass" ? EARLIER_GENESIS_IDENTITY_PASS : pass), master: EARLIER_GENESIS_MASTER_PASS }
-    : { passes: LISTED, master: GENESIS_MASTER_PASS };
+    ? { passes: LISTED.map((pass) => pass.id === "identity-pass" ? EARLIER_GENESIS_IDENTITY_PASS : pass), master: { ...master, passes: order } }
+    : { passes: LISTED, master: { ...master, passes: order } };
 }
 
 test("Passes read Genesis's own list for a fresh project: never run, then a recorded run with its runs, and the suggestions", async (t) => {
@@ -69,7 +74,7 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   assert.ok(Number.isSafeInteger(files) && files > 0 && Number.isSafeInteger(lines) && lines > 0, "the fresh project's own source");
   const size = `${files.toLocaleString("en-US")} files, ${lines.toLocaleString("en-US")} lines`;
   const resized = (runs) => runs.map((run) => run.files === undefined ? run : { ...run, label: run.label.replace(/\(.*\)$/u, `(${size})`), files, lines });
-  const genesis = installedGenesis(listed);
+  const genesis = installedGenesis(listed, listed.master.passes);
   assert.deepEqual(listed.passes.map(shape), genesis.passes.map((pass) => shape({ ...pass, runs: resized(pass.runs) })));
   assert.deepEqual(masterShape(listed.master), masterShape({ ...genesis.master, runs: resized(genesis.master.runs) }));
 
@@ -238,7 +243,8 @@ test("a project that declares an older genesis-compiler is served the Genesis Vi
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.unavailable, null, "the Genesis Vibe64 runs runs every pass, whatever the project declares");
   assert.deepEqual(result.passes.map(({ id }) => id), LISTED.map(({ id }) => id));
-  const genesis = installedGenesis(result);
+  // Genesis's own order, as the installed Genesis lists it for this project.
+  const genesis = installedGenesis(result, (await listGenesisPasses({ projectRoot: source })).master.passes);
   for (const pass of result.passes) {
     assert.equal(pass.unavailable, null, pass.id);
     assert.deepEqual(pass.runs.map(({ id }) => id), ["whole"], `${pass.id}, never completed, offers only its whole-app run`);
