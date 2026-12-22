@@ -255,6 +255,13 @@ session's work should be saved, it tells you to answer that session's Save
 question in its chat (`[1] Save this session's work? …`), or to press **Save**
 (see [Acts only you do, by your answer in the chat](ai-save-and-update.md#acts-only-you-do-by-your-answer-in-the-chat)).
 
+Publishing the packages is yours alone too, and so are a host's **Publish to
+Staging** and **Deploy to Production**: no tool of Colleague's does them, or
+asks for them. Press the button on their page, or answer **Yes** to the
+session's Main chat AI when it asks
+([Acts only you do](ai-save-and-update.md#acts-only-you-do-by-your-answer-in-the-chat)).
+Colleague can read their state and plans and explain them.
+
 ## Ask Colleague to coordinate
 
 For example: “Get the agent to implement password reset. Discuss its plan, let

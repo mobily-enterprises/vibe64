@@ -416,14 +416,6 @@ function createPublishingService({
     }));
   }
 
-  function requestPublish(input) {
-    return publishingResult(() => projectRuntime().orchestrator.requestPublish({
-      planHash: input.planHash,
-      targetIds: input.targetIds || [],
-      requestedBy: "assistant"
-    }));
-  }
-
   function dismissRequest() {
     return publishingResult(async () => ({ pendingConfirmation: await projectRuntime().confirmations.dismissRequest() }));
   }
@@ -444,6 +436,18 @@ function createPublishingService({
       targetIds: input.targetIds || [],
       acknowledged: input.acknowledged || [],
       actor: confirmingActor({ channel: context.channel, assistant: Boolean(context.colleague), user: input.vibe64User })
+    }));
+  }
+
+  /** The person's own typed yes to the AI's Publish the packages question (personActs.js), as Publish confirms it. */
+  function confirmAnswered(input, context) {
+    return publishingResult(() => projectRuntime().orchestrator.confirmAnswered({
+      asked: input.asked,
+      actor: confirmingActor({
+        channel: context.channel,
+        assistant: Boolean(context.colleague || context.orchestrator),
+        user: input.vibe64User
+      })
     }));
   }
 
@@ -581,10 +585,10 @@ function createPublishingService({
     runChecks,
     pushSavedWork,
     dryRun,
-    requestPublish,
     dismissRequest,
     openConfirmation,
     confirmRelease,
+    confirmAnswered,
     listHistory,
     readRelease,
     readLogs,

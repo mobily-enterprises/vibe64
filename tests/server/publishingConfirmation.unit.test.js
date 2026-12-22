@@ -36,8 +36,12 @@ test("confirmation actions accept only the person's own page requests", () => {
     assert.deepEqual(byId.get(id).channels, ["api"], `${id} is person-only`);
     assert.equal(byId.get(id).extensions.assistant, undefined, `${id} is no assistant tool`);
   }
-  assert.ok(byId.get(PUBLISHING_ACTIONS.PUBLISH_RUN).extensions.assistant, "the assistant may ask for the confirmation");
-  assert.deepEqual(byId.get(PUBLISHING_ACTIONS.PUBLISH_RUN).channels, VIBE64_COMMAND.channels, "the assistant asks through every channel");
+  // No assistant asks for a confirmation any more (the owner, 22 Dec 2026): the AI asks the person in the chat, and the
+  // person's own yes confirms through the answered action, which only their own request runs.
+  assert.equal(byId.has("vibe64.publication.publish.run"), false);
+  const answered = byId.get(PUBLISHING_ACTIONS.PUBLISH_ANSWERED);
+  assert.deepEqual(answered.channels, VIBE64_COMMAND.channels);
+  assert.deepEqual([answered.extensions.assistant, answered.extensions.vibe64.personOnly], [{ exclude: true }, true]);
 });
 
 test("an assistant request only waits for the person; it confirms nothing", async (t) => {

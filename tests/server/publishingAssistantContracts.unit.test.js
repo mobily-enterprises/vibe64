@@ -19,16 +19,18 @@ function shown(operation, value) {
 
 const SECRET_PATTERN = /npm_SECRET|BEGIN PRIVATE|\/home\/|keystore|passphrase-value|token-value/u;
 
-test("assistant tools are exactly the reading, preparing and asking operations", () => {
-  assert.deepEqual(PUBLISHING_ASSISTANT_OPERATIONS, ["state.read", "release.prepare", "plan.read", "dryrun.run", "publish.run", "history.list", "logs.read"]);
+test("assistant tools are exactly the reading and preparing operations: none publishes or asks to", () => {
+  assert.deepEqual(PUBLISHING_ASSISTANT_OPERATIONS, ["state.read", "release.prepare", "plan.read", "dryrun.run", "history.list", "logs.read"]);
   const actions = createPublishingActions({ publishing: new Proxy({}, { get: () => () => ({ ok: true }) }) });
-  const tools = actions.filter((action) => action.extensions.assistant).map((action) => action.id).sort();
+  const tools = actions.filter((action) => action.extensions.assistant && !action.extensions.assistant.exclude).map((action) => action.id).sort();
   assert.deepEqual(tools, [
     PUBLISHING_ACTIONS.DRYRUN_RUN, PUBLISHING_ACTIONS.HISTORY_LIST, PUBLISHING_ACTIONS.LOGS_READ, PUBLISHING_ACTIONS.PLAN_READ,
-    PUBLISHING_ACTIONS.PUBLISH_RUN, PUBLISHING_ACTIONS.RELEASE_PREPARE, PUBLISHING_ACTIONS.STATE_READ
+    PUBLISHING_ACTIONS.RELEASE_PREPARE, PUBLISHING_ACTIONS.STATE_READ
   ].sort());
-  assert.match(publishingTool("publish.run").description, /only opens Vibe64's own confirmation/u);
-  assert.match(publishingTool("publish.run").description, /never a confirmation/u);
+  assert.equal(actions.find((action) => action.id === PUBLISHING_ACTIONS.PUBLISH_ANSWERED).extensions.assistant.exclude, true,
+    "the person's answer is never a tool");
+  assert.throws(() => publishingTool("publish.run"));
+  assert.match(publishingTool("plan.read").description, /No tool of yours publishes: only the person does/u);
   assert.throws(() => publishingTool("release.confirm"));
 });
 
@@ -84,7 +86,7 @@ test("plan.read and history expose the plan and proof, not where keys or files l
 });
 
 test("failures reach the assistant as a code and a plain message", () => {
-  const output = shown("publish.run", { ok: false, code: "VIBE64_PUBLISH_CONFIRMATION_PLAN_CHANGED", error: "The plan changed since you reviewed it." });
+  const output = shown("dryrun.run", { ok: false, code: "VIBE64_PUBLISH_CONFIRMATION_PLAN_CHANGED", error: "The plan changed since you reviewed it." });
   assert.deepEqual(output, { ok: false, code: "VIBE64_PUBLISH_CONFIRMATION_PLAN_CHANGED", error: "The plan changed since you reviewed it." });
   const prepared = shown("release.prepare", { ok: true, packages: [{ id: "sdk", previousVersion: "1.1.0", version: "1.2.0", files: ["package.json", "CHANGELOG.md"] }], next: "Review and Save." });
   assert.equal(prepared.packages[0].files, "package.json, CHANGELOG.md");

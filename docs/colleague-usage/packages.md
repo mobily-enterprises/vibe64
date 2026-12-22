@@ -124,12 +124,32 @@ short message at the bottom of the page.
 ### Colleague and publishing
 
 Colleague can read the Packages page's state, suggest and write a version bump into
-the session, read the plan and preflight, start a dry run, read history and
-logs, and **ask** to publish. Asking only shows a banner, **Your Colleague asked
-to publish plan …**, with **Review** and **Dismiss**; **Review** opens the same
-confirmation for the targets Colleague asked about. Only your **Publish** press publishes. Colleague never sees a
-token, key, passphrase or file path, and cannot add accounts, unlock keys,
-accept a licence or confirm.
+the session, read the plan and preflight, start a dry run, and read history and
+logs. It never publishes, and no longer asks to: publishing is yours alone.
+Colleague never sees a token, key, passphrase or file path, and cannot add
+accounts, unlock keys, accept a licence or confirm.
+
+### Publishing by your answer in the chat
+
+You publish with **Publish** here, or with your own answer in the session's
+Main chat. When a release is due, the AI ends its reply with
+`[1] Publish the packages? sdk 1.2.0 and py 1.2.0, to npm and PyPI.`, naming
+each package and its version, and your reply starting **Yes** publishes the
+current plan of every target as you, with every check **Publish** makes. The
+AI's next turn says how it went: the release started (its packages, versions,
+targets and saved commit), or why it didn't. A yes publishes nothing, and the
+answer says why, when:
+
+- preflight stops the release (for example the saved work isn't pushed): fix
+  it first;
+- preflight needs your acknowledgement (for example **Tools since the last
+  release**): only this page takes it, so open **Packages**, tick it and press
+  **Publish**;
+- the question named other versions than the plan's: the AI asks again with
+  the plan's.
+
+Only the message you type counts: a message Colleague or another agent sends
+for you never publishes. Follow the release here, in History.
 
 After you press **Publish**, ask Colleague “Tell me when the release is published”
 or “Tell me if it fails”. It watches the project's latest release (not dry

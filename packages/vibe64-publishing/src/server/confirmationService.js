@@ -1,8 +1,9 @@
-// Irreversible publishing runs only after the person confirms the exact plan in
-// Vibe64's own Packages page. An assistant can ask for that confirmation (it then
-// appears on the page as a pending request), but it can never open or redeem
-// one: confirmations come only from the person's own request on the "api"
-// channel. Tokens are never stored; the record keeps their hash.
+// Irreversible publishing runs only after the person confirms the exact plan:
+// with Publish on Vibe64's own Packages page, or with their own typed yes to the
+// Main chat AI's question (releaseOrchestrator.js confirmAnswered, the owner,
+// 22 Dec 2026). No assistant opens or redeems a confirmation: they come only
+// from the person's own request on the "api" channel. Tokens are never stored;
+// the record keeps their hash.
 import path from "node:path";
 
 import {

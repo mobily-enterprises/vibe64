@@ -6607,8 +6607,22 @@ the Main chat's send (sessionMessages.js `sendMainChatMessage`) passes the
 person's own action context only for their own request (`personTyped`: channel
 `api`, never Colleague's in-app tools or MCP door), and the terminals' send
 (`answeringPersonActs`) runs each act as that person, Save through Save's own
-actions and a host's acts through the action each names, then tells the AI
+actions and the others through the action each names, then tells the AI
 what each did with the message. `personActs.unit.test.js`.
+
+Each act's action is a `PERSON_ACT` ([actionContext.js](../../../packages/vibe64-core/src/server/actionContext.js)):
+the action policy runs it only for the person's own request (`personTyped`),
+whatever access another caller acts with, and none is an assistant tool
+(`personActTools.unit.test.js` reads every catalogue's tools). Publishing the
+packages is the Packages page's own
+([publishingActions.js](../../../packages/vibe64-publishing/src/server/publishingActions.js)
+`vibe64.publishing.publish.answered`, which a host's publishing registers in
+its place): the yes confirms the current plan of every target as the person,
+with Publish's checks, and leaves to the page a release preflight stops, one
+that needs the person's acknowledgement, and one whose versions the question
+didn't name ([answeredRelease.js](../../../packages/vibe64-packaging/src/server/release/answeredRelease.js)).
+No assistant asks for a publish confirmation any more: the AI's question is
+the request.
 
 ## Refused automatic steps
 

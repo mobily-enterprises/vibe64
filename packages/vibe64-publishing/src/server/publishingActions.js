@@ -1,9 +1,10 @@
-import { PROJECT_OPERATION } from "@local/vibe64-core/server/actionContext";
+import { NOT_A_TOOL, PERSON_ACT, PROJECT_OPERATION } from "@local/vibe64-core/server/actionContext";
 
 import { publishingTool } from "./assistantContracts.js";
 import {
   publishingAccountAddInput,
   publishingAccountInput,
+  publishingAnswerInput,
   publishingConfirmInput,
   publishingHistoryInput,
   publishingLicenceAcceptInput,
@@ -34,10 +35,12 @@ const PUBLISHING_ACTIONS = Object.freeze({
   CHECKS_RUN: "vibe64.publication.checks.run",
   BASELINE_PUSH: "vibe64.publication.baseline.push",
   DRYRUN_RUN: "vibe64.publication.dryrun.run",
-  PUBLISH_RUN: "vibe64.publication.publish.run",
   CONFIRMATION_DISMISS: "vibe64.publication.confirmation.dismiss",
   CONFIRMATION_OPEN: "vibe64.publication.confirmation.open",
   RELEASE_CONFIRM: "vibe64.publication.release.confirm",
+  // The person's own typed yes to the AI's Publish the packages question (personActs.js PERSON_ACTS names it), as their
+  // Publish: a host's own publishing registers the same id in its place.
+  PUBLISH_ANSWERED: "vibe64.publishing.publish.answered",
   HISTORY_LIST: "vibe64.publication.history.list",
   RELEASE_READ: "vibe64.publication.release.read",
   LOGS_READ: "vibe64.publication.logs.read",
@@ -144,13 +147,6 @@ function createPublishingActions({ publishing }) {
     }),
     Object.freeze({
       ...VIBE64_COMMAND,
-      id: PUBLISHING_ACTIONS.PUBLISH_RUN,
-      input: publishingPlanHashInput,
-      extensions: { assistant: publishingTool("publish.run"), vibe64: PROJECT_OPERATION },
-      execute: (input) => publishing.requestPublish(input)
-    }),
-    Object.freeze({
-      ...VIBE64_COMMAND,
       id: PUBLISHING_ACTIONS.CONFIRMATION_DISMISS,
       input: publishingStateInput,
       channels: PERSON_ONLY,
@@ -172,6 +168,13 @@ function createPublishingActions({ publishing }) {
       channels: PERSON_ONLY,
       extensions: { vibe64: PROJECT_OPERATION },
       execute: (input, context) => publishing.confirmRelease(input, context)
+    }),
+    Object.freeze({
+      ...VIBE64_COMMAND,
+      id: PUBLISHING_ACTIONS.PUBLISH_ANSWERED,
+      input: publishingAnswerInput,
+      extensions: { ...NOT_A_TOOL, vibe64: { ...PROJECT_OPERATION, ...PERSON_ACT } },
+      execute: (input, context) => publishing.confirmAnswered(input, context)
     }),
     Object.freeze({
       ...VIBE64_QUERY,

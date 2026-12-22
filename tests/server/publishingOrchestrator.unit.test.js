@@ -246,6 +246,37 @@ test("the page and preflight judge a phone install key and its recovery kit the 
   assert.equal((await orchestrator.plan({ targetIds: [phone.id] })).preflight.checks.find(({ id }) => id === "phone-install-key").ok, true);
 });
 
+// The owner, 22 Dec 2026: the person's own typed yes to the AI's `[1] Publish the packages? <each package and its
+// version>` publishes, as them, with the Packages page's checks; what needs the page, it leaves to the page.
+test("the person's typed yes publishes the current plan as them, and leaves to the Packages page what a yes can't confirm", async (t) => {
+  const { orchestrator, calls, baseline, runtimeRoot } = await fixture(t);
+  const ASKED = "sdk 1.2.0 and py 1.2.0, to npm, GitHub Releases and PyPI.";
+  await assert.rejects(orchestrator.confirmAnswered({ asked: ASKED, actor: { kind: "assistant", id: "assistant" } }),
+    { code: "VIBE64_PUBLISH_CONFIRMATION_NOT_PERSON" });
+  // A yes to other versions than the plan's publishes nothing, and says which the plan has.
+  await assert.rejects(orchestrator.confirmAnswered({ asked: "sdk 1.1.0 and py 1.2.0.", actor: PERSON }),
+    { code: "VIBE64_PUBLISH_ANSWER_VERSIONS", message: /sdk 1\.2\.0/u });
+  // What stops the release, and what needs the person's acknowledgement, is named; neither is a yes's to give.
+  baseline.pushed = false;
+  await assert.rejects(orchestrator.confirmAnswered({ asked: ASKED, actor: PERSON }),
+    { code: "VIBE64_PUBLISH_PREFLIGHT_BLOCKED", message: /Push the saved baseline before releasing\./u });
+  baseline.pushed = true;
+  await createReleaseHistoryStore({ runtimeRoot }).create({ kind: "release", status: "succeeded", toolchain: { node: "0.0.1-earlier" }, targets: {} });
+  await assert.rejects(orchestrator.confirmAnswered({ asked: ASKED, actor: PERSON }),
+    { code: "VIBE64_PUBLISH_PREFLIGHT_UNACKNOWLEDGED", message: /Tools since the last release: Changed since the last release: node 0\.0\.1-earlier/u });
+  assert.deepEqual([calls.builds, calls.publishes], [[], []]);
+  assert.equal((await orchestrator.listHistory({ limit: 10 })).length, 1, "nothing was confirmed");
+
+  const fresh = await fixture(t);
+  const started = await fresh.orchestrator.confirmAnswered({ asked: ASKED, actor: PERSON });
+  assert.match(started.message, /^Publish the packages started: /u);
+  for (const part of ["sdk 1.2.0", "py 1.2.0", "commit ccccccc"]) assert.ok(started.message.includes(part), started.message);
+  await fresh.orchestrator.settle(started.releaseId);
+  assert.deepEqual(fresh.calls.publishes.map(({ id }) => id).sort(), ["py-pypi", "sdk-github-releases", "sdk-npm"]);
+  const record = await fresh.orchestrator.readRelease(started.releaseId);
+  assert.deepEqual([record.status, record.confirmedBy, record.planHash], ["succeeded", "ada", (await fresh.orchestrator.plan()).planHash]);
+});
+
 test("an assistant can only ask; the person confirms the exact current plan", async (t) => {
   const { orchestrator, calls, targets, confirmations } = await fixture(t);
   const subset = await orchestrator.plan({ targetIds: ["sdk-npm"] });

@@ -1,5 +1,7 @@
 import {
   UNFINISHED_RELEASE_STATUSES,
+  answeredReleaseMessage,
+  assertAnswerAllowsRelease,
   assertPreflightAllowsRelease,
   createPublishPlan,
   isReleaseVersion,
@@ -465,7 +467,32 @@ function createReleaseOrchestrator({
   async function confirmRelease({ planHash, token, targetIds = [], acknowledged = [], actor }) {
     const current = await requireCurrentPlan({ planHash, targetIds, acknowledged });
     assertPreflightAllowsRelease(current.preflight, acknowledged);
-    const redeemed = await confirmations.redeem({ planHash: current.planHash, token, actor });
+    return release(current, await confirmations.redeem({ planHash: current.planHash, token, actor }));
+  }
+
+  /**
+   * The person's own typed yes to the AI's `[1] Publish the packages? <each package and its version>` (the owner,
+   * 22 Dec 2026): the current plan of every target, confirmed as the person with the Packages page's checks and
+   * released as its Publish releases it, once the answer can confirm it (assertAnswerAllowsRelease); what it started,
+   * in words for the AI.
+   * @param {{ asked?: string, actor: { kind: string, id: string } }} input
+   */
+  async function confirmAnswered({ asked = "", actor }) {
+    if (actor?.kind !== "person") {
+      throw publishingError(
+        `Only the person can confirm publishing: their own yes in the chat, or Publish on the ${PACKAGES_PAGE} page.`,
+        "VIBE64_PUBLISH_CONFIRMATION_NOT_PERSON"
+      );
+    }
+    const current = await plan();
+    assertAnswerAllowsRelease(current, asked, PACKAGES_PAGE);
+    const { token } = await confirmations.open({ planHash: current.planHash, actor });
+    const started = await release(current, await confirmations.redeem({ planHash: current.planHash, token, actor }));
+    return { ...started, message: answeredReleaseMessage(current, PACKAGES_PAGE) };
+  }
+
+  /** A confirmed plan's release, recorded (an unfinished one of the same plan resumed), then run in the background. */
+  async function release(current, redeemed) {
     const unfinished = (await history.list({ limit: Infinity })).map(runs.interruptedOr)
       .find((record) =>
         record.kind === "release" && record.planHash === current.planHash && UNFINISHED_RELEASE_STATUSES.includes(record.status));
@@ -516,6 +543,7 @@ function createReleaseOrchestrator({
   }
 
   return Object.freeze({
+    confirmAnswered,
     confirmRelease,
     dryRun,
     listHistory,

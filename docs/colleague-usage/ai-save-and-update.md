@@ -148,8 +148,9 @@ a message Colleague or another agent sends for you, another session's, or the
 AI's own never does any of these acts, whatever it says. The **Save**,
 **Publish to staging** and **Deploy** buttons stay, as your own act too. Where
 an act needs a choice its page asks for (Production's sizes, a Staging publish
-that migrates the live database), the answer says so and the page is where
-you choose.
+that migrates the live database, a package release that needs your
+acknowledgement), the answer says so and the page is where you choose.
+Publishing the packages by your answer is in [Packages](packages.md).
 
 ## What the AI's Git does with your GitHub sign-in
 

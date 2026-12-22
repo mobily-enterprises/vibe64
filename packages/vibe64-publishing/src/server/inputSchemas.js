@@ -38,6 +38,8 @@ const publishingConfirmInput = validator({
   targetIds: ids,
   acknowledged: ids
 });
+// The AI's words after the opening of the question the person's typed yes answered (personActs.js).
+const publishingAnswerInput = validator({ asked: text(4000, true) });
 const publishingReleaseInput = validator({ releaseId: { type: "string", noTrim: false, required: true, minLength: 10, maxLength: 40 } });
 const publishingHistoryInput = validator({ limit: { type: "integer", required: false, min: 1, max: 100 } });
 const publishingPassphraseInput = validator({
@@ -62,6 +64,7 @@ const publishingShareInput = validator({
 export {
   publishingAccountAddInput,
   publishingAccountInput,
+  publishingAnswerInput,
   publishingConfirmInput,
   publishingHistoryInput,
   publishingLicenceAcceptInput,
