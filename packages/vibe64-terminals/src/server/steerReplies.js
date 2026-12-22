@@ -19,7 +19,7 @@ const NAMEABLE_MESSAGE_ID = /^[A-Za-z0-9._:-]{1,128}$/u;
 function steerReplyLine(messageId) {
   const to = NAMEABLE_MESSAGE_ID.test(messageId) ? `--to ${messageId} ` : "";
   return `[Vibe64: answer this message now with \`vibe64-helper reply ${to}"<your answer>"\`, in plain words: the person ` +
-    "sees that reply in the chat, and your other updates stay folded. Then carry on.]";
+    "sees that reply in the chat, and your other updates stay folded. Then carry on, without saying it again at the end.]";
 }
 
 /**

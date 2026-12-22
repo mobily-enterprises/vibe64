@@ -381,3 +381,26 @@ test("a plan's next step refused because its engine resumed the plan's own turn 
   await f.service.afterTurn("session-1", end("turn-1"), f.context);
   assert.equal(f.sends.length, 2, "an end published again decides nothing twice");
 });
+
+// 22 Dec 2026, mercbot-online's "better builder OG": an Auto chat's Junior, working with no plan, reported handoff, then
+// the person's questions joined its running turn as steers, which threw the report away (item 31), and the turn ended
+// answering them. With no plan to go on with, the request ended "The implementation turn ended without reporting how
+// far it got. Send a message to go on." and the chat read "Stopped before it finished.", though the work was done. A
+// steered turn that ends without a newer report keeps the one it made.
+test("an Auto turn with no plan that reported, then answered the person's steers, ends with its report, not as unfinished", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "junior", reason: "implementation" }) });
+  await f.service.send("session-1", request, f.context);
+  assert.deepEqual([f.state().resolvedMode, f.state().stage, f.state().workflow], ["junior", "implementation", true]);
+  await reportOutcome(f, "handoff");
+  f.agent.sessionState = running(f.state().turnId);
+  f.deliverNextAs({ deliveryMode: "steer", turnId: f.state().turnId });
+  await f.service.send("session-1", steer, f.context);
+  const sent = f.sends.length;
+  f.agent.sessionState = idle;
+  await f.service.afterTurn("session-1", end(f.state().turnId), f.context);
+  assert.equal(f.state().status, "complete");
+  assert.equal(f.state().error, undefined, "no unfinished turn");
+  assert.notEqual(assistantRoutingStatusLabel(f.state()), "Stopped before it finished.");
+  assert.equal(f.sends.length, sent, "nothing more is sent: the report was handoff");
+});

@@ -85,7 +85,7 @@ function joinSteering(request, input, steeredTurnId, result, serverRunId) {
   const undecided = request.status === "working" && request.delivery === "accepted";
   if (persons && undecided && decidedStep(request)) return;
   // A report the steer made stale: a turn that then ends without another goes on with its step (afterTurn, item 31).
-  if (request.outcome) request.reportSteered = request.outcome.turnId;
+  if (request.outcome) Object.assign(request, { reportSteered: request.outcome.turnId, steeredOutcome: request.outcome });
   delete request.outcome;
   // Its turn ended unfinished (why in its error, or asking the person) as the steer started its own turn: a resume a
   // restart refused because this message was starting (assistantRoutingInterruptions.js), a refused step.

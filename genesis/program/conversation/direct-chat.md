@@ -183,7 +183,12 @@ AI's report"); a turn that carries the plan leaves the plan waiting for the
 person with that reason (`waiting` kind `ended`), and any other request ends with it as its error, "Send a message to go
 on."; a direct chat's implementation turn that ends without reporting is an
 ordinary reply that nothing follows (`afterTurn` in
-`assistantRoutingOutcomes.js`).
+`assistantRoutingOutcomes.js`). A turn working no plan, whose report a steer
+made stale and which made no newer one, keeps that report (`keptSteeredReport`,
+22 Dec 2026: an Auto chat's finished turn, after answering the person's
+questions, ended "without reporting" and its chat read "Stopped before it
+finished."). The steer's reply line asks the AI not to say its answer again at
+the turn's end, which showed it twice (`steerReplyLine`).
 
 Claude reads a steer only when its running tool call returns, and the steer's
 label says the person sent it. JSKIT's native Claude turn owes

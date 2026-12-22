@@ -37,7 +37,8 @@ test("a person's steer reaches the AI with one added line naming it and the repl
   assert.equal(sent.displayMessage, "Use blue buttons", "the person's bubble shows only what they typed");
   assert.equal(sent.turnMetadata.replyRequested, true);
   assert.match(steerReplyLine("steer-1"), /`vibe64-helper reply --to steer-1 "<your answer>"`/);
-  assert.match(steerReplyLine("steer-1"), /Then carry on\.\]$/);
+  // The reply is the answer: said again at the turn's end, it showed twice (22 Dec 2026, mercbot-online).
+  assert.match(steerReplyLine("steer-1"), /Then carry on, without saying it again at the end\.\]$/);
   // The steering list keeps the typed words too.
   assert.deepEqual(f.state().steering.map(({ text }) => text), ["Use blue buttons"]);
 });

@@ -299,6 +299,16 @@ const steeredContinue = (state, plan) => ({
 });
 
 /**
+ * The report a turn made before the person's steers made it stale (joinSteering), when nothing goes on with its step: a
+ * turn working no plan that answered them and made no newer report keeps it (22 Dec 2026: an Auto chat's finished turn
+ * answered questions after its handoff and ended "The implementation turn ended without reporting how far it got.").
+ */
+function keptSteeredReport(state, run, works) {
+  return !works && !state.stopped && run.state === "completed" && state.steeredOutcome?.turnId === state.turnId
+    ? state.steeredOutcome : null;
+}
+
+/**
  * What follows a workflow turn: the outcome its agent reports, the next automatic step, and the
  * reconciliation of a request that a restart interrupted.
  * @param {object} dependencies
@@ -633,7 +643,7 @@ function createAssistantRoutingOutcomes({
       // goes on (goesOn) runs the check again, unless the person paused the plan: then it ended without a result.
       if (assistantRunsWholeChecks(state) && works) {
         const reported = !state.stopped && run.state === "completed" && outcome?.turnId === state.turnId ? outcome : null;
-        delete state.reportSteered;
+        delete state.reportSteered; delete state.steeredOutcome;
         if (goesOn && !paused) checking = await planChecks.beginPlanCheck(context, state);
         else completed = await planChecks.checkTurnEnded(context, state, reported);
         return;
@@ -659,7 +669,8 @@ function createAssistantRoutingOutcomes({
       }
       // Its step goes on with a turn that reads the steer, the step as prepared (a refused step's next stage included).
       if (goesOn) outcome = steeredContinue(state, plan);
-      delete state.reportSteered;
+      outcome ||= keptSteeredReport(state, run, works);
+      delete state.reportSteered; delete state.steeredOutcome;
       if (state.stopped || run.state !== "completed" || !outcome || outcome.turnId !== state.turnId ||
           (plan?.revision || null) !== outcome.planRevision || (plan?.progressRevision || null) !== outcome.progressRevision) {
         // A turn of the plan that ended without finishing leaves the plan waiting for the person, saying which way: their
