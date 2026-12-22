@@ -10,6 +10,9 @@ import { parseGitInvocation } from "./gitInvocation.js";
 /** @typedef {typeof import("@local/vibe64-execution/server").runVibe64Command} RunVibe64Command */
 
 const CODEX_GIT_COMMAND_TIMEOUT_MS = 30_000;
+// How much longer than the command's budget a git client waits for its answer once connected, before it reports the
+// answer lost: the editor's own cleanup and reply fit in it, and a stuck editor never holds the agent's shell for good.
+const CODEX_GIT_COMMAND_CLIENT_MARGIN_MS = 5_000;
 const CODEX_LOCAL_GIT_OPERATIONS = new Set([
   "add",
   "am",
@@ -437,6 +440,7 @@ function logGitCommandResult(logger, result = {}, fields = {}) {
 
 export {
   actorCredentialKey,
+  CODEX_GIT_COMMAND_CLIENT_MARGIN_MS,
   CODEX_GIT_COMMAND_TIMEOUT_MS,
   commandOutput,
   commandResultPayload,

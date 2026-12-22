@@ -98,6 +98,7 @@ function serviceForSession(session = {}, {
   env = process.env,
   logger = silentLogger,
   metadataReads = null,
+  storeReads = null,
   now,
   currentProjectSlug = () => "",
   readCurrentProject,
@@ -122,8 +123,15 @@ function serviceForSession(session = {}, {
           },
           async readMetadataValue(sessionId, name) {
             assert.equal(sessionId, session.sessionId);
+            storeReads?.push("readMetadataValue");
             metadataReads?.push(name);
             return session.metadata?.[name] || "";
+          },
+          async readMetadataValues(sessionId, names) {
+            assert.equal(sessionId, session.sessionId);
+            storeReads?.push("readMetadataValues");
+            metadataReads?.push(...names);
+            return Object.fromEntries(names.map((name) => [name, session.metadata?.[name] || ""]));
           },
           async writeMetadataValue(sessionId, name, value) {
             assert.equal(sessionId, session.sessionId);
@@ -131,6 +139,7 @@ function serviceForSession(session = {}, {
           },
           async readSessionSourceDescriptor(sessionId) {
             assert.equal(sessionId, session.sessionId);
+            storeReads?.push("readSessionSourceDescriptor");
             return {
               metadata: Object.fromEntries(
                 SESSION_SOURCE_DESCRIPTOR_METADATA_NAMES.map((name) => [

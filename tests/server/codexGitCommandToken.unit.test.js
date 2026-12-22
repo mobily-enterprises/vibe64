@@ -55,6 +55,9 @@ function serviceForSession(session, runGatewayCommand, options = {}) {
           async readMetadataValue(_sessionId, name) {
             return session.metadata[name] || "";
           },
+          async readMetadataValues(_sessionId, names) {
+            return Object.fromEntries(names.map((name) => [name, session.metadata[name] || ""]));
+          },
           async writeMetadataValue(_sessionId, name, value) {
             session.metadata[name] = value;
           },

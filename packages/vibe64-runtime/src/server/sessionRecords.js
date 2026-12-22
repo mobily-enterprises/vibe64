@@ -396,6 +396,21 @@ function createSessionRecords({
     });
   }
 
+  /**
+   * Several metadata values under one readability check, read fresh each call.
+   * @param {string} sessionId
+   * @param {string[]} names
+   * @returns {Promise<Record<string, string>>} each name's value, "" when unset
+   */
+  async function readMetadataValues(sessionId, names) {
+    return archiveAccess.withReadableSessionPaths(sessionId, async (sessionPaths) => Object.fromEntries(
+      await Promise.all(names.map(async (name) => [
+        name,
+        toText(await readTextIfExists(metadataFilePath(sessionPaths, name)))
+      ]))
+    ));
+  }
+
   async function deleteMetadataValue(sessionId, name) {
     assertMutableMetadataName(name);
     let removed = false;
@@ -650,6 +665,7 @@ function createSessionRecords({
     readManifest,
     readMetadata,
     readMetadataValue,
+    readMetadataValues,
     readSession,
     readSessionForRenewal,
     readSessionChange,

@@ -2065,6 +2065,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/gitPushCheck.js`
 - `packages/vibe64-terminals/src/server/gitPushCheckHooks/pre-push`
 - `packages/vibe64-terminals/src/server/codexGitCommandWrappers.js`
+- `packages/vibe64-terminals/src/server/codexGitCommandClient.c`
 - `packages/vibe64-terminals/src/server/githubTokenGit.js`
 - `packages/vibe64-terminals/src/server/unixJsonCommand.js`
 - `packages/vibe64-execution/src/server/sessionPeer.js`
@@ -5052,8 +5053,10 @@ capability, not a Staging Integrations screen or an active-release selector.
 The caller must still select and coordinate the active release.
 
 A local Git command is real Git in the session, so its stdin, stdout, stderr,
-terminal, signals and exit status are Git's own (the wrapper becomes Git through
-`process.execve`). For gh and Git that reaches GitHub, which run in the editor,
+terminal, signals and exit status are Git's own (the session's `git`, a native
+client or its Node fallback, becomes Git through `execve`:
+`codexGitCommandClient.c`, `codexGitCommandWrappers.js`). For gh and Git that
+reaches GitHub, which run in the editor,
 the managed boundary preserves stdout and stderr bytes, including
 NUL-delimited filenames, binary data, and leading or trailing whitespace. Capture
 does not trim either stream. The existing base64 output encoding carries bytes
@@ -5068,9 +5071,11 @@ credential lookup and the requested command; a local Git command has the editor'
 placement and identity answer within it, then no limit of Vibe64's. The command service deducts elapsed preparation and lookup
 time before each gateway call and refuses to start the next call after expiry.
 The existing execution gateway owns termination and verified cleanup; admission
-and cleanup can extend wall-clock response time. The Unix socket wrapper limits
-connection establishment to the existing two-second health budget, with no
-competing response-inactivity timeout. An executor timeout stays a timeout,
+and cleanup can extend wall-clock response time. The Unix socket clients limit
+connection establishment to the existing two-second health budget and, once
+connected, wait for the answer at most the thirty-second budget plus a
+five-second margin (`CODEX_GIT_COMMAND_CLIENT_MARGIN_MS`), then report the
+response lost; that bounds a stuck editor and raises no limit. An executor timeout stays a timeout,
 including during credential lookup. Missing control preserves its transport
 errno, stale identity remains distinct, and a lost connected response explicitly
 leaves the command outcome unknown. No command is retried automatically. Timeout

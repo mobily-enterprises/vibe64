@@ -550,6 +550,10 @@ for (const writeMethod of ["writeMetadataValue", "writeMetadataValueForRenewal"]
         await store[writeMethod]("switching", "assistant_selection", next);
         assert.deepEqual(observed, { assistant_selection: previous });
         assert.equal(await store.readMetadataValue("switching", "assistant_selection"), next);
+        assert.deepEqual(await store.readMetadataValues("switching", ["assistant_selection", "unset_name"]), {
+          assistant_selection: next,
+          unset_name: ""
+        });
         assert.deepEqual(await fs.readdir(metadataRoot), ["assistant_selection"]);
       } finally {
         write.mock.restore();
@@ -1107,6 +1111,7 @@ test("renewal records are private to explicit store APIs", async () => {
       () => store.readManifest(fixture.successorSessionId),
       () => store.readMetadata(fixture.successorSessionId),
       () => store.readMetadataValue(fixture.successorSessionId, "renewal_id"),
+      () => store.readMetadataValues(fixture.successorSessionId, ["renewal_id"]),
       () => store.readSessionSourceDescriptor(fixture.successorSessionId),
       () => store.readArtifact(fixture.successorSessionId, "composer/draft.json"),
       () => store.readAgentRun(fixture.successorSessionId, "codex"),

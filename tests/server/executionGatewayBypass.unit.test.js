@@ -36,6 +36,9 @@ const DIRECT_EXECUTION_ALLOWLIST = new Map([
   ["packages/vibe64-genesis/src/server/index.js", {
     "command starter import": { count: 1, reason: "Genesis starts its own fixed commands (Git above all) with the starter Vibe64 hands it, spawnCommand, so they start where the process's other commands do and never fork the editor's heap; it started them itself before, outside the gateway as now." }
   }],
+  ["packages/vibe64-terminals/src/server/codexGitCommandWrappers.js", {
+    "command starter import": { count: 1, reason: "The editor builds its native git client with the C compiler (cc --version, cc, and the built client asked its key), in the editor and never in a session: it compiles the editor's own fixed source and generated header, never session input." }
+  }],
   ["packages/vibe64-terminals/src/server/sessionWorkOperationCommand.js", {
     "command starter import": { count: 1, reason: "The session work child is its own process, started through the gateway in the session's execution scope; it runs its stage's fixed Git commands itself, each in its own process group." }
   }]

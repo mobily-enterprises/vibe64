@@ -167,15 +167,10 @@ async function readGitCommandSession(project, sessionId = "") {
   const store = await project.createSessionStore({
     sessionId
   });
-  const [
-    sourceDescriptor,
-    metadataEntries
-  ] = await Promise.all([
+  // The actor and source values are read under one readability check, fresh on every call.
+  const [sourceDescriptor, metadataValues] = await Promise.all([
     store.readSessionSourceDescriptor(sessionId),
-    Promise.all(CODEX_GIT_COMMAND_METADATA_NAMES.map(async (name) => [
-      name,
-      await store.readMetadataValue(sessionId, name)
-    ]))
+    store.readMetadataValues(sessionId, CODEX_GIT_COMMAND_METADATA_NAMES)
   ]);
   return {
     ...sourceDescriptor,
@@ -183,7 +178,7 @@ async function readGitCommandSession(project, sessionId = "") {
     sessionId,
     metadata: {
       ...(sourceDescriptor?.metadata || {}),
-      ...Object.fromEntries(metadataEntries)
+      ...metadataValues
     }
   };
 }
@@ -789,7 +784,7 @@ async function prepareCodexGitCommand({
     env
   });
   const options = { env, sessionId: normalizedSessionId, stateRoot };
-  await writeWrappers(options);
+  await writeWrappers({ ...options, logger: commandService.logger });
   const socketPath = commandSocketHostPath(options);
   const server = await commandServers.ensure({ commandService, sessionId: normalizedSessionId, socketPath });
   await writeControlFile(options, server);

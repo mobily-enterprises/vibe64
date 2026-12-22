@@ -1,14 +1,18 @@
 // The git and gh wrappers an agent session gets: their folder, script and environment.
 
-import { mkdir } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { chmod, copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   agentControlEnvironmentIdentitySource,
   agentControlFilePath,
   normalizeText,
   writeAgentControlFile
 } from "@local/vibe64-execution/server";
+import { execFileCommand } from "@local/vibe64-execution/server/commandSpawner";
 import { codexAttachmentHostRoot } from "@local/vibe64-runtime/server/codexAttachmentPaths";
+import { CODEX_GIT_COMMAND_CLIENT_MARGIN_MS, CODEX_GIT_COMMAND_TIMEOUT_MS } from "./codexGitCommandOperations.js";
 import { CODEX_GIT_COMMAND_FORWARDED_ENV_NAMES } from "./codexGitCommandPlaces.js";
 import { CODEX_GIT_COMMAND_PROGRAM_ENV_NAMES } from "./codexGitCommandToken.js";
 import { writeExecutableFileIfChanged } from "./writeExecutableFileIfChanged.js";
@@ -20,6 +24,25 @@ const CODEX_GIT_COMMAND_DIR_NAME = "codex-git-command";
 const CODEX_GIT_COMMAND_WRAPPER_NAMES = Object.freeze(["git", "gh", "vibe64-github"]);
 
 const CODEX_GIT_COMMAND_HEALTH_TIMEOUT_MS = 2000;
+// How long both clients wait for the answer once connected: the command's budget and its margin. Past it they report
+// the answer lost, as when the connection closes; tests build clients with a smaller one.
+const CODEX_GIT_COMMAND_RESPONSE_DEADLINE_MS = CODEX_GIT_COMMAND_TIMEOUT_MS + CODEX_GIT_COMMAND_CLIENT_MARGIN_MS;
+
+// The refusals both clients write before the editor is asked.
+const UNSUPPORTED_COMMAND_MESSAGE = "Codex git command wrapper was invoked with an unsupported command.";
+const IDENTITY_UNAVAILABLE_MESSAGE = "vibe64_agent_control_unavailable: Managed Git control identity is unavailable. "
+  + "The requested command was not submitted. Reconnect the assistant.";
+// What the wrapper sends of the command's own environment.
+const REQUEST_ENV_NAMES = Object.freeze([...CODEX_GIT_COMMAND_FORWARDED_ENV_NAMES, ...CODEX_GIT_COMMAND_PROGRAM_ENV_NAMES]);
+
+// The native git client's source, and the C compiler's limit on building it.
+const NATIVE_CLIENT_SOURCE_PATH = fileURLToPath(new URL("./codexGitCommandClient.c", import.meta.url));
+const NATIVE_CLIENT_HEADER_NAME = "codexGitCommandClient.h";
+const NATIVE_CLIENT_BUILD_TIMEOUT_MS = 30_000;
+// Where the editor keeps the native clients it built, by key, beside the sessions' folders; and how long a kept one has
+// to say its key.
+const NATIVE_CLIENT_DIR_NAME = ".native";
+const NATIVE_CLIENT_CHECK_TIMEOUT_MS = 5000;
 
 const VIBE64_CODEX_GIT_COMMAND_ENV_PREFIX = "VIBE64_CODEX_GIT_COMMAND";
 const VIBE64_CODEX_GIT_COMMAND_SESSION_ID_ENV = "VIBE64_CODEX_GIT_COMMAND_SESSION_ID";
@@ -82,8 +105,11 @@ function controlFileHostPath(options) {
   return agentControlFilePath(commandHostDir(options), "git");
 }
 
-/** @param {string} controlFilePath */
-function wrapperScriptSource(controlFilePath) {
+/**
+ * @param {string} controlFilePath
+ * @param {{ responseDeadlineMs?: number }} [options] how long the script waits for the answer once connected
+ */
+function wrapperScriptSource(controlFilePath, { responseDeadlineMs = CODEX_GIT_COMMAND_RESPONSE_DEADLINE_MS } = {}) {
   // CommonJS, with child_process loaded only when Git runs as a child: every AI git call starts this script, and an
   // ES module start cost it more. Node reads --env-file and --env-file-if-exists anywhere on its command line before a
   // "--", the script's own arguments too (gh secret set --env-file): the "--" before the script keeps every argument
@@ -194,8 +220,9 @@ function requestSocket({ body, socketPath }) {
     let settled = false;
     const chunks = [];
     const socket = net.createConnection(socketPath);
-    // Only connection establishment has a transport deadline. The executor
-    // owns the command budget and must finish cleanup before returning a result.
+    // Connecting has its own short deadline. Once connected, the editor owns the command's budget and finishes its
+    // cleanup before it answers; the answer's deadline, past that budget, only ends a wait on a stuck editor.
+    let answerTimer;
     const connectionTimer = setTimeout(() => {
       const error = new Error("Managed Git control connection timed out.");
       error.code = "ETIMEDOUT";
@@ -205,6 +232,7 @@ function requestSocket({ body, socketPath }) {
       if (settled) return;
       settled = true;
       clearTimeout(connectionTimer);
+      clearTimeout(answerTimer);
       error.controlConnected = connected;
       reject(error);
     }
@@ -212,6 +240,11 @@ function requestSocket({ body, socketPath }) {
     socket.once("connect", () => {
       connected = true;
       clearTimeout(connectionTimer);
+      answerTimer = setTimeout(() => {
+        const error = new Error("Managed Git command answer timed out.");
+        error.code = "ETIMEDOUT";
+        socket.destroy(error);
+      }, ${responseDeadlineMs});
       // Written, never ended: the editor's server closes a connection whose client half-closed before it answered.
       socket.write(Buffer.concat([Buffer.from("POST /codex-git-command/run HTTP/1.1\\r\\nHost: localhost\\r\\n"
         + "Content-Type: application/json\\r\\nContent-Length: " + requestBody.length + "\\r\\nConnection: close\\r\\n\\r\\n", "latin1"), requestBody]));
@@ -232,6 +265,7 @@ function requestSocket({ body, socketPath }) {
         return;
       }
       settled = true;
+      clearTimeout(answerTimer);
       socket.destroy();
       resolve(answer);
     });
@@ -296,7 +330,7 @@ function runRealGit(plan, input) {
 }
 
 if (!allowedCommands.has(command)) {
-  fail("Codex git command wrapper was invoked with an unsupported command.");
+  fail(${JSON.stringify(UNSUPPORTED_COMMAND_MESSAGE)});
 }
 
 ${agentControlEnvironmentIdentitySource({ controlFilePath, envPrefix: VIBE64_CODEX_GIT_COMMAND_ENV_PREFIX })}const { generationId, sessionId, socketPath, token } = controlIdentity;
@@ -306,7 +340,7 @@ const noStdinParentPid = Number.parseInt(
 );
 
 if (!socketPath || !sessionId || !token || !generationId) {
-  fail("vibe64_agent_control_unavailable: Managed Git control identity is unavailable. The requested command was not submitted. Reconnect the assistant.");
+  fail(${JSON.stringify(IDENTITY_UNAVAILABLE_MESSAGE)});
 }
 
 // The agent's own shell keeps a stdin nobody closes, so a command it starts directly reads none. Otherwise a command
@@ -324,7 +358,7 @@ const response = await requestSocket({
     // own environment says: the service decides by the repository a command acts on.
     // And any variable naming a program or config, which a command carrying the
     // session's GitHub token refuses.
-    env: Object.fromEntries(${JSON.stringify([...CODEX_GIT_COMMAND_FORWARDED_ENV_NAMES, ...CODEX_GIT_COMMAND_PROGRAM_ENV_NAMES])}
+    env: Object.fromEntries(${JSON.stringify(REQUEST_ENV_NAMES)}
       .filter((name) => typeof process.env[name] === "string")
       .map((name) => [name, process.env[name]])),
     generationId,
@@ -391,16 +425,147 @@ if (payload.ok === true && payload.local && command === "git") {
 `;
 }
 
-/** @param {{ env: RuntimeEnv, sessionId?: string, stateRoot?: string }} options */
+/** @param {string} text a C string literal of printable ASCII text */
+function cStringLiteral(text) {
+  if (!/^[\x20-\x7e]*$/u.test(text)) throw new Error(`The native git client's constants are printable ASCII: ${JSON.stringify(text)}.`);
+  return JSON.stringify(text);
+}
+
+/**
+ * The native client's constants, from the Node wrapper's own: its codexGitCommandClient.h.
+ * @param {{ responseDeadlineMs?: number }} [options] how long the client waits for the answer once connected
+ */
+function nativeClientHeader({ responseDeadlineMs = CODEX_GIT_COMMAND_RESPONSE_DEADLINE_MS } = {}) {
+  return [
+    "/* Generated by buildCodexGitCommandClient (codexGitCommandWrappers.js) from the Node wrapper's constants. */",
+    `#define VIBE64_ENV_PREFIX ${cStringLiteral(VIBE64_CODEX_GIT_COMMAND_ENV_PREFIX)}`,
+    `#define VIBE64_CONNECT_TIMEOUT_MS ${CODEX_GIT_COMMAND_HEALTH_TIMEOUT_MS}`,
+    `#define VIBE64_RESPONSE_DEADLINE_MS ${Math.trunc(responseDeadlineMs)}`,
+    `#define VIBE64_CONTROL_FILE ${cStringLiteral(path.relative("/", agentControlFilePath("/", "git")))}`,
+    `#define VIBE64_UNSUPPORTED_COMMAND ${cStringLiteral(UNSUPPORTED_COMMAND_MESSAGE)}`,
+    `#define VIBE64_IDENTITY_UNAVAILABLE ${cStringLiteral(IDENTITY_UNAVAILABLE_MESSAGE)}`,
+    `#define VIBE64_REQUEST_ENV_NAMES ${REQUEST_ENV_NAMES.map(cStringLiteral).join(", ")}`,
+    ""
+  ].join("\n");
+}
+
+/**
+ * Builds the native git client into `outputDir` with the C compiler on the environment's PATH: its source and
+ * generated header beside it, the program renamed into place as `outputDir/git` once whole. Throws, saying what is
+ * missing or what the compiler said, when it cannot.
+ * @param {{ outputDir: string, env: RuntimeEnv, key?: string, responseDeadlineMs?: number }} options `key` is what
+ * --vibe64-client-version prints; `responseDeadlineMs`, how long the client waits for the answer once connected
+ * @returns {Promise<string>} the program's path
+ */
+async function buildCodexGitCommandClient({ outputDir, env, key = "", responseDeadlineMs }) {
+  await mkdir(outputDir, { recursive: true });
+  const sourcePath = path.join(outputDir, "client.c");
+  const building = path.join(outputDir, `.git-${randomUUID()}`);
+  const programPath = path.join(outputDir, "git");
+  await writeFile(path.join(outputDir, NATIVE_CLIENT_HEADER_NAME), nativeClientHeader({ responseDeadlineMs }));
+  await copyFile(NATIVE_CLIENT_SOURCE_PATH, sourcePath);
+  const keyDefine = key ? [`-DVIBE64_CLIENT_KEY=${cStringLiteral(key)}`] : [];
+  try {
+    await execFileCommand("cc", ["-std=c99", "-O2", "-Wall", "-Werror", ...keyDefine, "-o", building, sourcePath], {
+      cwd: outputDir,
+      env,
+      timeout: NATIVE_CLIENT_BUILD_TIMEOUT_MS
+    });
+    await chmod(building, 0o755);
+    await rename(building, programPath);
+  } catch (error) {
+    await rm(building, { force: true });
+    if (error?.code === "ENOENT") {
+      throw new Error("The native git client needs a C compiler: no cc is on PATH.", { cause: error });
+    }
+    const said = String(error?.stderr || error?.message || error).trim();
+    throw new Error(`The native git client did not build: ${said}`, { cause: error });
+  }
+  return programPath;
+}
+
+// What this editor process knows of the native client: the first line of `cc --version` on each PATH, and the program
+// of each key, so it builds each key at most once; and whether it has said that git uses the Node client.
+// readable-check: allow no-process-state - per-process: the compiler's version on each PATH this editor saw
+const compilerVersions = new Map();
+// readable-check: allow no-process-state - per-process: the native client this editor built or took, by key
+const nativeClients = new Map();
+let nodeClientReported = false;
+
+/** @param {RuntimeEnv} env */
+function compilerVersion(env) {
+  const searchPath = String(env.PATH ?? "");
+  if (!compilerVersions.has(searchPath)) {
+    compilerVersions.set(searchPath, execFileCommand("cc", ["--version"], { env, timeout: NATIVE_CLIENT_BUILD_TIMEOUT_MS }).then(
+      ({ stdout }) => stdout.split("\n", 1)[0].trim(),
+      (error) => {
+        if (error?.code === "ENOENT") throw new Error("no cc is on PATH.", { cause: error });
+        throw new Error(`cc --version failed: ${String(error?.stderr || error?.message || error).trim()}`, { cause: error });
+      }
+    ));
+  }
+  return compilerVersions.get(searchPath);
+}
+
+/**
+ * The kept program at `programPath`, when it is whole and says it is `key`'s.
+ * @param {{ programPath: string, key: string, env: RuntimeEnv }} options
+ */
+async function keptNativeClient({ programPath, key, env }) {
+  try {
+    if (!(await stat(programPath)).size) return null;
+    const { stdout } = await execFileCommand(programPath, ["--vibe64-client-version"], { env, timeout: NATIVE_CLIENT_CHECK_TIMEOUT_MS });
+    return stdout.trim() === key ? readFile(programPath) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The native git client for this editor's source, generated header and C compiler: their SHA-256 is its key, and it
+ * is kept as <attachments root>/codex-git-command/.native/<first 16 of the key>/git. A kept program that says its key
+ * is taken as it is; otherwise it is built, once per key in this process. Throws, saying why, when there is none.
+ * @param {{ env: RuntimeEnv, responseDeadlineMs?: number }} options
+ * @returns {Promise<{ key: string, program: Buffer, programPath: string }>}
+ */
+async function nativeGitClient({ env, responseDeadlineMs }) {
+  const [source, version] = await Promise.all([readFile(NATIVE_CLIENT_SOURCE_PATH), compilerVersion(env)]);
+  const key = createHash("sha256").update(source).update("\0").update(nativeClientHeader({ responseDeadlineMs }))
+    .update("\0").update(version).digest("hex");
+  if (!nativeClients.has(key)) {
+    const outputDir = path.join(codexAttachmentHostRoot({ env }), CODEX_GIT_COMMAND_DIR_NAME, NATIVE_CLIENT_DIR_NAME, key.slice(0, 16));
+    const programPath = path.join(outputDir, "git");
+    nativeClients.set(key, (async () => {
+      const kept = await keptNativeClient({ programPath, key, env });
+      if (kept) return { key, program: kept, programPath };
+      await buildCodexGitCommandClient({ outputDir, env, key, responseDeadlineMs });
+      return { key, program: await readFile(programPath), programPath };
+    })());
+  }
+  return nativeClients.get(key);
+}
+
+/**
+ * Writes the session's wrappers: git is the native client, copied into the session's folder, or the Node script when
+ * the editor has none; gh and vibe64-github are the Node script.
+ * @param {{ env: RuntimeEnv, sessionId?: string, stateRoot?: string, logger?: { info: Function } }} options
+ */
 async function writeWrappers(options) {
   const dir = commandHostDir(options);
   await mkdir(dir, {
     recursive: true
   });
   const source = wrapperScriptSource(controlFileHostPath(options));
+  const git = await nativeGitClient({ env: options.env }).then(({ program }) => program, (error) => {
+    if (!nodeClientReported) {
+      nodeClientReported = true;
+      options.logger?.info(`Managed git uses the Node client: ${error?.message || error}`);
+    }
+    return source;
+  });
   await Promise.all(CODEX_GIT_COMMAND_WRAPPER_NAMES.map(async (command) => {
     const filePath = wrapperHostPath(options, command);
-    await writeExecutableFileIfChanged(filePath, source);
+    await writeExecutableFileIfChanged(filePath, command === "git" ? git : source);
   }));
 }
 
@@ -444,13 +609,16 @@ function commandEnvironment({
 }
 
 export {
+  buildCodexGitCommandClient,
   CODEX_GIT_COMMAND_DIR_NAME,
   CODEX_GIT_COMMAND_HEALTH_TIMEOUT_MS,
   CODEX_GIT_COMMAND_WRAPPER_NAMES,
   commandEnvironment,
   commandHostDir,
   commandSocketHostPath,
+  nativeGitClient,
   VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR_ENV,
+  wrapperScriptSource,
   writeControlFile,
   writeWrappers
 };

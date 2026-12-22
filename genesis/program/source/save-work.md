@@ -392,9 +392,9 @@ renewal and a failed source's archive remove the temporary folder
 `tests/server/agentSessionCommand.unit.test.js`.
 
 Every Git command of the AI's that carries no token (below) runs as real Git in
-the session, as the account its shell runs as. The wrapper
-(`codexGitCommandWrappers.js`) sends the command with `runsLocally: true` and
-reads no stdin for it; the editor places it, applies the planned restart's
+the session, as the account its shell runs as. The session's `git` (the native client or the
+Node wrapper, below; `codexGitCommandWrappers.js`) sends the command with
+`runsLocally: true` and reads no stdin for it; the editor places it, applies the planned restart's
 pause, and answers with a plan (`localGitPlan` in `codexGitCommandLocal.js`):
 the Git binary (the host's Git runtime pack, else the editor's own PATH, never
 the agent's, whose guard may refuse Git), the place's environment with
@@ -414,12 +414,13 @@ as them) it is that account's own Git config as Git reads it in the
 repository, as Save's is, and the stand-in only where it names nobody. One answer serves 30 seconds, and every identity
 handed out is remembered in the session's `session_git_identities` record, which
 the store keeps in the editor's private state (`trustedSessionRecords.js`),
-before the command runs. The wrapper then replaces itself with Git
-(`process.execve`; where Node lacks it, a child with the same stdio whose exit
-code or signal it mirrors), with `GIT_EDITOR=:` when stdin is no terminal
-(asked with `tty.isatty(0)`: opening `process.stdin` would leave a pipe it
-shares with the shell non-blocking, which Git, replacing the wrapper, would
-keep: Node puts the flag back only when it exits). An
+before the command runs. The client then replaces itself with Git (`execve`;
+the Node wrapper's `process.execve`, or where Node lacks it a child with the
+same stdio whose exit code or signal it mirrors), with `GIT_EDITOR=:` when
+stdin is no terminal (the Node wrapper asks with `tty.isatty(0)`: opening
+`process.stdin` would leave a pipe it shares with the shell non-blocking, which
+Git, replacing the wrapper, would keep: Node puts the flag back only when it
+exits). An
 earlier wrapper, which sends the command to run in the editor, is refused with
 `vibe64_agent_control_unavailable`, saying to reconnect the assistant. Before,
 the editor ran every command and the wrapper read all of stdin first, so a
@@ -441,6 +442,47 @@ them and the `git commit --amend --no-edit --reset-author` rewrite. A hook that
 cannot run stops the push before it starts.
 Sources: `tests/server/codexGitCommand.unit.test.js` and
 `tests/server/codexGitCommandToken.unit.test.js`.
+
+The session's `git` is a small native program, so a call no longer pays Node's
+start, about 100 ms of the 160 to 280 ms each managed call cost against 12 to
+45 ms for plain Git (22 Dec 2026). `codexGitCommandClient.c`, plain C99 and
+POSIX, does step for step what the Node wrapper does as `git`, with the same
+texts and exit codes, and the wrapper tests run every `git` case against both
+clients. The editor builds it with the host's `cc` from that source and a
+header it generates from the Node wrapper's own constants (the environment
+names it forwards, the timeouts, the control file and the refusals), so no list
+is kept twice. The build's key is the SHA-256 of the source, the header and the
+first line of `cc --version`; each editor process builds a key at most once and
+keeps the program at `<attachments root>/codex-git-command/.native/<first 16 of
+the key>/git`, reusing a kept one only when it prints that key for
+`--vibe64-client-version`. Each session's folder gets its own copy as `git`, so
+a removed `.native` folder breaks no session. Where there is no `cc` or the
+build fails, `git` stays the Node script and the editor logs `Managed git uses
+the Node client: <reason>` once; `gh` and `vibe64-github` are always the Node
+script (`buildCodexGitCommandClient`, `nativeGitClient` and `writeWrappers` in
+`codexGitCommandWrappers.js`). Once connected, both clients wait for the
+editor's answer at most the command's budget plus a margin (30 s and
+`CODEX_GIT_COMMAND_CLIENT_MARGIN_MS`, 5 s, in `codexGitCommandOperations.js`),
+then report `vibe64_codex_git_command_transport_lost` and exit 1, so a stuck
+editor cannot hold a call; the editor's own budget is unchanged. The editor reads
+the session for each call fresh, with nothing cached: its 12 metadata values
+under one readability check (`readMetadataValues` in vibe64-runtime's
+`sessionRecords.js`, called by `readGitCommandSession` in `codexGitCommand.js`)
+and its source descriptor, where each value used to make its own check. What
+stays managed stays because of what it reads or whose it is: the probes
+(`rev-parse` discovery, `remote -v`, `git var`, `config --list`) read repository
+config the AI controls, where an `include.path` run in the editor could pull in
+files only the editor may read and Git may run programs the config names, so
+they run as managed executions in the session's sandbox, and are cached and off
+a read's path; the reads that run as the person's account (their Git identity,
+`gh auth token`) and the command that carries the token stay managed; and the
+caller check, which proves the call comes from the session's own units, runs on
+every call. `tooling/measure/managed-git-latency.mjs`, run inside a session,
+times the managed `git` against plain Git, idle or under load, and the session
+control's health route, which skips the caller check. Sources:
+`tests/server/codexGitCommandWrapper.unit.test.js`,
+`tests/server/codexGitCommandNativeClient.unit.test.js` and
+`tests/server/codexGitCommandLocal.unit.test.js`.
 
 In a GitHub session's source the AI's `git clone`, `fetch`, `ls-remote`,
 `pull`, `push` and `remote`, unless the repository they name is a path on this

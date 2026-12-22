@@ -130,6 +130,22 @@ test("a local Git command reads only its session's source and actor metadata, ne
   });
 });
 
+test("a local Git command reads its session's metadata under one readability check, afresh on each call", async () => {
+  await withTemporaryRoot(async (root) => {
+    const session = githubSession(root, "one-check");
+    await mkdir(session.metadata.source_path, { recursive: true });
+    const storeReads = [];
+    const service = serviceForSession(session, { runGatewayCommand: refuseGateway(), storeReads });
+    for (let call = 0; call < 2; call += 1) {
+      storeReads.length = 0;
+      const result = await service.run({ args: ["status"], command: "git", runsLocally: true, sessionId: session.sessionId });
+      assert.equal(result.ok, true, result.error);
+      // Each store read is one readability check: one for the metadata values, one for the source descriptor.
+      assert.deepEqual([...storeReads].sort(), ["readMetadataValues", "readSessionSourceDescriptor"]);
+    }
+  });
+});
+
 test("a non-GitHub session with no source path refuses its Git commands", async () => {
   await withTemporaryRoot(async (root) => {
     const session = sessionSource(root, "no-source", { source_path: "" });

@@ -78,6 +78,7 @@ function serviceWithResolver(session, runGatewayCommand, osUserResolver) {
         return {
           mutateSession: (_sessionId, operation) => operation(),
           readMetadataValue: async (_sessionId, name) => session.metadata[name] || "",
+          readMetadataValues: async (_sessionId, names) => Object.fromEntries(names.map((name) => [name, session.metadata[name] || ""])),
           writeMetadataValue: async (_sessionId, name, value) => { session.metadata[name] = value; },
           readSessionSourceDescriptor: async (sessionId) => ({ metadata: { ...session.metadata }, sessionId })
         };

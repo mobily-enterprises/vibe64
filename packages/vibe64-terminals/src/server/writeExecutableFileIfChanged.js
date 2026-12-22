@@ -1,5 +1,8 @@
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+
+const SCRIPT_START = Buffer.from("#!");
 
 async function executableFileState(filePath = "", options = {}) {
   const {
@@ -7,7 +10,7 @@ async function executableFileState(filePath = "", options = {}) {
   } = options;
   try {
     const [content, stats] = await Promise.all([
-      readFile(filePath, "utf8"),
+      readFile(filePath),
       stat(filePath)
     ]);
     return {
@@ -18,7 +21,7 @@ async function executableFileState(filePath = "", options = {}) {
   } catch (error) {
     if (error?.code === "ENOENT" || error?.code === "ENOTDIR") {
       return {
-        content: "",
+        content: Buffer.alloc(0),
         executableModeMatches: false,
         exists: false
       };
@@ -27,6 +30,14 @@ async function executableFileState(filePath = "", options = {}) {
   }
 }
 
+/**
+ * Writes an executable file unless it already holds `content` with `mode`. A script's text is rewritten in place; a
+ * program (a Buffer, such as the native git client) replaces the file under a new name, as does anything replacing a
+ * program: a running program's file cannot be rewritten (ETXTBSY), and its running copy keeps the old one.
+ * @param {string} filePath
+ * @param {string | Buffer} content
+ * @param {{ mode?: number }} [options]
+ */
 async function writeExecutableFileIfChanged(filePath = "", content = "", options = {}) {
   const {
     mode = 0o755
@@ -38,7 +49,8 @@ async function writeExecutableFileIfChanged(filePath = "", content = "", options
   const current = await executableFileState(resolvedPath, {
     mode
   });
-  if (current.exists && current.content === content) {
+  const bytes = Buffer.isBuffer(content) ? content : Buffer.from(String(content));
+  if (current.exists && current.content.equals(bytes)) {
     if (!current.executableModeMatches) {
       await chmod(resolvedPath, mode);
       return {
@@ -51,10 +63,24 @@ async function writeExecutableFileIfChanged(filePath = "", content = "", options
       reason: "unchanged"
     };
   }
-  await writeFile(resolvedPath, content, {
-    mode
-  });
-  await chmod(resolvedPath, mode);
+  const replacesProgram = Buffer.isBuffer(content)
+    || (current.exists && !current.content.subarray(0, SCRIPT_START.length).equals(SCRIPT_START));
+  if (replacesProgram) {
+    const writing = path.join(path.dirname(resolvedPath), `.${path.basename(resolvedPath)}-${randomUUID()}`);
+    try {
+      await writeFile(writing, bytes, { mode });
+      await chmod(writing, mode);
+      await rename(writing, resolvedPath);
+    } catch (error) {
+      await rm(writing, { force: true });
+      throw error;
+    }
+  } else {
+    await writeFile(resolvedPath, bytes, {
+      mode
+    });
+    await chmod(resolvedPath, mode);
+  }
   return {
     changed: true,
     reason: current.exists ? "content" : "created"
