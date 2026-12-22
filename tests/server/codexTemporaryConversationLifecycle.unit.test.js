@@ -12714,8 +12714,9 @@ test("Main browser facade uses the original native owner and action authority wi
     };
     const hosting = createCapabilityRuntime({
       providers: [Vibe64ConversationsFeature, RealtimeProvider, AssistantFeature],
+      // JSKIT's realtime provider reads where the app runs from APP_ENV and refuses to start without it (appEnvironment).
       inputs: { "runtime.actions": actions, "runtime.http": http, "runtime.config": config,
-        "runtime.env": {}, "vibe64.sessions": sessions, "runtime.fastify": app,
+        "runtime.env": { APP_ENV: "test" }, "vibe64.sessions": sessions, "runtime.fastify": app,
         "runtime.logger": app.log, "runtime.events": createEventRuntime() }
     });
     let release;
