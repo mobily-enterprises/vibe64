@@ -6578,6 +6578,18 @@ notes and generated work steer it as before. `assistantRequestState.unit.test.js
 walks every row through the real routing and fails when routing code writes a
 state outside the table.
 
+The bar above the message box ([assistantNextStep.js](../../../packages/vibe64-terminals/src/shared/assistantNextStep.js))
+is the same truth: while the engine runs a turn it is a pure function of the
+plan (its record, step and queue), and nothing the request says changes it (its
+error, an unconfirmed delivery, a question the AI may say more after); a wait
+that holds while the AI works (`WAITS_WHILE_WORKING`: Vibe64's refusals, the
+final check's outcome, the AI's wait for something outside the chat, its
+reports of no progress) keeps its why in the working line, and a question or an
+interrupted turn gives way to the plan's working line. No line it shows is
+derived from a turn ending: a wait with no why of its own reads "your next
+message carries it on". `assistantNextStep.unit.test.js` holds the bar to the
+plan across every request while the engine runs.
+
 ## Refused automatic steps
 
 A follow-up's delivery refuses a step decided before something else reached the chat: a turn still running

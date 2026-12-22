@@ -14,7 +14,7 @@ const PLAN_STATES = Object.freeze(["building", "checking"]);
 /** Why a plan waits, in the words after "Waiting for you: ", by its kind (`outside` names its own: the AI's waitsFor). */
 const PLAN_WAITING_WHY = Object.freeze({
   question: "the AI asked you something",
-  ended: "the AI ended its turn without finishing",
+  ended: "your next message carries it on",
   stalled: "2 turns without progress",
   interrupted: "the AI's turn was interrupted",
   "check-failed": "the final check failed",

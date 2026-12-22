@@ -215,6 +215,15 @@ next message goes on too. Nothing retries it by itself, and the chat never
 says **Waiting for you** for it. A failed or interrupted turn's red entry in
 the chat says what ended it.
 
+The bar above the message box says what is true now: whether the AI is
+working (its engine says so) and where the plan is (its step, such as **Plan:
+working · 3 of 9 built**, or why it waits). While the AI works, the bar never
+shows a question the AI may still say more after, an interrupted turn, an
+unconfirmed delivery or a request's error: it reads as the plan at work. A wait
+that still holds while the AI works (the final check failed, or Vibe64 couldn't
+start the plan's next turn) stays in the line, as **Plan: working · the final
+check couldn't run**.
+
 A message you send is always a request of its own, at the chat's mode. If the
 AI is still working in a turn that belongs to no request any more (an earlier
 request ended, and the AI went on to read a background job's result), your

@@ -41,6 +41,10 @@ const WAITS_WITHOUT_WHY = Object.freeze(["check-failed", "check-not-run", "check
 // owner's words, 22 Dec 2026, and how it goes on. Nothing retries it by itself.
 const UNREPORTED = "The AI stopped without saying where it got";
 const UNREPORTED_GOES_ON = "Continue sends its step again; your next message goes on too.";
+// The waits that still hold while the AI's engine runs a turn beside them: Vibe64's own refusals and the final check's
+// outcome (the plan's explicit state), the AI's wait for something outside the chat and its reports of no progress. A
+// question and an interrupted turn give way to the turn that runs.
+const WAITS_WHILE_WORKING = Object.freeze(["ended", "outside", "stalled", "check-failed", "check-not-run", "check-stopped", "check-stale"]);
 // The goal statuses that wait for Continue, which resumes them (the server's RESUMABLE_GOAL_STATUSES).
 const GOAL_WAITS = Object.freeze(["paused", "blocked", "usageLimited"]);
 
@@ -204,7 +208,8 @@ function assistantNextStep({
     : null;
   // A decision: the person's answer, or Implement plan. A paused plan's card comes first: the question waits in the
   // message box, and while the plan is on the person's reply is its next turn, which answers them first and carries it on.
-  if (planNow?.state !== "paused" &&
+  // While the engine runs a turn, it is work, never a question (the AI may say more), whatever the request says.
+  if (!running && planNow?.state !== "paused" &&
       (questions > 0 && step && step.step !== "completed" || request?.awaitingAnswer && !request.stopped && own?.action?.kind !== "implement")) {
     const asked = questions > 0 ? `It asked ${questions} ${questions === 1 ? "question" : "questions"}. Answer below` : "It asked you something. Reply below";
     // Nothing runs or waits but the person: their reply, or any message, goes on, so the card has no Stop.
@@ -217,7 +222,7 @@ function assistantNextStep({
       primary: planControls && approvable(step, mode) ? hold("implement", "Implement plan", options) : null
     };
   }
-  if (own?.action?.kind === "implement") {
+  if (!running && own?.action?.kind === "implement") {
     // The headline carries what matters, so the card closed to its one line still says it: the items' titles are behind
     // More. Implement plan starts every ready item together.
     const implementing = step?.step === "implementation";
@@ -253,8 +258,13 @@ function assistantNextStep({
     const { waiting } = planNow;
     const why = WAITS_WITHOUT_WHY.includes(waiting.kind) ? "" : String(waiting.message || "").trim();
     const retry = (held) => planControls ? hold("retry", "Retry", held ? { ...options, busy: options.busy || "turn" } : options) : null;
+    // A turn running beside the wait is the plan at work. A wait that no longer holds while the AI works (its question,
+    // which it may say more after; its turn's interruption) gives way to the plan's own working line, never its why
+    // (22 Dec 2026, the owner: "Plan: working · the AI ended its turn without reporting" read while the AI worked).
     if (running) {
-      return { ...facts("running", "$playCircle", `Plan: working · ${waiting.why}`, `Retry is ${HELD_UNTIL.turn}.`), primary: retry(true), secondary: STOP };
+      const working = WAITS_WHILE_WORKING.includes(waiting.kind) ? `Plan: working · ${waiting.why}`
+        : workPlanStatusLine({ ...step, planState: { ...step.planState, waiting: null } }, { request, freshness, running: true, next });
+      return { ...facts("running", "$playCircle", working, `Retry is ${HELD_UNTIL.turn}.`), primary: retry(true), secondary: STOP };
     }
     return {
       ...facts("waiting", "$pending", planWaitingLine(waiting), PLAN_GOES_ON, behindLine(freshness)),
@@ -272,7 +282,9 @@ function assistantNextStep({
       secondary: pause("secondary")
     };
   }
-  if (own?.shown) {
+  // The request's own card (its unconfirmed delivery, its error) is never the bar while the engine runs: one truth,
+  // the engine's (22 Dec 2026).
+  if (own?.shown && !running) {
     if (own.action?.kind === "check") {
       const supporting = own.previousAttempt
         ? "Send a new message to continue with your selected assistant. Check delivery only checks the previous attempt."

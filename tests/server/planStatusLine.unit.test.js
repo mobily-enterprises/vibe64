@@ -146,7 +146,7 @@ test("a waiting plan's line says what it waits for, and its record keeps the che
   assert.equal(workPlanWaiting({ step: "completed", planState: checking({ on: false, waiting }) }), null);
   assert.equal(workPlanWaiting({ step: "completed", planState: checking() }), null);
   assert.equal(workPlanWaiting(null), null);
-  assert.equal(planWaitingLine(null), "Waiting for you: the AI ended its turn without finishing");
+  assert.equal(planWaitingLine(null), "Waiting for you: your next message carries it on");
 });
 
 test("a plan not running is ready: it waits for Implement plan", () => {

@@ -462,3 +462,48 @@ test("the line above the message box names the next queued plan, and says when t
   assert.equal(next({ step: { ...implementing, planState: record() }, running: true, next: null }).headline, "Plan: working · 1 of 3 built");
   assert.equal(next({ next: null }), null);
 });
+
+// 22 Dec 2026, the owner, of the bar above the message box: "the least reliable in the universe" (digi/maxcast read
+// "Plan: working · the AI ended its turn without reporting" while the AI worked). The bar is the engine's and the plan's:
+// while a turn runs it is a pure function of the plan (its state, step and queue), nothing the request says (its error,
+// its outcome, a question its AI may say more after, its delivery, a stop) changes it; and no line it shows, running
+// or not, is one derived from a turn ending.
+test("the bar while the engine runs is the plan's alone, and no line of it says a turn ended", () => {
+  const plans = {
+    none: null,
+    building: { ...implementing, planState: record() },
+    reviewing: { ...built, planState: record() },
+    checking: { step: "completed", items: 3, planState: record({ phase: "checking" }) },
+    "waiting (refused step)": { ...implementing, planState: waits({ kind: "ended", why: "the plan's next turn couldn't start" }) },
+    "waiting (question)": { ...implementing, planState: waits({ kind: "question" }) },
+    "waiting (no why)": { ...implementing, planState: waits({ kind: "ended" }) },
+    paused: { ...implementing, planState: record({ on: false }) },
+    ready: { ...implementing, built: 0 }
+  };
+  const requests = {
+    none: null,
+    unreported: { ...request("implementation", "accepted"), status: "working" },
+    "ended with an error": request("implementation", "pending", { error: "The AI ended its turn without reporting. Send a message to go on." }),
+    asked: request("implementation", "accepted", { awaitingAnswer: true }),
+    unconfirmed: request("implementation", "uncertain", { attemptedMessageId: "followup" }),
+    stopped: request("implementation", "accepted", { stopped: true, turnId: "turn-1" }),
+    reported: { ...request("implementation", "accepted"), status: "working",
+      outcome: { decision: "continue", explanation: "Two more items to go.", turnId: "turn-1" } }
+  };
+  const turnEnd = /ended its turn|without reporting|without finishing|without saying where it got/iu;
+  for (const [planName, step] of Object.entries(plans)) {
+    const alone = next({ step, running: true, planControls: true });
+    for (const [requestName, saved] of Object.entries(requests)) {
+      const card = next({ step, request: saved, running: true, planControls: true, questions: requestName === "asked" ? 1 : 0 });
+      assert.deepEqual(card, alone, `running, ${planName}, ${requestName}`);
+      assert.doesNotMatch(card?.headline || "", turnEnd, `running, ${planName}, ${requestName}`);
+      if (step) assert.notEqual(card?.state, "needs-you", `running, ${planName}, ${requestName}: work, not the person's`);
+      const idle = next({ step, request: saved, planControls: true });
+      assert.doesNotMatch(idle?.headline || "", /ended its turn|without reporting|without finishing/iu, `idle, ${planName}, ${requestName}`);
+    }
+  }
+  // A question gives way to the turn that runs; Vibe64's refusal still holds beside it.
+  assert.equal(next({ step: plans["waiting (question)"], running: true, planControls: true }).headline, "Plan: working · 1 of 3 built");
+  assert.equal(next({ step: plans["waiting (refused step)"], running: true, planControls: true }).headline,
+    "Plan: working · the plan's next turn couldn't start");
+});
