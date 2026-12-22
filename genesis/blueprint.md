@@ -467,15 +467,16 @@ The new-session dialog cannot be dismissed while creation is running. It closes
 on success and allows retry or dismissal after a failure.
 Owners can open Models directly over the chat, without visiting account
 settings. Missing assignments point to this setup; other users are directed to
-the owner. In Auto, Router classifies new requests as conversation, planning, implementation
-or review and respects an explicit Senior or Junior choice. Senior handles planning
-and review; Junior implements unless the person explicitly chooses Senior. Any
-request to make, save or extend a plan is planning, decided from the latest
-message, and planning is always Senior's, whatever role Router names. A level
-is only a choice of model, never of what the AI may do (the owner, 22 Dec 2026):
-Senior and Junior make, change, reopen and archive a plan alike, in any chat mode
-and in a turn that only answers a question, and nothing hands a plan change to
-Senior. A turn that may only tick the plan (a pass started outside the plan, a
+the owner. In Auto, Router only picks the model for each new request, Senior or
+Junior, by cost and how hard it is, and respects an explicit Senior or Junior
+choice: Senior for making, changing or extending a plan, questions about one,
+review and hard design questions, decided from the latest message; Junior for
+implementing and everything else. The request is then that level's own, on one
+model to its end. A level is only a choice of model, never of what the AI may
+do (the owner, 22 Dec 2026): Senior and Junior make, change, reopen and archive
+a plan alike, in any chat mode and in a turn that only answers a question, any
+turn acts on what it is asked at once, and nothing hands a request or a plan
+change on to another turn. Making a plan never authorises building it. A turn that may only tick the plan (a pass started outside the plan, a
 Custom chat) says so when it tries a change, and how the person gets it.
 Routing progress appears with the message, without a duplicate banner above the
 composer.
@@ -496,7 +497,7 @@ possible are ready together. The implementer records each item's
 state under it ("State: working", or "State: blocked: <why>" for an item that
 needs the person, which holds back only the items that depend on it), runs each
 item's focused checks and never the whole-project checks, and the server refuses the implementing turn's report
-that the plan is finished (handoff, or Senior's complete) while an item is not
+that the plan is finished (handoff, or complete) while an item is not
 built. A plan change saved
 during Implementation, handed to Senior by the implementing turn or asked for
 by the person while the implementation waits for them, lets the implementation
@@ -1555,10 +1556,10 @@ changes. Older hooks explicitly report when the cause is unknown.
 A chat has one status (10 Dec 2026, the owner: "a single source of a chat's
 status"): its request is Working or Complete and never waits; only a plan waits,
 in its own record (on until the person pauses it: working, checking, waiting
-for the person, whose next message carries it on, or paused until Resume). Auto
-keeps a separate Planning, Implementation or Review stage. The working agent explicitly reports
+for the person, whose next message carries it on, or paused until Resume). A
+request keeps a separate Implementation or Review stage. The working agent explicitly reports
 Continue, Handoff, Wait or Complete. Continue keeps its stage and role. Handoff
-(or Senior's complete) from an implementation turn on the active plan reports
+(or complete) from an implementation turn on the active plan reports
 the plan finished; the server refuses it, naming the first open item, while
 an item is not built. Accepted, it starts the plan's
 Review and Deslop, one Senior turn that verifies every requirement, fixes

@@ -171,7 +171,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
   let helperCalls = 0;
   let cleanupCalls = 0;
   const router = {
-    respond: async () => ({ ok: true, text: '{"mode":"junior","reason":"implementation"}' }),
+    respond: async () => ({ ok: true, text: '{"mode":"junior"}' }),
     classifyInputs: []
   };
   const agent = {
@@ -335,7 +335,6 @@ async function planCommands(f, {
     createSessionStore: async () => f.context.runtime.store,
     runInProjectContext: async (_slug, operation) => operation()
   }, waitForWorkspaceSetup: () => null, reportWorkflowOutcome: (id, input) => f.service.recordOutcome(id, input, f.context),
-  handActionOn: (id, input) => f.service.handActionOn(id, input, f.context),
   startPlan: (id, input) => f.service.startPlan(id, input, f.context),
   queuePlan: (id, input) => f.service.queuePlan(id, input, f.context),
   ...(queuePlanInSession ? { queuePlanInSession } : {}),

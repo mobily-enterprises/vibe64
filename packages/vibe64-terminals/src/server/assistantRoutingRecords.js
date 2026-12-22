@@ -22,7 +22,6 @@ import {
 import { QUEUED_START_INSTRUCTIONS } from "./assistantWorkPlanInstructions.js";
 import { ACCOUNT_REFUSALS } from "./turnInterruptions.js";
 import { planReviewRequests } from "./planPasses.js";
-import { ASSISTANT_ACT_HANDOFF_MESSAGE } from "./assistantActHandoff.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { conversationActorMetadata } from "./conversationActor.js";
 import { endedMasterPass } from "./masterPassRecord.js";
@@ -280,32 +279,25 @@ function createAssistantRoutingRecords({
 
   /**
    * The request's next automatic turn: the plan's Review and Deslop sends Genesis's requests for Review and Deslop over
-   * the plan's changes as the message's last paragraphs (planReviewMessage); the acting turn after an act handoff does
-   * what the person asked, from the request and the conversation; the Senior turn that starts the next queued plan compares it
-   * with the code first (QUEUED_START_INSTRUCTIONS), with no earlier outcome to tell until it reports one; every other
-   * stage continues the request's own work.
+   * the plan's changes as the message's last paragraphs (planReviewMessage); the Senior turn that starts the next
+   * queued plan compares it with the code first (QUEUED_START_INSTRUCTIONS), with no earlier outcome to tell until it
+   * reports one; every other stage continues the request's own work.
    */
   async function prepareFollowup(context, state, stage, { resumeNote = "" } = {}) {
     state.stage = stage;
     const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
-    const acting = stage === "implementation" ? state.actHandoff : null;
-    const reviewer = state.mode === "auto" ? "Senior" : assistantModeLabel(state.resolvedMode);
     const planReview = assistantRunsPlanReview(state);
-    let displayMessage = stage === "planning" ? "Continue planning." : "Continue implementation.";
-    if (acting) displayMessage = `${assistantModeLabel(state.resolvedMode)} does what you asked.`;
-    if (stage === "review") displayMessage = planReview ? "Senior reviews and deslops the plan's changes." : `Continue ${reviewer} review.`;
+    let displayMessage = "Continue implementation.";
+    if (stage === "review") {
+      displayMessage = planReview ? "Senior reviews and deslops the plan's changes." : `Continue ${assistantModeLabel(state.resolvedMode)} review.`;
+    }
     let lead = "Continue the authorised work from its current state; preserve completed work and do not reduce scope.";
-    if (acting) lead = ASSISTANT_ACT_HANDOFF_MESSAGE;
     const queued = stage === QUEUED_START_STAGE;
     if (queued) {
       displayMessage = "Senior compares the queued plan with the code.";
       lead = QUEUED_START_INSTRUCTIONS;
     }
-    let previous = `Previous outcome: ${state.outcome?.explanation || "The previous turn was interrupted or ended without a valid outcome."}`;
-    if (acting) {
-      previous = `The previous turn (${assistantModeLabel(acting.role)}) could only ${acting.reason === "planning" ? "plan" : "answer"} ` +
-        "and handed this request on without acting.";
-    }
+    const previous = `Previous outcome: ${state.outcome?.explanation || "The previous turn was interrupted or ended without a valid outcome."}`;
     const told = [`Original request: ${state.input.message}`, steeringLine(state.steering), ...(queued && !state.outcome ? [] : [previous])];
     // The plan's Review and Deslop ends with Genesis's two requests, where Genesis recognises each run.
     const message = planReview ? [...told, await planReviewMessage(context)].join("\n\n") : [lead, ...told].join("\n\n");

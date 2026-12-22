@@ -27,8 +27,8 @@ const notResumed = (error) => `Vibe64 could not resume this turn after the resta
  * chat's history, and then one of two things. After an orderly restart or an update, which keeps the state, the turn is
  * resumed once in the same conversation, with Vibe64's note leading its message; a resume that can't be sent stops it.
  * Every other end (a crash, the AI engine, a lost connection, an overloaded service, a sign-out, a usage limit, the
- * AI's error) is the engine's, not an act of the request's: a request that reports where it got (requestReports: Auto's
- * workflow, a plan's turn) stays open, its plan as it is, and reads that the AI stopped without saying where it got, with
+ * AI's error) is the engine's, not an act of the request's: a request that reports where it got (requestReports: a
+ * plan's turn) stays open, its plan as it is, and reads that the AI stopped without saying where it got, with
  * Continue; one that asks only for a reply ends with that reason in one plain message. Either way the red entry says
  * what ended it, nothing waits to resume it, and nothing starts it by itself (7 Dec 2026). A request an earlier server
  * left before its message reached the AI follows the same rule.

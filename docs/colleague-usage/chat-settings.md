@@ -113,8 +113,8 @@ shows that sent message before the agent's final reply.
 
 ## How each turn ends
 
-When Auto's Junior implements a plan, the work is not finished when Junior
-stops: the plan's Review and Deslop comes next. So Junior's turn ends by saying what it
+When a turn implements a plan, at any level, the work is not finished when that
+turn stops: the plan's Review and Deslop comes next. So the turn ends by saying what it
 changed and what it checked. It does not ask you to try or publish the work,
 and it offers no next steps. It may still say **Ready to try** while its checks
 run, so you can try the change early. Every other turn ends normally. A

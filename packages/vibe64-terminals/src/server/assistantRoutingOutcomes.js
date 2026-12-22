@@ -197,21 +197,15 @@ async function refuseWholeSuiteRun(context, state, { involvesPlan, planReview, p
 }
 
 /**
- * Refuses the outcome planning may not report: planning alone never authorises implementation (handoff). It may end
- * its request (complete): only a plan's Review and Deslop completes a plan, whatever a request reports (whs2, 10 Dec
- * 2026: asked to archive a plan already archived, planning could only report wait, and the chat looped on "Waits for
- * you: changing the plan" and Continue).
+ * Refuses complete from the queued plan's first turn, which compares the plan with the code: it hands on to building
+ * it, or waits for the person.
  * @param {object} state the saved routing request
  * @param {{ decision: string }} input the reported outcome
  */
-function refusePlanningOutcome(state, input) {
-  // The queued plan's first turn compares it with the code: it hands on to building it, or waits for the person.
-  if (state.stage === QUEUED_START_STAGE && input.decision === "complete") {
-    throw failure("A queued plan's first turn completes nothing: report handoff with the plan's revisions to build it, or ask " +
-      "the person a numbered question and report wait.", "vibe64_assistant_workflow_queued_start_complete");
-  }
-  if (state.stage !== "planning" || input.decision !== "handoff") return;
-  throw failure("Planning alone does not authorise implementation.", "vibe64_assistant_workflow_planning_outcome_refused");
+function refuseQueuedStartComplete(state, input) {
+  if (state.stage !== QUEUED_START_STAGE || input.decision !== "complete") return;
+  throw failure("A queued plan's first turn completes nothing: report handoff with the plan's revisions to build it, or ask " +
+    "the person a numbered question and report wait.", "vibe64_assistant_workflow_queued_start_complete");
 }
 
 // What a request reporting the plan's revisions hears while the plan isn't its to move: the person paused it, or it waits
@@ -304,8 +298,8 @@ async function wordsAfterQuestion(records, context, state, turnId) {
  * the plan's change since made stale (void, so nothing acts on it later), the request stays open and its plan as it is.
  * Its engine may start the same turn again (Claude Code reading a background task's notice), and a planned restart that
  * cuts it resumes it; idle, the person reads that the AI stopped without saying where it got, with Continue
- * (assistantRequestState.js requestView). A request that asks only for a reply (a direct chat's own work, beside no
- * plan) ends with its turn: an ordinary reply, or one that says how its turn ended.
+ * (assistantRequestState.js requestView). A request that asks only for a reply (a chat's own work beside no plan, at
+ * any level and in Auto alike) ends with its turn: an ordinary reply, or one that says how its turn ended.
  * @param {{ save: Function }} records
  * @param {{ run: { state?: string }, reported: object | null, plan: object | null, works: boolean }} turn
  * @returns {Promise<object | null>}
@@ -473,15 +467,8 @@ function createAssistantRoutingOutcomes({
   // the reason, a plan waiting for the person (assistantRoutingInterruptions.js).
   const interruptions = createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger });
   const { interruptionOf, afterInterruption, resumeUnsent, stopUnrecovered } = interruptions;
-  // A turn's request handed on to the turn that may do it (assistantRoutingHandoffs.js).
-  const handoffs = createAssistantRoutingHandoffs({
-    records,
-    delivery,
-    agent,
-    exclusiveAfterWrites,
-    settleRefusedStep,
-    continueQueuedStart
-  });
+  // A turn's request handed on to the queued plan it made current, and plan start (assistantRoutingHandoffs.js).
+  const handoffs = createAssistantRoutingHandoffs({ records, agent, exclusiveAfterWrites, continueQueuedStart });
   // The plan's final check, Checking, and the wait for the person that ends a plan's request (assistantRoutingPlanChecks.js).
   const planChecks = createAssistantRoutingPlanChecks({
     records,
@@ -509,7 +496,7 @@ function createAssistantRoutingOutcomes({
       // The status the AI read, before a report after its question opens the request again (reportAfterQuestion).
       const status = state?.status;
       await reportAfterQuestion({ agent, records }, context, state, input);
-      if (!state || (!state.workflow && state.stage !== "planning") || state.stopped ||
+      if (!state || !state.workflow || state.stopped ||
           state.status !== REQUEST_OPEN || state.delivery !== "accepted" || input.messageId !== state.messageId ||
           input.turnId !== state.turnId || input.stage !== state.stage || (input.status !== undefined && input.status !== status)) {
         throw failure("The workflow outcome does not match the active request and turn.", "vibe64_assistant_workflow_outcome_mismatch");
@@ -527,7 +514,7 @@ function createAssistantRoutingOutcomes({
       if (input.decision === "wait" ? !waitsFor || waitsFor.length > WAITS_FOR_MAX || /[\r\n]/u.test(waitsFor) : input.waitsFor !== undefined) {
         throw failure(WAIT_UNNAMED, "vibe64_assistant_workflow_wait_unnamed");
       }
-      refusePlanningOutcome(state, input);
+      refuseQueuedStartComplete(state, input);
       const held = await refuseHeldReport(context, state, input);
       const involvesPlan = !held && (input.expectedRevision !== undefined || state.planInvolved);
       // The AI's turn that runs the plan's final check, without a host runner: complete is its pass, any other its failure.
@@ -694,8 +681,8 @@ function createAssistantRoutingOutcomes({
         return;
       }
       if (state.turnId !== (run.providerTurnId || run.turnId)) return;
-      // A turn that handed its request on (an action a turn that may only answer or plan was asked for) makes it that
-      // handoff's next turn, unless the person stopped it or the turn did not complete.
+      // A turn that queued a plan which became current at once makes the request that plan's first turn, unless the
+      // person stopped it or the turn did not complete.
       if (await handoffs.continueHandedOn(context, state, run)) return;
       // A step of a plan this turn ended (it archived the plan, as the person asked, say) ends with it: nothing resumes it.
       if (await planFinish.endedWithPlan(context, state)) return;
@@ -707,7 +694,7 @@ function createAssistantRoutingOutcomes({
       // question the AI asked is still recorded.
       const paused = works && (await readPlanState(context).catch(() => null))?.on === false;
       // A request that asks only for a reply ends with the AI's final reply (REQUEST_MOVES.reply).
-      if (!state.workflow && state.stage !== "planning" && !works) {
+      if (!state.workflow && !works) {
         moveRequest(state, "reply");
         await records.save(context, state);
         return;
@@ -820,10 +807,10 @@ function createAssistantRoutingOutcomes({
         nextStage = "implementation";
         Object.assign(state, queuedPlanBuilds(state));
       } else if (outcome.decision === "handoff" && assistantRunsPlanReview(state)) {
-        // The plan's Review and Deslop is the one review that sends rework back: to implementation, Junior's in Auto,
-        // the same agent's otherwise.
+        // The plan's Review and Deslop, a plan phase on Senior, is the one review that sends rework back: to the
+        // request's own implementation, on its own model (the owner, 22 Dec 2026: no switching within a request).
         nextStage = "implementation";
-        Object.assign(state, { reason: "implementation", ...(state.mode === "auto" ? { resolvedMode: "junior" } : {}) });
+        state.reason = "implementation";
       } else if (outcome.decision === "handoff") {
         // Any other handoff reports the request finished, a review's as an implementation's (16 Dec 2026: a fix request
         // Router read as a review was fixed and reported, then bounced to "Returning to Junior for rework" and a second
@@ -984,7 +971,6 @@ function createAssistantRoutingOutcomes({
 
   return Object.freeze({
     recordOutcome,
-    handActionOn: handoffs.handActionOn,
     startPlan: handoffs.startPlan,
     afterTurn,
     reconcile,

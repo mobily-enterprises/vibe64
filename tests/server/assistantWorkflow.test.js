@@ -270,36 +270,29 @@ for (const mode of ["senior", "junior", "custom"]) test(`direct ${mode} work end
   assert.deepEqual(started(f), [AUTO_SAVE_STARTED]); assert.deepEqual(f.saves, [0]);
 });
 
-test("planning cannot authorise execution", async t => {
-  const f = await fixture(t); f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"planning"}' });
-  await f.service.send("session-1", { ...request, message: "Make the plan" }, f.context);
-  await assert.rejects(report(f, "handoff"), /Planning alone does not authorise implementation/);
-  await finish(f, "wait", { explanation: "The plan is ready; execution has not been authorised." }); assert.equal(f.sends.length, 1);
-});
-
 // whs2, 10 Dec 2026: asked to stop a check and archive a plan already archived, planning could only report wait, and the
-// chat looped on "Waits for you: changing the plan", Continue, and the same answer. Planning ends its request.
-test("a planning request that finds nothing to change ends with complete; the plan stays as it was", async t => {
-  const f = await fixture(t); f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"planning"}' });
+// chat looped on "Waits for you: changing the plan", Continue, and the same answer. Such a request ends with complete.
+test("a request about the plan that finds nothing to change ends with complete; the plan stays as it was", async t => {
+  const f = await fixture(t); f.router.respond = async () => ({ ok: true, text: '{"mode":"senior"}' });
   const before = await readWorkPlan(f.context);
   await f.service.send("session-1", { ...request, message: "Stop the running tests and archive the plan" }, f.context);
-  assert.equal(f.state().stage, "planning");
-  await finish(f, "complete", { explanation: "Nothing to change: no test runs and the plan is as it was." });
+  assert.equal(f.state().stage, "implementation", "Auto's request is its level's own");
+  await finish(f, "complete", { involved: false, explanation: "Nothing to change: no test runs and the plan is as it was." });
   assert.equal(f.state().status, "complete", "no Continue loop");
   assert.equal(f.sends.length, 1);
   assert.equal((await readWorkPlan(f.context))?.status, before?.status, "the plan's status is untouched: only its Review and Deslop completes it");
 });
 
-test("a planning wait ends its request, nothing continues the planning, and explicit Implement plan starts a new human implementation request", async t => {
+test("a plan request's wait ends its request, nothing continues it, and explicit Implement plan starts a new human implementation request", async t => {
   const f = await fixture(t);
-  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"planning"}' });
+  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior"}' });
   await f.service.send("session-1", { ...request, message: "Make a plan" }, f.context);
   await finish(f, "wait", { explanation: "The saved plan awaits implementation approval." });
-  assert.deepEqual([f.state().status, f.state().stage, f.state().followup], ["complete", "planning", undefined]);
+  assert.deepEqual([f.state().status, f.state().stage, f.state().followup], ["complete", "implementation", undefined]);
   for (let attempt = 0; attempt < 2; attempt++) {
     await assert.rejects(f.service.send("session-1", { messageId: request.messageId, reviewAction: "retry" }, f.context),
       { code: "vibe64_assistant_routing_nothing_to_resume" });
-    assert.equal(f.state().stage, "planning"); assert.equal(f.sends.length, 1, "nothing continues a planning request that waited");
+    assert.equal(f.state().stage, "implementation"); assert.equal(f.sends.length, 1, "nothing continues a request that waited");
   }
   const plan = await readWorkPlan(f.context);
   const implement = { messageId: "human-implementation", message: "Implement the saved plan. I authorize implementation within its agreed scope.",
@@ -330,9 +323,10 @@ for (const state of ["changed", "completed", "absent"]) test(`Implement plan ref
   assert.equal(f.sends.length, 0); assert.equal(f.helperCalls(), 0);
 });
 
-test("Router has exactly four purposes and the agent outcome contract has four decisions", () => {
-  for (const reason of ["conversation", "planning", "implementation", "review"]) assert.equal(parseRoutingDecision(JSON.stringify({ mode: "junior", reason })).reason, reason);
-  for (const reason of ["discussion", "explicit_implementation", "plan_implementation", "deslop"]) assert.throws(() => parseRoutingDecision(JSON.stringify({ mode: "junior", reason })));
+// The owner, 22 Dec 2026: Auto picks only the model; Router's purposes are gone.
+test("Router picks only a model and the agent outcome contract has four decisions", () => {
+  for (const mode of ["senior", "junior"]) assert.deepEqual(parseRoutingDecision(JSON.stringify({ mode })), { mode });
+  for (const reason of ["conversation", "planning", "implementation", "review"]) assert.throws(() => parseRoutingDecision(JSON.stringify({ mode: "junior", reason })));
   assert.match(assistantWorkflowInstructions({ stage: "review" }), /continue, handoff, wait, or complete/);
 });
 
@@ -359,7 +353,7 @@ test("offline conversion preserves identities and temporary records without gran
 
 for (const selected of ["junior", "senior"]) test(`initial ${selected} implementation of a plan keeps its captured Senior after routing settings change`, async t => {
   const f = await fixture(t);
-  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: selected, reason: "implementation" }) });
+  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: selected }) });
   await f.service.send("session-1", request, f.context); await report(f, "handoff");
   const configuration = await f.configuration.read();
   await f.configuration.write({ ...configuration, owner: { ...f.assignments, senior: { ...f.assignments.senior, modelId: "gpt-6-sol" } } }, configuration.revision);
@@ -450,13 +444,13 @@ test("the bound plan helper returns workflow identity without a plan and forward
   await assert.rejects(commands.managePlan("session-1", { operation: "outcome", ...read.workflow, turnId: "old", decision: "complete", explanation: "Spoofed", progress: true }));
 });
 
-test("a live planning completion observed before its native event continues planning without reclassification", async t => {
+test("a live completion of a plan request observed before its native event continues it without reclassification", async t => {
   const f = await fixture(t);
-  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"planning"}' });
+  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior"}' });
   await f.service.send("session-1", { ...request, message: "Make the plan" }, f.context);
   await report(f, "continue");
   await f.service.afterTurn("session-1", end(f.state()), f.context, { recovered: true });
-  assert.equal(f.state().status, "working"); assert.equal(f.state().stage, "planning"); assert.equal(f.sends.length, 2);
+  assert.equal(f.state().status, "working"); assert.equal(f.state().stage, "implementation"); assert.equal(f.sends.length, 2);
   assert.equal(f.helperCalls(), 1); assert.equal(f.sends[1].selection.modelId, "gpt-6-astra");
 });
 
@@ -464,10 +458,13 @@ test("a live planning completion observed before its native event continues plan
 // longer hands verification to Senior; "a junior review without a plan that reports handoff is finished in one turn").
 test("an explicitly chosen Junior reviewer runs on Junior and reports complete as Senior would", async t => {
   const f = await fixture(t);
-  f.router.respond = async () => ({ ok: true, text: '{"mode":"junior","reason":"review"}' });
+  f.router.respond = async () => ({ ok: true, text: '{"mode":"junior"}' });
   await f.service.send("session-1", { ...request, message: "Junior, review this work" }, f.context);
   assert.equal(f.sends[0].selection.modelId, "deepseek-flash");
-  assert.equal((await report(f, "complete")).outcome.decision, "complete");
+  // Auto's request is its level's own (the owner, 22 Dec 2026): no review stage of its own, so its complete on the
+  // active, proven plan is the plan's finish report, as a Senior chat's is.
+  assert.equal((await report(f, "complete")).outcome.decision, "handoff");
+  assert.equal(f.state().stage, "implementation");
 });
 
 test("Stop during the first implementation ends the request, and Implement plan starts implementation again with a fresh message", async t => {
@@ -837,9 +834,10 @@ test("a lesson's work runs no pass and is never saved automatically, whatever it
 // and Deslop sends rework back: any other review's handoff reports the request finished, in its one turn.
 for (const role of ["senior", "junior"]) test(`in Auto, a ${role} review without a plan that reports handoff is finished in one turn`, async t => {
   const f = await savingFixture(t, { mode: "auto" }, { readyPlan: false });
-  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: role, reason: "review" }) });
+  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: role }) });
   await f.service.send("session-1", request, f.context);
-  assert.equal(f.state().stage, "review");
+  // Auto picks only the model (the owner, 22 Dec 2026): the request is its level's own, never a review stage of its own.
+  assert.equal(f.state().stage, "implementation");
   await finish(f, "handoff", { involved: false, explanation: "Both leftovers fixed and checked." });
   assert.deepEqual([f.state().status, f.state().error, f.sends.length], ["complete", undefined, 1]);
   assert.deepEqual(noticeTexts(f).filter(text => !text.startsWith("Save")), ["Work finished.\n\nBoth leftovers fixed and checked."]);
@@ -853,7 +851,7 @@ for (const role of ["senior", "junior"]) test(`in Auto, a ${role} review without
 // the same outcome instructions the turn opened with, from the saved request, for a plan's turn and a request without
 // a plan alike; nothing once the request has ended, and nothing for a turn that only answers.
 test("after a compaction, a plan's running turn and an ordinary request get their outcome instructions back", async t => {
-  const outcome = /Auto workflow stage: implementation\.[\s\S]*vibe64-helper plan outcome/u;
+  const outcome = /Workflow stage: implementation\.[\s\S]*vibe64-helper plan outcome/u;
   const plan = await savingFixture(t, { mode: "auto" });
   await execute(plan);
   const planText = await plan.service.afterCompaction("session-1");
@@ -872,10 +870,11 @@ test("after a compaction, a plan's running turn and an ordinary request get thei
   assert.equal(await ordinary.service.afterCompaction("session-1"), "", "an ended request gets nothing");
 
   const answer = await savingFixture(t, { mode: "auto" }, { readyPlan: false });
-  answer.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "junior", reason: "conversation" }) });
+  answer.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "junior" }) });
   await answer.service.send("session-1", { ...request, messageId: "question", message: "What does this do?" }, answer.context);
   assert.equal(answer.state().status, "working");
-  assert.equal(await answer.service.afterCompaction("session-1"), "", "a turn that only answers reports no outcome");
+  // Auto's question is its level's own request, whose first turn may answer without an outcome: it hears so again.
+  assert.match(await answer.service.afterCompaction("session-1"), /If you only answer this request, or finish it without changing any files or plan/u);
 });
 
 test("with automatic save off, finished work is not saved", async t => {
@@ -901,8 +900,8 @@ test("Deslop typed in Main chat runs as a request of its own, never a plan, and 
   assert.equal(f.state().workflow, false); assert.equal(f.state().reviewsPlan, false);
 });
 
-// How a turn is told to end: Auto's Junior implementing a plan says the work
-// continues after it, since Senior reviews the plan; every other
+// How a turn is told to end: a turn of any level implementing a plan says the
+// work continues after it, since its Review and Deslop follows; every other
 // workflow turn ends normally.
 const CONTINUES = "When you report continue or handoff, this piece of work continues automatically after your turn: end your final reply with what you changed and what you verified, and don't use it to ask the person to try, publish or deploy the work or to offer next steps.";
 // Either way, the turn records the commit message every Save uses.
@@ -912,7 +911,7 @@ const SAVE_OFF = "This chat's settings turn automatic save off: the person saves
 const continues = f => f.sends.map(({ input }) => input.message.includes(CONTINUES));
 const withMode = (mode, settings) => ({ ...(mode === "custom" ? { override: customOverride } : {}), mode, ...settings });
 
-test("in Auto, Junior's implementation of a plan says the work continues, and Senior's check of it ends normally", async t => {
+test("in Auto, the implementation of a plan says the work continues, and its Review and Deslop ends normally", async t => {
   // A session source, whose history names the base Genesis's requests start from.
   const f = await savingFixture(t, { mode: "auto" }, { source: true });
   await publishPlanFixture(f.context, checkedPlan);
@@ -920,7 +919,7 @@ test("in Auto, Junior's implementation of a plan says the work continues, and Se
   await finish(f, "continue");
   await finish(f, "handoff");
   assert.equal(f.state().stage, "review");
-  // Substantial rework goes back to Junior, whose implementation Senior checks again.
+  // Substantial rework goes back to the request's own implementation, on its own model, and is checked again.
   await finish(f, "handoff", { explanation: "The check found substantial rework." });
   assert.equal(f.state().stage, "implementation");
   await finish(f, "handoff");
@@ -962,7 +961,7 @@ test("turns that run nothing after them never say the work continues", async t =
   const plain = async (preferences, input, options = {}) => {
     const f = await fixture(t, preferences, { readyPlan: false });
     if (options.lesson) f.context.runtime.learningScope = { learnerId: "learner-1", attemptId: "attempt-1", noExercise: false };
-    if (options.reason) f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior", reason: options.reason }) });
+    if (options.senior) f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior" }) });
     await f.service.send("session-1", { ...request, ...input }, { ...f.context, ...options.context });
     assert.equal(f.sends.length, 1);
     return f.sends[0].input.message;
@@ -972,29 +971,29 @@ test("turns that run nothing after them never say the work continues", async t =
     await plain({ mode: "senior" }, { message: "UI pass" }),
     await plain({ mode: "senior" }, {}, { context: { purpose: "junior" } }),
     await plain({ mode: "junior" }, {}, { lesson: true }),
-    await plain({ mode: "auto" }, { message: "What does the form validate?" }, { reason: "conversation" }),
-    await plain({ mode: "auto" }, { message: "Make a plan" }, { reason: "planning" }),
+    await plain({ mode: "auto" }, { message: "What does the form validate?" }, { senior: true }),
+    await plain({ mode: "auto" }, { message: "Make a plan" }, { senior: true }),
     await plain({ mode: "auto" }, {})
   ]) assert.ok(!message.includes(CONTINUES), message);
 });
 
-// The owner's messages in Auto chats with what Router decided for each (another project's chats, 2026-11-12; mobilynet,
+// The owner's messages in Auto chats Router once sent to Junior (another project's chats, 2026-11-12; mobilynet,
 // 2026-11-23, after a question Junior answered), and a plan as Junior writes it; "…" stands for text the record elides.
 const PLAN_REQUESTS_ROUTED_TO_JUNIOR = [
-  ["conversation", "[1] Yes, make a plan from it [2] … IN THE SAME PLAN: …"],
-  ["conversation", "ok make the plan!"],
-  ["implementation", "OK make the plan!"]
+  "[1] Yes, make a plan from it [2] … IN THE SAME PLAN: …",
+  "ok make the plan!",
+  "OK make the plan!"
 ];
 const JUNIOR_DRAFT = "# Contact threads\n\n- [ ] One thread per contact\n- [ ] Replies join their contact's thread\n\n" +
   "## Technical details\nGroup messages by contact id.\n";
 
 // The owner, 22 Dec 2026: a level is only a choice of model. Junior makes the plan it is asked for in its own turn, as
 // Senior does, and nothing hands the request to Senior.
-for (const [reason, message] of PLAN_REQUESTS_ROUTED_TO_JUNIOR) {
-  test(`in Auto, Junior makes the plan it is asked for in its own turn, and nothing goes to Senior (Router said Junior, ${reason}: ${message})`, async t => {
+for (const message of PLAN_REQUESTS_ROUTED_TO_JUNIOR) {
+  test(`in Auto, Junior makes the plan it is asked for in its own turn, and nothing goes to Senior (Router said Junior: ${message})`, async t => {
     const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
     await publishPlanFixture(f.context, planDocument("completed"));
-    f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "junior", reason }) });
+    f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "junior" }) });
     await f.service.send("session-1", { ...request, message }, f.context);
     assert.equal(f.sends[0].selection.modelId, f.assignments.junior.modelId);
     assert.doesNotMatch(f.sends[0].input.message, /plan handoff|Senior is making the plan|plans need Senior|switch(ing)? Chat mode/u);
@@ -1009,15 +1008,17 @@ for (const [reason, message] of PLAN_REQUESTS_ROUTED_TO_JUNIOR) {
   });
 }
 
-for (const [routed, message] of [[{ mode: "junior", reason: "planning" }, "OK make the plan!"], [{ mode: "junior", reason: "planning" }, "Junior: make the plan"]]) {
-  test(`planning in Auto is always Senior's, whatever role Router or the message names (${message})`, async t => {
+// The owner, 22 Dec 2026: Auto picks only the model, so a plan request runs on the model Router picks (Senior for a plan,
+// as its prompt says) or the one the message names; nothing forces Senior.
+for (const [routed, message] of [[{ mode: "junior" }, "OK make the plan!"], [{ mode: "senior" }, "Junior: make the plan"]]) {
+  test(`a plan request in Auto runs on the model Router picks or the message names (${message})`, async t => {
     const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
     f.router.respond = async () => ({ ok: true, text: JSON.stringify(routed) });
     await f.service.send("session-1", { ...request, message }, f.context);
     assert.equal(f.sends.length, 1);
-    assert.equal(f.sends[0].selection.modelId, f.assignments.senior.modelId);
-    assert.match(f.sends[0].input.message, /^\[Vibe64 role: Senior\./u);
-    assert.deepEqual([f.state().resolvedMode, f.state().reason, f.state().stage], ["senior", "planning", "planning"]);
+    assert.equal(f.sends[0].selection.modelId, f.assignments.junior.modelId);
+    assert.match(f.sends[0].input.message, /^\[Vibe64 role: Junior\./u);
+    assert.deepEqual([f.state().resolvedMode, f.state().stage], ["junior", "implementation"]);
   });
 }
 
@@ -1055,7 +1056,7 @@ for (const ending of [0, 2]) for (const submissionKind of ["send", "steer"]) {
     assert.equal(stopped.stopped, true);
     let checks = 0;
     f.agent.sessionState = async () => ({ turn: { active: ++checks <= ending, id: stopped.turnId } });
-    f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"planning"}' });
+    f.router.respond = async () => ({ ok: true, text: '{"mode":"senior"}' });
     await f.service.send("session-1", { messageId: "request-2", message: "Make the plan", submissionKind }, f.context);
     assert.ok(checks > ending, "the message waited for the stopped turn to end");
     assert.equal(f.helperCalls(), 2, "Router classifies the new message");
@@ -1063,7 +1064,7 @@ for (const ending of [0, 2]) for (const submissionKind of ["send", "steer"]) {
     assert.equal(f.sends[1].input.messageId, "request-2");
     assert.match(f.sends[1].input.message, /^\[Vibe64 role: Senior\./u, "a routed request, not a steer of the stopped turn");
     assert.equal(f.sends[1].selection.modelId, f.assignments.senior.modelId);
-    assert.deepEqual([f.state().messageId, f.state().stage, f.state().stopped], ["request-2", "planning", undefined]);
+    assert.deepEqual([f.state().messageId, f.state().stage, f.state().stopped], ["request-2", "implementation", undefined]);
   });
 }
 

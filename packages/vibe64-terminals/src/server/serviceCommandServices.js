@@ -52,8 +52,8 @@ import { sessionTerminalAdmissionFailure } from "./serviceSessionTerminals.js";
  * @param {PublishAgentSessionChanged} dependencies.publishAgentSessionChanged
  * @param {TerminalSessionChangedPublishers} dependencies.publishSessionChanged
  * @param {AssistantRouting["recordOutcome"]} dependencies.recordWorkflowOutcome
- * @param {() => Pick<AssistantRouting, "handActionOn" | "startPlan" | "queuePlan" | "queueingTurn" |
- *   "queueFrom" | "noteMasterPassPage">} dependencies.routingHandoffs routing's act handoff, plan start, plan
+ * @param {() => Pick<AssistantRouting, "startPlan" | "queuePlan" | "queueingTurn" | "queueFrom" |
+ *   "noteMasterPassPage">} dependencies.routingHandoffs routing's plan start, plan
  *   queue (here and in another session) and a Master pass page's chat note, read when the plan command uses them:
  *   routing is built after the command services
  * @param {RunVibe64Command} dependencies.runCodexGitGatewayCommand
@@ -260,7 +260,6 @@ function createServiceCommandServices({
       const vibe64User = actor ? await authorizeProjectMessage(actor, projectSlug).catch(() => null) : null;
       return noteMainChat(sessionId, { message, nextTurn }, vibe64User ? { vibe64User } : {});
     },
-    handActionOn: (sessionId, input, options) => routingHandoffs().handActionOn(sessionId, input, options),
     startPlan: (sessionId, input, options) => routingHandoffs().startPlan(sessionId, input, options),
     queuePlan: (sessionId, input, options) => routingHandoffs().queuePlan(sessionId, input, options),
     // A plan queued in another session of the project: with the same access checks as messaging it (projectPlanQueue.js).

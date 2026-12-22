@@ -192,7 +192,7 @@ for (const planStatus of ["absent", "active", "completed"]) {
         await publishPlanFixture(f.context, planDocument(planStatus));
       }
       const before = await readWorkPlan(f.context);
-      f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"conversation"}' });
+      f.router.respond = async () => ({ ok: true, text: '{"mode":"senior"}' });
       await f.service.send("session-1", { ...request, message: "Is this finished?" }, f.context);
       if (outcome === "stopped") await f.service.cancel("session-1", f.context);
       await f.restart().afterTurn("session-1", completion("turn-1", outcome === "stopped" ? "completed" : outcome), f.context, { recovered: true });
@@ -210,11 +210,11 @@ test("new planning leaves a completed document intact until Senior explicitly re
   const f = await fixture(t);
   await publishPlanFixture(f.context, planDocument("completed"));
   delete f.metadata.assistant_routing_request;
-  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"conversation"}' });
+  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior"}' });
   await f.service.send("session-1", { ...request, message: "How does this work?" }, f.context);
   await f.service.afterTurn("session-1", completion(), f.context);
   assert.equal((await readWorkPlan(f.context)).status, "completed");
-  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"planning"}' });
+  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior"}' });
   await f.service.send("session-1", { ...request, messageId: "new-plan", message: "Plan an additional feature." }, f.context);
   assert.equal(f.state().workPlan.status, "completed");
   assert.equal((await readWorkPlan(f.context)).status, "completed");
@@ -224,7 +224,7 @@ test("new planning leaves a completed document intact until Senior explicitly re
 for (const mode of ["senior", "auto"]) {
   test(`${mode} plan creation receives the saved-plan contract without changing a plan on admission`, async (t) => {
     const f = await fixture(t, { mode }, { readyPlan: false });
-    f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"planning"}' });
+    f.router.respond = async () => ({ ok: true, text: '{"mode":"senior"}' });
     const message = "Make a plan to complete issue 53.";
     await f.service.send("session-1", { ...request, message }, f.context);
     const prompt = f.sends[0].input.message;
@@ -314,7 +314,7 @@ for (const mode of ["senior", "junior"]) {
     assert.deepEqual([f.sends.length, f.helperCalls()], [0, 0]);
     f.context.vibe64User = owner;
     f.router.respond = async () => ({ ok: true,
-      text: JSON.stringify({ mode, reason: mode === "senior" ? "planning" : "implementation" }) });
+      text: JSON.stringify({ mode }) });
 
     await f.service.send("session-1", request, f.context);
     assert.equal(f.helperCalls(), 1);
@@ -343,7 +343,7 @@ for (const mode of ["senior", "junior"]) {
 test("interrupted Router results retain the provider error and never dispatch partial decisions", async (t) => {
   const f = await fixture(t);
   f.router.respond = async () => ({ ok: true, status: "interrupted",
-    text: '{"mode":"junior","reason":"implementation"}', error: "Claude output exceeded its size limit." });
+    text: '{"mode":"junior"}', error: "Claude output exceeded its size limit." });
   await assert.rejects(f.service.send("session-1", request, f.context), /Claude output exceeded its size limit/u);
   assert.equal(f.state().status, "complete");
   assert.equal(f.state().error, "Claude output exceeded its size limit.");
@@ -600,7 +600,7 @@ test("Stop cancels routing while helper cleanup finishes and prevents delivery",
   f.router.respond = async () => {
     started.resolve();
     await finish.promise;
-    return { ok: true, text: '{"mode":"junior","reason":"implementation"}' };
+    return { ok: true, text: '{"mode":"junior"}' };
   };
   f.agent.stopEphemeralConversation = async () => { finish.resolve(); return { ok: true }; };
   const sending = f.service.send("session-1", request, f.context);
@@ -702,7 +702,7 @@ test("shutdown cancels routing and waits for helper cleanup before native provid
   f.router.respond = async () => {
     started.resolve();
     await finish.promise;
-    return { ok: true, text: '{"mode":"junior","reason":"implementation"}' };
+    return { ok: true, text: '{"mode":"junior"}' };
   };
   f.agent.stopEphemeralConversation = async () => { finish.resolve(); return { ok: true }; };
   f.agent.deleteEphemeralConversation = async () => {
@@ -891,7 +891,7 @@ for (const key of ["engineId", "modelId", "command"]) {
     const f = await fixture(t);
     const originalSelection = f.metadata.assistant_selection;
     f.router.respond = async () => ({ ok: true, text: JSON.stringify({
-      mode: "junior", reason: "implementation", [key]: "untrusted-router-value"
+      mode: "junior", [key]: "untrusted-router-value"
     }) });
     await assert.rejects(f.service.send("session-1", request, f.context), /Routing returned an invalid decision/);
     assert.equal(f.state().status, "complete");
@@ -906,7 +906,7 @@ test("replacing a captured connection while Router works refuses delivery", asyn
   const f = await fixture(t);
   f.router.respond = async () => {
     f.connections.set("codex:deepseek", { connectionIdentity: "codex:deepseek:replacement" });
-    return { ok: true, text: '{"mode":"junior","reason":"implementation"}' };
+    return { ok: true, text: '{"mode":"junior"}' };
   };
   await assert.rejects(f.service.send("session-1", request, f.context), /connection changed/);
   assert.equal(f.sends.length, 0);
@@ -1509,10 +1509,11 @@ for (const role of ["senior", "junior"]) {
       }
       const before = await readWorkPlan(f.context);
       f.router.respond = async () => ({ ok: true,
-        text: JSON.stringify({ mode: role === "junior" ? "senior" : "junior", reason: "conversation" }) });
+        text: JSON.stringify({ mode: role === "junior" ? "senior" : "junior" }) });
       await f.service.send("session-1", { ...request, message: `${role} developer: say "hello"` }, f.context);
       assert.equal(f.state().resolvedMode, role, "an explicit address overrides the classifier's suggested role");
-      assert.equal(f.state().review, false);
+      // In Auto the request checks that Senior can run a plan's Review and Deslop; it schedules nothing.
+      assert.equal(f.state().review, true);
       assert.equal(f.sends[0].selection.modelId, f.assignments[role].modelId);
       await f.service.afterTurn("session-1", completion(), f.context);
       assert.equal(f.sends.length, 1);
@@ -1522,11 +1523,12 @@ for (const role of ["senior", "junior"]) {
   for (const reason of ["review"]) {
     test(`explicit ${role} ${reason} does not schedule a follow-up`, async t => {
       const f = await fixture(t, undefined, { readyPlan: false });
-      f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior", reason }) });
+      f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior" }) });
       await f.service.send("session-1", { ...request, message: `${role}, ${reason} your changes` }, f.context);
       assert.equal(f.state().resolvedMode, role);
       assert.equal(f.sends[0].selection.modelId, f.assignments[role].modelId);
-      assert.match(f.sends[0].input.message, reason === "review" ? /may directly fix in-scope defects/ : /behavior-preserving cleanup/);
+      // Auto picks only the model (the owner, 22 Dec 2026): the request is the level's own, with its direct words.
+      assert.match(f.sends[0].input.message, /You may edit application files when requested/);
       await f.service.afterTurn("session-1", completion(), f.context);
       assert.equal(f.sends.length, 1);
     });
@@ -1999,7 +2001,7 @@ test("Cancel during classification stops the classifier without the write lock",
   f.router.respond = async () => {
     started.resolve();
     await finish.promise;
-    return { ok: true, text: '{"mode":"junior","reason":"implementation"}' };
+    return { ok: true, text: '{"mode":"junior"}' };
   };
   f.agent.stopEphemeralConversation = async () => { stops++; finish.resolve(); return { ok: true }; };
   const sending = f.service.send("session-1", request, f.context);
@@ -2032,7 +2034,7 @@ test("Stop while a Save or Update holds the write lock stops a request being pre
   f.router.respond = async () => {
     started.resolve();
     await finish.promise;
-    return { ok: true, text: '{"mode":"junior","reason":"implementation"}' };
+    return { ok: true, text: '{"mode":"junior"}' };
   };
   f.agent.stopEphemeralConversation = async () => { stops++; finish.resolve(); return { ok: true }; };
   const rejected = assert.rejects(f.service.send("session-1", request, f.context), /Routing cancelled/);
@@ -2062,7 +2064,7 @@ test("A Stop already applied under the lock is not applied again when a Save or 
   f.router.respond = async () => {
     started.resolve();
     await finish.promise;
-    return { ok: true, text: '{"mode":"junior","reason":"implementation"}' };
+    return { ok: true, text: '{"mode":"junior"}' };
   };
   f.agent.stopEphemeralConversation = async () => {
     stops++;

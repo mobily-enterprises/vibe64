@@ -31,7 +31,7 @@ const MEMBER = Object.freeze({ username: "katia", role: "member" });
  */
 async function acrossSessions(t, { target: targetPlan = "building", actor, targetSession = {} } = {}) {
   const sender = await fixture(t, { mode: "auto" }, { readyPlan: false });
-  sender.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior", reason: "planning" }) });
+  sender.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior" }) });
   await sender.service.send(SENDER, asked, sender.context);
   assert.deepEqual([sender.state().status, sender.state().delivery], ["working", "accepted"]);
   const target = await fixture(t, { mode: "auto" }, { readyPlan: targetPlan !== "idle" });
@@ -213,7 +213,7 @@ for (const [name, turnMetadata, code] of [
 test("a plan queued into a session running its own turn waits: that turn and its plan are untouched, and the queue pauses saying why", async (t) => {
   const s = await acrossSessions(t, { target: "idle" });
   // Queen Katie's person asked something of their own, and its turn is running.
-  s.target.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior", reason: "conversation" }) });
+  s.target.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior" }) });
   await s.target.service.send("session-1", { messageId: "katie-1", message: "What does the form check?", submissionKind: "send" }, s.target.context);
   const running = s.target.state();
   assert.deepEqual([running.status, running.delivery], ["working", "accepted"]);

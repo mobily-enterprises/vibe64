@@ -93,7 +93,7 @@ it("keeps a refused Check delivery readable after the read that follows it, and 
 
 it("keeps a refused Implement plan readable the same way", async () => {
   const chat = await mountChat();
-  await chat.read({ ...unconfirmed, stage: "planning", delivery: "accepted", attemptedMessageId: undefined, workPlan: { status: "active", revision: "saved-plan" } });
+  await chat.read({ ...unconfirmed, delivery: "accepted", attemptedMessageId: undefined, workPlan: { status: "active", revision: "saved-plan" } });
   chat.props.sendAgentMessage.mockResolvedValueOnce({ ok: false, error: "The saved plan changed. View the plan and implement it again." });
   expect(await chat.state().sendRoutingAction("implement")).toBe(false);
   await chat.read();

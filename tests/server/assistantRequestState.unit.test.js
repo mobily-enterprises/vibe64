@@ -29,7 +29,7 @@ const turnRuns = (turnId) => async () => ({ turn: { active: true, id: turnId } }
 const idle = async () => ({ turn: { active: false } });
 const session = (f) => ({ status: "active", metadata: f.metadata });
 
-/** Auto's request that works no plan yet: its first, planning, turn runs (turn-1). */
+/** Auto's request that works no plan: its first turn runs (turn-1). */
 async function autoRequest(t, message = "Add validation to the form.") {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await f.service.send("session-1", { messageId: "request-1", message, submissionKind: "send" }, f.context);
@@ -110,10 +110,11 @@ const WALKS = {
     assert.deepEqual([f.state().status, f.state().awaitingAnswer], [REQUEST_ENDED, true]);
     // Its engine starts the same turn again (a background task's notice): working, not the person's, while it runs.
     assert.equal(sessionWaitsForPerson({ ...session(f), agentSession: { turn: { active: true } } }).needsPerson, false);
-    // The AI goes past its question.
-    f.context.runtime.store.readConversationTail = tail(QUESTION, "I found it in the spec: the surname stays optional. Done.");
-    await f.service.afterTurn("session-1", end(f.state()), f.context);
-    assert.deepEqual([f.state().status, f.state().awaitingAnswer, requestView(f.state())], [REQUEST_OPEN, undefined, "unreported"]);
+    // The AI goes past its question: its words after it, and its report that the work goes on. (A request that works no
+    // plan reports only by its own word since the owner's 22 Dec 2026 decision: Auto's is its level's own.)
+    f.context.runtime.store.readConversationTail = tail(QUESTION, "I found it in the spec: the surname stays optional. Carrying on.");
+    await reportOutcome(f, "continue");
+    assert.deepEqual([f.state().status, f.state().awaitingAnswer], [REQUEST_OPEN, undefined]);
     assert.equal(sessionWaitsForPerson(session(f)).needsPerson, false, "no one is asked any more");
   },
   async finish(t) {
@@ -194,11 +195,14 @@ test("a report after the question that ended its request, in that same turn, is 
 
 // The owner, 22 Dec 2026, case 6: "Any later words end it". A question counts only while nothing the AI wrote follows
 // it, a short closing line included (superseding 96b12af22, which kept the question open past one).
-test("a short closing line after the questions ends them; asked again after the wake they are open, and past them it goes on", async (t) => {
+test("a short closing line after the questions ends them; asked again after the wake they are open, and past them they no longer count", async (t) => {
   const f = await autoRequest(t);
   f.context.runtime.store.readConversationTail = tail(QUESTION, "I'll continue once you've answered.");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.deepEqual([f.state().awaitingAnswer, requestView(f.state())], [undefined, "unreported"], "the AI said more: no one is asked");
+  // The AI said more: no one is asked, and the turn's end, with no report, ends the request as a reply: Auto's request
+  // without a plan is its level's own (the owner, 22 Dec 2026).
+  assert.deepEqual([f.state().status, f.state().awaitingAnswer, requestView(f.state())], [REQUEST_ENDED, undefined, "ended"],
+    "the AI said more: no one is asked");
   const g = await autoRequest(t);
   g.context.runtime.store.readConversationTail = tail(QUESTION);
   await g.service.afterTurn("session-1", end(g.state()), g.context);
@@ -208,7 +212,7 @@ test("a short closing line after the questions ends them; asked again after the 
   g.context.runtime.store.readConversationTail = tail(QUESTION, "Still waiting:\n\n[1] Should the surname be required too?",
     "Never mind: the spec says optional.");
   await g.service.afterTurn("session-1", end(g.state()), g.context);
-  assert.deepEqual([g.state().status, g.state().awaitingAnswer], [REQUEST_OPEN, undefined], "past its newest asking, it goes on");
+  assert.deepEqual([g.state().status, g.state().awaitingAnswer], [REQUEST_ENDED, undefined], "past its newest asking, it is no longer the person's");
 });
 
 test("a restart after the request's turn ended resumes nothing; only the turn it cut goes on, once", async (t) => {

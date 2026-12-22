@@ -95,16 +95,15 @@ function assistantAutoSaveNotice(key) {
 }
 
 /**
- * What an implementation turn tells its agent when the work goes on after it: Auto's Junior working while a plan is
- * active may be executing it, and its finished plan goes on to the plan's
- * Review and Deslop, so its final reply reports instead of inviting the person to try or publish unfinished work.
- * Every other workflow turn ends normally.
+ * What an implementation turn tells its agent when the work goes on after it: a turn of any level working while a plan
+ * is active may be executing it, and its finished plan goes on to the plan's Review and Deslop, so its final reply
+ * reports instead of inviting the person to try or publish unfinished work. Every other workflow turn ends normally.
  * @param {object} request the workflow request being delivered
  * @returns {string} the line, or "" when this turn ends normally
  */
 function assistantContinuationInstruction(request) {
-  const executingPlan = request?.stage === "implementation" && request.mode === "auto" &&
-    request.resolvedMode === "junior" && (request.planInvolved === true || request.workPlan?.status === "active");
+  const executingPlan = request?.stage === "implementation" &&
+    (request.planInvolved === true || request.workPlan?.status === "active");
   if (!executingPlan) return "";
   return "When you report continue or handoff, this piece of work continues automatically after your turn: end your final reply with what you changed and what you verified, and don't use it to ask the person to try, publish or deploy the work or to offer next steps.";
 }

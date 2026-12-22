@@ -146,7 +146,9 @@ test("Junior works independent items at the same time; no step of the plan runs 
   assert.ok(message.includes(PLAN_ITEMS_TOGETHER), "the implementing turn is told to split the plan's items, and each item, into subagents");
   assert.match(message, /each with its own helper or subagent, and inside each item split again into subagents\./u);
   assert.doesNotMatch(message, /in the plan's order/u);
-  assert.match(message, /No step of a plan runs the whole-project checks \(such as one whole run of the test suite\): not an implementation turn and not the plan's Review and Deslop\. Once the plan is reported finished and its Review and Deslop has completed it, Vibe64 runs them once itself as the plan's final check/u);
+  // Auto's own line saying so is gone with Auto's own workflow words (the owner, 22 Dec 2026); the plan guidance every
+  // level hears says it.
+  assert.match(message, /Never run the whole suite \(the Stack's Verification, or a runner given no files\) during Implementation: it runs once, at the plan's end, and a turn that runs it in the shell has its outcome refused\./u);
   assert.doesNotMatch(message, /final checks/u);
   // The plan's Review and Deslop, as its turn receives it, reads the changes and runs their focused tests, never the whole run.
   await writePlan(f, (text) => text.replaceAll("- [ ]", "- [x]"), "junior");

@@ -35,7 +35,6 @@ import {
   recentVisibleMessages,
   fromAnotherSession,
   runsFullTestSuite,
-  assistantAutoOutcome,
   routingOutcomeInstructions
 } from "./assistantRoutingRequests.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
@@ -74,8 +73,8 @@ function connectedCopyNames(session) {
 
 /**
  * What started a follow-up turn Vibe64 sends by itself, as its session timeline line names it in place of a request:
- * its step (the plan's Verification in an AI turn, a resume after an interruption, or the request's next stage: planning,
- * implementation, Senior's review or the plan's Review and Deslop).
+ * its step (the plan's Verification in an AI turn, a resume after an interruption, or the request's next stage:
+ * implementation, a review, a queued plan's first turn or the plan's Review and Deslop).
  * @param {object} state the routing request being delivered
  * @param {{ checks: boolean }} step
  */
@@ -250,8 +249,6 @@ function createAssistantRoutingDelivery({
       }
     }
     const includePlanInstructions = !taskPurpose && (state.mode === "auto" || ["senior", "junior"].includes(state.mode));
-    // Auto's planning, implementation and review turns report a workflow outcome; its conversation turns do not.
-    const autoOutcome = assistantAutoOutcome(state);
     // A typed UI pass message names its scope as the request its Genesis task
     // receives, as a commit range in the message is Deslop's. A run sent by
     // name, as Run in Passes sends Genesis's own request, goes verbatim.
@@ -294,7 +291,7 @@ function createAssistantRoutingDelivery({
       const startNote = state.planInvolved === true ? workPlanStartNote(step) : "";
       if (startNote) request = `[Vibe64: ${startNote}]\n\n${request}`;
     }
-    let intent = taskPurpose || (["review", QUEUED_START_STAGE].includes(state.stage) ? state.stage : state.mode === "auto" ? state.reason : "");
+    let intent = taskPurpose || (["review", QUEUED_START_STAGE].includes(state.stage) ? state.stage : "");
     if (checks) intent = "checks";
     // A workflow turn's outcome instructions follow its request, except where Genesis's requests must stay the
     // message's last paragraphs: the whole-project checks carry their own, and the plan's Review and Deslop gets them
@@ -304,14 +301,12 @@ function createAssistantRoutingDelivery({
     const fullTestSuite = runsFullTestSuite(context.session.metadata);
     const outcomeInstructions = routingOutcomeInstructions(state, context.session.metadata);
     const planInstructions = includePlanInstructions
-      ? workPlanInstructions({ autoOutcome, fullTestSuite }) : "";
+      ? workPlanInstructions({ fullTestSuite }) : "";
     let message = assistantModePrompt(role, request, {
       intent,
-      // Auto's Junior implementing a plan leaves browser checks to the plan's Review and Deslop.
-      browserReview: state.stage === "implementation" && state.mode === "auto" && state.planInvolved === true && state.resolvedMode === "junior",
-      // Only the plan's Review and Deslop sends rework back: Auto's to Junior, a direct chat's to its own agent. Any other
-      // review fixes what it can and reports the rest, and its handoff reports the work finished.
-      rework: !planReview ? "report" : state.mode === "auto" ? "junior" : "self",
+      // Only the plan's Review and Deslop sends rework back, to the request's own implementation. Any other review fixes
+      // what it can and reports the rest, and its handoff reports the work finished.
+      rework: planReview ? "self" : "report",
       // A pass covers the connected repositories the app is built from as it does this one, and so does the plan's
       // Review and Deslop.
       connected: taskPurpose || planReview ? connectedCopyNames(context.session) : [],
@@ -326,10 +321,9 @@ function createAssistantRoutingDelivery({
       message = `[${restartWarning}]\n\n${message}`;
       plannedRestart().noteTold({ sessionId, conversationId: context.routingConversationId || "", sessionName: context.session.sessionName });
     }
-    // A pass renders its own Genesis task, a review and the plan's Review and Deslop Genesis's review task. Senior's
-    // check of a review an explicitly chosen Junior did renders none of its own.
+    // A pass renders its own Genesis task, a review and the plan's Review and Deslop Genesis's review task.
     let genesisTask = taskPurpose ? state.task : "";
-    if (!genesisTask && state.stage === "review" && (planReview || !(followup && state.mode === "auto"))) genesisTask = "review";
+    if (!genesisTask && state.stage === "review") genesisTask = "review";
     if (outcomeInstructions && !planReview) message += "\n\n" + outcomeInstructions;
     await prepareSelection(sessionId, selection, context);
     state.deliverySelection = selection;
@@ -410,7 +404,7 @@ function createAssistantRoutingDelivery({
     const modelRole = assistantWorkflowRole(state);
     const destination = decisions.destinations(state.decision || {})[modelRole];
     let resolvedMode = state.resolvedMode;
-    if (state.stage === "review" && (state.mode === "auto" || modelRole === "senior")) resolvedMode = "review";
+    if (state.stage === "review" && modelRole === "senior") resolvedMode = "review";
     else if (assistantTaskPurpose(state.task) && resolvedMode === "senior") resolvedMode = assistantTaskPurpose(state.task);
     return {
       requestedMode: state.mode,

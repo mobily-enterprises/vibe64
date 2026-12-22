@@ -260,7 +260,7 @@ test("a plan that started at once whose first turn finds its queuer without acce
       }
       return sessionAgentManagerDefaults.resolveAssistantUser(user);
     } });
-  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior", reason: "planning" }) });
+  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior" }) });
   await f.service.send(HERE, { messageId: "request-1", message: "Plan the registers, part 2.", submissionKind: "send" }, f.context);
   const { plan } = await planCommands(f);
   // Queued unticked, as plan queue takes a plan.

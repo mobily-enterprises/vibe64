@@ -347,7 +347,7 @@ test("a plan's next step refused because its engine resumed the plan's own turn 
 // steered turn that ends without a newer report keeps the one it made.
 test("an Auto turn with no plan that reported, then answered the person's steers, ends with its report, not as unfinished", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
-  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "junior", reason: "implementation" }) });
+  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "junior" }) });
   await f.service.send("session-1", request, f.context);
   assert.deepEqual([f.state().resolvedMode, f.state().stage, f.state().workflow], ["junior", "implementation", true]);
   await reportOutcome(f, "handoff");

@@ -55,9 +55,8 @@ answers **No timeline for session …**.
   requested** say who asked, why (such as `cancel-message`) and what asked:
   the request (`via POST …`; your own message names its send route, also when
   it waited for a running turn), or a step Vibe64 took by itself: `via
-  follow-up:plan-check`, `follow-up:review`, `follow-up:implementation`,
-  `follow-up:planning`, `follow-up:pass`, `follow-up:whole-checks` or
-  `follow-up:resume`. `via background` means Vibe64 asked by itself otherwise.
+  follow-up:plan-review`, `follow-up:review`, `follow-up:implementation`,
+  `follow-up:queued-start`, `follow-up:whole-checks` or `follow-up:resume`. `via background` means Vibe64 asked by itself otherwise.
   A turn never names a request that only read the session (`via GET …`), such
   as an open page refreshing it. Each line names the chat (**Main chat**, a
   **temporary chat** or an **AI task window**) and the AI engine.

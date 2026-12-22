@@ -238,21 +238,21 @@ test("short follow-ups receive their latest exchange and bounded older context",
 });
 
 test("the classifier cannot supply executable destinations or malformed decisions", () => {
-  assert.deepEqual(parseRoutingDecision('{"mode":"junior","reason":"implementation"}'), { mode: "junior", reason: "implementation" });
-  assert.deepEqual(parseRoutingDecision('{"mode":"junior","reason":"review"}'), { mode: "junior", reason: "review" });
-  assert.deepEqual(parseRoutingDecision('{"mode":"senior","reason":"implementation"}'), { mode: "senior", reason: "implementation" });
-  for (const output of ["junior", "null", '{"mode":"helper","reason":"unclear"}',
-    '{"mode":"deslop","reason":"planning"}', '{"mode":"deslop","reason":"deslop"}',
-    '{"mode":"junior","reason":"mixed_deslop_request"}',
-    '{"mode":"junior","reason":"implementation","url":"https://example.invalid"}',
+  assert.deepEqual(parseRoutingDecision('{"mode":"junior"}'), { mode: "junior" });
+  assert.deepEqual(parseRoutingDecision('{"mode":"senior"}'), { mode: "senior" });
+  // Router picks only the model (the owner, 22 Dec 2026): a reason, as earlier Routers gave, is refused like any field.
+  for (const output of ["junior", "null", '{"mode":"helper"}', '{"mode":"deslop"}',
+    '{"mode":"junior","reason":"implementation"}',
+    '{"mode":"junior","url":"https://example.invalid"}',
     ...["engineId", "modelId", "command"].map((key) => JSON.stringify({
-      mode: "junior", reason: "implementation", [key]: "untrusted-router-value"
+      mode: "junior", [key]: "untrusted-router-value"
     }))]) {
     assert.throws(() => parseRoutingDecision(output), /Routing returned/);
   }
 });
 
-test("Auto distinguishes plan execution and confirmations from planning while preserving explicit role choices", () => {
+// The owner, 22 Dec 2026: Auto only picks the model for each message; both models may do anything the request asks.
+test("Auto picks only the model for each message, honouring an explicit role, and keeps the conversation it reads", () => {
   const prompt = assistantRoutingPrompt({
     message: "[1] Yes\n[2] Go with recommended option\n[3] Use all recommendations.",
     messages: [
@@ -261,11 +261,11 @@ test("Auto distinguishes plan execution and confirmations from planning while pr
     ],
     plan: { status: "active", revision: "fixture", outline: "# Pet Notes\n- [ ] Implement accepted form rules" }
   });
-  assert.match(prompt, /Otherwise honor an explicit Senior or Junior request/);
-  assert.match(prompt, /Implementation executes authorised changes.*continuing a plan or accepted choices that allow execution/);
-  assert.match(prompt, /Planning always uses Senior\. Otherwise honor an explicit Senior or Junior request; review uses Senior, and implementation and other conversation use Junior/);
-  assert.match(prompt, /Conversation answers or investigates without changing files or plans/);
-  assert.match(prompt, /Questions and ambiguous offers are conversation, not execution authority/);
+  assert.match(prompt, /^Pick the model for this new Auto request: senior, the most capable, or junior, the everyday one\. Both may do anything the request asks; you pick only by cost and how hard it is\./u);
+  assert.match(prompt, /Honor an explicit Senior or Junior request\./);
+  assert.match(prompt, /pick junior to implement or continue work, a plan's included, and for every other question or request/);
+  assert.match(prompt, /Return only JSON with mode\.\n/u);
+  assert.doesNotMatch(prompt, /reason|conversation|execution authority/u, "Router names no purpose and grants nothing");
   const context = JSON.parse(prompt.slice(prompt.indexOf("\n") + 1));
   assert.equal(context.messages[0].text, "Execute the plan");
   assert.equal(context.messages[1].text, "Confirm the open choices before I implement it.");
@@ -282,7 +282,7 @@ const PLAN_REQUESTS_ROUTED_TO_JUNIOR = [
   "ok make the plan!"
 ];
 
-test("a request to make, save or extend a plan is planning, so Senior gets the Auto messages Router once sent to Junior", () => {
+test("a request to make, save or extend a plan picks Senior, also the short replies Router once sent to Junior", () => {
   // The chat's previous plan was completed, and the redesign had just been agreed in conversation.
   const plan = { status: "completed", revision: "previous", outline: "# Contact list\n- [x] List contacts",
     progressRevision: "", progressOutline: "" };
@@ -296,22 +296,13 @@ test("a request to make, save or extend a plan is planning, so Senior gets the A
     assert.equal(input.message, message);
     assert.deepEqual(input.plan, plan);
     assert.deepEqual(input.messages, messages);
-    assert.match(prompt, /Planning always uses Senior/);
-    assert.match(prompt, /A request to make, create, write, draft, save, update, extend, reopen or add to a plan is planning, never conversation or implementation/);
-    // The latest message decides, and the phrasings Router once sent to Junior are named as planning.
-    assert.match(prompt, /Decide the reason from the latest message first: earlier messages only resolve what it refers to/);
-    assert.match(prompt, /An earlier "don't change anything yet" or a question answered before does not make a later request to make a plan conversation/);
+    assert.match(prompt, /Otherwise pick senior to make, change or extend a plan, to review or clean up existing work, for a question about a plan/);
+    // The latest message decides, and the phrasings Router once sent to Junior are named as Senior's.
+    assert.match(prompt, /Decide from the latest message first: earlier messages only resolve what it refers to/);
+    assert.match(prompt, /A short reply that agrees to making a plan, answers a question about one or adds work to the current or a completed plan is about a plan, so senior/);
     for (const example of ["OK make the plan!", "1, yes make a plan from it", "IN THE SAME PLAN: also add the export", "ok, go ahead and plan it"]) {
       assert.ok(prompt.includes(`"${example}"`), example);
     }
-    // Each way these messages read as something else is named as planning.
-    assert.match(prompt, /when the plan comes from the conversation so far, when it adds work to the current or a completed plan/);
-    assert.match(prompt, /when it answers a numbered question, and when it only agrees \(yes, OK, go ahead\) to making the plan/);
-    assert.match(prompt, /Saving a plan is a change, and agreeing to make a plan does not authorise implementing it/);
-    assert.match(prompt, /the person asking to add work to a plan is planning/);
-    // The wording that let a plan read as an answer that changes nothing, or need an already agreed plan, is gone.
-    assert.doesNotMatch(prompt, /investigates without changes\./);
-    assert.doesNotMatch(prompt, /changes an agreed plan/);
   }
 });
 
@@ -325,74 +316,62 @@ const ACCEPTED_OFFERS = [
   ["go ahead", "Want me to send the summary to the team channel?"]
 ];
 
-test("accepting the assistant's offer to act, or authorising the action, is implementation, never conversation; an unclear reply stays conversation", () => {
+// They needed a class of their own only while a turn that answered could not act; now either model acts on them.
+test("an accepted offer to act reaches Router with the offer it accepts, and Router only picks the model for it", () => {
   for (const [message, offer] of ACCEPTED_OFFERS) {
     const prompt = assistantRoutingPrompt({ message, messages: [{ role: "user", text: "Run the checks." }, { role: "assistant", text: offer }] });
     const input = JSON.parse(prompt.slice(prompt.indexOf("\n") + 1));
     assert.equal(input.message, message);
     assert.equal(input.messages.at(-1).text, offer, "Router reads the offer the reply accepts");
-    // Implementation covers every authorised action, also one outside the application's files.
-    assert.match(prompt, /Implementation executes authorised changes to the application, including continuing a plan or accepted choices that allow execution, and every other authorised action, such as opening an issue, pushing, sending, saving or running a step\./u);
-    assert.match(prompt, /Conversation answers or investigates without changing files or plans, and acts on nothing\./u);
-    // The person accepting the assistant's own offer or recommendation authorises exactly that action.
-    assert.match(prompt, /The person accepting the assistant's own offer or recommendation to act \(yes, OK, go ahead, do it, or a numbered answer choosing it\) authorises exactly that action, and explicit authorisation to act is never conversation: both are implementation \(planning when the action is making or changing a plan\)\./u);
-    for (const example of ["YES!!!", "1, yes", "go ahead and push it", "I authorise you to do it"]) {
-      assert.ok(prompt.includes(`"${example}"`), example);
-    }
-    assert.ok(prompt.includes("\"1. Should I open an issue in the dependency's tracker? Recommended: yes.\""), "the offer the example accepts");
-    assert.match(prompt, /An acceptance authorises only the action offered, nothing more\./u);
-    // An unclear reply is not an acceptance.
-    assert.match(prompt, /Questions and ambiguous offers are conversation, not execution authority, and so is a reply that does not clearly accept an offer, such as "maybe later" or "what would that change\?"\./u);
+    assert.match(prompt, /Both may do anything the request asks/u);
+    assert.doesNotMatch(prompt, /authorises exactly that action|acts on nothing/u);
   }
 });
 
-test("a turn that may only answer or plan never refuses an action it was asked for: it hands the request on with plan act", () => {
+// The owner, 22 Dec 2026: no level hands its request on; a cheap turn acts at once, and makes the plan change itself.
+test("every level's turn may act and change a plan itself: nothing tells it to hand the request on", () => {
   const text = "YES!!!";
-  for (const mode of ["junior", "senior"]) {
-    const conversation = assistantModePrompt(mode, text, { intent: "conversation" });
-    // It still changes nothing itself.
-    assert.match(conversation, /Do not edit application files, run state-changing operations, or delegate implementation yourself\./u);
-    assert.match(conversation, /If the request in fact asks you to act \(it accepts your own offer or recommendation to act, such as yes, go ahead, do it or a numbered answer choosing it, or it authorises or asks for an action this turn may not take, such as changing files, opening an issue, pushing, sending or saving\), do nothing yourself: run vibe64-helper plan act and end your turn with one short line saying the work starts now\./u);
-    assert.match(conversation, /Vibe64 then continues this request in a turn that may act, without the person asking again; never refuse it, and never tell the person to do it themselves or to ask again\./u);
-    assert.match(conversation, /A question, or a reply that does not clearly accept an offer, is answered here\./u);
-    // A plan change it was asked for is its own to make (the owner, 22 Dec 2026: there is no plan handoff to Senior).
-    assert.match(conversation, /in fact asks to make, change, extend, reopen or archive a plan, make that change yourself through vibe64-helper plan/u);
-    assert.ok(conversation.endsWith(text));
+  for (const mode of ["junior", "senior", "custom"]) {
+    const prompt = assistantModePrompt(mode, text);
+    assert.match(prompt, /You may edit application files when requested\./u);
+    assert.match(prompt, /Read both documents before you change it with vibe64-helper plan, and never mark it completed\./u);
+    assert.doesNotMatch(prompt, /\bplan (?:act|handoff)\b|Do not edit application files|planning-only|Senior is making the plan/u);
+    assert.ok(prompt.endsWith(text));
   }
-  const planning = assistantModePrompt("senior", text, { intent: "planning", planInstructions: "Auto planning instructions" });
-  assert.match(planning, /Do not change application files in a planning-only request\./u);
-  assert.match(planning, /If the latest message also asks you to act beyond the plan \(it accepts your own offer or recommendation to act, or it authorises or asks for an action, implementing the plan included\), save the plan change it asks for first, then run vibe64-helper plan act instead of reporting an outcome, and end your turn with one short line saying the work starts now: Vibe64 continues this request in a turn that may act, without the person asking again\./u);
-  assert.match(planning, /Agreeing to make or change a plan never asks you to act\./u);
+  assert.doesNotMatch(workPlanInstructions(), /\bplan (?:act|handoff)\b|require Senior|Junior may update/u);
 });
 
-test("explicit closure by scope reduction is Senior's implementation, verified before the plan completes, while draft edits and unrequested deferrals are not", () => {
+test("explicit closure by scope reduction picks Senior, and every turn records the deferral before the plan is reported finished", () => {
   const plan = { status: "active", revision: "scope", outline: "# Notifications\n- [x] In-app notifications\n- [ ] Real email delivery",
     progressRevision: "evidence", progressOutline: "In-app delivery tested. SMTP setup is missing." };
   const prompt = assistantRoutingPrompt({ message: "Finish without actual emails; keep email setup and delivery testing for before release.", plan });
   const input = JSON.parse(prompt.slice(prompt.indexOf("\n") + 1));
   assert.deepEqual(input.plan, plan);
-  assert.match(prompt, /explicitly authorised scope reduction of already implemented work is implementation using Senior/);
-  assert.match(prompt, /who owns plan scope/);
-  assert.match(prompt, /Planning makes, saves or changes a plan/);
-  assert.match(prompt, /Preserve deferred requirements; never infer permission to drop them from blockers or checked boxes/);
-  const coding = assistantModePrompt("senior", input.message, { intent: "implementation" });
-  assert.match(coding, /record the exact deferred requirement and its agreed timing/);
-  assert.match(coding, /before removing it from Plan's current acceptance scope/);
-  assert.match(coding, /Preserve completed implementation evidence and do not perform deferred work/);
-  // Senior reports the plan finished once every item is proven; the plan's Review and Deslop then completes it.
-  assert.match(coding, /once every item is proven \(- \[x\]\), report handoff with the plan's revisions: Vibe64 then runs the plan's Review and Deslop, one Senior turn that completes it/);
-
+  assert.match(prompt, /pick senior to make, change or extend a plan/);
+  // The deferral rules, once Auto's implementation intent's, are the plan guidance every turn hears.
+  const guidance = workPlanInstructions();
+  assert.match(guidance, /record the exact deferred requirement and its agreed timing/);
+  assert.match(guidance, /before removing it from Plan's current acceptance scope/);
+  assert.match(guidance, /Preserve completed implementation evidence and do not perform deferred work/);
+  assert.match(guidance, /Making or changing a plan, or the person agreeing to one, never authorises building it/);
+  // The turn reports the plan finished once every item is proven; the plan's Review and Deslop then completes it.
+  const coding = assistantWorkflowInstructions({ mode: "auto", stage: "implementation", reviewsPlan: true });
+  assert.match(coding, /A plan you report finished \(handoff with its revisions, every item proven\) goes on to the plan's Review and Deslop, one Senior turn that completes it/);
 });
 
 test("workflow instructions delegate outcomes to the admitted agent and retain rework of a plan", () => {
   const prompt = assistantWorkflowInstructions({ mode: "auto", stage: "review" });
   assert.match(prompt, /continue, handoff, wait, or complete/);
-  assert.match(prompt, /During the plan's Review and Deslop, handoff returns substantial necessary rework to Junior/);
+  // Rework goes back to the request's own implementation, on its own model (the owner, 22 Dec 2026: Auto picks one).
+  assert.match(prompt, /in the plan's Review and Deslop, where handoff returns substantial necessary rework to the request's implementation/);
   assert.match(prompt, /explicit Stop/iu);
-  assert.match(prompt, /Only the plan's Review and Deslop completes a plan/);
-  assert.match(prompt, /Never archive the plan yourself/);
-  assert.match(prompt, /Never start a pass on your own: Vibe64 runs only the plan's Review and Deslop, and other passes run when the person starts them/);
-  assert.doesNotMatch(prompt, /Passes items|plan's passes/u);
+  assert.match(prompt, /in the plan's Review and Deslop only, that you verified every item, each proven \(- \[x\]\), and completed the plan/);
+  assert.match(prompt, /Never start a pass on your own: passes run when the person starts them/);
+  assert.doesNotMatch(prompt, /Passes items|plan's passes|Never archive the plan yourself|Senior-only/u);
+  // Auto's request is its level's own: its turns hear exactly a Senior chat's words.
+  for (const stage of ["implementation", "review"]) {
+    assert.equal(assistantWorkflowInstructions({ mode: "auto", stage }), assistantWorkflowInstructions({ mode: "senior", stage }), stage);
+  }
   // A direct chat's agent ends its own work, except that a plan it reports finished goes on to the plan's Review and Deslop.
   const direct = assistantWorkflowInstructions({ mode: "junior", stage: "implementation" });
   assert.match(direct, /continue, handoff, wait, or complete/);
@@ -409,7 +388,7 @@ test("workflow instructions delegate outcomes to the admitted agent and retain r
 
 test("every turn that reports an outcome is told the person sees only its final response, so the whole reply goes there", () => {
   const reply = "The outcome only informs Vibe64: the person sees your final response, never your reasoning or tool calls, so put your complete reply, including any question, in your final response.";
-  for (const mode of ["auto", "senior", "junior", "custom"]) for (const state of [{ stage: "planning" }, { stage: "implementation" },
+  for (const mode of ["auto", "senior", "junior", "custom"]) for (const state of [{ stage: "implementation" },
     { stage: "implementation", followup: { messageId: "followup-1" } }, { stage: "review", followup: { messageId: "followup-2" } }]) {
     const prompt = assistantWorkflowInstructions({ mode, workflow: true, ...state }, { autoSave: true });
     assert.equal(prompt.split(reply).length - 1, 1, `${mode} ${JSON.stringify(state)}`);
@@ -432,9 +411,9 @@ test("workflow instructions say what happens with saving, as the chat's Automati
     assert.ok(off.endsWith(`\n${SAVE_OFF}`), `${mode} ${stage}: ${off}`);
     assert.ok(!off.includes(SAVE_ON));
   }
-  // Auto's planning saves nothing, so it says nothing about saving.
-  const planning = assistantWorkflowInstructions({ mode: "auto", stage: "planning", workflow: false }, { autoSave: true });
-  assert.ok(!planning.includes(SAVE_ON) && !planning.includes(SAVE_OFF));
+  // A request outside a workflow saves nothing, so it says nothing about saving.
+  const outside = assistantWorkflowInstructions({ mode: "auto", stage: "implementation", workflow: false }, { autoSave: true });
+  assert.ok(!outside.includes(SAVE_ON) && !outside.includes(SAVE_OFF));
   // The instruction and the save itself read the same switch.
   const metadata = (saved) => ({ assistant_routing: JSON.stringify({ mode: "senior", ...saved }) });
   assert.equal(savesAutomatically(metadata({ autoSave: true })), true);
@@ -444,14 +423,15 @@ test("workflow instructions say what happens with saving, as the chat's Automati
     "unreadable preferences save nothing");
 });
 
-test("only Auto's Junior implementing a plan is told the work continues, since the plan's Review and Deslop follows; every other turn ends normally", () => {
+test("every level implementing a plan is told the work continues, since the plan's Review and Deslop follows; every other turn ends normally", () => {
   const continues = "When you report continue or handoff, this piece of work continues automatically after your turn: end your final reply with what you changed and what you verified, and don't use it to ask the person to try, publish or deploy the work or to offer next steps.";
   const save = (autoSave) => autoSave ? SAVE_ON : SAVE_OFF;
   for (const mode of ["auto", "senior", "junior", "custom"]) for (const resolvedMode of ["junior", "senior"]) for (const planInvolved of [true, false]) {
     for (const autoSave of [true, false]) {
       const state = { mode, resolvedMode, planInvolved, workflow: true };
       const label = `${mode} ${resolvedMode} plan ${planInvolved} save ${autoSave}`;
-      const follows = mode === "auto" && resolvedMode === "junior" && planInvolved;
+      // The owner, 22 Dec 2026: levels differ only in model, so Auto's Junior alone no longer hears it.
+      const follows = planInvolved;
       const implementation = assistantWorkflowInstructions({ ...state, stage: "implementation" }, { autoSave });
       assert.ok(implementation.endsWith(follows ? `\n${continues}\n${save(autoSave)}` : `\n${save(autoSave)}`), label);
       assert.equal(implementation.split(continues).length - 1, follows ? 1 : 0, label);
@@ -460,30 +440,24 @@ test("only Auto's Junior implementing a plan is told the work continues, since t
       assert.ok(check.endsWith(`\n${save(autoSave)}`) && !check.includes(continues), label);
     }
   }
-  // Auto's planning and requests outside a workflow (an explicit task, generated work, a goal, a temporary chat or a lesson) say nothing of it.
+  // Requests outside a workflow (an explicit task, generated work, a goal, a temporary chat or a lesson) say nothing of it.
   const plan = { resolvedMode: "junior", planInvolved: true };
-  assert.ok(!assistantWorkflowInstructions({ mode: "auto", stage: "planning", workflow: false, ...plan }, { autoSave: true }).includes(continues));
   assert.ok(!assistantWorkflowInstructions({ mode: "auto", stage: "implementation", workflow: false, ...plan }, { autoSave: true }).includes(continues));
-  // Auto's Junior working while the plan is active may be executing it, so it hears that the work continues.
-  const executing = { mode: "auto", stage: "implementation", workflow: true, resolvedMode: "junior", workPlan: { status: "active" } };
-  assert.ok(assistantWorkflowInstructions(executing, { autoSave: true }).includes(continues));
+  // A turn of any level working while the plan is active may be executing it, so it hears that the work continues.
+  for (const mode of ["auto", "senior"]) {
+    const executing = { mode, stage: "implementation", workflow: true, resolvedMode: "senior", workPlan: { status: "active" } };
+    assert.ok(assistantWorkflowInstructions(executing, { autoSave: true }).includes(continues), mode);
+  }
   // It never names what follows, so the implementation stays as careful as ever.
   assert.doesNotMatch(continues, /review|deslop|ui pass|senior|save/iu);
 });
-test("task intent sets permissions independently of the selected role", () => {
+test("a task's intent sets what its turn does independently of the selected role", () => {
   const text = "The original human text.";
-  assert.match(assistantModePrompt("senior", text, { intent: "planning", planInstructions: "Auto planning instructions" }), /Do not change application files/);
   assert.match(assistantModePrompt("senior", text), /You may edit application files when requested/);
-  const conversation = assistantModePrompt("senior", text, { intent: "conversation" });
-  assert.match(conversation, /Do not edit application files/);
-  assert.match(conversation, /run vibe64-helper plan act and end your turn/u, "a request to act is handed on, never refused");
-  // Router may misread a plan request as an answer: the turn makes the plan change itself, at either level.
-  assert.match(conversation, /in fact asks to make, change, extend, reopen or archive a plan, make that change yourself through vibe64-helper plan; never ask the person to switch modes/);
-  assert.doesNotMatch(conversation, /draft/u);
-  assert.match(conversation, /vibe64-helper plan read or history/);
-  assert.doesNotMatch(conversation, /Auto's planning stage|You may edit application files|Do not read or update/);
-  assert.ok(conversation.endsWith(text));
-  assert.match(assistantModePrompt("junior", text, { intent: "implementation", planInstructions: "Approved Auto plan" }), /Stop for an unresolved architectural/);
+  // Auto's conversation, planning and implementation intents are gone (the owner, 22 Dec 2026): a role's turn is its own.
+  for (const intent of ["conversation", "planning", "implementation"]) {
+    assert.equal(assistantModePrompt("junior", text, { intent }), assistantModePrompt("junior", text), intent);
+  }
   assert.match(assistantModePrompt("review", text), /may directly fix in-scope defects/);
   assert.ok(assistantModePrompt("review", text).endsWith(text));
   assert.match(assistantModePrompt("deslop", text), /You may edit code for behavior-preserving cleanup/);
@@ -910,12 +884,11 @@ test("Automatically save changes names where it comes from", () => {
 });
 
 test("a review returns rework to the implementation that owns it", () => {
-  // Only the plan's Review and Deslop sends rework back: Auto's to Junior, a direct chat's to its own implementation.
-  assert.match(assistantModePrompt("senior", "Change the form", { intent: "review", rework: "junior" }), /hand back to Junior/);
+  // Only the plan's Review and Deslop sends rework back, to the request's own implementation, in Auto as in a direct chat.
   // Any other review reports what it needs (16 Dec 2026: its handoff reports the work finished, never rework).
   assert.match(assistantModePrompt("senior", "Change the form", { intent: "review" }), /report what it needs instead of starting it in this review/);
   const direct = assistantModePrompt("custom", "Change the form", { intent: "review", rework: "self" });
-  assert.match(direct, /return to your own implementation through the workflow outcome command/);
+  assert.match(direct, /return to the request's own implementation through the workflow outcome command/);
   assert.doesNotMatch(direct, /hand back to Junior|another Senior review/);
   // A review outside a workflow has no outcome command to return through.
   const asked = assistantModePrompt("senior", "Change the form", { intent: "review", rework: "report" });
@@ -1091,7 +1064,8 @@ test("workflow state, role, sent messages and selection identity each have one o
     /unsupported state/u);
   const assignments = { senior: { engineId: "codex", modelId: "senior-model" }, junior: { engineId: "codex", modelId: "junior-model" } };
   const followup = { messageId: "followup-1" };
-  assert.equal(assistantWorkflowRole({ mode: "auto", stage: "review", followup, resolvedMode: "junior" }), "senior");
+  // Auto's request stays on the model Router picked, follow-ups included (the owner, 22 Dec 2026: no switch within it).
+  assert.equal(assistantWorkflowRole({ mode: "auto", stage: "review", followup, resolvedMode: "junior" }), "junior");
   assert.equal(assistantWorkflowRole({ mode: "auto", stage: "review", resolvedMode: "junior" }), "junior");
   // A Junior chat's agent does its own turns; the plan's Review and Deslop runs on Senior, except a Custom chat's, on its
   // own model.
@@ -1100,7 +1074,10 @@ test("workflow state, role, sent messages and selection identity each have one o
     assert.equal(assistantWorkflowRole({ mode, stage: "review", planReview: true, resolvedMode: "junior" }), "senior", mode);
   }
   assert.equal(assistantWorkflowRole({ mode: "custom", stage: "review", planReview: true, resolvedMode: "custom" }), "custom");
-  assert.match(assistantRoutingStatusLabel({ mode: "auto", stage: "review", followup, resolvedMode: "junior", status: "working", delivery: "accepted", assignments }), /senior-model/u);
+  // Its label names the model that works it: the one Router picked (the owner, 22 Dec 2026), Senior's only in the plan's
+  // Review and Deslop.
+  assert.match(assistantRoutingStatusLabel({ mode: "auto", stage: "review", followup, resolvedMode: "junior", status: "working", delivery: "accepted", assignments }), /junior-model/u);
+  assert.match(assistantRoutingStatusLabel({ mode: "auto", stage: "review", planReview: true, followup, resolvedMode: "junior", status: "working", delivery: "accepted", assignments }), /^Review and Deslop · .*senior-model/u);
   assert.match(assistantRoutingStatusLabel({ mode: "junior", stage: "implementation", resolvedMode: "junior", status: "working", delivery: "accepted", assignments }),
     /^Junior · .*junior-model/u, "a direct chat's turn is named by its agent");
   assert.deepEqual(assistantWorkflowMessageIds({ messageId: "message-1", followup }), ["message-1", "followup-1"]);
@@ -1156,12 +1133,13 @@ test("a restored automatic follow-up turn is recognised as the routed request's 
 test("the AI's plan texts promise the final check only while the chat runs the full test suite after the plan", () => {
   const done = "This chat runs no full test suite after the plan: once the plan's Review and Deslop completes it, the plan is Done.";
   const promises = /final check|Vibe64 runs (?:them|it) once|runs once, at the plan's end|runs the whole suite once after this review/u;
+  // Auto's workflow words no longer say it (the owner, 22 Dec 2026: Auto's own workflow is gone); the plan guidance
+  // every level hears does.
   const builders = {
-    implementation: (options) => assistantWorkflowInstructions({ mode: "auto", stage: "implementation", workflow: true }, { autoSave: true, ...options }),
     review: (options) => assistantPlanReviewMessage({ review: "Review the changes.", deslop: "Deslop the changes.", ...options }),
-    junior: (options) => workPlanInstructions(options),
-    senior: (options) => workPlanInstructions({ autoOutcome: true, ...options })
+    guidance: (options) => workPlanInstructions(options)
   };
+  assert.doesNotMatch(assistantWorkflowInstructions({ mode: "auto", stage: "implementation", workflow: true }, { autoSave: true }), promises);
   for (const [name, build] of Object.entries(builders)) {
     const on = build({ fullTestSuite: true });
     assert.equal(on, build({}), `${name}: on is the default`);
@@ -1173,18 +1151,16 @@ test("the AI's plan texts promise the final check only while the chat runs the f
   }
   // The rule that no step runs the whole suite stays either way.
   for (const fullTestSuite of [true, false]) {
-    assert.match(builders.implementation({ fullTestSuite }), /No step of a plan runs the whole-project checks \(such as one whole run of the test suite\): not an implementation turn and not the plan's Review and Deslop\./u);
     assert.match(builders.review({ fullTestSuite }), /Run no whole-project checks, such as one whole run of the test suite, even where a pass's guidance asks for one/u);
-    assert.match(builders.junior({ fullTestSuite }), /Never run the whole suite \(the Stack's Verification, or a runner given no files\) during Implementation/u);
-    assert.match(builders.senior({ fullTestSuite }), /Never write the whole-project checks \(such as one whole run of the test suite\) as a checklist item or a step: no step of a plan runs them/u);
+    assert.match(builders.guidance({ fullTestSuite }), /Never run the whole suite \(the Stack's Verification, or a runner given no files\) during Implementation/u);
+    assert.match(builders.guidance({ fullTestSuite }), /Never write the whole-project checks \(such as one whole run of the test suite\) as a checklist item or a step: no step of a plan runs them/u);
   }
   // On, the exact sentences that promise the check are today's.
-  assert.match(builders.implementation({}), /Once the plan is reported finished and its Review and Deslop has completed it, Vibe64 runs them once itself as the plan's final check, so never run or ask about them yourself\./u);
   assert.match(builders.review({}), /record in Progress that the plan's final check runs the whole suite once after this review/u);
-  assert.match(builders.junior({}), /it runs once, at the plan's end, and a turn that runs it in the shell has its outcome refused/u);
+  assert.match(builders.guidance({}), /it runs once, at the plan's end, and a turn that runs it in the shell has its outcome refused/u);
   // Off, a turn that runs the whole suite is still refused, and the review rewrites an item asking for it without
   // promising a check.
-  assert.match(builders.junior({ fullTestSuite: false }), /a turn that runs it in the shell has its outcome refused/u);
+  assert.match(builders.guidance({ fullTestSuite: false }), /a turn that runs it in the shell has its outcome refused/u);
   assert.match(builders.review({ fullTestSuite: false }), /rewrite it with the plan helper, as a plan change within the agreed outcome, into what this review can prove \(the focused tests for the plan's changes pass\), and report continue/u);
 });
 
@@ -1214,7 +1190,7 @@ test("the plan's Review and Deslop verifies every item, deslops the plan's chang
 });
 
 test("no plan instruction or tool description says the final check stops at its first failing part: every part runs until 20 tests have failed", () => {
-  const text = workPlanInstructions({ autoOutcome: true });
+  const text = workPlanInstructions();
   assert.doesNotMatch(text, /first (?:failing )?part/u);
   assert.match(text, /every part, stopping early only once 20 tests have failed/u);
   const contracts = readFileSync(new URL("../../packages/vibe64-sessions/src/server/assistantContracts.js", import.meta.url), "utf8");

@@ -6,8 +6,8 @@
 // (requestView).
 // A turn's end is no act: the engine may start the same turn again by itself (Claude Code reading a background task's
 // notice), a planned restart may cut it, a person's message may reach it. A request whose turn reports where it got
-// (requestReports) and ended without saying so stays open, and reads "unreported", with one Continue: nothing retries
-// it by itself, and if the engine wakes again it is simply working again.
+// (requestReports: one that works the plan) and ended without saying so stays open, and reads "unreported", with one
+// Continue: nothing retries it by itself, and if the engine wakes again it is simply working again.
 // A change that needs another state or move changes this table, or goes to the owner as a decision:
 // tests/server/assistantRequestState.unit.test.js walks every row and refuses a state written anywhere else.
 
@@ -25,7 +25,7 @@ const REQUEST_MOVES = Object.freeze({
       "request's turn the engine woke again, the message ends that turn first and never steers it"
   },
   send: { by: "vibe64", to: REQUEST_OPEN, when: "its message is on its way to the AI, or the AI accepted it" },
-  nextStep: { by: "vibe64", to: REQUEST_OPEN, when: "the AI's reported outcome, or its act handoff, starts the request's next turn" },
+  nextStep: { by: "vibe64", to: REQUEST_OPEN, when: "the AI's reported outcome starts the request's next turn" },
   continue: { by: "person", to: REQUEST_OPEN, when: "Continue sends the request's step again, or Check delivery finds it arrived" },
   resume: { by: "vibe64", to: REQUEST_OPEN, when: "a restart that keeps the state cut the request's turn: it goes on once" },
   steer: { by: "person", to: REQUEST_OPEN, when: "a steer its engine started as a turn of its own carries the request on" },
@@ -65,23 +65,21 @@ function moveRequest(request, act) {
 const requestIsOpen = (request) => request?.status === REQUEST_OPEN && request.stopped !== true;
 
 /**
- * Whether the request's turn decided its step before it ended: it reported its outcome, handed the request on to the
- * turn that may do it (an action to an implementation turn), or queued a plan that became current at once, whose first
- * turn starts as it ends (queuedStart).
+ * Whether the request's turn decided its step before it ended: it reported its outcome, or queued a plan that became
+ * current at once, whose first turn starts as it ends (queuedStart).
  * @param {object | null | undefined} request the saved routing request
  */
-const decidedStep = (request) => Boolean(request) && [request.outcome, request.actHandoff, request.queuedStart]
+const decidedStep = (request) => Boolean(request) && [request.outcome, request.queuedStart]
   .some((decided) => Boolean(decided) && decided.turnId === request.turnId);
 
 /**
- * Whether the request's turn reports where it got, so its end without a report leaves it open: Auto's planning,
- * implementation and review turns, and any turn that works the chat's plan (the server's worksPlan, as the plan's
- * record says). Any other request asks only for a reply, which ends it.
+ * Whether the request's turn reports where it got, so its end without a report leaves it open: a turn that works the
+ * chat's plan (the server's worksPlan, as the plan's record says), at any level and in Auto alike (the owner, 22 Dec
+ * 2026: Auto only picks the model). Any other request asks only for a reply, which ends it.
  * @param {object | null | undefined} request
  * @param {boolean} worksPlan
  */
-const requestReports = (request, worksPlan) => Boolean(request) &&
-  (worksPlan === true || request.mode === "auto" && (request.workflow === true || request.stage === "planning"));
+const requestReports = (request, worksPlan) => Boolean(request) && worksPlan === true;
 
 // The deliveries of a message on its way to the AI, which Vibe64 itself is sending.
 const ON_ITS_WAY = Object.freeze(["routing", "sending", "pending"]);

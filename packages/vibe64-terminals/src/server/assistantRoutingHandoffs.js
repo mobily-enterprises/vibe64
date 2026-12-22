@@ -1,19 +1,17 @@
-// A request handed on by the turn that could not do it: the act handoff (an action a turn that may only answer or only
-// plan was asked for goes to an implementation turn, assistantActHandoff.js). The plan command records the handoff for
-// the running turn; when that turn completes unstopped, the same request continues in the turn that may do it, with no
-// new message from the person, before any other outcome of the ended turn. The plan start too is the running turn's
-// plan command under the same lock: the person asked in chat to build the plan, so it is Building at once.
-import { REQUEST_OPEN, moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
-import { read, failure, assistantActHandsOn, stepWaitsForIdle } from "./assistantRoutingRequests.js";
+// What the running turn hands its own request on to: the queued plan it made current at once, whose first turn starts
+// as this turn ends (continueHandedOn), before any other outcome of the ended turn; and the plan start, the running
+// turn's plan command under the same lock: the person asked in chat to build the plan, so it is Building at once. The
+// plan handoff to Senior and the act handoff are gone (the owner, 22 Dec 2026: a level is only a choice of model, and
+// any turn may act on what it was asked).
+import { REQUEST_OPEN } from "@local/vibe64-runtime/shared/assistantRequestState";
+import { read, failure } from "./assistantRoutingRequests.js";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { planRunState } from "../shared/planState.js";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
-import { assistantActHandoffNotice, assistantActingRole } from "./assistantActHandoff.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
-/** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
 
 // What plan start, as a turn runs it, hears at a plan the person paused (15 Dec 2026).
 const PLAN_PAUSED_REFUSAL = "The person paused this plan: only their Resume turns it back on. Nothing changed: tell them " +
@@ -22,45 +20,19 @@ const PLAN_PAUSED_REFUSAL = "The person paused this plan: only their Resume turn
 /**
  * @param {object} dependencies
  * @param {AssistantRoutingRecords} dependencies.records
- * @param {AssistantRoutingDelivery} dependencies.delivery
  * @param {SessionAgentManager} dependencies.agent
  * @param {(sessionId: string, options: object, operation: (context: object) => Promise<unknown>) => Promise<object>}
  *   dependencies.exclusiveAfterWrites The lock for what a turn leaves behind, which waits out a Save or Update.
- * @param {(context: object, state: object, error: any) => Promise<void>} dependencies.settleRefusedStep a refused
- *   automatic step, which waits for the person's Continue (assistantRoutingOutcomes.js)
  * @param {(context: object, state: object) => Promise<void>} [dependencies.continueQueuedStart] starts the first turn of
  *   a queued plan the ended turn queued and made current (assistantRoutingPlanQueue.js)
  */
-function createAssistantRoutingHandoffs({
-  records, delivery, agent, exclusiveAfterWrites, settleRefusedStep, continueQueuedStart = doNothing
-}) {
-  /**
-   * `vibe64-helper plan act`: the running turn, which may only answer or only plan, was asked to act. The request is
-   * an implementation turn's once this turn ends (continueActing).
-   */
-  async function handActionOn(sessionId, input, options) {
-    return exclusiveAfterWrites(sessionId, options, async context => {
-      const state = await read(context.runtime.store, sessionId);
-      if (!assistantActHandsOn(state) || input.messageId !== state.messageId || input.turnId !== state.turnId) {
-        throw failure("The act handoff does not match the active request and turn.", "vibe64_assistant_act_handoff_mismatch");
-      }
-      const native = await agent.sessionState(sessionId, context);
-      if (!native?.turn?.active || native.turn.id && native.turn.id !== state.turnId) {
-        throw failure("Only the active turn can hand its request on.", "vibe64_assistant_act_handoff_turn_inactive");
-      }
-      state.actHandoff = { turnId: state.turnId, role: state.resolvedMode, reason: state.reason };
-      await records.save(context, state);
-      return { ok: true, handedTo: "implementation" };
-    });
-  }
-
+function createAssistantRoutingHandoffs({ records, agent, exclusiveAfterWrites, continueQueuedStart = doNothing }) {
   /**
    * `vibe64-helper plan start`: the person asked in chat to build the plan (not with Implement plan), so the running
    * turn starts it before its work and the plan is Building, as Implement plan makes it, instead of only once the turn
    * ends (11 Dec 2026: whs2's bar said "Plan not started yet" for the whole turn that built Plan B). It turns the plan on
    * only when it has no record yet: a plan already running (or waiting for the person) stays as it is, and a plan the
-   * person paused is refused, since only their Resume turns it back on (15 Dec 2026); a turn that may only answer or only
-   * plan hands the build on with plan act instead.
+   * person paused is refused, since only their Resume turns it back on (15 Dec 2026).
    */
   async function startPlan(sessionId, input, options) {
     return exclusiveAfterWrites(sessionId, options, async context => {
@@ -73,10 +45,6 @@ function createAssistantRoutingHandoffs({
       }
       if (assistantTaskPurpose(state.task)) {
         throw failure("A pass started on its own, a Custom or repair chat does not start the plan: nothing changed.", "vibe64_assistant_plan_start_task");
-      }
-      if (assistantActHandsOn(state)) {
-        throw failure("This turn may only answer or only plan, so it starts no plan: run vibe64-helper plan act, and the turn " +
-          "that builds starts it.", "vibe64_assistant_plan_start_act");
       }
       const plan = await readWorkPlan(context);
       if (plan?.status !== "active") throw failure("There is no active plan to start: nothing changed.", "vibe64_assistant_plan_start_no_plan");
@@ -95,38 +63,8 @@ function createAssistantRoutingHandoffs({
   }
 
   /**
-   * The turn that could only answer or plan, asked to act, ended: the same request continues as an implementation
-   * turn, Junior's after Auto's planning and the turn's own role otherwise, as Router's implementation would have, and
-   * then follows implementation's own outcomes. Whatever plan the work involves its own outcome says.
-   */
-  async function continueActing(context, state) {
-    Object.assign(state, {
-      resolvedMode: assistantActingRole(state),
-      reason: "implementation",
-      workflow: true,
-      review: state.mode === "auto",
-      planInvolved: false
-    });
-    delete state.outcome;
-    state.steps = (state.steps || 0) + 1;
-    state.stalledTurns = 0;
-    await records.prepareFollowup(context, state, "implementation");
-    const notice = assistantActHandoffNotice(state);
-    delete state.actHandoff;
-    await records.save(context, moveRequest(state, "nextStep"));
-    await records.writeNotice(context, state, notice);
-    try {
-      await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
-    } catch (error) {
-      // Refused beside another turn (the person's own, say), a plan's step waits for the engine to be idle again.
-      if (!await stepWaitsForIdle({ agent, records }, context, state, error)) await settleRefusedStep(context, state, error);
-    }
-  }
-
-  /**
-   * The ended turn's handoff, decided before any other outcome: a completed, unstopped turn's own handoff continues the
-   * request (a plan it queued that started at once first, whose own first turn starts now; then an act handoff); any
-   * other turn's end drops it.
+   * The ended turn's handoff, decided before any other outcome: a completed, unstopped turn that queued a plan which
+   * started at once continues the request as that plan's own first turn; any other turn's end drops it.
    * @param {object} context
    * @param {object} state the saved routing request
    * @param {{ state?: string }} run the ended turn
@@ -141,18 +79,10 @@ function createAssistantRoutingHandoffs({
       }
       delete state.queuedStart;
     }
-    if (state.actHandoff) {
-      if (state.actHandoff.turnId === state.turnId && completed) {
-        await continueActing(context, state);
-        return true;
-      }
-      delete state.actHandoff;
-    }
     return false;
   }
 
   return Object.freeze({
-    handActionOn,
     startPlan,
     continueHandedOn
   });

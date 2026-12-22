@@ -65,16 +65,15 @@ function localClock(at, { date: withDay = false } = {}) {
 }
 
 /**
- * What a request's step does, in words: the plan's change, the item, its Review and Deslop (as the plan names it,
- * workPlanWork), the plan's full test suite in an AI turn, or the person's own request in a plain chat.
+ * What a request's step does, in words: the item, its Review and Deslop (as the plan names it, workPlanWork), the
+ * plan's full test suite in an AI turn, or the person's own request in a plain chat.
  * @param {object | null} step the plan's step (workPlanStep)
  * @param {object | null} request the saved routing request
  */
 function stepWork(step, request) {
   if (assistantRunsWholeChecks(request)) return "the plan's full test suite";
-  if (request?.stage === "planning") return workPlanWork(step, request);
   if (!step || step.step === "completed" || !request?.stage) return request?.stage === "review" ? "Senior review" : "your request";
-  return workPlanWork(step, request);
+  return workPlanWork(step);
 }
 
 /**

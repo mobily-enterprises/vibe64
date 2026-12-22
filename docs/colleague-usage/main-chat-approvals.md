@@ -103,7 +103,7 @@ Approving sends the message exactly as if you had sent it yourself, on your AI:
 
 - The workspace is being prepared (after a restart, for example): the card stays
   on **Sending…** and the message is sent by itself once preparation ends.
-- No turn running: it starts a new request (in Auto, the Router classifies it).
+- No turn running: it starts a new request (in Auto, the Router picks its model).
 - A turn is running that accepts guidance (including Auto working or an active
   goal): it joins that turn as guidance.
 - A turn is running that cannot take guidance, a delivery is uncertain, or

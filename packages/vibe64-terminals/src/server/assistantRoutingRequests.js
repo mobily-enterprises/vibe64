@@ -153,17 +153,6 @@ function readOnlyPlanRefusal(request) {
           "they get it by asking for it in a new message in this chat.";
   return failure(`${next} Do not repeat the plan command.`, "vibe64_work_plan_read_only");
 }
-/**
- * Whether the request's running turn hands an action it was asked for on to a turn that may act (`plan act`): a turn
- * that may only answer (reason conversation: Router's) or only plan (Auto's planning), never a task or a turn that may
- * act already.
- * @param {object | null} request the saved routing request
- */
-function assistantActHandsOn(request) {
-  return Boolean(request) && !request.stopped && Boolean(request.turnId) && !assistantTaskPurpose(request.task) &&
-    request.status === REQUEST_OPEN && request.delivery === "accepted" &&
-    (request.reason === "conversation" && !request.stage || request.mode === "auto" && request.stage === "planning");
-}
 const usesWorkPlan = state => state.planInvolved === true;
 /**
  * Whether the chat's request works the chat's plan now, as the plan's own record says (plans/state.json), never the
@@ -272,19 +261,16 @@ function savesAutomatically(metadata) {
     return false;
   }
 }
-/** Whether an Auto request's turn reports a workflow outcome: its planning, implementation and review turns do, its
- * conversation turns do not. */
-const assistantAutoOutcome = (request) => request.mode === "auto" && (request.workflow || request.stage === "planning");
 /**
  * The workflow outcome instructions a routed turn opens with (assistantRoutingDelivery.js), or "" for a turn that gets
- * none: a conversation turn, and the plan's final check run by the AI, whose request carries its own. The chat's
- * "Save changes" and "Run full test suite after plan" switches shape the text.
+ * none: a request that asks only for a reply, and the plan's final check run by the AI, whose request carries its own.
+ * The chat's "Save changes" switch shapes the text.
  * @param {object} request the routing request
  * @param {Record<string, string>} metadata the chat's metadata
  */
 function routingOutcomeInstructions(request, metadata) {
-  return !assistantRunsWholeChecks(request) && (request.workflow || assistantAutoOutcome(request))
-    ? assistantWorkflowInstructions(request, { autoSave: savesAutomatically(metadata), fullTestSuite: runsFullTestSuite(metadata) })
+  return !assistantRunsWholeChecks(request) && request.workflow
+    ? assistantWorkflowInstructions(request, { autoSave: savesAutomatically(metadata) })
     : "";
 }
 /**
@@ -415,8 +401,6 @@ export {
   STATE_KEY,
   activeMessage,
   assistantCancelledMessageIds,
-  assistantActHandsOn,
-  assistantAutoOutcome,
   assistantPlanRole,
   assistantRoutingRequestForMessage,
   compactionOutcomeInstructions,

@@ -141,7 +141,7 @@ for no running turn, a cancelled or repeated one, and new requests still wait.
 A request's turn is the turn the receipt of the latest message routing
 delivered under it names (`receiptTurnId`): its own message, a follow-up or
 resume, or a steer, and every check of whether a turn is the request's (its
-end, its outcome, its act handoff and check, its interruption) compares with
+end, its outcome and check, its interruption) compares with
 that one id. Either way the steer joins through `joinSteering`: one its engine
 started as a turn of its own (`deliveryMode: "new_turn"`) because the request's
 turn it was sent into ended as it went (the engine stopped that turn to change
@@ -156,13 +156,13 @@ session's message) also joins any request that works the plan (`joinsRequest`,
 `worksPlan`), Senior's change to a building plan included. The person's steer
 that its engine started as a turn of its own names that turn in its steering
 entry; where the request's turn had already decided its step as it ended (it
-reported, or handed the request on: `decidedStep`), the steer never reached that
+reported, or queued a plan that started at once: `decidedStep`), the steer never reached that
 turn, so the step stands and the turn's end decides it. That step's delivery,
 refused because the person's turn runs (`CONVERSATION_BUSY`), stops nothing:
 the step stays prepared, unsent (`delivery` pending, `stepWaitsForIdle`, at
-every step a turn's end sends: the next stage, the Review and Deslop, Senior's
-change or the acting turn a hand-over starts, and the AI turn that runs the
-final check), and goes when the engine is idle again, at the end of the turn
+every step a turn's end sends: the next stage, the Review and Deslop, a queued
+plan's first turn, and the AI turn that runs the final check), and goes when the
+engine is idle again, at the end of the turn
 that ran, prepared afresh from the conversation then (the pending-step rule at
 the top of `endTurn`). The plan's own turn, which its engine started again by
 itself after it ended (Claude Code answering a background task's notice), holds
@@ -180,7 +180,8 @@ failed or interrupted turn, a report naming another turn, a plan that changed
 after it) moves nothing (assistantRequestState.js: a turn's end is no act);
 its request stays open, and reads "The AI stopped without saying where it got"
 (`requestView` "unreported") with one Continue, while its engine is idle; a
-request that asked only for a reply (`requestReports` false) ends with it
+request that asked only for a reply (`requestReports` false: one that works no
+plan, at any level and in Auto alike) ends with it
 (`reply`), naming a turn that did not complete as its error ("Send a message to
 go on."). The steer's reply line asks the AI not to say its answer again at
 the turn's end, which showed it twice (`steerReplyLine`).
@@ -264,15 +265,10 @@ pure function grants no account, model or execution authority.
 Per-request role instructions distinguish provisional readiness from verified
 completion. Once implemented resources are prepared and Preview responds, the
 implementer invites the person to try the feature while verification continues.
-When Auto's Junior implements an involved plan, it runs focused code and basic
-startup, route and API smoke checks, optionally checking that the changed page
-renders with its main control, and hands full browser end-to-end journeys and
-visual verification to the plan's following Review and Deslop on Senior
-(`browserReview` in delivery). Otherwise (work without a plan, Senior's own
-implementation, or a direct chat) the selected agent owns those checks itself.
-The existing routing coordinator supplies this distinction only for requests
-whose plan Senior will check; interrupted or unavailable checks
-remain explicitly unverified.
+The implementing agent owns those checks itself at every level, Auto's Junior
+included (the owner, 22 Dec 2026: a level is only a choice of model; Auto's
+Junior no longer left browser journeys to the plan's Review and Deslop).
+Interrupted or unavailable checks remain explicitly unverified.
 
 The original session assistant-selection event refreshes the retained browser
 observer through JSKIT’s existing same-ID subscribe operation. Canonical reads
@@ -890,9 +886,9 @@ everything that follows a turn's end does
 ([serviceTurnPublication.js](../../../packages/vibe64-terminals/src/server/serviceTurnPublication.js)):
 a running engine's turn events run in whichever request last read or used the
 session, often an open page's GET of it, which asked for nothing. Its session
-timeline line names its step instead of a request (`follow-up:plan-check`,
-`follow-up:whole-checks`, `follow-up:pass`, `follow-up:resume`, or the stage:
-`follow-up:planning`, `follow-up:implementation`, `follow-up:review`;
+timeline line names its step instead of a request (`follow-up:plan-review`,
+`follow-up:whole-checks`, `follow-up:resume`, or the stage:
+`follow-up:implementation`, `follow-up:review`, `follow-up:queued-start`;
 [assistantRoutingDelivery.js](../../../packages/vibe64-terminals/src/server/assistantRoutingDelivery.js)).
 Main's copy of the person's Send request names its method and route, which a
 Fastify request holds as prototype getters a spread leaves behind
@@ -1935,7 +1931,6 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/assistantRoutingCancellation.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingOutcomes.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingInterruptions.js`
-- `packages/vibe64-terminals/src/server/assistantActHandoff.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingHandoffs.js`
 - `packages/vibe64-terminals/src/server/planSourceChanges.js`
 - `packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js`
@@ -2783,15 +2778,15 @@ changes and native turn boundaries refresh access without refreshing on every
 streamed message. Missing assignments explain where
 to configure them or direct the user to the owner.
 
-Auto classifies role and task independently. An explicitly addressed Senior or
-Junior wins for every task, including plan implementation; otherwise plan
-discussion/management, review and Deslop default to Senior. Plan implementation
-and confirmations of open choices that allow it to proceed default to Junior,
-as do all other requests. Recording accepted choices or implementation progress does
-not change the implementation default. The helper receives the new
+Auto picks only the model (22 Dec 2026). An explicitly addressed Senior or
+Junior wins for every request, including plan implementation; otherwise making
+or changing a plan, questions about one, review, Deslop and hard design
+questions default to Senior. Plan implementation and confirmations of open
+choices that allow it to proceed default to Junior, as do all other requests.
+The helper receives the new
 message, the last three visible user/assistant messages in chronological order,
 and a bounded current-plan summary. Private thinking and tool output are excluded.
-The output contains only a role and task reason, never model or execution details.
+The output contains only a role, never a reason, model or execution details.
 Clear `Senior:`/`Junior developer:` addresses are enforced at delivery even if
 the classifier suggests the other role; other explicit requests are interpreted
 by the classifier. Neither plan presence nor completion changes the chosen role.
@@ -2800,21 +2795,16 @@ Only a request to execute the current plan checks its captured active revision
 before delivery, for either role. Missing or completed plans produce an actionable
 message without reopening anything. Standalone implementation clears the routing
 snapshot of an unrelated current plan and works directly from the request.
-Planning plus implementation is an implementation request with the same Junior
-default unless the user requests a role; it is not an unsent split workflow.
-The selected role's plan lifecycle permissions still apply.
+Planning plus implementation is one request on one model; it is not an unsent
+split workflow, and every level's plan rights are the same.
 
 Explicitly removing or deferring remaining requirements to finish an already
-implemented active plan is `plan_implementation`, retaining the existing review
-gate rather than becoming planning-only. Without an explicit role request it
-defaults to Senior, which already owns scope edits; Junior's permission to update
-Progress and checklist ticks does not allow scope changes. Initial classification
-receives the bounded paired
-Progress outline and revision alongside the Plan outline to distinguish delivered
-implementation from an ordinary draft-plan edit. Implementation instructions
-require recording the excluded requirement and agreed timing in Progress's
-Deferred work section before removing it from current acceptance scope, retaining
-completed evidence and leaving final completion for review.
+implemented active plan changes the plan, so Router picks Senior for it without
+an explicit role; either level may make the change. Router receives the bounded
+paired Progress outline and revision alongside the Plan outline. Every turn's
+plan guidance requires recording the excluded requirement and agreed timing in
+Progress's Deferred work section before removing it from current acceptance
+scope, retaining completed evidence and leaving final completion for review.
 The existing outcome classifier evaluates the revised full Plan/Progress: every
 remaining item checked and supported by implementation evidence is eligible for
 `review/ready`, while a blocker belonging only to explicitly deferred work does
@@ -3432,34 +3422,42 @@ an unresolved pending request. Active-turn steering bypasses classification.
 
 The original routing coordinator retains schema-seven workflow state independently
 of delivery: working/complete (schema 8: a request never waits, 20261211-requests-never-wait) plus
-planning/implementation/review/pass. Router
-classifies only a new Auto request into conversation, planning, implementation or
-review with a Senior/Junior role. A conversation request is no workflow: its
-turn gets no workflow instructions, routing records it complete when the turn
-completes (ended with why otherwise), and an outcome it reports is refused. A Senior,
-Junior or Custom request from main chat is an implementation-stage workflow
-from admission, without Router, and a request that runs a plan's pass is a
-pass-stage workflow; generated Junior work, an explicit task in a lesson,
-temporary chat or Fix it, an unfinished goal and temporary chats never are.
+implementation/review/queued-start. Router picks only the model of a new Auto
+request, Senior or Junior (`parseRoutingDecision` accepts `{ mode }` alone and
+refuses any other field, a reason included): the owner, 22 Dec 2026, made a level
+only a choice of model, for cost and speed, and Auto picks one per message. The
+request is then the chosen level's own, admitted exactly as that level's
+(`directWork` in admission), and Auto never switches model within it; its
+workflow instructions are a Senior chat's (`assistantWorkflowInstructions`), and
+the plan's Review and Deslop stays a plan phase on Senior
+(`assistantWorkflowRole`). Implement plan, the plan's automatic fix and a queued
+plan's build run on Junior in Auto without asking Router. A Senior, Junior,
+Custom or Auto request from main chat is an implementation-stage workflow from
+admission, and a request that runs a plan's pass is a pass-stage workflow;
+generated Junior work, an explicit task in a lesson, temporary chat or Fix it,
+an unfinished goal and temporary chats never are. Until 22 Dec 2026 Router also
+gave a reason (conversation, planning, implementation or review), which made a
+conversation request no workflow, a planning stage that could not implement
+(`refusePlanningOutcome`), Auto's own workflow words and stage chain (Senior
+plans, Junior builds, Senior reviews), all gone with it.
 
-Router's prompt (`assistantRoutingPrompt`) decides the reason from the latest
-message first, and names any request to make, create, write, draft, save,
-update, extend, reopen or add to a plan as planning: also a plan built from the
-conversation, work added to the current or a completed plan, the answer to a
-numbered question and a bare yes or OK to making one, with the failing
-phrasings seen live as examples; a plan is a change, never conversation, and
-agreeing to one authorises no implementation. Admission resolves reason
-`planning` to Senior whatever role Router or the message names. The plan command
+Router's prompt (`assistantRoutingPrompt`) picks from the latest message first:
+Senior for making, changing or extending a plan (with the short replies seen
+live misrouted as examples: "OK make the plan!", "IN THE SAME PLAN: …"), for
+a question about a plan, for review or cleanup and for a hard design question,
+Junior for implementing or continuing work and for everything else; an explicit
+Senior or Junior in the message wins. Every turn's plan guidance says that
+making, changing or agreeing to a plan never authorises building it
+(`workPlanInstructions`). The plan command
 acts as the running turn's role (`assistantPlanRole`: the routed role, also for
 a turn that only answers, so a Senior chat's "Are you going to do it?" ticks the
 plan as Senior and a Junior chat's as Junior; review for the plan's Review and
 Deslop; none, read only, for a task or a turn with no working, accepted
 request). Senior and Junior make, change, reopen and archive a plan alike, in any
-chat mode and in a turn Router took for conversation (the owner, 22 Dec 2026: a
-level is only a choice of model). Until then a Junior or conversation turn in
-Auto handed a plan change to Senior's planning turn (`vibe64-helper plan
-handoff`, `planHandoff`, `resumeImplementation`), which is gone with the rule it
-served. A role outside `PLAN_WRITERS` (none, Custom, Fix it with AI) hears
+chat mode, also in a turn that only answers (the owner, 22 Dec 2026: a level is
+only a choice of model). Until then a Junior or conversation turn in Auto
+handed a plan change to Senior's planning turn (`vibe64-helper plan handoff`,
+`planHandoff`, `resumeImplementation`), which is gone with the rule it served. A role outside `PLAN_WRITERS` (none, Custom, Fix it with AI) hears
 `readOnlyPlanRefusal` (`vibe64_work_plan_read_only`, in
 `assistantRoutingRequests.js`) for a new plan, a scope change, reopen or
 archive, while its ticks, State lines and Progress are saved: which turn it is
@@ -3469,48 +3467,16 @@ interruption, Stop or unreported end leaves the plan waiting for the person with
 why (`waitWithRequest`, `records.waitForPerson`), still on, and their next
 message carries it on, so a plan never reads Working with nothing to build it.
 
-Router's prompt also names the person accepting the assistant's own offer or
-recommendation to act (a yes, go ahead or do it, or a numbered answer choosing
-it) and explicit authorisation to act as implementation, never conversation
-(planning when the action is making or changing a plan), with examples
-(an accepted "open an issue in the dependency's tracker" among them);
-implementation covers every authorised action, also one outside the
-application's files, and a reply that does not clearly accept stays
-conversation. A turn that may only answer or only plan never refuses an action
-it was asked for, nor tells the person to do it themselves: Auto's conversation
-intent and Auto's planning
-intent tell it to run `vibe64-helper plan act`, which reads no input
-(`handActionOver` in `assistantActHandoff.js`; a planning turn saves the plan
-change first and reports no outcome). `assistantActHandsOn` admits a working,
-accepted turn whose reason is conversation, or Auto's planning stage, never a
-pass or a task; any other turn hears
-`vibe64_work_act_handoff_unavailable`: it may act itself. Routing's
-`handActionOn` checks the request and its active native turn under the routing
-lock and records `actHandoff` (that turn, its role and reason). The handoff's
-routing side is `assistantRoutingHandoffs.js`: `afterTurn` asks its
-`continueHandedOn` first, before any other outcome. When that turn completes
-unstopped, the same request becomes an implementation turn (`continueActing`:
-resolved mode Junior after Auto's planning and the turn's own role otherwise,
-reason and stage implementation, a workflow, review in Auto, plan not involved
-until its own outcome says so), a step like any automatic follow-up, with the
-**Junior is doing what you asked.** notice, naming the acting role
-(`assistantActHandoffNotice`), and a follow-up displayed as **Junior does what
-you asked.** whose message is
-`ASSISTANT_ACT_HANDOFF_MESSAGE`, the original request, accepted steering and
-which turn could only answer or plan; it then follows implementation's own
-outcomes. A stopped or failed turn never uses it.
-
-The handoff is acted on once its turn ends, and an engine keeps a turn open
-while a background task it started runs. So the routing's `handActionOn`
-(`handingOn` in `assistantRouting.js`) stops the turn's
-running background items as soon as they are recorded
-(`stopFinishedTurnBackground` in `backgroundItemStop.js`). The answer names
-what was stopped, and any item that couldn't be, for the turn to stop itself.
-A reported outcome stops nothing, since a turn may report while helpers it
-means to keep still run.
-On 21 Dec 2026 a project's background `sleep 1700` held Junior's
-handoff to Senior for over ten minutes, and every later message was folded
-into that turn.
+Any turn acts on what it was asked, at once: the act handoff, by which a turn
+that might only answer or only plan ran `vibe64-helper plan act` and the same
+request went on in a turn that could act (`assistantActHandoff.js`,
+`handActionOn`, `actHandoff`, `continueActing`), is gone (the owner, 22 Dec
+2026: a cheap conversation turn may act at once). `stopFinishedTurnBackground`
+stays for the turn a new message ends (orphanTurn). The plan command refuses
+`act` as an unknown operation. A saved request an earlier release left with
+`actHandoff`, `planHandoff`, `resumeImplementation` or stage `planning` is
+read as is and those fields are never read: nothing upgrades them
+([state-upgrades.md](../../../docs/state-upgrades.md)).
 
 A plan stays in Implementation until every item is built. Its implementing
 turn reports the plan finished: handoff, or complete, at any level, from an
@@ -3758,8 +3724,7 @@ bar says Working from the start, never "Plan not started yet" while the plan is
 being built (11 Dec 2026: whs2's bar said so for the whole turn that built Plan
 B). Routing's `startPlan` (`assistantRoutingHandoffs.js`) checks, under the
 routing lock, that it is the running request's active native turn, never a pass
-or a task, and one that may act (a turn that may only answer or only plan is
-told to run `plan act`), with an active plan: a plan with no record becomes
+or a task (every other turn may act, 22 Dec 2026), with an active plan: a plan with no record becomes
 Building and on, one already running stays as it is, and a paused plan is
 refused (`vibe64_assistant_plan_start_paused`, `PLAN_PAUSED_REFUSAL`: "The
 person paused this plan: only their Resume turns it back on."). Building, the
@@ -4219,7 +4184,7 @@ built plan goes on to the plan's Review and Deslop on Senior too.
 
 Every workflow turn's instructions (`assistantWorkflowInstructions`, composed
 by routing delivery for Auto and direct chats alike) end with how the turn ends
-(`assistantWorkflowEnding`). Auto's Junior implementing an involved plan
+(`assistantWorkflowEnding`). A turn of any level implementing an involved plan
 (`assistantContinuationInstruction`), or implementing while the plan it found at
 admission is active, which only its outcome can say it involved, is
 told that after a continue or handoff the piece of work continues automatically,
@@ -4234,11 +4199,10 @@ finished and checked stage itself with `vibe64-helper session save` (after
 other sessions it works with, and its note of what it saved, or that the work
 will be saved automatically, comes after the complete reply and never replaces
 it; with it off, the command refuses in that chat. A direct answer that reports nothing is told to say nothing about saving.
-Senior's plan guidance
-(`workPlanInstructions`) says unfinished review reports continue through the
-workflow outcome command only in Auto's turns that report an outcome
-(`autoOutcome`: planning, implementation and review), never in Auto
-conversation or direct chats. Every claim about what follows a plan is true
+The plan guidance
+(`workPlanInstructions`) is one text for every level, Auto's included, with no
+line of its own for Auto (its `autoOutcome` line went with Auto's own workflow,
+22 Dec 2026). Every claim about what follows a plan is true
 where it is made: the guidance says a plan has no Passes section, that only its
 implementing turn's report of every item built starts its Review and Deslop,
 and that nothing else starts at a turn's end; a direct chat's outcome
@@ -4291,7 +4255,7 @@ request and starts nothing; accepted steering invalidates an older outcome and r
 turn reports again and succeeds, it advances, completes and saves as an unsteered turn would. Stop prevents late work.
 Failed/interrupted turns, missing outcomes, changed plans and missing final-explanation proof end the request with why
 (a plan's leave it waiting for the person). Two no-progress turns end it the same way (a plan's waits, `stalled`); the
-person's message that carries the plan on starts that count again, and no limit counts automatic steps. Planning never admits implementation itself.
+person's message that carries the plan on starts that count again, and no limit counts automatic steps. Making a plan never authorises building it, as every turn's plan guidance says.
 
 The same durable follow-up owner captures fresh message identity, full original
 request, accepted steering, involved plan and recent visible messages. Ordinary
@@ -4325,9 +4289,8 @@ consuming the composer draft, and supplies the existing planRevision contract.
 That explicit input chooses implementation deterministically (Junior unless the
 message explicitly addresses another role), instead of invoking Router. The
 normal coordinator rechecks the active plan revision before dispatch and retains
-admission, deduplication and the plan's Review and Deslop. It replaces an unsent
-planning continuation, never bypasses uncertain delivery, and changes no saved
-state format. Merely continuing planning cannot approve implementation.
+admission, deduplication and the plan's Review and Deslop. It never bypasses
+uncertain delivery, and changes no saved state format.
 
 Only after the exact completing turn's successful native completion and final assistant
 explanation does the owner archive its explicitly completed Plan/Progress pair.
@@ -5181,7 +5144,7 @@ line kept by 96b12af22). Nothing is offered while that reply is being written.
 A workflow turn that ends with such questions waits for the person's answer
 (`awaitingAnswer`), reading the same questions from the saved tail since the
 person's latest message.
-The person's next message is a new request that Router routes, except where a
+The person's next message is a new request (in Auto, Router picks its model), except where a
 turn of the plan asked: the question makes the plan wait (`question`,
 "Waiting for you: the AI asked you something"), and while the plan is on the
 person's answer carries it on, its next turn answering it first (another
@@ -6536,7 +6499,7 @@ restart may cut it, a person's message may reach it. What the person sees is
 computed when it is read (`requestView`): working while the engine runs or
 Vibe64 sends or acts on a reported step (`requestInFlight`), asked when the AI's
 numbered question ended it, reported, ended, or, for a request whose turn
-reports where it got (`requestReports`: Auto's workflow, a plan's turn) and
+reports where it got (`requestReports`: a plan's turn, at any level) and
 ended without saying so, unreported: "The AI stopped without saying where it
 got" with one Continue, which nothing presses by itself. A question is open only
 while nothing the AI wrote follows it (`latestAssistantQuestionsAwaitingUserReply`
@@ -6604,7 +6567,7 @@ A follow-up's delivery refuses a step decided before something else reached the 
 (`vibe64_assistant_routing_turn_active`), a pending question or approval (`_question_pending`), or a conversation or
 plan changed since the step was prepared (`_continuation_changed`, which compares the five latest visible messages
 the follow-up recorded). That protection stays: a step is never delivered over something newer. Every automatic
-caller (the turn end's next step, the plan's Review and Deslop, the act handoff) hands its
+caller (the turn end's next step, the plan's Review and Deslop, a queued plan's first turn) hands its
 refusal to `settleRefusedStep` in
 [assistantRoutingOutcomes.js](../../../packages/vibe64-terminals/src/server/assistantRoutingOutcomes.js): the
 request ends (`complete`) with the refusal as its error, its delivery `uncertain` when the step's

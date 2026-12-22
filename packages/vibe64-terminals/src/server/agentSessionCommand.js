@@ -84,7 +84,6 @@ import {
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { assistantPlanRole, readOnlyPlanRefusal } from "./assistantRoutingRequests.js";
 import { sessionSourceState } from "./planSourceChanges.js";
-import { handActionOver } from "./assistantActHandoff.js";
 import { commandLineFailure } from "./commandFailure.js";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
 import { NO_CHECK_RUNNER, checkPlanItem, refuseStaleChecks } from "./planItemChecks.js";
@@ -293,8 +292,6 @@ const deepRunPlanChange = (input) => ["new", "write"].includes(input.operation) 
  * @param {(request: object) => Promise<object>} dependencies.sendProjectMessage
  * @param {(request: object) => Promise<object>} dependencies.readProjectPreview
  * @param {(sessionId: string, input: object, options: object) => Promise<object>} dependencies.reportWorkflowOutcome
- * @param {(sessionId: string, input: object, options: object) => Promise<object>} dependencies.handActionOn Records an
- *   action a turn that may only answer or plan was asked for, which routing hands on to a turn that may act
  * @param {(sessionId: string, input: object, options: object) => Promise<object>} dependencies.startPlan Starts the plan
  *   for the running turn the person asked in chat to build it: Building, as Implement plan makes it
  * @param {(sessionId: string, input: object, options: object) => Promise<object>} [dependencies.queuePlan] Puts the
@@ -345,7 +342,6 @@ function createAgentSessionCommandService({
   sendProjectMessage,
   readProjectPreview,
   reportWorkflowOutcome,
-  handActionOn,
   startPlan,
   queuePlan = queueNoPlan,
   queuePlanInSession = queueNoPlan,
@@ -619,10 +615,6 @@ function createAgentSessionCommandService({
         refuseUnreadFields(fields, OUTCOME_FIELDS);
         return reportWorkflowOutcome(sessionId, input, { vibe64User: request?.submittedBy || null });
       }
-      if (operation === "act") {
-        refuseUnreadFields(fields, { operation: "plan act", fields: [] });
-        return { ok: true, ...await handActionOver({ sessionId, request, handActionOn }) };
-      }
       const turn = { messageId: request?.messageId, turnId: request?.turnId };
       if (["start", "queue"].includes(operation)) {
         return runningTurnPlan({ startPlan, queuePlan, queuePlanInSession }, sessionId, binding, request, input);
@@ -675,8 +667,8 @@ function createAgentSessionCommandService({
       // from 29 Nov stayed a new plan's after 258 saved commits came in by Update, and its Review read them all); a plan
       // reopened goes on from the base recorded for it, or HEAD where none is.
       if (builtBefore !== null && builtItems(await readWorkPlan(context).catch(() => null)) > builtBefore) {
-        // A turn that may not start it (one that only answers or plans, a pass) or a plan the person paused leaves it as it
-        // is: only their Resume turns a paused plan back on.
+        // A turn that may not start it (a pass) or a plan the person paused leaves it as it is: only their Resume turns a
+        // paused plan back on.
         await startPlan(sessionId, turn, { vibe64User: request?.submittedBy || null }).catch(error => {
           if (!String(error?.code || "").startsWith("vibe64_assistant_plan_start_")) throw error;
         });
@@ -696,7 +688,7 @@ function createAgentSessionCommandService({
         ok: true,
         ...result,
         ...(input.operation === "read" ? {
-          workflow: request?.workflow || request?.mode === "auto" && request.stage === "planning" ? {
+          workflow: request?.workflow ? {
             messageId: request.messageId,
             turnId: request.turnId || "",
             stage: request.stage,

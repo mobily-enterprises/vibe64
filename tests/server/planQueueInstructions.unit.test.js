@@ -29,9 +29,9 @@ test("every main-chat turn hears that the conversation has one current plan and 
 // The owner, 22 Dec 2026: a level is only a choice of model, so Senior's and Junior's turns hear the same plan guidance
 // and queue a plan alike.
 test("every main-chat turn queues a plan asked for while another is building, never sends one by message or Dropzone, and repeats only Vibe64's line", () => {
-  for (const options of [{}, { autoOutcome: true }]) {
-    const guidance = workPlanInstructions(options);
-    assert.ok(guidance.includes(`${QUEUE_INSTEAD} ${QUEUE_ACROSS} ${QUEUED_LINE_ONLY}`), JSON.stringify(options));
+  for (const fullTestSuite of [true, false]) {
+    const guidance = workPlanInstructions({ fullTestSuite });
+    assert.ok(guidance.includes(`${QUEUE_INSTEAD} ${QUEUE_ACROSS} ${QUEUED_LINE_ONLY}`), String(fullTestSuite));
     // Asking whether to replace the current plan stays for a plan that is not building.
     assert.ok(guidance.indexOf("ask whether to update it or archive it and start a new plan") < guidance.indexOf(QUEUE_INSTEAD));
     assert.ok(guidance.includes("If a current plan exists that is not building, checking or waiting and the user has not " +

@@ -279,7 +279,7 @@ test("an orderly restart during the answer to a message sent while the final che
   await runner.started(0);
   f.context.runtime.store.readConversationTail = ROUTER_TAIL;
   // A question, which Router answers as a conversation of its own.
-  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"conversation"}' });
+  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior"}' });
   await f.service.send("session-1", message("m-1", "Where are the tests running now?"), f.context);
   assert.deepEqual([f.state().messageId, f.state().status, f.state().serverRunId], ["m-1", "working", "run-1"]);
 

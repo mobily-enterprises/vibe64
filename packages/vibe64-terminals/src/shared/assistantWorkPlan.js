@@ -403,13 +403,10 @@ const REVIEW_NAME = "Review and Deslop";
 const PLAN_DONE = "Plan done";
 
 /**
- * What a plan's step does, in words: the plan's change while a request changes it, its progress and the items it is
- * on (workPlanProgress), or its Review and Deslop.
+ * What a plan's step does, in words: its progress and the items it is on (workPlanProgress), or its Review and Deslop.
  * @param {ReturnType<typeof workPlanStep>} step
- * @param {{ stage?: string | null } | null} [request]
  */
-function workPlanWork(step, request = null) {
-  if (request?.stage === "planning") return "changing the plan";
+function workPlanWork(step) {
   if (step.step === "review") return REVIEW_NAME;
   return workPlanProgress(step);
 }

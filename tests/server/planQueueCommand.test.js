@@ -30,11 +30,11 @@ async function pausedQueueState(context, reason) {
 }
 
 /**
- * The person's request in Auto, routed as `decision` (Senior's planning turn unless a test says otherwise) and running,
+ * The person's request in Auto, routed as `decision` (Senior unless a test says otherwise) and running,
  * with the session's plan command bound to it; the fixture's plan is current unless `readyPlan` is false, and `planState`
  * is its record once the request runs. `person`: who is signed in (null: local Studio, with nobody signed in).
  */
-async function runningTurn(t, { decision = { mode: "senior", reason: "planning" }, readyPlan = true, planState = null, person } = {}) {
+async function runningTurn(t, { decision = { mode: "senior" }, readyPlan = true, planState = null, person } = {}) {
   const f = await fixture(t, { mode: "auto" }, { readyPlan });
   if (person !== undefined) f.context.vibe64User = person;
   f.router.respond = async () => ({ ok: true, text: JSON.stringify(decision) });
@@ -148,8 +148,8 @@ test("plans a hand archive left queued wait for Resume queue: queueing another s
 // The owner, 22 Dec 2026: a level is only a choice of model, so Junior's turn queues a plan as Senior's does, also one
 // that only answers.
 for (const [name, decision] of [
-  ["Junior's turn", { mode: "junior", reason: "implementation" }],
-  ["a turn that only answers", { mode: "senior", reason: "conversation" }]
+  ["Junior's turn", { mode: "junior" }],
+  ["Senior's turn that only answers", { mode: "senior" }]
 ]) {
   test(`${name} queues a plan as Senior's does`, async (t) => {
     const { f, queue } = await runningTurn(t, { decision, planState: BUILDING });

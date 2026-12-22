@@ -385,11 +385,11 @@ test("the installed plan command uses the admitted role, emits live changes and 
   // There is no plan handoff to Senior any more (the owner, 22 Dec 2026): the helper refuses the operation.
   request = { schemaVersion: 8, status: "working", delivery: "accepted", mode: "junior", resolvedMode: "junior" };
   await assert.rejects(command("handoff"), /Use vibe64-helper plan --help\./u);
-  // Act takes no input either; a turn that may act does what the person asked itself.
-  assert.match(help, /act \(no input\): a turn that may only answer \(one Router took for conversation\) or only plan, asked to act/u);
-  request = { schemaVersion: 8, status: "working", delivery: "accepted", mode: "auto", resolvedMode: "junior", reason: "implementation",
+  // Nor an act handoff: every turn does what the person asked itself (the owner, 22 Dec 2026).
+  assert.doesNotMatch(help, /act \(no input\)|plan act/u);
+  request = { schemaVersion: 8, status: "working", delivery: "accepted", mode: "auto", resolvedMode: "junior",
     stage: "implementation", messageId: "request-1", turnId: "turn-1" };
-  await assert.rejects(command("act"), /Only a turn that may only answer or only plan hands its request on with plan act/u);
+  await assert.rejects(command("act"), /Use vibe64-helper plan --help\./u);
   const laterHead = await commit();
   metadata.delete("after_plan_base");
   request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "senior" };

@@ -3285,23 +3285,30 @@ Senior could make, and `resumeImplementation`, set on Senior's planning turn
 after a handoff while the plan was built. The owner decided on 22 Dec 2026 that a
 level is only a choice of model, so every turn makes its own plan changes and
 nothing writes either field. A record an earlier release saved with one keeps it
-unread: the turn it names ends as any other turn of its request (a planning
-turn's report is acted on as planning's own), and the next request replaces the
-whole record. No upgrade is needed: the fields lived only for one running turn,
-and nothing treats them as required. Focused evidence:
-`assistantWorkflow.test.js`, `assistantPlanTurnRole.unit.test.js`.
+unread: the turn it names ends as any other turn of its request (a request at
+Auto's former `planning` stage is no workflow, so its report is refused and its
+turn's end ends it as a reply), and the next request replaces the whole record.
+No upgrade is needed: the fields lived only for one running turn, and nothing
+treats them as required. Focused evidence: `assistantWorkflow.test.js`,
+`assistantPlanTurnRole.unit.test.js`.
 
-## Auto act handoff (no upgrade)
+## Auto act handoff and Router's reason (no upgrade; no longer written or read since 22 Dec 2026)
 
-The saved routing request (`assistant_routing_request`, schema version 8) may
-hold an optional `actHandoff`: `{turnId, role, reason}`. Only the plan command
-writes it, when a running turn that may only answer (reason `conversation`) or
-only plan (Auto's planning stage) runs `vibe64-helper plan act`. Only the turn it
-names uses it, and only when that turn completes unstopped: its end removes the
-field and makes the same request an implementation turn (Junior's after Auto's
-planning, the turn's own role otherwise). A stopped or failed turn leaves it
-unused and its end removes it, and a new request replaces the whole record. Records written before it have none, which
-means no handoff. Focused evidence: `assistantActHandoff.test.js`.
+The saved routing request (`assistant_routing_request`, schema version 8) could
+hold an optional `actHandoff`: `{turnId, role, reason}`, written when a running
+turn that might only answer (reason `conversation`) or only plan (Auto's
+`planning` stage) ran `vibe64-helper plan act`; its end made the same request an
+implementation turn. Router also gave each Auto request a `reason` (conversation,
+planning, implementation or review) that set its stage. The owner decided on
+22 Dec 2026 that a level is only a choice of model: every turn acts itself, and
+Router picks only the model, so nothing writes `actHandoff`, the `planning`
+stage or Router's reasons. A record an earlier release saved with them keeps
+them unread: its turn ends as any other (an unused `actHandoff` starts nothing),
+and the next request replaces the whole record. A message's saved
+`assistantRouting.reason` stays as it was written. No upgrade is needed: the
+fields lived only for one running turn. Focused evidence:
+`assistantConversationTurns.test.js`, `assistantPlanStart.test.js`,
+`assistantRoutingPolicy.unit.test.js`.
 
 ## Owed automatic steps (no upgrade; no longer read since 7 Dec 2026)
 

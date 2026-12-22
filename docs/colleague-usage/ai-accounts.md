@@ -7,18 +7,14 @@ agent should say **Ready to try—give it a spin. Verification is still running.
 You can use Preview immediately; this message is provisional, not proof that all
 checks passed. You do not have to test it before the agent continues.
 
-When Junior implements a plan in **Auto**, it runs focused code checks and
-basic smoke checks of startup, routes and API responses. It may briefly check
-that the changed page renders and its main control is present. Full browser
-end-to-end tests, multi-step user journeys and visual inspection belong to
-**Senior**, whose Review and Deslop of the plan comes next. Senior exercises the
-requested user flow and reports results or remaining gaps. For work without a plan, in **Custom** or a
-direct role, the same agent remains responsible for
-browser verification. A stopped or unavailable check must be reported as
+The agent that implements the work, at any level and in Auto too, remains
+responsible for its browser verification; a plan's Review and Deslop then
+exercises the requested user flow again on **Senior** and reports results or
+remaining gaps. A stopped or unavailable check must be reported as
 unverified; an invitation to try the app does not replace verification.
 
-Auto shows a request working or finished, with a separate Planning,
-Implementation or Review stage. The plan's Review and Deslop continues an unfinished review or saves necessary in-scope
+Auto shows a request working or finished, with a separate Implementation or
+Review stage. The plan's Review and Deslop continues an unfinished review or saves necessary in-scope
 rework for the implementation, then reviews the plan again once it is finished. Passes, such as the
 [UI pass](ui-pass.md), run only when you start them from [Passes](passes.md), and [Chat settings](chat-settings.md) chooses
 whether finished work is saved, in every chat mode. A request never waits: once it stops, your next message goes on (it

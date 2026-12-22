@@ -968,7 +968,7 @@ test("a plan waiting outside the chat waits for what the AI last said: a later w
   await finish(f, "wait", { explanation: "Item 1 needs the shop session's recordings.", waitsFor: "the shop session to commit its recordings" });
   assert.equal((await waitingOf(f.context)).kind, "outside");
   // Router gives Colleague's messages to Senior, who may report the work complete.
-  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"implementation"}' });
+  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior"}' });
   /** Colleague's message, whose turn reports `decision` and ends. */
   const reported = async (messageId, decision, extra) => {
     f.context.runtime.store.readConversationTail = ROUTER_TAIL;

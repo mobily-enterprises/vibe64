@@ -9,7 +9,6 @@ import {
   vibe64AgentExecutionProfileAuditSnapshot
 } from "@local/vibe64-runtime/shared";
 import {
-  ROUTING_REASONS,
   assistantRoutingPrompt,
   parseRoutingDecision,
   assistantWorkflowRole,
@@ -28,10 +27,9 @@ const PROFILE = Object.freeze({
 const OUTPUT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["mode", "reason"],
+  required: ["mode"],
   properties: {
-    mode: { type: "string", enum: ["senior", "junior"] },
-    reason: { type: "string", enum: [...ROUTING_REASONS] }
+    mode: { type: "string", enum: ["senior", "junior"] }
   }
 };
 
@@ -133,7 +131,7 @@ function createAssistantRoutingDecisions({
         executionProfile,
         outputSchema: OUTPUT_SCHEMA,
         messageId: state.messageId,
-        promptLabel: "Choose role and task",
+        promptLabel: "Choose the model",
         message: assistantRoutingPrompt({
           message: state.input.message,
           messages,
@@ -187,8 +185,8 @@ function createAssistantRoutingDecisions({
       // The plan's Review and Deslop runs on Senior's review purpose in any chat mode, a Custom chat's on its own model.
       purpose = "review";
     } else if (followup) {
-      // A direct chat's agent continues its own work on its own purpose; Auto's review runs on Senior's review purpose.
-      purpose = state.stage === "review" && state.mode === "auto" ? "review" : assistantWorkflowRole(state);
+      // Every request's agent continues its own work on its own purpose: in Auto, the model Router picked.
+      purpose = assistantWorkflowRole(state);
     } else if (state.mode !== "custom" && assistantTaskPurpose(state.task)) {
       purpose = state.resolvedMode === "senior" ? assistantTaskPurpose(state.task) : state.resolvedMode;
     }

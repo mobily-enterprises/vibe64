@@ -5,8 +5,7 @@ import {
   ASSISTANT_FULL_TEST_SUITE_MESSAGE,
   ASSISTANT_PLAN_CHECK_MESSAGE,
   ASSISTANT_WHOLE_CHECKS_INSTRUCTION,
-  assistantWholeChecksInstructions,
-  planNoWholeChecks
+  assistantWholeChecksInstructions
 } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { CHECK_FAILED_AFTER_FIX, PLAN_WAITING_WHY, planWaitingLine } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
@@ -45,15 +44,12 @@ const NOT_RUN = { kind: "check-not-run", why: PLAN_WAITING_WHY["check-not-run"],
 function planTexts() {
   const texts = {};
   for (const mode of ["auto", "senior", "junior"]) {
-    for (const stage of ["planning", "implementation", "review"]) {
-      for (const fullTestSuite of [true, false]) {
-        texts[`outcome contract (${mode}, ${stage}, full suite ${fullTestSuite})`] =
-          assistantWorkflowInstructions({ mode, stage, workflow: true, reviewsPlan: true }, { fullTestSuite });
-      }
+    for (const stage of ["implementation", "review"]) {
+      texts[`outcome contract (${mode}, ${stage})`] = assistantWorkflowInstructions({ mode, stage, workflow: true, reviewsPlan: true });
     }
   }
   for (const fullTestSuite of [true, false]) {
-    texts[`work-plan instructions (full suite ${fullTestSuite})`] = workPlanInstructions({ autoOutcome: true, fullTestSuite });
+    texts[`work-plan instructions (full suite ${fullTestSuite})`] = workPlanInstructions({ fullTestSuite });
   }
   Object.assign(texts, {
     "wait notice": assistantRoutingOutcomeNotice({
@@ -63,8 +59,6 @@ function planTexts() {
     "whole checks outcome": assistantWholeChecksInstructions(),
     "plan check message": ASSISTANT_PLAN_CHECK_MESSAGE,
     "full test suite message": ASSISTANT_FULL_TEST_SUITE_MESSAGE,
-    "no whole checks (on)": planNoWholeChecks(true),
-    "no whole checks (off)": planNoWholeChecks(false),
     "paused note": PLAN_PAUSED_NOTE,
     "save note": PLAN_SAVE_WAITS,
     "waiting note": PLAN_WAITING_NOTE,

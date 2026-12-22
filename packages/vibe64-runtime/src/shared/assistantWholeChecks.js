@@ -15,17 +15,6 @@
 // off (assistantRoutingPlanChecks.js then finishes the plan without one).
 const PLAN_NO_FULL_TEST_SUITE = "This chat runs no full test suite after the plan: once the plan's Review and Deslop completes it, the plan is Done.";
 
-/**
- * No step of a plan runs the whole-project checks; with the switch on, Vibe64 runs them once, at the plan's end.
- * @param {boolean} fullTestSuite the chat's "Run full test suite after plan" switch
- */
-function planNoWholeChecks(fullTestSuite = true) {
-  return "No step of a plan runs the whole-project checks (such as one whole run of the test suite): not an implementation turn and not the plan's Review and Deslop. " +
-    (fullTestSuite
-      ? "Once the plan is reported finished and its Review and Deslop has completed it, Vibe64 runs them once itself as the plan's final check, so never run or ask about them yourself."
-      : `${PLAN_NO_FULL_TEST_SUITE} Never run or ask about them yourself.`);
-}
-
 // How the person reads that turn's step.
 const WHOLE_CHECKS_LABEL = "The plan's final check";
 
@@ -86,6 +75,5 @@ export {
   PLAN_NO_FULL_TEST_SUITE,
   WHOLE_CHECKS_LABEL,
   assistantRunsWholeChecks,
-  assistantWholeChecksInstructions,
-  planNoWholeChecks
+  assistantWholeChecksInstructions
 };

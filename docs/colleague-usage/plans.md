@@ -491,8 +491,8 @@ don't count), naming the test and assertion
 (or the proof by hand) that checks each part of the item's wording, and fixes
 any part nothing checks. Vibe64 refuses to complete the plan while an item has
 no such line, naming the items; a deep run's plan, proven by the reads Vibe64
-records, needs none. Junior and Custom never complete a
-plan themselves. Vibe64 then moves that exact Plan and Progress pair into
+records, needs none. No other turn completes a plan, at any
+level. Vibe64 then moves that exact Plan and Progress pair into
 History. Chat shows **Completed plan archived** with **View plan history**,
 which opens this session's existing viewer. The plan icon remains available and
 opens History when there is no current plan. Once the plan is saved (or

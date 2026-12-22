@@ -195,7 +195,7 @@ test("a queued plan stays queued until it is current, and its request is saved b
 
 test("a steer the engine starts as a turn of its own keeps the queued start: the plan's first turn starts as the queueing turn ends", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
-  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior", reason: "planning" }) });
+  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior" }) });
   await f.service.send("session-1", { messageId: "request-1", message: "Plan the registers, part 2.", submissionKind: "send" }, f.context);
   const { plan } = await planCommands(f);
   const queued = await plan({ operation: "queue", text: queuedText("Registers, part 2") });

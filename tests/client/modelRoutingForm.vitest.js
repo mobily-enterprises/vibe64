@@ -103,7 +103,8 @@ describe("setups", () => {
       expect(html).toContain(role);
       expect(html).toContain(line);
     }
-    expect(html).toContain("Plans, reviews and passes in main chat. Your most capable model.");
+    // The owner, 22 Dec 2026: a level is only a choice of model, so Senior's line names no work of its own but its phases.
+    expect(html).toContain("Your most capable model: the plan's Review and Deslop and passes run on it.");
     expect(html).toContain("Titles, commit messages, prompt hints and summaries.");
     expect(html).not.toContain("Team members");
   });

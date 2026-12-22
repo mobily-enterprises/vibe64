@@ -309,7 +309,7 @@ async function joinPlan({ records, continueRequest }, sessionId, context, state,
   await records.writeMessage(context, state, input);
   const receipt = { ok: true, delivered: true, messageId: input.messageId };
   if (!continuable(state)) return receipt;
-  // The message answers what the waiting turn asked (Senior's, changing the plan, say): it no longer waits for one.
+  // The message answers what the waiting turn asked (a question about a plan change, say): it no longer waits for one.
   delete state.awaitingAnswer;
   return continueRequest(sessionId, context, state).then(() => receipt, () => receipt);
 }
@@ -845,8 +845,7 @@ function createAssistantRoutingAdmission({
       }
       // A workflow waits only once its agent has reported, while its next step is prepared.
       if (state?.messageId !== input.messageId && state?.delivery === "accepted" && state.workflow === true && requestInFlight(state)) {
-        const next = state.mode === "auto" ? "Senior review" : "next step";
-        throw failure(`The coding turn is preparing its ${next}. Wait for it to finish before sending another request.`, "vibe64_assistant_routing_review_preparing");
+        throw failure("The coding turn is preparing its next step. Wait for it to finish before sending another request.", "vibe64_assistant_routing_review_preparing");
       }
       if (state?.messageId === input.messageId) {
         if (!routingState.allowAuto && state.mode === "auto") {
@@ -903,8 +902,8 @@ function createAssistantRoutingAdmission({
         // Another session's message is a request of its own, which never reports a plan finished, unless it carries on
         // the plan that waited.
         const finishes = ownFinishes && (!fromAnotherSession(input) || Boolean(planStep));
-        // The plan as this request found it. Auto works from its plan; a direct
-        // chat only notes it, and an unreadable one is none there.
+        // The plan as this request found it. Auto's Router reads it to pick the model, so an unreadable one refuses the
+        // request there; a direct chat only notes it, and an unreadable one is none there.
         const plan = mode === "auto" ? await readWorkPlan(context)
           : finishes || planStep ? await readWorkPlan(context).catch(() => null) : null;
         if (hasPlanRevision) refuseImplementPlan(mode, ownFinishes);
@@ -921,9 +920,10 @@ function createAssistantRoutingAdmission({
         if (onSenior) resolvedMode = ["custom", "fix"].includes(mode) ? mode : "senior";
         else if (mode === "auto") resolvedMode = "";
         const review = mode === "auto" && finishes;
-        // A Senior, Junior or Custom chat's request is its agent's work from the
-        // start; Auto's becomes a workflow when Router classifies it.
-        const directWork = finishes && mode !== "auto";
+        // Every chat's request is its agent's work from the start, Auto's too, whose Router only picks the model (the
+        // owner, 22 Dec 2026); so is a plan's implementation in a chat whose requests don't review their plan (a
+        // lesson's, in Auto).
+        const directWork = finishes || hasPlanRevision || implementing;
         state = {
           messageId: input.messageId,
           input: requestInput(input),
@@ -1055,22 +1055,22 @@ function createAssistantRoutingAdmission({
     let checking = null;
     try {
       if (!state.resolvedMode) {
-        // The explicit Implement plan action already supplies its intent and
-        // exact plan revision. Do not ask Router to reinterpret that approval.
-        const decision = state.input.planRevision ? { mode: "junior", reason: "implementation" }
-          : await decisions.classify(sessionId, context, state, task, options);
-        // An addressed role is an instruction, not a classifier suggestion; only Senior makes a plan, so
-        // planning is Senior's whatever role the Router or the message names.
+        // Auto picks only the model, once for the whole request (the owner, 22 Dec 2026): Router's choice for a message,
+        // Junior for a plan's implementation (Implement plan supplies the exact plan revision, which Router never
+        // reinterprets). An addressed role is an instruction, not a classifier suggestion. The request is then the
+        // chosen level's own, as admitted above.
+        const decision = state.input.planRevision ? { mode: "junior" } : await decisions.classify(sessionId, context, state, task, options);
         const requestedRole = /^\s*(senior|junior)(?:\s+developer)?\s*[:,]\s*\S/iu.exec(state.input.message)?.[1]?.toLowerCase();
-        state.resolvedMode = decision.reason === "planning" ? "senior" : requestedRole || decision.mode;
-        state.reason = decision.reason;
-        // Another session's message is answered as a request of its own whatever Router reads in it: never a stage of
-        // the plan (8 Dec 2026: routed as implementation, it started a plan the owner had not approved).
-        const ownRequest = decision.reason === "conversation" || fromAnotherSession(state.input) && !state.planInvolved;
-        state.stage = ownRequest ? null : decision.reason;
-        state.workflow = !ownRequest && ["implementation", "review"].includes(decision.reason);
-        state.review = state.workflow;
-        if (ownRequest) state.workPlan = null;
+        state.resolvedMode = requestedRole || decision.mode;
+        if (fromAnotherSession(state.input) && !state.planInvolved) {
+          // Another session's message is answered as a request of its own, never a stage of the plan (8 Dec 2026: taken
+          // for implementation, it started a plan the owner had not approved).
+          state.workPlan = null;
+        } else if (!state.workflow) {
+          // A lesson's request, which reviews no plan, is a workflow in Auto all the same: Auto is where a lesson's plan
+          // is built, and its turn reports where it got.
+          Object.assign(state, { workflow: true, review: true, stage: "implementation" });
+        }
       }
       if (task.cancelled) throw failure("Routing cancelled.", "vibe64_assistant_routing_task_cancelled");
       return await exclusive(sessionId, options, async (current) => {

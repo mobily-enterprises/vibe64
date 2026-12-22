@@ -3,13 +3,11 @@ import test from "node:test";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { assistantRoutingOutcomeNotice, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 
-// An Auto request Router classes as conversation is not a workflow: its turn is
-// asked for no outcome and no save line, and Vibe64 records how it ended. A
-// Senior, Junior or Custom request's first turn that only answers reports
-// nothing either. Every other Senior, Junior or Custom turn, and an Auto request
-// classed as implementation, is a workflow turn that reads its identity and
-// reports an outcome before its final reply: two tool calls, each answered by
-// one more model request.
+// A request's first turn that only answers reports nothing, in a Senior, Junior,
+// Custom or Auto chat alike: Auto only picks the model (the owner, 22 Dec 2026),
+// and its request is then the chosen level's own. Every other turn is a
+// workflow turn that reads its identity and reports an outcome before its final
+// reply: two tool calls, each answered by one more model request.
 const OUTCOME_CALL = /report one outcome through vibe64-helper plan outcome/u;
 const SAVE_LINE = /Vibe64 saves this work automatically|the person saves finished work with the Save button/u;
 const ended = (state, result = "completed") => ({ payload: { agentRun: { active: false, state: result, providerTurnId: state.turnId } } });
@@ -17,7 +15,7 @@ const question = "What does the form validate?";
 
 async function conversation(t, { role = "junior", preferences = { mode: "auto", autoSave: true } } = {}) {
   const f = await fixture(t, preferences, { readyPlan: false });
-  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: role, reason: "conversation" }) });
+  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: role }) });
   await f.service.send("session-1", { messageId: "request-1", message: question, submissionKind: "send" }, f.context);
   return f;
 }
@@ -25,6 +23,8 @@ async function conversation(t, { role = "junior", preferences = { mode: "auto", 
 // A Senior, Junior or Custom request's first turn that only answers reports nothing.
 const ANSWERS_REPORT_NOTHING = /If you only answer this request, or finish it without changing any files or plan, and no decision waits on the person, report no outcome/u;
 const AUTO_CONTINUE = "In Auto, report continue through the workflow outcome command.";
+// Every workflow turn's own words for an unfinished step.
+const CONTINUE_LINE = "continue keeps this stage when authorised work remains.";
 
 /** The model requests and tool calls an answer costs, as its turn's instructions ask for them. */
 function turnCost(f) {
@@ -33,13 +33,14 @@ function turnCost(f) {
   return { routerRequests: f.helperCalls(), turns: f.sends.length, outcomeCalls };
 }
 
-for (const role of ["junior", "senior"]) test(`an Auto conversation turn for ${role} asks for no outcome and no save line, and ends complete with no Status message`, async t => {
+for (const role of ["junior", "senior"]) test(`an Auto request Router gave ${role} is that level's own: its answer reports nothing and ends complete with no Status message`, async t => {
   const f = await conversation(t, { role });
   const state = f.state();
-  assert.equal(state.workflow, false); assert.equal(state.stage, null); assert.equal(state.reason, "conversation");
+  assert.deepEqual([state.resolvedMode, state.workflow, state.stage], [role, true, "implementation"]);
   const message = f.sends[0].input.message;
-  assert.doesNotMatch(message, OUTCOME_CALL); assert.doesNotMatch(message, /Auto workflow stage/u); assert.doesNotMatch(message, SAVE_LINE);
+  assert.match(message, ANSWERS_REPORT_NOTHING); assert.doesNotMatch(message, /Auto workflow stage/u);
   assert.deepEqual(turnCost(f), { routerRequests: 1, turns: 1, outcomeCalls: 0 });
+  replied(f);
   await f.service.afterTurn("session-1", ended(state), f.context);
   assert.equal(f.state().status, "complete");
   assert.equal(f.notices.size, 0, "no Status message is written");
@@ -47,18 +48,19 @@ for (const role of ["junior", "senior"]) test(`an Auto conversation turn for ${r
   assert.equal(f.sends.length, 1);
 });
 
-test("an Auto conversation turn cannot report an outcome: the report is refused and the turn still ends complete", async t => {
+// The owner, 22 Dec 2026: a cheap turn may act at once, so a turn that answered a question may report what it did.
+test("an Auto request's first turn may act and report its outcome, as its level's turn does", async t => {
   const f = await conversation(t);
-  await assert.rejects(reportOutcome(f, "complete"), { code: "vibe64_assistant_workflow_outcome_mismatch" });
-  assert.equal(f.state().outcome, undefined);
+  assert.equal((await reportOutcome(f, "handoff", { explanation: "Opened the issue." })).outcome.decision, "handoff");
+  replied(f, "Opened the issue.");
   await f.service.afterTurn("session-1", ended(f.state()), f.context);
-  assert.equal(f.state().status, "complete"); assert.equal(f.notices.size, 0);
+  assert.equal(f.state().status, "complete"); assert.equal(f.sends.length, 1);
 });
 
 // A failure that ends the turn gets its red entry in the chat's history and is not sent again (turnInterruptions.js);
 // an interrupt with nothing to say is the person's Stop, which gets none.
 for (const [result, entries] of [["failed", [/^vibe64-turn-interrupted:.+:not-resumed$/u]], ["interrupted", []]]) {
-  test(`an Auto conversation turn that ${result} waits, with no Status message`, async t => {
+  test(`an Auto request's first turn that ${result} ends its request, with no Status message`, async t => {
     const f = await conversation(t);
     await f.service.afterTurn("session-1", ended(f.state(), result), f.context);
     assert.equal(f.state().status, "complete"); assert.equal(f.sends.length, 1);
@@ -69,10 +71,10 @@ for (const [result, entries] of [["failed", [/^vibe64-turn-interrupted:.+:not-re
   });
 }
 
-test("an Auto conversation turn leaves the next request's work to run as its own", async t => {
+test("an Auto request leaves the next request's work to run as its own", async t => {
   const f = await conversation(t);
   await f.service.afterTurn("session-1", ended(f.state()), f.context);
-  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "junior", reason: "implementation" }) });
+  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "junior" }) });
   await f.service.send("session-1", { messageId: "request-2", message: "Add the required-name check.", submissionKind: "send" }, f.context);
   const work = f.state();
   assert.equal(work.workflow, true); assert.equal(work.stage, "implementation");
@@ -97,10 +99,10 @@ for (const mode of ["senior", "junior", "custom"]) test(`a ${mode} chat's questi
 });
 
 // The owner, 22 Dec 2026: a level is only a choice of model, so Auto's Junior reports any outcome, complete included.
-test("an Auto request Router classed as implementation reports an outcome, and Junior reports complete as Senior does", async t => {
+test("an Auto request's first turn may answer without an outcome, as its level's does, and Junior reports complete as Senior does", async t => {
   const f = await fixture(t, { mode: "auto", autoSave: true }, { readyPlan: false });
   await f.service.send("session-1", { messageId: "request-1", message: question, submissionKind: "send" }, f.context);
-  assert.deepEqual(turnCost(f), { routerRequests: 1, turns: 1, outcomeCalls: 2 });
+  assert.deepEqual(turnCost(f), { routerRequests: 1, turns: 1, outcomeCalls: 0 });
   assert.equal((await reportOutcome(f, "complete")).outcome.decision, "complete");
 });
 
@@ -241,22 +243,21 @@ for (const mode of DIRECT_MODES) test(`a ${mode} chat's first turn lets an answe
   assert.equal(assistantRoutingOutcomeNotice(f.state()), null);
 });
 
-// The plan guidance says unfinished review reports continue only in Auto's
-// turns that report an outcome.
-for (const [label, setup, says] of [
-  ["an Auto conversation turn for Senior", f => { f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"conversation"}' }); }, false],
-  ["an Auto planning turn", f => { f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"planning"}' }); }, true],
-  ["an Auto implementation turn by Senior", f => { f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"implementation"}' }); }, true],
-  ["a Senior chat's turn", f => { f.metadata.assistant_routing = JSON.stringify({ mode: "senior", autoSave: true }); }, false]
-]) test(`${label} ${says ? "says" : "does not say"} that unfinished review reports continue through the workflow outcome command`, async t => {
+// The plan guidance's line for Auto alone is gone with Auto's own workflow (the owner, 22 Dec 2026): every turn hears the
+// same plan guidance and the same outcome words, in Auto as in a Senior chat.
+for (const [label, setup] of [
+  ["an Auto turn Router gave Senior", f => { f.router.respond = async () => ({ ok: true, text: '{"mode":"senior"}' }); }],
+  ["a Senior chat's turn", f => { f.metadata.assistant_routing = JSON.stringify({ mode: "senior", autoSave: true }); }]
+]) test(`${label} hears the same plan guidance and outcome words, with no line for Auto alone`, async t => {
   const f = await fixture(t, { mode: "auto", autoSave: true }, { readyPlan: false });
   setup(f);
   await f.service.send("session-1", { messageId: "request-1", message: question, submissionKind: "send" }, f.context);
-  assert.equal(f.sends[0].input.message.includes(AUTO_CONTINUE), says);
+  assert.equal(f.sends[0].input.message.includes(AUTO_CONTINUE), false);
+  assert.ok(f.sends[0].input.message.includes(CONTINUE_LINE));
   assert.match(f.sends[0].input.message, /You own the plan's scope and lifecycle/u, "the plan guidance is there");
 });
 
-test("the plan's Review and Deslop says that an unfinished check reports continue through the workflow outcome command", async t => {
+test("the plan's Review and Deslop says that an unfinished check reports continue, in Auto's words and a Senior chat's alike", async t => {
   const f = await fixture(t, { mode: "auto", autoSave: true });
   // A plan whose one item Junior has built and proven: its finish report starts the Review and Deslop.
   await publishPlanFixture(f.context, "Status: active\n# Required-field validation\n\nThe agreed required-field rule.\n\n- [x] Required-name validation\n");
@@ -265,5 +266,6 @@ test("the plan's Review and Deslop says that an unfinished check reports continu
   replied(f, "Added the check.");
   await f.service.afterTurn("session-1", ended(f.state()), f.context);
   assert.equal(f.state().stage, "review"); assert.match(f.sends[1].input.message, /The plan's Review and Deslop:/u);
-  assert.ok(f.sends[1].input.message.includes(AUTO_CONTINUE));
+  assert.ok(f.sends[1].input.message.includes(CONTINUE_LINE));
+  assert.equal(f.sends[1].input.message.includes(AUTO_CONTINUE), false);
 });

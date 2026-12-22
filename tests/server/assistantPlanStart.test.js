@@ -33,7 +33,7 @@ const end = (state, result = "completed") => ({ payload: { agentRun: { active: f
 test("a plan the person asks for in chat is Building from the moment the turn starts it, and its bar says so", async t => {
   const f = await fixture(t, { mode: "auto" });
   await publishPlanFixture(f.context, notBuilt);
-  routed(f, { mode: "junior", reason: "implementation" });
+  routed(f, { mode: "junior" });
   await f.service.send("session-1", asked, f.context);
   assert.match(f.sends[0].input.message, /When the person asks in chat to build or implement the plan \(rather than with Implement plan\), run vibe64-helper plan start before any work on it/u,
     "the implementing turn is told to start the plan");
@@ -51,7 +51,7 @@ test("a plan the person asks for in chat is Building from the moment the turn st
 
 test("plan start leaves a plan waiting for the person as it is, and never turns a paused plan back on", async t => {
   const f = await fixture(t, { mode: "auto" });
-  routed(f, { mode: "junior", reason: "implementation" });
+  routed(f, { mode: "junior" });
   await f.service.send("session-1", asked, f.context);
   const { plan } = await planCommands(f);
   // Waiting for the person, the plan is on: plan start changes nothing, and the person's next message carries it on.
@@ -70,22 +70,22 @@ test("plan start leaves a plan waiting for the person as it is, and never turns 
   assert.equal(await runState(f), "paused");
 });
 
-test("a turn that may only answer starts no plan: it is told to hand the build on with plan act", async t => {
+// The owner, 22 Dec 2026: a cheap turn may act at once. A turn that answered a question starts the plan the person asked
+// it to build, as any turn does: there is no act handoff to another turn.
+test("a turn that answered a question starts the plan it is asked to build, and nothing hands the build on", async t => {
   const f = await fixture(t, { mode: "auto" });
-  routed(f, { mode: "junior", reason: "conversation" });
+  routed(f, { mode: "junior" });
   await f.service.send("session-1", asked, f.context);
   const { plan } = await planCommands(f);
-  await assert.rejects(plan({ operation: "start" }), error => {
-    assert.equal(error.code, "vibe64_assistant_plan_start_act");
-    assert.match(error.message, /run vibe64-helper plan act, and the turn that builds starts it\.$/u);
-    return true;
-  });
-  assert.equal(await readPlanState(f.context), null);
+  await assert.rejects(plan({ operation: "act" }), { code: "vibe64_work_plan_operation_unknown" });
+  const started = await plan({ operation: "start" });
+  assert.deepEqual([started.ok, started.started, started.state], [true, true, "building"]);
+  assert.equal(await runState(f), "working");
 });
 
 test("with no active plan, plan start is refused and changes nothing", async t => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
-  routed(f, { mode: "junior", reason: "implementation" });
+  routed(f, { mode: "junior" });
   await f.service.send("session-1", asked, f.context);
   const { plan } = await planCommands(f);
   await assert.rejects(plan({ operation: "start" }), error => {
@@ -97,7 +97,7 @@ test("with no active plan, plan start is refused and changes nothing", async t =
 
 test("a turn that is not the running request's starts no plan", async t => {
   const f = await fixture(t, { mode: "auto" });
-  routed(f, { mode: "junior", reason: "implementation" });
+  routed(f, { mode: "junior" });
   await f.service.send("session-1", asked, f.context);
   await assert.rejects(f.service.startPlan("session-1", { messageId: "another-request", turnId: f.state().turnId }, f.context), error => {
     assert.equal(error.code, "vibe64_assistant_plan_start_turn_inactive");
@@ -132,7 +132,7 @@ test("a Senior chat's turn that makes a plan and waits for approval leaves it re
 test("an implementing turn that ticks an item built without plan start starts the plan: its work on the plan starts it", async t => {
   const f = await fixture(t, { mode: "auto" });
   await publishPlanFixture(f.context, notBuilt);
-  routed(f, { mode: "junior", reason: "implementation" });
+  routed(f, { mode: "junior" });
   await f.service.send("session-1", asked, f.context);
   const { plan, revisions } = await planCommands(f);
   await tick(plan, revisions);
@@ -143,7 +143,7 @@ test("an implementing turn that ticks an item built without plan start starts th
 test("a tick on a paused plan leaves it paused: only the person's Resume turns it back on", async t => {
   const f = await fixture(t, { mode: "auto" });
   await publishPlanFixture(f.context, notBuilt);
-  routed(f, { mode: "junior", reason: "implementation" });
+  routed(f, { mode: "junior" });
   await f.service.send("session-1", asked, f.context);
   await writePlanState(f.context, { on: false, phase: "building",
     waiting: planWaiting({ kind: "ended", why: "you stopped the AI's turn", message: "Stopped at your request." }) });
