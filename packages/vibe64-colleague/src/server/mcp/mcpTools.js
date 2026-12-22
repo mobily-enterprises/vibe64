@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import {
-  latestAssistantQuestionsAwaitingUserReply,
   numberedQuestionSubmissionText,
   parseAnswerChoicePrompt,
   parseNumberedQuestionPrompt
 } from "@jskit-ai/assistant-core/shared/conversation";
+import { latestAssistantQuestionsAwaitingUserReply } from "@local/vibe64-runtime/shared/conversationQuestions";
 import { ErrorCode, UrlElicitationRequiredError } from "@modelcontextprotocol/sdk/types.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { secretArgumentRefusal } from "@local/vibe64-terminals/shared/secureRequests";

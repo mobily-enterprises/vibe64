@@ -8,11 +8,7 @@ import {
   assistantRunsPlanReview,
   assistantWorkflowRole
 } from "@local/vibe64-runtime/shared/assistantRouting";
-import {
-  assistantReplyAsksPerson,
-  assistantWordsSincePerson,
-  latestAssistantQuestionsAwaitingUserReply
-} from "@local/vibe64-runtime/shared/conversationQuestions";
+import { assistantReplyAsksPerson, latestAssistantQuestionsAwaitingUserReply } from "@local/vibe64-runtime/shared/conversationQuestions";
 import {
   QUEUED_START_STAGE,
   read,
@@ -258,13 +254,12 @@ async function refuseHeldReport(context, state, input, resumes) {
 
 /**
  * The plan's record when `state`, a request its AI's numbered question ended (REQUEST_MOVES.ask, or its plan waiting for
- * the answer), ended so in turn `turnId`, its AI's words then counted (`askedWords`); else null.
+ * the answer), ended so in turn `turnId`; else null.
  * @param {object} context @param {object | null} state @param {string} turnId
  * @returns {Promise<object | null>}
  */
 async function askedIn(context, state, turnId) {
-  if (!state || requestIsOpen(state) || state.stopped || state.delivery !== "accepted" || !turnId || state.turnId !== turnId ||
-      !Number.isInteger(state.askedWords)) {
+  if (!state || requestIsOpen(state) || state.stopped || state.delivery !== "accepted" || !turnId || state.turnId !== turnId) {
     return null;
   }
   const plan = await readPlanState(context).catch(() => null);
@@ -273,48 +268,34 @@ async function askedIn(context, state, turnId) {
 
 /**
  * A question is open only until the AI says more (the owner, 22 Dec 2026): the request it ended goes on
- * (REQUEST_MOVES.pastQuestion), and its plan stops waiting for an answer nobody is asked any more. The words up to the
- * question are past for the rest of that turn (`pastQuestion`, read by questionAtEnd). Saved by the caller.
+ * (REQUEST_MOVES.pastQuestion), and its plan stops waiting for an answer nobody is asked any more. Saved by the caller.
  * @param {{ recordPhase: Function }} records @param {object} context @param {object} state changed in place
  * @param {object} plan its plan's record (askedIn)
  */
 async function movePastQuestion(records, context, state, plan) {
-  state.pastQuestion = { turnId: state.turnId, words: state.askedWords };
   delete state.awaitingAnswer;
-  delete state.askedWords;
   moveRequest(state, "pastQuestion");
   if (plan.waiting?.kind === "question") await records.recordPhase(context, plan.phase);
 }
 
 /**
- * At the end of a turn whose numbered question ended its request (askedIn), the AI's words since that question, in the
- * same turn its engine started again: none moves nothing (the same end read again); one that asks again keeps the
- * question open, counted from its newest asking; any other moves the request past it (movePastQuestion), and this end
- * decides the request as any other. Saved here.
+ * Whether the AI's latest words ask the person something (latestAssistantQuestionsAwaitingUserReply): a question counts
+ * only while nothing the AI wrote follows it (the owner, 22 Dec 2026).
+ * @param {object | object[]} conversation the tail since the person's latest message
+ */
+const questionAtEnd = (conversation) => assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(conversation));
+
+/**
+ * At the end of a turn whose numbered question ended its request (askedIn), in the same turn its engine started again:
+ * while its latest words still ask (nothing after the question, or it asked again) the question stays open; once they
+ * don't, the request moves past it (movePastQuestion) and this end decides the request as any other. Saved here.
  * @param {{ recordPhase: Function, save: Function }} records
  */
 async function wordsAfterQuestion(records, context, state, turnId) {
   const asked = await askedIn(context, state, turnId);
-  if (!asked) return;
-  const words = assistantWordsSincePerson(await context.runtime.store.readConversationTail(context.session.sessionId, { userLimit: 1 }));
-  const since = words.slice(state.askedWords);
-  if (!since.length) return;
-  if (since.some((text) => assistantReplyAsksPerson(text))) state.askedWords = words.length;
-  else await movePastQuestion(records, context, state, asked);
+  if (!asked || questionAtEnd(await context.runtime.store.readConversationTail(context.session.sessionId, { userLimit: 1 }))) return;
+  await movePastQuestion(records, context, state, asked);
   await records.save(context, state);
-}
-
-/**
- * Whether a turn's end finds the AI asking the person something: its questions, also when it added a short message
- * after them, as far as the lookback reads (latestAssistantQuestionsAwaitingUserReply); in the turn where it moved past
- * a question (movePastQuestion), only in its words since that question.
- * @param {object | object[]} conversation the tail since the person's latest message
- * @param {object} state the request
- */
-function questionAtEnd(conversation, state) {
-  const past = state.pastQuestion?.turnId === state.turnId ? state.pastQuestion.words : null;
-  if (!Number.isInteger(past)) return assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(conversation));
-  return assistantWordsSincePerson(conversation).slice(past).some((text) => assistantReplyAsksPerson(text));
 }
 
 /**
@@ -741,14 +722,12 @@ function createAssistantRoutingOutcomes({
         await records.save(context, state);
         return;
       }
-      // A turn that ends asking the person something ends its request, whatever outcome was reported, also when the AI
-      // added a short message after its questions: their reply is the next request. The tail holds every message since
-      // the person's latest one, as far as the lookback can read. A plan this turn worked waits for the person's answer,
-      // which carries it on. The AI's words so far are counted: any it says after them closes the question (askedIn).
+      // A turn that ends asking the person something ends its request, whatever outcome was reported: their reply is
+      // the next request. It asks only while nothing the AI wrote follows its questions (questionAtEnd). A plan this turn
+      // worked waits for the person's answer, which carries it on; any later word of the AI's closes the question.
       const conversation = !state.stopped && run.state === "completed"
         ? await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 }) : null;
-      if (conversation && questionAtEnd(conversation, state)) {
-        state.askedWords = assistantWordsSincePerson(conversation).length;
+      if (conversation && questionAtEnd(conversation)) {
         if (works) {
           await planChecks.waitWithRequest(context, state, planWaiting({ kind: "question", message: NEEDS_ANSWER }));
           return;

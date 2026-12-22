@@ -9,12 +9,11 @@ where available. Add optional context in the composer, then select **Send**.
 Your answers become one ordinary chat message. Selecting a suggested-answer chip
 also waits for **Send**; it does not send by itself.
 
-The fields stay when the agent adds a short message after its questions, such as
-"No files have changed. I'll build it once you've answered those three." Main
-chat looks back over the agent's last ten messages since your latest message and
-offers the newest set of questions or suggested answers among them; an earlier
-set is not offered. Nothing is offered while the agent is still writing its
-reply, and the fields go away once you send any message.
+The fields show while the agent's questions are the last thing it wrote: a tool
+call it makes after them with no words keeps them, and anything it writes after
+them, a short closing line included, ends them, since it has moved on. Nothing
+is offered while the agent is still writing its reply, and the fields go away
+once you send any message.
 
 Use **Answer normally instead** to hide the numbered fields and keep your draft.
 The form hides when you submit, so you can type a new thought while delivery is

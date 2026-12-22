@@ -501,20 +501,31 @@ for (const decision of ["continue", "handoff"]) test(`a final question stops the
   assert.equal(await waitingKind(f), "question");
 });
 
-// The AI often asks, reports its outcome and closes with one short line; the
-// questions it wrote before that tool call are saved as commentary.
+// The AI asks, reports its outcome and closes with one short line; the questions it wrote before that tool call are
+// saved as commentary. Any later words end a question (the owner, 22 Dec 2026, superseding 96b12af22, which kept it
+// open past a short closing line): the turn goes on as it reported, and the plan never waits on the question.
 for (const [role, decision] of [["commentary", "wait"], ["commentary", "continue"], ["assistant", "handoff"]]) {
-  test(`questions followed by a short closing message wait for the answer (questions as ${role}, agent reported ${decision})`, async t => {
+  test(`questions followed by a short closing message no longer ask (questions as ${role}, agent reported ${decision})`, async t => {
     const f = await fixture(t); await execute(f);
     await report(f, decision);
     askPerson(f, [{ role: "user", text: "Execute the plan" }, { role, text: question }, { role: "thinking", text: "Outcome reported." },
       { role: "assistant", text: "No files have changed. I'll continue once you've answered." }]);
     await f.service.afterTurn("session-1", end(f.state()), f.context);
-    assert.equal(f.sends.length, 1, "no automatic turn may start before the person answers");
-    assert.equal(f.state().status, "complete"); assert.equal(f.state().awaitingAnswer, undefined); assert.equal(f.state().error, undefined);
-    assert.equal(await waitingKind(f), "question", "the plan stops on the question, whatever outcome was reported");
+    assert.equal(f.state().awaitingAnswer, undefined);
+    assert.notEqual(await waitingKind(f), "question", "the AI said more: the plan waits on no question");
+    if (decision === "continue") assert.equal(f.sends.length, 2, "the plan's next turn, as reported");
   });
 }
+
+// A tool call with no words after the questions keeps them: the plan waits for the answer.
+test("questions followed by the outcome's tool call and no more words wait for the answer", async t => {
+  const f = await fixture(t); await execute(f);
+  await report(f, "continue");
+  askPerson(f, [{ role: "user", text: "Execute the plan" }, { role: "assistant", text: question }, { role: "thinking", text: "Outcome reported." }]);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(f.sends.length, 1, "no automatic turn may start before the person answers");
+  assert.equal(await waitingKind(f), "question", "the plan stops on the question, whatever outcome was reported");
+});
 
 test("a final question without an outcome is never resumed from the saved request; the reply starts the next request", async t => {
   const f = await fixture(t); await f.service.send("session-1", request, f.context);

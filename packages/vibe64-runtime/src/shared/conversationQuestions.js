@@ -1,10 +1,22 @@
 import {
-  latestAssistantQuestionsAwaitingUserReply,
+  latestAssistantQuestionsAwaitingUserReply as questionsInRecentReplies,
   parseAnswerChoicePrompt,
   parseNumberedQuestionPrompt
 } from "@jskit-ai/assistant-core/shared/conversation";
 
-export { latestAssistantQuestionsAwaitingUserReply };
+/**
+ * The AI's questions the person can still answer, read the same by the chat's answer fields, routing, Colleague and
+ * the person's acts: the AI's newest completed reply, when it asks numbered questions or offers answer choices and
+ * nothing the AI wrote follows it (the owner, 22 Dec 2026: "Any later words end it", which supersedes the short
+ * closing line 96b12af22 kept open). A tool call with no words keeps the question; a later reply or commentary, a
+ * short closing line included, ends it. Nothing is offered while a reply is being written (JSKIT's read, with a
+ * lookback of one); "" otherwise.
+ * @param {object | object[]} conversationLog
+ */
+export function latestAssistantQuestionsAwaitingUserReply(conversationLog) {
+  const asked = questionsInRecentReplies(conversationLog, { lookback: 1 });
+  return asked && assistantWordsSincePerson(conversationLog).at(-1) === asked ? asked : "";
+}
 
 /**
  * The same replies for which the chat composer offers answer controls.
@@ -16,8 +28,7 @@ export function assistantReplyAsksPerson(text) {
 /**
  * The AI's words since the person's latest message, oldest first: its replies and commentary, each one's text, as the
  * conversation stores them (a turn's message list, else its reply and commentary). A question the AI asked stays open
- * only until it says more (the owner, 22 Dec 2026): routing counts these words when the question ends a request, and
- * any word after them moves the request on (assistantRoutingOutcomes.js).
+ * only while these end with it (the owner, 22 Dec 2026: latestAssistantQuestionsAwaitingUserReply).
  * @param {object | object[]} conversationLog
  * @returns {string[]}
  */

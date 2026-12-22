@@ -71,11 +71,16 @@ test("the AI's wait for something outside the chat waits for it, in the AI's wor
     { on: true, phase: "building", at: AT, waiting: { kind: "outside", why: "the other session's commit", message: "Waiting for its Save." } });
 });
 
+// The upgrade is frozen with the words shared/planState.js gave on 15 Dec 2026; planState's own wait with no why of its
+// own has read "your next message carries it on" since 22 Dec 2026 (the bar never says a turn ended).
+const FROZEN_WHY = Object.freeze({ ended: "the AI ended its turn without finishing" });
+
 test("every other stop waits for the person with its reason's new words and its facts", () => {
   for (const reason of ["question", "ended", "stalled", "interrupted", "check-not-run", "check-stopped"]) {
     const phase = reason.startsWith("check-") ? "checking" : "building";
     assert.deepEqual(convert(stoppedIn(phase, { reason, summary: "old words: reply, then press Retry", message: " Why it stopped. " })),
-      { on: true, phase, at: AT, waiting: { kind: reason, why: PLAN_WAITING_WHY[reason], message: "Why it stopped." } }, reason);
+      { on: true, phase, at: AT, waiting: { kind: reason, why: FROZEN_WHY[reason] || PLAN_WAITING_WHY[reason], message: "Why it stopped." } },
+      reason);
   }
   const lines = Array.from({ length: 25 }, (_value, index) => `error ${index}`);
   const failed = convert(stoppedIn("checking", { reason: "check-failed", summary: "the final check failed", message: "test:full failed.",

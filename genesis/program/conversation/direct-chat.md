@@ -5194,14 +5194,15 @@ conversation in order, restores it after reconnection, and lets the person
 interrupt the current turn without deleting the session. Agent questions may
 be answered as free text or through suggested choices while the submitted
 reply remains ordinary conversation text.
-The composer offers answer fields for the newest questions the agent asked since
-the person's latest message: JSKIT's `latestAssistantQuestionsAwaitingUserReply`
-starts at the completed final reply and reads back over at most ten of the
-agent's replies and commentary, so a short closing line after the questions does
-not hide them, and nothing is offered while that reply is being written. A
-workflow turn that ends with such questions waits for the person's answer
+The composer offers answer fields for the agent's questions while nothing it
+wrote follows them (conversationQuestions.js
+`latestAssistantQuestionsAwaitingUserReply`: JSKIT's read of the completed
+final reply with a lookback of one, and only when it is the agent's last words;
+the owner, 22 Dec 2026, "Any later words end it", superseding the short closing
+line kept by 96b12af22). Nothing is offered while that reply is being written.
+A workflow turn that ends with such questions waits for the person's answer
 (`awaitingAnswer`), reading the same questions from the saved tail since the
-person's latest message, which holds every message the lookback can reach.
+person's latest message.
 The person's next message is a new request that Router routes, except where a
 turn of the plan asked: the question makes the plan wait (`question`,
 "Waiting for you: the AI asked you something"), and while the plan is on the
@@ -6560,12 +6561,11 @@ numbered question ended it, reported, ended, or, for a request whose turn
 reports where it got (`requestReports`: Auto's workflow, a plan's turn) and
 ended without saying so, unreported: "The AI stopped without saying where it
 got" with one Continue, which nothing presses by itself. A question is open only
-until the AI says more: the question that ends a request counts the AI's words
-so far (`askedWords`, `assistantWordsSincePerson` in conversationQuestions.js;
-a short closing line in the same reply still leaves the question open), and a
-later word of the AI's in that turn its engine started again, none of which
-asks again, or its report there, moves the request on (`pastQuestion`), its plan
-no longer waiting for the answer. After a restart a request whose turn the restart cut goes on once
+while nothing the AI wrote follows it (`latestAssistantQuestionsAwaitingUserReply`
+in conversationQuestions.js, which the composer, Colleague and the person's acts
+read too): at a later end of the turn its engine started again, latest words that
+no longer ask, or its report there, move the request on (`pastQuestion`), its
+plan no longer waiting for the answer. After a restart a request whose turn the restart cut goes on once
 (`resume`); one whose turn had ended moves nothing. A message is an act that makes a
 request of its own: beside an ended request's turn, its engine woken again by
 a background task's notice (`orphanTurn` in assistantRoutingAdmission.js), it

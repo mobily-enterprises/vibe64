@@ -31,7 +31,7 @@ const PERSON_ACTS_INSTRUCTION = "Only the person saves (unless your turn's instr
 
 const QUESTION_CONTRACT = Object.freeze([
   "When user input is necessary, ask no more than three concise, high-impact questions at once.",
-  "Put multiple questions on separate lines as `[1] Question`, `[2] Question`, and so on.",
+  "Put multiple questions on separate lines as `[1] Question`, `[2] Question`, and so on, last in your reply: say nothing after them, since any later words of yours end them and the person is no longer asked.",
   "For a small fixed set of useful choices, put `Possible answers:` and a short bullet list directly beneath its own question, before the next one; never collect several questions' answers into one trailing list.",
   "Each bullet is one distinct, complete answer: Yes and No are separate bullets; never join alternatives with a slash or `or`. Omit the list for free-text answers. The user may always type a different answer.",
   "Example:\n[1] Which density?\nPossible answers:\n- Compact\n- Comfortable\n[2] Tell the main agent before changes?\nPossible answers:\n- Yes, tell main first\n- No, proceed independently"

@@ -192,18 +192,23 @@ test("a report after the question that ended its request, in that same turn, is 
   assert.deepEqual([f.state().status, f.sends.length], [REQUEST_OPEN, 2]);
 });
 
-test("a short closing line after the questions keeps them open; asked again after the wake, they stay open", async (t) => {
+// The owner, 22 Dec 2026, case 6: "Any later words end it". A question counts only while nothing the AI wrote follows
+// it, a short closing line included (superseding 96b12af22, which kept the question open past one).
+test("a short closing line after the questions ends them; asked again after the wake they are open, and past them it goes on", async (t) => {
   const f = await autoRequest(t);
   f.context.runtime.store.readConversationTail = tail(QUESTION, "I'll continue once you've answered.");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.deepEqual([f.state().status, f.state().awaitingAnswer], [REQUEST_ENDED, true]);
-  f.context.runtime.store.readConversationTail = tail(QUESTION, "I'll continue once you've answered.", "Still waiting:\n\n[1] Should the surname be required too?");
-  await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.deepEqual([f.state().status, f.state().awaitingAnswer], [REQUEST_ENDED, true], "the AI asked again: still the person's");
-  f.context.runtime.store.readConversationTail = tail(QUESTION, "I'll continue once you've answered.",
-    "Still waiting:\n\n[1] Should the surname be required too?", "Never mind: the spec says optional.");
-  await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.deepEqual([f.state().status, f.state().awaitingAnswer], [REQUEST_OPEN, undefined], "past its newest asking, it goes on");
+  assert.deepEqual([f.state().awaitingAnswer, requestView(f.state())], [undefined, "unreported"], "the AI said more: no one is asked");
+  const g = await autoRequest(t);
+  g.context.runtime.store.readConversationTail = tail(QUESTION);
+  await g.service.afterTurn("session-1", end(g.state()), g.context);
+  g.context.runtime.store.readConversationTail = tail(QUESTION, "Still waiting:\n\n[1] Should the surname be required too?");
+  await g.service.afterTurn("session-1", end(g.state()), g.context);
+  assert.deepEqual([g.state().status, g.state().awaitingAnswer], [REQUEST_ENDED, true], "the AI asked again: still the person's");
+  g.context.runtime.store.readConversationTail = tail(QUESTION, "Still waiting:\n\n[1] Should the surname be required too?",
+    "Never mind: the spec says optional.");
+  await g.service.afterTurn("session-1", end(g.state()), g.context);
+  assert.deepEqual([g.state().status, g.state().awaitingAnswer], [REQUEST_OPEN, undefined], "past its newest asking, it goes on");
 });
 
 test("a restart after the request's turn ended resumes nothing; only the turn it cut goes on, once", async (t) => {
@@ -226,8 +231,8 @@ test("a restart after the request's turn ended resumes nothing; only the turn it
 // 22 Dec 2026, big mesh, a Senior chat: a request Vibe64 had closed kept its engine's turn alive (a background job's
 // notice woke it again), and every message the person sent joined that turn as steering of the closed request: the AI's
 // plan writes were judged on its Junior role while the chat said Senior, and its replies were refused. A message is an
-// act that makes a request of its own, at the chat's mode: a turn no open request owns is ended first.
-test("a message beside a turn no open request owns ends that turn and goes as a new request of its own, at the chat's mode", async (t) => {
+// act that makes a request of its own, at the chat's mode: an ended request's turn is ended first.
+test("a message beside an ended request's turn ends that turn and goes as a new request of its own, at the chat's mode", async (t) => {
   const f = await fixture(t, { mode: "junior" }, { readyPlan: false });
   await f.service.send("session-1", { messageId: "request-1", message: "What does the form check?", submissionKind: "send" }, f.context);
   await f.service.afterTurn("session-1", end(f.state()), f.context);

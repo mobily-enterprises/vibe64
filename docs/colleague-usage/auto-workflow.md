@@ -141,10 +141,10 @@ request of its own.
 
 A turn that asks you a question (numbered questions or **Possible answers**
 choices, the replies for which the composer shows answer controls) always waits
-for your answer, whatever outcome the agent reported, including when the agent
-adds a short message after the questions, such as "I'll continue once you've
-answered." The composer and this wait read the same questions: the newest among
-the agent's last ten messages since your latest message. Auto never
+for your answer, whatever outcome the agent reported, while the questions are the
+last thing the agent wrote: anything it writes after them, a short closing line
+included, ends them, and the turn goes on as reported. The composer, Colleague
+and this wait read the same questions. Auto never
 moves to the plan's Review and Deslop, continues or completes past an open question. The next
 step above the message box says what needs you, such as **Needs you: 1 of 6 built,
 0 tested · Replies join their thread** and **It asked you something. Reply below; your
