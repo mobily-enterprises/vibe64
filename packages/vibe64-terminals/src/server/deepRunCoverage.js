@@ -303,7 +303,7 @@ function unreadRefusal(parts, covered) {
  */
 
 /**
- * The gate on an agent's plan change, under the plan's queue, before it is saved: a plan that reads like a deep run
+ * The gate on an agent's plan change, under the plan's lock, before it is saved: a plan that reads like a deep run
  * declares it; a deep run's request stays the one it started with, its parts cover its inventory exactly, and a part
  * whose mark rises is refused while any of its files lacks a full read, unless the person accepted it. Completing the
  * plan needs every part read in full or accepted. Returns the record to save with the change, or null.

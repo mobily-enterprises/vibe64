@@ -106,7 +106,9 @@ async function fixture(t, preferences = { mode: "auto" }, {
   turnShellRuns,
   // The host's check runner (planItemChecks.js): by default one whose whole Verification passes, so a plan its Review
   // and Deslop completed is done; null for a host with none.
-  checkRunner = PASSING_CHECK_RUNNER
+  checkRunner = PASSING_CHECK_RUNNER,
+  // The note to the session a queued plan came from (projectPlanQueue.js's noteQueuedPlanToSender): none by default.
+  noteQueuedPlanSender
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-routing-lifecycle-"));
   // A routed delivery that fails or is refused records a line on the session's timeline, which appends it inside this
@@ -255,6 +257,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
   const passReads = { count: 0, failure: null, options: [] };
   const routingOptions = { systemRoot: root, allowAuto, serverRun, agent, exclusive, logger: silentLogger, onPlanCompleted, prepareSelection: async () => {},
     ...(turnShellRuns ? { turnShellRuns } : {}),
+    ...(noteQueuedPlanSender ? { noteQueuedPlanSender } : {}),
     checkRunner,
     writesWhileAssistantWorks: writes,
     listPasses: async (options) => {
@@ -312,8 +315,13 @@ async function fixture(t, preferences = { mode: "auto" }, {
 }
 export { fixture, planDocument, publishPlanFixture };
 
-/** The bound plan command, as the session's agent runs it, inside the request's own native turn. */
-async function planCommands(f, { checkRunner, planCheckStack, planCheckAnswerBy, publishSessionChanged = async () => {} } = {}) {
+/**
+ * The bound plan command, as the session's agent runs it, inside the request's own native turn. `queuePlanInSession`:
+ * the host's plan queue into another session of the project, for the tests that give one.
+ */
+async function planCommands(f, {
+  checkRunner, planCheckStack, planCheckAnswerBy, planCheckBrowserChecksMs, queuePlanInSession, publishSessionChanged = async () => {}
+} = {}) {
   f.context.runtime.store.readSessionSourceDescriptor = async () => ({ sessionId: "session-1", metadata: f.source?.metadata ||
     { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: `${f.context.runtime.stateRoot}/sessions/active/session-1/source` } });
   const handoffs = [];
@@ -325,7 +333,10 @@ async function planCommands(f, { checkRunner, planCheckStack, planCheckAnswerBy,
   handPlanToSenior: (id, input) => { handoffs.push(input); return f.service.handPlanToSenior(id, input, f.context); },
   handActionOn: (id, input) => f.service.handActionOn(id, input, f.context),
   startPlan: (id, input) => f.service.startPlan(id, input, f.context),
-  ...(checkRunner ? { checkRunner } : {}), ...(planCheckStack ? { planCheckStack } : {}), ...(planCheckAnswerBy ? { planCheckAnswerBy } : {}) });
+  queuePlan: (id, input) => f.service.queuePlan(id, input, f.context),
+  ...(queuePlanInSession ? { queuePlanInSession } : {}),
+  ...(checkRunner ? { checkRunner } : {}), ...(planCheckStack ? { planCheckStack } : {}), ...(planCheckAnswerBy ? { planCheckAnswerBy } : {}),
+  ...(planCheckBrowserChecksMs ? { planCheckBrowserChecksMs } : {}) });
   await commands.bindSession("session-1", { wrapperHostDir: f.context.runtime.stateRoot });
   async function plan(input) {
     const readNative = f.agent.sessionState;

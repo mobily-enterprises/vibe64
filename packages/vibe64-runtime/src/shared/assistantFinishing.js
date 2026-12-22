@@ -143,6 +143,10 @@ const PLAN_LEFTOVERS_RULE = "What this session can fix is fixed before the plan 
 // What the person reads once the plan's Review and Deslop is Done: one message for the whole plan.
 const PLAN_CLOSING_MESSAGE = "what the review fixed and proved, and what Deslop simplified, from Progress; the choices made for the person; and the Leftovers from Progress, each with its reason. It asks no question about them: a choice among them is a numbered question with a recommended answer, and the step ends Needs you instead.";
 
+// The line the plan's Review and Deslop writes in Progress, under ## Item coverage, for each item; Vibe64 refuses to
+// complete a plan while an item has none (22 Dec 2026, whs2: items were ticked proven while parts of them were unmet).
+const PLAN_ITEM_COVERAGE = "- N: <each part of the item's wording> → <the test and assertion, or the by-hand proof, that checks it>";
+
 // How the plan's Review and Deslop ends.
 const PLAN_STEP_ENDINGS = "Never end with partial, for later, not run here or worth knowing: when you run out of room, report continue and carry on in your next turn; a check that can't run here is made to run or becomes a question (for example: these browser tests run only in CI; accept CI as their proof?); a broken setup is a blocker question. Explain every failure; never call one pre-existing or environmental: a missing tool or an environment's refusal is a defect to fix, reported with what is missing. Never detach a check to outlive the session. An answer becomes a rule written into Plan or Progress, never a footnote. " + PLAN_LEFTOVERS_RULE + " When Progress records that the person said to pick your recommendation, pick it for every question, record each choice in Progress with the time, and never wait.";
 
@@ -170,6 +174,7 @@ const planReviewInstructions = (fullTestSuite) => [
     (fullTestSuite ? "record in Progress that the plan's final check runs the whole suite once after this review, " : "") +
     "and report continue with the returned revisions: your next turn reviews the plan as it now stands and ticks what the evidence proves.",
   "Every item reached this turn proven (- [x]): its recorded check passed, or its Checked line says how it was proven by hand. Keep a full tick only where your review confirms it, and move unsupported or regressed ones back to - [~] or - [ ]; a full tick you give again needs that same proof, which Vibe64 checks. Record in Progress, under Review and under Deslop, one line each saying what they fixed and proved.",
+  `In Progress, under ## Item coverage, write for every item one line: ${PLAN_ITEM_COVERAGE}. A part no test or proof checks is a defect: fix it (write the test, run the item's check) before completing; Vibe64 refuses to complete the plan while an item has no line.`,
   `End one of three ways. Done: every item is - [x]; fix whatever Progress still holds that this session can fix, complete the plan with the plan helper, and report complete with the returned revisions. Your final reply is then the plan's one closing message: ${PLAN_CLOSING_MESSAGE} Vibe64 then archives the plan and saves the work. Needs you: numbered questions, each with a recommended answer, in your final reply and in Progress; report wait. Rework, or new items the plan gained: move them back to - [ ] or - [~], update the Technical details and Progress, and report handoff; the implementation goes on, and its next finished report starts a fresh Review and Deslop.`,
   PLAN_STEP_ENDINGS,
   "Each item whose proof can't run in this session (a real phone, a suite only CI runs) ends as Needs you: a numbered question with a recommended answer. A question the implementing turn's last reply asked the person is yours now: settle it from Plan and Progress, or ask it as a Needs you question. Whether to save or run the whole-project checks is never one.",
@@ -192,6 +197,7 @@ export {
   FULL_TEST_SUITE_ID,
   FULL_TEST_SUITE_SETTING,
   PLAN_ITEMS_TOGETHER,
+  PLAN_ITEM_COVERAGE,
   PLAN_LEFTOVERS_RULE,
   PLAN_REVIEW_PASSES,
   PLAN_REVIEW_PASS_TITLES,

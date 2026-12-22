@@ -2,6 +2,7 @@ import { vibe64Error } from "@local/vibe64-core/server/core";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore";
 import { listProjectSessions, readProjectPreview, sendProjectMessage } from "./projectMessage.js";
+import { queueProjectPlan } from "./projectPlanQueue.js";
 import { createAgentEnvCommandService } from "./agentEnvCommand.js";
 import { createAgentDatabaseCommandService } from "./agentDatabaseCommand.js";
 import { inspectGenesisPassRun } from "@local/vibe64-genesis/server";
@@ -51,8 +52,9 @@ import { sessionTerminalAdmissionFailure } from "./serviceSessionTerminals.js";
  * @param {PublishAgentSessionChanged} dependencies.publishAgentSessionChanged
  * @param {TerminalSessionChangedPublishers} dependencies.publishSessionChanged
  * @param {AssistantRouting["recordOutcome"]} dependencies.recordWorkflowOutcome
- * @param {() => Pick<AssistantRouting, "handPlanToSenior" | "handActionOn" | "startPlan" | "noteMasterPassPage">} dependencies.routingHandoffs
- *   routing's plan and act handoffs, plan start and a Master pass page's chat note, read when the plan command uses them:
+ * @param {() => Pick<AssistantRouting, "handPlanToSenior" | "handActionOn" | "startPlan" | "queuePlan" | "queueingTurn" |
+ *   "queueFrom" | "noteMasterPassPage">} dependencies.routingHandoffs routing's plan and act handoffs, plan start, plan
+ *   queue (here and in another session) and a Master pass page's chat note, read when the plan command uses them:
  *   routing is built after the command services
  * @param {RunVibe64Command} dependencies.runCodexGitGatewayCommand
  * @param {SavedEnvValueLinks} dependencies.savedEnvValueLinks
@@ -260,6 +262,16 @@ function createServiceCommandServices({
     handPlanToSenior: (sessionId, input, options) => routingHandoffs().handPlanToSenior(sessionId, input, options),
     handActionOn: (sessionId, input, options) => routingHandoffs().handActionOn(sessionId, input, options),
     startPlan: (sessionId, input, options) => routingHandoffs().startPlan(sessionId, input, options),
+    queuePlan: (sessionId, input, options) => routingHandoffs().queuePlan(sessionId, input, options),
+    // A plan queued in another session of the project: with the same access checks as messaging it (projectPlanQueue.js).
+    queuePlanInSession: input => queueProjectPlan(input, {
+      project,
+      authorize: authorizeProjectMessage,
+      assertOpen: assertProjectOpen,
+      publish: publishAgentSessionChanged,
+      checkTurn: (sessionId, turn, options) => routingHandoffs().queueingTurn(sessionId, turn, options),
+      queueInto: (sessionId, entry, options) => routingHandoffs().queueFrom(sessionId, entry, options)
+    }),
     notePassRunPage: (sessionId, page) => routingHandoffs().noteMasterPassPage(sessionId, page),
     // vibe64-helper's services group; then its own groups other packages registered (registerBuiltInHelperCommandGroup),
     // read at each call, since they register after the terminals service is made; then the host's own groups.

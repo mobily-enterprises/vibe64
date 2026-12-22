@@ -33,7 +33,9 @@ import {
   runsFullTestSuite
 } from "./assistantRoutingRequests.js";
 import { continuable, createAssistantRoutingContinue } from "./assistantRoutingContinue.js";
+import { personName } from "./assistantRoutingPlanQueue.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -395,16 +397,18 @@ async function afterStoppedTurn(agent, sessionId, context, state, native) {
  * starts after it (assistantRoutingOutcomes.js, decision point 2). Resume turns it on; where the plan's own turn or check
  * still runs (or the plan waits for the person, whose next message carries it on), that is all, and that turn's end goes
  * on. Beside any other turn, or a message still being prepared, Resume is refused: its turn would end as the plan's
- * without working it, and nothing would carry the plan on. Neither writes a message to the chat. Called under the
+ * without working it, and nothing would carry the plan on. Neither writes a message to the chat. Pause also pauses the
+ * chat's plan queue, "<name> paused <title>", which Resume leaves paused: only Resume queue resumes it. Called under the
  * session's lock.
- * @param {{ records: AssistantRoutingRecords, agent: SessionAgentManager, allowAuto: boolean, preparing: boolean }} routing
+ * @param {{ records: AssistantRoutingRecords, agent: SessionAgentManager, allowAuto: boolean, preparing: boolean,
+ *   pausePlanQueue: (context: object, doing: string) => Promise<unknown> }} routing
  * @param {string} sessionId
  * @param {object} context
  * @param {{ planAction: string, messageId: string }} input
  * @returns {Promise<object | null>} the answer; null where Resume starts the plan's next step, as a request of the
  *   person's own (planActionStep), which turns the plan on once it is admitted
  */
-async function controlPlan({ records, agent, allowAuto, preparing }, sessionId, context, input) {
+async function controlPlan({ records, agent, allowAuto, preparing, pausePlanQueue }, sessionId, context, input) {
   if (!["pause", "resume"].includes(input.planAction)) {
     throw notSent("Choose Pause or Resume.", "vibe64_assistant_routing_plan_action_invalid");
   }
@@ -420,6 +424,7 @@ async function controlPlan({ records, agent, allowAuto, preparing }, sessionId, 
   if (input.planAction === "pause") {
     if (!record) throw notSent("There's no running plan to pause.", "vibe64_assistant_routing_plan_not_running");
     await records.setPlanOn(context, false);
+    await pausePlanQueue(context, `${personName(context.vibe64User)} paused`);
     return answer;
   }
   if (!record) throw notSent("There's no paused plan to resume.", "vibe64_assistant_routing_plan_not_running");
@@ -488,6 +493,8 @@ async function withSessionSelection(resolveSessionStart, sessionId, context) {
  *   beginPlanCheck and startPlanCheck), which the person's Resume runs again at a plan held in it
  * @param {import("./types.js").ServerRun} dependencies.serverRun This editor process's run, which a steer's own turn
  *   names once its request takes it (joinSteering)
+ * @param {(context: object, doing: string) => Promise<unknown>} [dependencies.pausePlanQueue] pauses the chat's plan
+ *   queue for what the person did to its plan ("Ana paused"), when a plan waits in it (assistantRoutingPlanQueue.js)
  */
 function createAssistantRoutingAdmission({
   routingState,
@@ -506,7 +513,8 @@ function createAssistantRoutingAdmission({
   resolveSessionStart,
   logger,
   planChecker,
-  serverRun
+  serverRun,
+  pausePlanQueue = doNothing
 }) {
   let closing = false;
   const { continueRequest } = createAssistantRoutingContinue({ records, decisions, delivery });
@@ -626,7 +634,8 @@ function createAssistantRoutingAdmission({
       context = await withSessionSelection(resolveSessionStart, sessionId, context);
       if (input.planAction !== undefined) {
         const preparing = routingState.running.has(key);
-        direct = await controlPlan({ records, agent, allowAuto: routingState.allowAuto, preparing }, sessionId, context, input);
+        const routing = { records, agent, allowAuto: routingState.allowAuto, preparing, pausePlanQueue };
+        direct = await controlPlan(routing, sessionId, context, input);
         if (direct) return;
       }
       const preferences = assistantRoutingFromMetadata(context.session.metadata) ||

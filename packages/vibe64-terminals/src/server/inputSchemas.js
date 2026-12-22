@@ -251,6 +251,9 @@ const sessionInputValidator = validator({ sessionId: sessionIdField });
 // The page says whether the session is the one it has on screen, which goes first among those a restart left at work.
 const agentSessionPrepareInputValidator = validator({ sessionId: sessionIdField, onScreen: { type: "boolean", required: false } });
 const workPlanProgressRevision = { type: "string", pattern: "^(?:[a-f0-9]{64})?$", maxLength: 64, noTrim: true };
+// A queued plan's identity, as the queue names it (workPlanQueue.js).
+const QUEUE_ENTRY_ID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+const queueEntryIdField = { ...requiredText, pattern: QUEUE_ENTRY_ID, maxLength: 36 };
 const workPlanReadInputValidator = validator({
   sessionId: sessionIdField,
   archiveId: { ...optionalText, minLength: 64, maxLength: 64 },
@@ -260,7 +263,25 @@ const workPlanReadInputValidator = validator({
   expectedProgressRevision: { ...workPlanProgressRevision, required: false },
   // Only whether there is a current plan, its status and the history list:
   // what the plan button needs, without the plan's text.
-  summary: { type: "boolean", required: false }
+  summary: { type: "boolean", required: false },
+  // One queued plan, with its text: the queue's list in a read leaves each plan's text out.
+  queueId: { ...optionalText, pattern: QUEUE_ENTRY_ID, maxLength: 36 }
+});
+// The queue as a tool reads it: its list, or one queued plan with its text.
+const workPlanQueueReadInputValidator = validator({
+  sessionId: sessionIdField,
+  queueId: { ...optionalText, pattern: QUEUE_ENTRY_ID, maxLength: 36 }
+});
+// The person's Move up or Move down of a queued plan.
+const workPlanQueueMoveInputValidator = validator({
+  sessionId: sessionIdField,
+  entryId: queueEntryIdField,
+  direction: { type: "string", enum: ["up", "down"], required: true }
+});
+// The person's Remove of a queued plan.
+const workPlanQueueRemoveInputValidator = validator({
+  sessionId: sessionIdField,
+  entryId: queueEntryIdField
 });
 const workPlanArchiveInputValidator = validator({
   sessionId: sessionIdField,
@@ -349,6 +370,9 @@ export {
   workPlanArchiveInputValidator,
   workPlanRestoreInputValidator,
   workPlanAcceptPartInputValidator,
+  workPlanQueueReadInputValidator,
+  workPlanQueueMoveInputValidator,
+  workPlanQueueRemoveInputValidator,
   readCoverageInputValidator,
   emptyInputValidator,
   projectRuntimeInputValidator,

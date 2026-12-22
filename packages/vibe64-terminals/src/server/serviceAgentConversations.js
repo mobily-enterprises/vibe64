@@ -1,6 +1,12 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { nativeConversationBindings } from "./nativeConversationRetirement.js";
-import { PLAN_STATE_CHANGED, acceptDeepRunPartAsIs, manageWorkPlan, readDeepRunStatus, readWorkPlanPage } from "./assistantWorkPlan.js";
+import {
+  PLAN_STATE_CHANGED, acceptDeepRunPartAsIs, manageWorkPlan, queueHead, readDeepRunStatus, readWorkPlanPage
+} from "./assistantWorkPlan.js";
+import { createServiceWorkPlanQueue } from "./serviceWorkPlanQueue.js";
+import { workPlanTitleInText } from "../shared/assistantWorkPlan.js";
+import { personName } from "./assistantRoutingPlanQueue.js";
+import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { deepRunSources } from "./deepRunSources.js";
 import { sessionReadCoverage } from "./readCoverage/sessionReadCoverage.js";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
@@ -70,6 +76,10 @@ function ephemeralInput(input = {}) {
  *   the session's ended Master pass did, after Genesis failed (assistantRoutingPlanFinish.js).
  * @param {(sessionId: string, context: object, result: object) => Promise<object>} dependencies.settleGoal Brings the
  *   session's routed goal pin to what a read of its native goal says (serviceGoals.js's applyAgentGoalReadResult).
+ * @param {Parameters<typeof createServiceWorkPlanQueue>[0]["planQueue"]} dependencies.planQueue Main chat's plan queue
+ *   at work (serviceWorkPlanQueue.js)
+ * @param {import("./assistantRoutingPlanQueue.js").NoteSender} [dependencies.noteQueuedPlanSender] the note to the
+ *   session a plan the person archives by hand was queued from (projectPlanQueue.js)
  */
 function createServiceAgentConversations({
   deepRunHomes = { claudeConfigRoot: () => "", codexHome: "" },
@@ -84,8 +94,11 @@ function createServiceAgentConversations({
   planEnded,
   retryMasterPassRecord,
   finishPlanPass,
-  settleGoal
+  settleGoal,
+  planQueue,
+  noteQueuedPlanSender = doNothing
 }) {
+  const workPlanQueue = createServiceWorkPlanQueue({ assistantContext, publishAgentSessionChanged, planQueue });
   function changeSessionWorkPlan(sessionId, operation, input) {
     const restoring = operation === "restore";
     return vibe64Result(() => sessionAccess.runMainAgentWrite(sessionId, {}, async (context) => {
@@ -109,6 +122,15 @@ function createServiceAgentConversations({
       // A completed plan the person closes is finished: the pass it ran, if any, is recorded in a commit of its own.
       if (!restoring) {
         result.notice += passFinishedNote(await finishPlanPass({ ...context, vibe64User: input.vibe64User || null }, archivedPlan));
+        // Archiving by hand neither starts nor pauses the plan queue: the person starts its next plan deliberately. A
+        // queue that can't be read names no next plan, and the archive stands.
+        const { head: next } = await queueHead(context).catch(() => ({ head: null }));
+        if (next) result.notice += ` Next queued: ${workPlanTitleInText(next.title)}. Resume queue starts it.`;
+        // A plan another session queued tells that session who archived it.
+        if (archivedPlan?.queuedOrigin) {
+          const person = input.vibe64User || null;
+          await noteQueuedPlanSender({ ...context, vibe64User: person }, archivedPlan.queuedOrigin, "archived", { by: personName(person) });
+        }
       }
       if (restoring) {
         result.notice = "The archived plan is now current and active. Ask in chat to continue its work.";
@@ -621,6 +643,10 @@ function createServiceAgentConversations({
     readEphemeralAgentConversation,
     renewAgentAttachments,
     readSessionWorkPlan,
+    readSessionWorkPlanQueue: workPlanQueue.readSessionWorkPlanQueue,
+    moveSessionQueuedPlan: workPlanQueue.moveSessionQueuedPlan,
+    removeSessionQueuedPlan: workPlanQueue.removeSessionQueuedPlan,
+    resumeSessionWorkPlanQueue: workPlanQueue.resumeSessionWorkPlanQueue,
     replaceAgentConversation,
     resolveEphemeralAgentExecutionProfile,
     restoreSessionWorkPlan,

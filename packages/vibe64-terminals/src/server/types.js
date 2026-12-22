@@ -126,6 +126,9 @@
  *   `firstLines`; a part `answered` names (by label) passed on exactly what it checks and runs nothing, its answer
  *   as given; a part `narrowed` names runs only its failing `files` (its declared command, `--`, the files, as a check of
  *   named files plans them), printing `line` first (checkRunnerRecords.js)
+ * @property {() => Promise<boolean>} [runsBrowserChecks] answers true when it runs a Browser suite's test files that a
+ *   Verification check runs (on a test machine) now: an item's check that names such files asks it once, and runs them
+ *   as any file; without the method, or when it throws or answers after 10 s, they are refused
  */
 /**
  * @typedef {{ command: string, counts?: object, exit: number, runId: string, output?: string } |

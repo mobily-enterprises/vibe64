@@ -201,6 +201,54 @@ function workPlanChangeTool(description) {
   };
 }
 
+// A queued plan as a tool reads it: who queued it by name, and the session it came from by name ("" for this one).
+const QUEUED_PLAN_FIELDS = { id: shortText, title: shortText, queuedAt: shortText, queuedBy: shortText, from: shortText };
+// A plan's whole text: a plan file holds at most 256 KiB, so never more characters.
+const QUEUED_PLAN_TEXT = { type: "string", noTrim: true, maxLength: 256 * 1024, required: false };
+
+/** A queued plan's fields as the tool returns them. */
+function queuedPlanFields(entry = {}) {
+  return {
+    ...Object.fromEntries(["id", "title", "queuedAt"].map((key) => [key, String(entry[key] || "").slice(0, 256)])),
+    queuedBy: String(entry.queuedBy?.name || "").slice(0, 256),
+    from: String(entry.from?.sessionName || entry.from?.sessionId || "").slice(0, 256)
+  };
+}
+
+/**
+ * Main chat's plan queue, read only: its plans in order without their text, or one with its text. Only the person
+ * reorders, removes or resumes it, in the plan view's Queued tab.
+ */
+function workPlanQueueTool() {
+  const fields = {
+    ok: { type: "boolean", required: true },
+    sessionId: shortText,
+    code: shortText,
+    error: { type: "string", maxLength: 1000, required: false },
+    paused: { type: "boolean", required: false },
+    reason: { ...shortText, maxLength: 512 },
+    entries: { type: "array", maxItems: 100, required: false, items: createSchema(QUEUED_PLAN_FIELDS) },
+    queued: { type: "object", required: false, schema: createSchema({ ...QUEUED_PLAN_FIELDS, text: QUEUED_PLAN_TEXT }) }
+  };
+  return {
+    description: "Read Main chat's plan queue without starting AI: the plans waiting after the current plan, in the order they start (entries: id, title, queuedAt, who queued it and the session it came from, empty for this one), and whether the queue is paused and why (paused, reason). Pass a queueId from entries to read that queued plan with its whole text (queued). The next queued plan starts by itself once the current plan is completed and saved; a paused queue starts nothing until the person presses Resume queue. Only the person moves, removes or resumes queued plans, in the plan view's Queued tab: tell them where, never claim to have done it.",
+    output: { mode: "replace", schema: createSchema(fields) },
+    transformResult(result = {}) {
+      return {
+        ok: result.ok === true,
+        ...Object.fromEntries(["sessionId", "code"].flatMap((key) => typeof result[key] === "string" ? [[key, result[key].slice(0, 256)]] : [])),
+        ...(typeof result.error === "string" ? { error: result.error.slice(0, 1000) } : {}),
+        ...(result.queue ? {
+          paused: result.queue.paused === true,
+          reason: String(result.queue.reason || "").slice(0, 512),
+          entries: (result.queue.entries || []).slice(0, 100).map(queuedPlanFields)
+        } : {}),
+        ...(result.queued ? { queued: { ...queuedPlanFields(result.queued), text: String(result.queued.text || "") } } : {})
+      };
+    }
+  };
+}
+
 const isoTime = (value) => Number.isFinite(value) && value > 0 ? new Date(value).toISOString() : "";
 
 function planUsageTool() {
@@ -263,4 +311,4 @@ function planUsageTool() {
   };
 }
 
-export { planUsageTool, temporaryConversationTool, workPlanChangeTool, workPlanTool };
+export { planUsageTool, temporaryConversationTool, workPlanChangeTool, workPlanQueueTool, workPlanTool };

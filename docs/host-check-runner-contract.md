@@ -28,7 +28,8 @@ import {
 - The host's feature **provides** its runner under `TERMINALS_CHECK_RUNNER_TOKEN`.
   The terminals feature takes it as an optional capability and checks it with
   `assertCheckRunner` at setup: an object with the functions `runNamedFiles`
-  and `runWhole`, and optionally `endPlanCheck` and `runQuickCheck`, or nothing.
+  and `runWhole`, and optionally `endPlanCheck`, `runQuickCheck` and
+  `runsBrowserChecks`, or nothing.
 - The terminals feature **provides** the check policy under
   `TERMINALS_CHECK_POLICY_TOKEN`. The host's feature requires it (or takes it
   as optional) and calls it from its own `vibe64-helper check` group.
@@ -114,6 +115,32 @@ process ends early never calls it.
 
 A runner without `endPlanCheck` gets no `itemCheck` field, and nothing else
 changes.
+
+### `runsBrowserChecks()`, optional
+
+Answers a promise of `true` when the host runs a Browser suite's test files
+that a Verification check runs now, on a test machine with a browser and the
+check's own databases, and `false` otherwise: a host with test machines
+answers whether one takes the workspace's checks now, since machines come and
+go. Vibe64 calls it once in each item's check that names a Browser suite's
+file, and never in one that names none. A call that throws, rejects or hasn't
+answered after 10 seconds counts as `false`. A runner without it runs no
+browser test file.
+
+An item's named file under a Stack Browser suite (a path its command gives its
+runner, or its Playwright config's `testDir`) runs only through a Verification
+check whose runner for it is the suite's own (JSKIT's `npm run test:e2e`,
+Playwright's): when `runsBrowserChecks()` answers `true`, its item check asks
+that check with it through `runNamedFiles`, green on the session's tree and
+red on the before-change worktree, as any file, and the item's other files through their
+own checks; no other check is asked with it, since another runner (a Node
+one) would take it as it is and fail it. A spec new in the plan fails on the
+base without a run, as any new file. A check of named files is never split
+into shards: a part `## Test files` declares sharded (`Shards of`) runs its
+declared command with the files, as a narrowed part of a whole run does.
+
+Otherwise the item's check runs nothing and records why (`browserSuite`), with
+the by-hand fix.
 
 ### `runQuickCheck(request)`, optional
 

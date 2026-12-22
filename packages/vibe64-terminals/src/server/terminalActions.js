@@ -9,6 +9,7 @@ import {
   planUsageTool,
   temporaryConversationTool,
   workPlanChangeTool,
+  workPlanQueueTool,
   workPlanTool
 } from "./assistantContracts.js";
 import { outputStatusTool, outputTerminalTool } from "./outputAssistantContracts.js";
@@ -22,6 +23,9 @@ import {
   workPlanArchiveInputValidator,
   workPlanRestoreInputValidator,
   workPlanAcceptPartInputValidator,
+  workPlanQueueReadInputValidator,
+  workPlanQueueMoveInputValidator,
+  workPlanQueueRemoveInputValidator,
   readCoverageInputValidator,
   passRecommendationInputValidator,
   outputStatusInputValidator,
@@ -69,6 +73,10 @@ const ACTION_CHANGE_PASS_RECOMMENDATION = "vibe64.terminals.pass-recommendation.
 const ACTION_READ_WORK_PLAN = "vibe64.terminals.work-plan.read";
 const ACTION_ARCHIVE_WORK_PLAN = "vibe64.terminals.work-plan.archive";
 const ACTION_RESTORE_WORK_PLAN = "vibe64.terminals.work-plan.restore";
+const ACTION_READ_WORK_PLAN_QUEUE = "vibe64.terminals.work-plan-queue.read";
+const ACTION_MOVE_QUEUED_PLAN = "vibe64.terminals.work-plan-queue.move";
+const ACTION_REMOVE_QUEUED_PLAN = "vibe64.terminals.work-plan-queue.remove";
+const ACTION_RESUME_WORK_PLAN_QUEUE = "vibe64.terminals.work-plan-queue.resume";
 const ACTION_ACCEPT_DEEP_RUN_PART = "vibe64.terminals.work-plan.accept-part";
 const ACTION_RETRY_MASTER_PASS_RECORD = "vibe64.terminals.master-pass.record-retry";
 const ACTION_READ_COVERAGE = "vibe64.terminals.read-coverage.read";
@@ -297,6 +305,37 @@ function createTerminalActions({ terminals }) {
         vibe64: PROJECT_OPERATION
       },
       execute: (input) => terminals.restoreSessionWorkPlan(input.sessionId, input)
+    }),
+    // Main chat's plan queue: anyone may read it, a tool included.
+    Object.freeze({
+      ...VIBE64_QUERY,
+      id: ACTION_READ_WORK_PLAN_QUEUE,
+      input: workPlanQueueReadInputValidator,
+      extensions: { assistant: workPlanQueueTool(), vibe64: PROJECT_OPERATION },
+      execute: (input) => terminals.readSessionWorkPlanQueue(input.sessionId, input)
+    }),
+    // Only the person reorders, removes or resumes the queue: no assistant, Colleague included, has these tools, as a
+    // queued plan starts work as the person who queued it.
+    Object.freeze({
+      ...VIBE64_COMMAND,
+      id: ACTION_MOVE_QUEUED_PLAN,
+      input: workPlanQueueMoveInputValidator,
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
+      execute: (input) => terminals.moveSessionQueuedPlan(input.sessionId, input)
+    }),
+    Object.freeze({
+      ...VIBE64_COMMAND,
+      id: ACTION_REMOVE_QUEUED_PLAN,
+      input: workPlanQueueRemoveInputValidator,
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
+      execute: (input) => terminals.removeSessionQueuedPlan(input.sessionId, input)
+    }),
+    Object.freeze({
+      ...VIBE64_COMMAND,
+      id: ACTION_RESUME_WORK_PLAN_QUEUE,
+      input: sessionInputValidator,
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
+      execute: (input) => terminals.resumeSessionWorkPlanQueue(input.sessionId)
     }),
     // Which files the session's agents read in full, partly or not at all: read only.
     Object.freeze({
@@ -613,6 +652,10 @@ function createTerminalActions({ terminals }) {
 
 export {
   ACTION_ARCHIVE_WORK_PLAN,
+  ACTION_MOVE_QUEUED_PLAN,
+  ACTION_READ_WORK_PLAN_QUEUE,
+  ACTION_REMOVE_QUEUED_PLAN,
+  ACTION_RESUME_WORK_PLAN_QUEUE,
   ACTION_CANCEL_SESSION_PROMPT_HINTS,
   ACTION_CHECK_AGENT_TERMINAL_TEXT,
   ACTION_CHECK_GLOBAL_TERMINAL_TEXT,

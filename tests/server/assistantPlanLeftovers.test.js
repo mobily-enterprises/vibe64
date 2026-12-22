@@ -7,6 +7,7 @@ import { manageWorkPlan, readWorkPlan, readWorkPlanPage } from "../../packages/v
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
 import { assistantPlanReviewMessage } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { assistantModePrompt } from "@local/vibe64-runtime/shared/assistantRouting";
+import { withItemCoverage } from "../fixtures/planItemCoverage.js";
 
 // Live, 12 Nov: a plan ended with Leftovers the session could have fixed (its own development data, a dark-mode
 // focus ring, two flaky tests, a compose that fails while Preview runs), then asked "Make a plan for these?".
@@ -63,7 +64,7 @@ test("a failing or flaky test on the Leftovers list is refused, naming the fix, 
     expectedProgressRevision: current.progressRevision }, "senior");
   await assert.rejects(f.agent("complete", "review"), { code: "vibe64_work_plan_leftover_fixable" });
   assert.equal((await readWorkPlan(f.context)).status, "active");
-  await f.agent("progress-write", "senior", { progressText: LIVE_LEFTOVERS.replace(/- tests\/e2e[\s\S]*?3\)\.\n/u, "") });
+  await f.agent("progress-write", "senior", { progressText: withItemCoverage(PLAN, LIVE_LEFTOVERS.replace(/- tests\/e2e[\s\S]*?3\)\.\n/u, "")) });
   assert.equal((await f.agent("complete", "review")).status, "completed");
 });
 

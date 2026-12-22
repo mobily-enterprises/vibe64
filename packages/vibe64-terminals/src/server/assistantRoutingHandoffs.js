@@ -10,6 +10,7 @@ import { planRunState } from "../shared/planState.js";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { PLAN_HANDOFF_OPERATIONS, assistantPlanHandoffNotice } from "./assistantPlanHandoff.js";
 import { assistantActHandoffNotice, assistantActingRole } from "./assistantActHandoff.js";
+import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
@@ -30,8 +31,12 @@ const PLAN_PAUSED_REFUSAL = "The person paused this plan: only their Resume turn
  *   automatic step, which waits for the person's Continue (assistantRoutingOutcomes.js)
  * @param {import("./types.js").ServerRun} dependencies.serverRun this editor's run, which a person's turn a refused step
  *   of a plan waits for is read against (takePersonsTurn)
+ * @param {(context: object, state: object) => Promise<void>} [dependencies.continueQueuedStart] starts the first turn of
+ *   a queued plan the ended turn queued and made current (assistantRoutingPlanQueue.js)
  */
-function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAfterWrites, settleRefusedStep, serverRun }) {
+function createAssistantRoutingHandoffs({
+  records, delivery, agent, exclusiveAfterWrites, settleRefusedStep, serverRun, continueQueuedStart = doNothing
+}) {
   /**
    * The plan command refused Auto's running turn a plan change only Senior may make (creating a plan, changing its
    * scope, reopening or archiving it), or the turn handed it over itself: the request is Senior's once this turn ends.
@@ -180,8 +185,8 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
 
   /**
    * The ended turn's handoff, decided before any other outcome: a completed, unstopped turn's own handoff continues the
-   * request (a plan handoff first, whose planning turn hands an action on itself once the plan is saved); any other
-   * turn's end drops it.
+   * request (a plan it queued that started at once first, whose own first turn starts now; then a plan handoff, whose
+   * planning turn hands an action on itself once the plan is saved); any other turn's end drops it.
    * @param {object} context
    * @param {object} state the saved routing request
    * @param {{ state?: string }} run the ended turn
@@ -189,6 +194,13 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
    */
   async function continueHandedOn(context, state, run) {
     const completed = !state.stopped && run.state === "completed";
+    if (state.queuedStart) {
+      if (state.queuedStart.turnId === state.turnId && completed) {
+        await continueQueuedStart(context, state);
+        return true;
+      }
+      delete state.queuedStart;
+    }
     if (state.planHandoff) {
       if (state.planHandoff.turnId === state.turnId && completed) {
         await continueWithSeniorPlan(context, state);

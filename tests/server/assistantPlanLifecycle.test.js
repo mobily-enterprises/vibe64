@@ -16,6 +16,7 @@ import { upgradePlanProgress } from "../../packages/vibe64-terminals/src/server/
 import { __testables as assistantPlanUpgradeTestables, upgradeAssistantPlans } from "../../packages/vibe64-terminals/src/server/assistantPlanUpgrade.js";
 import { createVibe64SessionStore, VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import { coverItems, withItemCoverage } from "../fixtures/planItemCoverage.js";
 
 /** The plan History, read through the plan command's history operation. */
 async function planHistory(context) {
@@ -32,7 +33,9 @@ async function fixture(t) {
   const context = { session: { sessionId }, runtime: { store: {
     paths: () => ({ sessionRoot: path.join(root, sessionId), conversationsRoot: path.join(root, sessionId, "conversations") })
   } } };
+  // The plan's Review and Deslop records what checks each item before it completes the plan.
   const change = async (operation, role = "senior", extra = {}) => {
+    if (operation === "complete" && role === "review") await coverItems(context);
     const current = await readWorkPlan(context);
     return manageWorkPlan(context, { operation, expectedRevision: current?.revision || "",
       expectedProgressRevision: current?.progressRevision || "", ...extra }, role);
@@ -327,11 +330,13 @@ test("the installed plan command uses the admitted role, emits live changes and 
   const staleBase = await commit();
   const startHead = await commit();
   const metadata = new Map([["after_plan_base", staleBase]]);
+  const sourceMetadata = { source_kind: "session_clone", source_path: source, source_path_authority: "managed_session_source" };
   const store = { ...f.context.runtime.store,
     readMetadataValue: async (_id, name) => name === "assistant_routing_request" ? JSON.stringify(request) : metadata.get(name),
     writeMetadataValue: async (_id, name, value) => { metadata.set(name, value); },
-    readSessionSourceDescriptor: async () => ({ sessionId: f.context.session.sessionId,
-      metadata: { source_kind: "session_clone", source_path: path.join(f.root, "sessions", "active", f.context.session.sessionId, "source"), source_path_authority: "managed_session_source" } }) };
+    readSessionSourceDescriptor: async () => ({ sessionId: f.context.session.sessionId, metadata: sourceMetadata }),
+    // The session with all its metadata, as the real store reads it (the review's complete reads it: refuseStaleCompletion).
+    readSession: async () => ({ sessionId: f.context.session.sessionId, metadata: { ...sourceMetadata, ...Object.fromEntries(metadata) } }) };
   const service = createAgentSessionCommandService({ logger: silentLogger, project: {
     createSessionStore: async () => store, readCurrentProject: async () => ({ slug: "project", projectRoot: f.root }),
     runInProjectContext: async (_slug, callback) => callback()
@@ -368,7 +373,7 @@ test("the installed plan command uses the admitted role, emits live changes and 
   // A Junior chat's own review (one upgraded in flight) records Progress but leaves the plan active for Senior.
   request = { schemaVersion: 8, status: "working", delivery: "accepted", stage: "review", followup: {}, mode: "junior", resolvedMode: "junior" };
   await assert.rejects(command("complete", { expectedRevision: proven.revision, expectedProgressRevision: proven.progressRevision }), /Only Senior/);
-  const reviewed = await command("progress-write", { progressText: `${checkedText}Review found no gaps.\n`,
+  const reviewed = await command("progress-write", { progressText: withItemCoverage(handProvenText, `${checkedText}Review found no gaps.\n`),
     expectedRevision: proven.revision, expectedProgressRevision: proven.progressRevision, readThrough: proven.readThrough });
   assert.equal((await command("read")).status, "active");
   // The plan's Review and Deslop completes it.
@@ -479,7 +484,7 @@ test("paired progress writes preserve scope and explicit Senior completion rejec
   const f = await fixture(t);
   const first = await f.change("new", "senior", { text: openText });
   await assert.rejects(f.change("write", "junior", { text: checkedText }), /Only Senior/);
-  const updated = await f.change("progress-write", "junior", { progressText: "# Progress\nActual focused evidence\n- still blocked: permission\n" });
+  const updated = await f.change("progress-write", "junior", { progressText: withItemCoverage(openText, "# Progress\nActual focused evidence\n- still blocked: permission\n") });
   assert.equal(updated.text, first.text);
   assert.equal(updated.revision, first.revision);
   assert.notEqual(updated.progressRevision, first.progressRevision);
@@ -517,7 +522,7 @@ test("a plan write whose text is missing, empty or under a name the operation do
     });
   }
   await assert.rejects(manageWorkPlan(f.context, { operation: "read", progressOffset: 10 }, "junior"),
-    { code: "vibe64_command_input_unread", message: /^plan read does not read progressOffset: nothing changed\. It takes offset, limit, expectedRevision, expectedProgressRevision, archiveId\.$/u });
+    { code: "vibe64_command_input_unread", message: /^plan read does not read progressOffset: nothing changed\. It takes offset, limit, expectedRevision, expectedProgressRevision, archiveId, queueId\.$/u });
   const after = await readWorkPlan(f.context);
   assert.deepEqual([after.text, after.progressText, after.progressRevision], [before.text, before.progressText, before.progressRevision]);
   assert.notEqual(after.progressRevision, createHash("sha256").update("").digest("hex"), "never the empty Progress");

@@ -1,10 +1,11 @@
 // A plan's files on disk: reading one safely (no links, bounded size) and naming any Vibe64 cannot use, with what is
 // wrong and what to do, so one such file never stops the plan.
 import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { lstat, mkdir, open } from "node:fs/promises";
 import path from "node:path";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { parseWorkPlanLines } from "../shared/assistantWorkPlan.js";
+import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 
 const PLAN_LIMIT = 256 * 1024;
@@ -78,7 +79,7 @@ async function readPlanFile(file, options = {}) {
       text,
       status,
       revision: sha256Hex(text),
-      title: /^# (.+)$/mu.exec(text)?.[1]?.trim() || "Untitled plan",
+      title: planTitle(text),
       // Built counts built and proven items ([~] or [x]); checked counts proven ones ([x]).
       built: items.filter((item) => item.built).length,
       checked: items.filter((item) => item.checked).length,
@@ -94,4 +95,35 @@ async function readPlanFile(file, options = {}) {
   }
 }
 
-export { PLAN_LIMIT, planError, planFileError, planFileProblem, planFileWarning, readPlanFile, withPlanFileProblems };
+/** Writes a plan file atomically, owner-only, in its folder (made when missing, never through a link). */
+async function writePlan(file, text) {
+  const directory = path.dirname(file);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  if (!(await lstat(directory)).isDirectory()) throw planError("The plan directory must not be a link.", "vibe64_work_plan_directory_link");
+  await writeFileAtomic(file, text, { fileMode: 0o600 });
+}
+
+/**
+ * A plan's text as a plan keeps it, without its Status line: a Markdown title and at least one checklist item, small
+ * enough to become the current plan. `plan new` and `write` read a plan with it, and so does the plan queue, so a
+ * queued plan can always become current.
+ * @param {string} text
+ * @returns {string} the plan's body, trimmed
+ */
+function planBody(text) {
+  const body = String(text).replace(/^Status: .*\r?\n?/gmu, "").trim();
+  if (!/^# .+/mu.test(body) || !parseWorkPlanLines(body).some((item) => item.checked !== undefined)) {
+    throw planError("A plan needs a title and Markdown checklists (- [ ] item). No other fixed structure is required.", "vibe64_work_plan_structure_invalid");
+  }
+  if (Buffer.byteLength("Status: active\n" + body + "\n") > PLAN_LIMIT) throw planError("The plan is too large.", "vibe64_work_plan_too_large");
+  return body;
+}
+
+/** A plan's title, its first Markdown heading. */
+function planTitle(text) {
+  return /^# (.+)$/mu.exec(text)?.[1]?.trim() || "Untitled plan";
+}
+
+export {
+  PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, planFileWarning, planTitle, readPlanFile, withPlanFileProblems, writePlan
+};

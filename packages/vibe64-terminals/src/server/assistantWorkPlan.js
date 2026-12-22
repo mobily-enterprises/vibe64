@@ -1,21 +1,26 @@
-import { lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { lstat, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import {
-  MANUAL_PROOF_FORM, PLAN_PROOF_HOW, parseWorkPlanLines, workPlanItemList, workPlanItems, workPlanScope, workPlanStep
+  MANUAL_PROOF_FORM, PLAN_PROOF_HOW, markdownLines, parseWorkPlanLines, workPlanItemList, workPlanItems, workPlanScope, workPlanStep
 } from "../shared/assistantWorkPlan.js";
 import { PLAN_STATES } from "../shared/planState.js";
-import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import { PLAN_ITEM_COVERAGE } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { readThroughOf, refuseUnprovenAgentWrite } from "./assistantWorkPlanAgentWrites.js";
 import { acceptDeepRunPart, deepRunStatus, gateDeepRunChange, removeRecord, writeRecord } from "./deepRunCoverage.js";
 import { parseDeepRunPlan } from "./deepRunParts.js";
-import { PLAN_LIMIT, planError, planFileError, planFileProblem, readPlanFile, withPlanFileProblems } from "./assistantWorkPlanFiles.js";
+import {
+  PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, readPlanFile, withPlanFileProblems, writePlan
+} from "./assistantWorkPlanFiles.js";
+import {
+  addQueueEntry, moveQueueEntry, queueView, readQueue, readQueueEntry, readQueueHead, removeQueueEntry, writePaused, writeRunning
+} from "./workPlanQueue.js";
 
-// Process-wide: whole pair reads and publication/cleanup of a plan file run
+// Process-wide: whole pair reads, publication/cleanup of a plan file and changes to its plan queue run
 // one at a time per plan path, whichever service asks.
-const workPlanQueue = createKeyedQueue();
+const workPlanLock = createKeyedQueue();
 // An archived plan does not change: its record names content-addressed plan
 // and progress documents. Plan history keeps each archived plan's summary
 // while the identities (device, inode, size, times) of its record and
@@ -92,6 +97,36 @@ function unprovenItemsError(items) {
       "Full-tick each item once the review proves it, or leave the plan active and record the gaps in Progress.",
     "vibe64_work_plan_items_unproven",
     { count: items.length }
+  );
+}
+
+// The Review and Deslop's record, in Progress, of what checks each item (PLAN_ITEM_COVERAGE): its ## Item coverage section,
+// one `- N:` line per checklist item, N numbered as the Depends on lines number them.
+const ITEM_COVERAGE_HEADING = /^##\s+Item coverage\s*$/iu;
+const ITEM_COVERAGE_LINE = /^\s*-\s+(\d+):\s*\S/u;
+
+/**
+ * Completion's refusal while Progress records nothing that checks an item, naming those items. A deep run's plan has
+ * none to give: its parts are proven by the reads Vibe64 records (deepRunCoverage.js).
+ * @param {{ text: string, progressText?: string | null }} plan
+ */
+function refuseUncoveredItems(plan) {
+  if (parseDeepRunPlan(plan.text).request) return;
+  const covered = new Set();
+  let section = false;
+  for (const { line, fenced } of markdownLines(plan.progressText || "")) {
+    if (fenced) continue;
+    if (/^#{1,2}\s/u.test(line)) section = ITEM_COVERAGE_HEADING.test(line);
+    const entry = section && ITEM_COVERAGE_LINE.exec(line);
+    if (entry) covered.add(Number(entry[1]));
+  }
+  const items = workPlanItems(plan.text).items.map((entry) => entry.item).filter((item) => !covered.has(item));
+  if (!items.length) return;
+  throw planError(
+    `Progress records no item coverage for ${items.length === 1 ? "item" : "items"} ${items.join(", ")}. Under ## Item coverage ` +
+      `in Progress, write one line for every item: ${PLAN_ITEM_COVERAGE}. Fix any part no test or proof checks, then complete the plan again.`,
+    "vibe64_work_plan_coverage_missing",
+    { items }
   );
 }
 
@@ -206,6 +241,27 @@ function dropsPlanState({ operation, archiveId } = {}) {
 async function writePlanState(context, planState) {
   if (planState) await writePlan(planStatePath(context), JSON.stringify({ schemaVersion: 2, ...planState }) + "\n");
   else await rm(planStatePath(context), { force: true });
+}
+// Where the current plan was queued from, when another session of the project queued it (assistantRoutingPlanQueue.js):
+// `{ schemaVersion: 1, id, title, from }`, written as the queued plan becomes current, so that session is told when the
+// plan pauses or completes. A plan replaced or archived drops it; its archive answers with it (archivedPlan.queuedOrigin).
+function queuedOriginPath(context) {
+  return path.join(planDirectory(context), "queued-origin.json");
+}
+/** A queued plan's origin record (queuedOriginPath), or null for none or one this release doesn't read. */
+function queuedOriginOf(record) {
+  const from = record?.from;
+  if (record?.schemaVersion !== 1 || typeof record.id !== "string" || typeof record.title !== "string" ||
+      typeof from?.projectSlug !== "string" || typeof from.sessionId !== "string" || !from.sessionId) return null;
+  const sessionName = typeof from.sessionName === "string" ? from.sessionName : "";
+  return { id: record.id, title: record.title, from: { projectSlug: from.projectSlug, sessionId: from.sessionId, sessionName } };
+}
+/**
+ * Where the current plan was queued from, when another session queued it: `{ id, title, from }`, or null.
+ * @returns {Promise<{ id: string, title: string, from: import("./workPlanQueue.js").QueueOrigin } | null>}
+ */
+function readQueuedOrigin(context) {
+  return withWorkPlan(context, async () => queuedOriginOf(await readPlanRecord(queuedOriginPath(context))));
 }
 /** The records that still describe the plan's items: the same item, title and named test files. */
 function currentItemChecks(text, records) {
@@ -457,12 +513,23 @@ async function readWorkPlanPageUnlocked(context, options = {}) {
     expectedRevision = "",
     expectedProgressRevision = "",
     archiveId = "",
+    queueId = "",
     summary: summaryOnly = false
   } = options;
+  // One queued plan, with its text: the queue's list leaves each plan's text out.
+  if (queueId) {
+    if (archiveId || summaryOnly || offset || expectedRevision || expectedProgressRevision || options.limit !== undefined) {
+      throw planError("Read a queued plan by its queueId alone.", "vibe64_work_plan_queue_read_invalid");
+    }
+    return { queued: await readQueueEntry(planDirectory(context), queueId) };
+  }
   if (summaryOnly) {
     const current = await readWorkPlanUnlocked(context);
     const { history, problems } = await readWorkPlanHistoryUnlocked(context);
-    return withPlanFileProblems({ available: Boolean(current), current: await currentPlanSummary(context, current), history }, problems);
+    const queue = await readQueue(planDirectory(context));
+    return withPlanFileProblems({
+      available: Boolean(current), current: await currentPlanSummary(context, current), history, queue: queueView(queue)
+    }, [...problems, ...queue.problems]);
   }
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 16000) {
     throw planError("Invalid plan page bounds.", "vibe64_work_plan_page_bounds_invalid");
@@ -472,9 +539,13 @@ async function readWorkPlanPageUnlocked(context, options = {}) {
   }
   const current = await readWorkPlanUnlocked(context);
   const plan = archiveId ? await readArchived(context, archiveId) : current;
-  const { history, problems } = offset === 0 ? await readWorkPlanHistoryUnlocked(context) : { problems: [] };
+  const { history, problems: historyProblems } = offset === 0 ? await readWorkPlanHistoryUnlocked(context) : { problems: [] };
+  // The plans queued after the current one, in order, without their text; a first page reads them, as it reads history.
+  const queued = offset === 0 ? await readQueue(planDirectory(context)) : null;
+  const queue = queued ? { queue: queueView(queued) } : {};
+  const problems = [...historyProblems, ...(queued?.problems || [])];
   const summary = await currentPlanSummary(context, current);
-  if (!plan) return withPlanFileProblems({ available: false, current: summary, ...(history ? { history } : {}) }, problems);
+  if (!plan) return withPlanFileProblems({ available: false, current: summary, ...(history ? { history } : {}), ...queue }, problems);
   if (expectedRevision && expectedRevision !== plan.revision || (offset > 0 || expectedProgressRevision) &&
       expectedProgressRevision !== (plan.progressRevision || "")) {
     throw planError("The plan or progress changed. Read both again from the beginning.", "vibe64_work_plan_read_changed");
@@ -509,6 +580,7 @@ async function readWorkPlanPageUnlocked(context, options = {}) {
     archiveId,
     current: summary,
     ...(history ? { history } : {}),
+    ...queue,
     text: characters.slice(offset, Math.min(nextOffset, characters.length)).join(""),
     progressRevision: plan.progressRevision || "",
     progressAvailable: plan.progressText !== null,
@@ -520,13 +592,6 @@ async function readWorkPlanPageUnlocked(context, options = {}) {
     ...(itemChecks ? { itemChecks } : {}),
     ...(nextOffset >= totalCharacters && !archiveId && plan.artifactRevision ? { readThrough: readThroughOf(plan) } : {})
   }, problems);
-}
-
-async function writePlan(file, text) {
-  const directory = path.dirname(file);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  if (!(await lstat(directory)).isDirectory()) throw planError("The plan directory must not be a link.", "vibe64_work_plan_directory_link");
-  await writeFileAtomic(file, text, { fileMode: 0o600 });
 }
 
 async function saveDocument(context, kind, text) {
@@ -583,7 +648,8 @@ function recordPlanFinish(context, id, finish) {
 }
 
 /**
- * Retain only current/archived document references, not a second progress journal. A file cleanup cannot read or
+ * Retain only current/archived document references, not a second progress journal. It reads only the plan and
+ * progress document folders: the plan queue (workPlanQueue.js) is never cleaned up here. A file cleanup cannot read or
  * does not recognise is kept and named, and while an archived plan cannot be read nothing is retired at all, since
  * its documents may be among them; the plan's change goes on either way.
  * @returns {Promise<{ path: string, problem: string }[]>} the plan files cleanup skipped
@@ -642,7 +708,7 @@ async function retireUnreferencedDocuments(context) {
 }
 
 async function withWorkPlan(context, operation) {
-  return workPlanQueue.run(workPlanPath(context), operation);
+  return workPlanLock.run(workPlanPath(context), operation);
 }
 
 function readWorkPlan(context) {
@@ -659,7 +725,7 @@ const MARKING_OPERATIONS = Object.freeze(["new", "write", "progress-write", "reo
 // ignored (refuseUnreadFields): a text sent under a name the operation does not read would otherwise keep nothing.
 const PAIRED = ["expectedRevision", "expectedProgressRevision"];
 const OPERATION_FIELDS = Object.freeze({
-  read: ["offset", "limit", ...PAIRED, "archiveId"],
+  read: ["offset", "limit", ...PAIRED, "archiveId", "queueId"],
   history: [],
   new: ["text", ...PAIRED, "archiveCurrent"],
   write: ["text", ...PAIRED, "readThrough"],
@@ -695,14 +761,20 @@ function refuseUnreadInput(input) {
  * mark (MARKING_OPERATIONS); a plan replaced or archived drops it. With `agent` (the agent's plan command), a change
  * must prove what refuseUnprovenAgentWrite checks. With `deepRun` (the session's source and transcripts), a deep run's
  * plan passes its gate (gateDeepRunChange): its parts cover its inventory, and a part is ticked only once read in full.
+ * Vibe64's start of the next queued plan ("queue", assistantRoutingPlanQueue.js) only makes that plan current with new,
+ * while no plan is active, its Progress starting with `queuedProgress` (who queued it, when, and from where), and, for
+ * a plan another session queued, `queuedOrigin` kept beside it (queuedOriginPath).
  * @param {object} context
  * @param {object} input
- * @param {string} role senior, review, junior or user
+ * @param {string} role senior, review, junior, user or queue
  * @param {{ sourceState?: () => Promise<object | null>, agent?: boolean,
- *   deepRun?: () => Promise<import("./deepRunCoverage.js").DeepRunSources> }} [options]
+ *   deepRun?: () => Promise<import("./deepRunCoverage.js").DeepRunSources>, queuedProgress?: string,
+ *   queuedOrigin?: { id: string, title: string, from: import("./workPlanQueue.js").QueueOrigin } | null }} [options]
  */
-async function manageWorkPlan(context, input, role, { sourceState, agent = false, deepRun = null } = {}) {
-  // Read before the plan's queue: Git's status of the source takes longer than the plan's own reads.
+async function manageWorkPlan(context, input, role, {
+  sourceState, agent = false, deepRun = null, queuedProgress = "", queuedOrigin = null
+} = {}) {
+  // Read before taking the plan's lock: Git's status of the source takes longer than the plan's own reads.
   const marking = Boolean(sourceState) && MARKING_OPERATIONS.includes(input.operation);
   const source = marking ? await sourceState().catch(() => null) : null;
   return withWorkPlan(context, async () => {
@@ -713,6 +785,10 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
       archiveId = "",
       archiveCurrent: acknowledgeArchive = false
     } = input;
+    // Vibe64's start of a queued plan only makes it current: it reads and changes nothing else.
+    if (role === "queue" && operation !== "new") {
+      throw planError("Starting a queued plan only makes it the current plan.", "vibe64_work_plan_queue_new_only");
+    }
     if (["read", "history"].includes(operation)) refuseUnreadInput(input);
     if (operation === "read") return readWorkPlanPageUnlocked(context, input);
     if (operation === "history") {
@@ -727,7 +803,7 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
     }
     // Every turn of the AI updates ticks, State lines and Progress (the owner, 25 Nov 2026: no turn is ever refused a
     // tick); only Senior changes the scope below, or makes, reopens or archives a plan.
-    const canEdit = ["senior", "review"].includes(role) ||
+    const canEdit = ["senior", "review", "queue"].includes(role) ||
       ((agent || role === "junior") && ["write", "progress-write"].includes(operation)) ||
       (role === "user" && (operation === "archive" || (operation === "reopen" && Boolean(archiveId))));
     if (!canEdit) {
@@ -745,6 +821,9 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
     }
     const current = await readWorkPlanUnlocked(context);
     if (current?.legacy) throw planError("This plan needs the stopped-service plan-progress upgrade before it can be changed.", "vibe64_work_plan_progress_upgrade_required");
+    if (role === "queue" && current?.status === "active") {
+      throw planError("A queued plan starts only once no plan is active.", "vibe64_work_plan_queue_current_active");
+    }
     if (role === "user" && operation === "reopen" && current) {
       throw planError("There is already a current plan. Archive it before making another plan current.", "vibe64_work_plan_current_exists");
     }
@@ -761,16 +840,11 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
       throw planError("The plan is completed. Senior must explicitly reopen it before changes.", "vibe64_work_plan_completed");
     }
     let next;
-    let progressText = operation === "new" ? "# Progress\n\n" : current?.progressText ?? null;
+    let progressText = operation === "new" ? (role === "queue" && queuedProgress) || "# Progress\n\n" : current?.progressText ?? null;
     switch (operation) {
       case "new":
       case "write": {
-        const body = input.text.replace(/^Status: .*\r?\n?/gmu, "").trim();
-        if (!/^# .+/mu.test(body) || !parseWorkPlanLines(body).some((item) => item.checked !== undefined)) {
-          throw planError("A plan needs a title and Markdown checklists (- [ ] item). No other fixed structure is required.", "vibe64_work_plan_structure_invalid");
-        }
-        next = "Status: active\n" + body + "\n";
-        if (Buffer.byteLength(next) > PLAN_LIMIT) throw planError("The plan is too large.", "vibe64_work_plan_too_large");
+        next = "Status: active\n" + planBody(input.text) + "\n";
         if (agent && current) refuseClaimedChecks(current.text, next);
         if (agent) {
           // A new plan has no recorded checks yet: its earlier plan's records go with it.
@@ -779,7 +853,7 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
           const deepRunParts = parts.request ? parts.parts.map((part) => part.item + 1) : [];
           refuseUnprovenTicks(operation === "write" ? current.text : "", next, passed, deepRunParts);
         }
-        if (!["senior", "review"].includes(role)) {
+        if (!["senior", "review", "queue"].includes(role)) {
           const scopes = [current.text, next].map((text) => workPlanScope(text));
           if (scopes[0] !== scopes[1]) {
             throw planError(
@@ -799,6 +873,7 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
         if (!current.total) throw planError("A plan needs acceptance requirements before Senior can complete it.", "vibe64_work_plan_requirements_missing");
         const unproven = parseWorkPlanLines(current.text).filter((item) => item.checked === false);
         if (unproven.length) throw unprovenItemsError(unproven);
+        refuseUncoveredItems(current);
         next = current.text.replace(/^Status: active\r?$/mu, "Status: completed");
         break;
       }
@@ -826,7 +901,7 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
       : null;
     if (replacing && current && !acknowledgeArchive) {
       throw planError(
-        `Ask the user whether to update “${current.title}” or archive it and replace it. Explain that the archive remains accessible. Once the user has authorized replacement, repeat with archiveCurrent: true.`,
+        `Ask the user whether to update “${current.title}” or archive it and replace it. Explain that the archive remains accessible. Once the user has authorized replacement, repeat with archiveCurrent: true. If that plan is building, checking or waiting and the person asked for another plan, write it with vibe64-helper plan queue instead; never archive or replace that plan for it.`,
         "vibe64_work_plan_replacement_unconfirmed",
         { title: current.title }
       );
@@ -834,14 +909,18 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
     // Save the exact record before replacement. Content identity makes retry safe.
     const archivedId = current && ending ? await archiveCurrent(context, current) : "";
     // The mark and the plan's state belong to the plan they were made for. Its callers publish the state's change.
+    const endedOrigin = ending ? queuedOriginOf(await readPlanRecord(queuedOriginPath(context))) : null;
     if (ending) {
       await rm(markPath(context), { force: true });
       await rm(itemChecksPath(context), { force: true });
       await rm(planStatePath(context), { force: true });
+      await rm(queuedOriginPath(context), { force: true });
       await removeRecord(planDirectory(context));
     }
     if (operation === "archive") await rm(pairPath(context));
     else await publishPair(context, next, progressText);
+    const origin = role === "queue" ? queuedOriginOf({ schemaVersion: 1, ...queuedOrigin }) : null;
+    if (origin) await writePlan(queuedOriginPath(context), JSON.stringify({ schemaVersion: 1, ...origin }) + "\n");
     if (deepRunRecord) await writeRecord(planDirectory(context), deepRunRecord);
     if (marking) await writeMark(context, "updated", source);
     // Keep the original safe until the reopened current document is written.
@@ -858,7 +937,8 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
     // declared finished: only a completed plan's (serviceSessionWork.js's finishArchivedPlan).
     if (operation === "archive" && current) {
       const completed = current.status === "completed";
-      result.archivedPlan = { id: archivedId, completed, request: completed ? parseDeepRunPlan(current.text).request || "" : "" };
+      const request = completed ? parseDeepRunPlan(current.text).request || "" : "";
+      result.archivedPlan = { id: archivedId, completed, request, ...(endedOrigin ? { queuedOrigin: endedOrigin } : {}) };
     }
     return result;
   });
@@ -927,7 +1007,7 @@ function planProgressUpgradeChanges(files) {
 }
 
 /**
- * The current deep run's counts (deepRunStatus), read in the plan's queue: null without a current deep run.
+ * The current deep run's counts (deepRunStatus), read under the plan's lock: null without a current deep run.
  * @param {object} context
  * @param {() => Promise<import("./deepRunCoverage.js").DeepRunSources>} sources read only for a deep run
  */
@@ -969,14 +1049,67 @@ function acceptDeepRunPartAsIs(context, input, by, sources) {
 
 const __testables = Object.freeze({ workPlanPath });
 
-/** The current plan's mark (see readMark), read in the plan's queue. */
+/**
+ * The plan queue (workPlanQueue.js): each of its operations runs under the plan's own lock, as every plan operation
+ * runs, so a queue change never interleaves with a plan read or change of the same session's (or temporary chat's)
+ * plan. This one: the queue in order, with each plan's text, whether it is paused and why, and entry files it could
+ * not use.
+ * @returns {Promise<import("./workPlanQueue.js").Queue>}
+ */
+function queueList(context) {
+  return withWorkPlan(context, () => readQueue(planDirectory(context)));
+}
+/**
+ * The queue's first plan, with its text, and how many plans it holds, without reading the others' text (see
+ * workPlanQueue.js readQueueHead): what a check for an empty queue or its next plan needs.
+ * @returns {Promise<{ head: import("./workPlanQueue.js").QueueEntry | null, size: number, paused: boolean,
+ *   reason: string, pausedAt?: string, problems: { path: string, problem: string }[] }>}
+ */
+function queueHead(context) {
+  return withWorkPlan(context, () => readQueueHead(planDirectory(context)));
+}
+/**
+ * Adds a plan to the queue (see workPlanQueue.js addQueueEntry).
+ * @param {object} context
+ * @param {{ text: string, queuedBy: import("./workPlanQueue.js").Queuer,
+ *   from?: import("./workPlanQueue.js").QueueOrigin | null }} entry
+ */
+function queueAdd(context, entry) {
+  return withWorkPlan(context, () => addQueueEntry(planDirectory(context), entry));
+}
+/**
+ * Removes a queued plan and returns it, only while it is still queued: refused (vibe64_work_plan_queue_entry_missing)
+ * once it has started or was removed. Removing the last one lets the queue run again.
+ */
+function queueRemove(context, id) {
+  return withWorkPlan(context, () => removeQueueEntry(planDirectory(context), id));
+}
+/**
+ * Moves a queued plan one place.
+ * @param {object} context
+ * @param {string} id
+ * @param {"up" | "down"} direction
+ */
+function queueMove(context, id, direction) {
+  return withWorkPlan(context, () => moveQueueEntry(planDirectory(context), id, direction));
+}
+/** Pauses the queue with its reason while a plan waits in it (see workPlanQueue.js writePaused); null: it was empty. */
+function queuePause(context, reason) {
+  return withWorkPlan(context, () => writePaused(planDirectory(context), reason));
+}
+/** Lets the queue run again. */
+function queueResume(context) {
+  return withWorkPlan(context, () => writeRunning(planDirectory(context)));
+}
+
+/** The current plan's mark (see readMark), read under the plan's lock. */
 function readWorkPlanMark(context) {
   return withWorkPlan(context, () => readMark(context));
 }
 
 /**
- * Moves the mark Update found on to the source after it (planSourceChanges.js carryPlanMarkOverUpdate), in the plan's
- * queue: a mark the AI wrote meanwhile (another `at`) is the newer, and stays.
+ * Moves the mark Update found on to the source after it (planSourceChanges.js carryPlanMarkOverUpdate), under the
+ * plan's lock: a mark the AI wrote meanwhile (another `at`) is the newer, and stays.
  * @param {object} context
  * @param {{ at: string, how: string }} found the mark as Update found it
  * @param {object} source the session's source after Update
@@ -1009,5 +1142,13 @@ export {
   readWorkPlanPage,
   manageWorkPlan,
   planProgressUpgradeChanges,
+  queueAdd,
+  queueHead,
+  queueList,
+  queueMove,
+  queuePause,
+  queueRemove,
+  queueResume,
+  readQueuedOrigin,
   __testables
 };

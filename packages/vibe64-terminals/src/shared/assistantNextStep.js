@@ -146,6 +146,9 @@ const behindLine = (freshness) => freshness?.behind ? freshness.changed.replace(
  * @param {string} [input.mode] the chat's mode
  * @param {object | null} [input.selection] the chat's AI selection
  * @param {{ behind: boolean, changed: string } | null} [input.freshness] the plan's (workPlanFreshness)
+ * @param {{ title: string, paused: boolean } | null} [input.next] the plan the session's queue starts next, which the
+ *   plan's line names after it ("Next: <title>", alone once no plan is current, then saying that Resume queue starts
+ *   it), and whether the queue is paused
  * @param {(at: string | number, options?: { date?: boolean }) => string} [input.clock] a time (ISO text or milliseconds)
  *   as the person reads it, with its day when `date`
  * @returns {{ state: string, icon: string, headline: string, supporting: string, next: string,
@@ -155,7 +158,7 @@ const behindLine = (freshness) => freshness?.behind ? freshness.changed.replace(
  */
 function assistantNextStep({
   request = null, step = null, planControls = false, goal = null, goalNeedsRole = false, running = false, observationLost = false,
-  questions = 0, busy = "", pendingAction = "", mode = "", selection = null, freshness = null,
+  questions = 0, busy = "", pendingAction = "", mode = "", selection = null, freshness = null, next = null,
   clock = localClock
 } = {}) {
   const options = { busy, pendingAction };
@@ -165,8 +168,8 @@ function assistantNextStep({
   const work = stepWork(step, request);
   // What waits on the person, as the plan's own line reads, naming each item blocked on them (workPlanWaitingWork).
   const waitsOn = request?.stage === "implementation" && workPlanWaitingWork(step) || "";
-  const facts = (state, icon, headline, supporting, next = "") =>
-    ({ state, icon, headline, supporting, next, primary: null, secondary: null, label: "", details: "", report: false });
+  const facts = (state, icon, headline, supporting, nextLine = "") =>
+    ({ state, icon, headline, supporting, next: nextLine, primary: null, secondary: null, label: "", details: "", report: false });
   // A request's error, unless the conversation shows it already as the outcome's explanation.
   const error = request?.error && request.error !== request.outcome?.explanation ? request.error : "";
   // A request's card: its Details are its status (who it is for) and its error, unless the error is its reason here.
@@ -218,10 +221,8 @@ function assistantNextStep({
   // waited; Resume shows it again. Where Main chat can't go on with a plan (a goal holds it, or a team member's chat) it
   // only says so.
   if (planNow?.state === "paused") {
-    // A completed plan has no items left to count: it was paused before its final check passed.
-    const progress = step.step === "completed" ? "Paused · every item built" : workPlanStatusLine(step, { request, freshness });
     return {
-      ...facts("paused", "$pause", progress, PLAN_PAUSED_GOES_ON),
+      ...facts("paused", "$pause", workPlanStatusLine(step, { request, freshness, next }), PLAN_PAUSED_GOES_ON),
       primary: planControls ? hold("resume", "Resume", { ...options, holds: busy !== "turn" }) : null,
       secondary: running || workPlanBackgroundWork(step) ? STOP : null
     };
@@ -280,14 +281,15 @@ function assistantNextStep({
   // runner), which Stop stops too: Stop ends it now, and leaves the plan on. Beside it, while the plan works or checks,
   // Pause holds the plan once what runs finishes.
   if (running || planNow?.state === "checking") {
-    const line = workPlanStatusLine(step, { request, freshness, running: true });
+    // With no plan, an unrelated turn's Stop is the message box's: the queue's next plan waits for the plan line.
+    const line = step ? workPlanStatusLine(step, { request, freshness, running: true, next }) : "";
     return line && planNow?.state !== "done" ? { ...facts("running", "$playCircle", line, ""), primary: pause("primary"), secondary: STOP } : null;
   }
   if (observationLost) {
     const lost = facts("lost", "$linkOff", "Vibe64 lost track of the assistant", "Continue sends “Continue.” as your message.");
     return { ...lost, primary: hold("lost", "Continue", options) };
   }
-  const line = workPlanStatusLine(step, { request, freshness });
+  const line = workPlanStatusLine(step, { request, freshness, next });
   if (!line) return null;
   // A plan not running with items built and no record (an earlier editor's half-built plan, or one whose record a failed
   // archive cleared) goes on with Implement plan, and so does one nothing of which is built, whatever request came last
@@ -295,7 +297,7 @@ function assistantNextStep({
   const resumable = planNow?.state === "ready" && (step.step === "review" || step.built > 0 || approvable(step, mode));
   if (resumable) return { ...facts("plan", "$checklist", line, ""), primary: planControls ? hold("implement", "Implement plan", options) : null };
   if (planNow?.state !== "done") return facts("plan", "$checklist", line, "");
-  return facts("finished", "$checkCircleFilled", "Plan done", "");
+  return facts("finished", "$checkCircleFilled", line, "");
 }
 
 export { assistantGoalWaits, assistantNextStep };

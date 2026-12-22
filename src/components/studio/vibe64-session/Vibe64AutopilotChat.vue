@@ -234,7 +234,7 @@
                 :conversation-runtime="props.conversationRuntime"
                 :sessions-api-path="props.sessionsApiPath"
               />
-              <Vibe64WorkPlan ref="workPlanViewer" :session="props.session" :sessions-api-path="props.sessionsApiPath" :active="props.active && conversationLogVisible" :busy="agentActive" />
+              <Vibe64WorkPlan ref="workPlanViewer" :session="props.session" :sessions-api-path="props.sessionsApiPath" :active="props.active && conversationLogVisible" :busy="agentActive" :can-change-queue="mainChatApprovals.canChangeQueue" />
               <Vibe64SessionAssistantMenu
                 v-model="composerSettingsOpen"
                 :target="composerSettingsButton"
@@ -419,8 +419,8 @@ const chatGoal = computed(() => readRefOrGetterValue(props.conversationRuntime?.
 // The one next step above the message box: what waits or runs, and the one action that continues it (assistantNextStep).
 // It reads the saved request, the open plan's step (with its state) and whether the person may pause, resume or
 // implement the plan now (the owner's Main chat, a lesson's and Fix it with AI's too, with no goal holding it: 7 Dec
-// 2026, a lesson's plan had no way on); the chat's goal; whether a turn runs or its progress was lost; and what holds
-// the chat.
+// 2026, a lesson's plan had no way on); the chat's goal; whether a turn runs or its progress was lost; what holds
+// the chat; and the plan its queue starts next, which the plan's line names ("Next: <title>").
 const nextStep = computed(() => {
   const step = workPlanViewer.value?.step || null;
   return assistantNextStep({
@@ -436,17 +436,20 @@ const nextStep = computed(() => {
     pendingAction: routingActionSending.value,
     mode: routingMode.value,
     selection: props.session?.assistantSelection,
-    freshness: workPlanViewer.value?.freshness || null
+    freshness: workPlanViewer.value?.freshness || null,
+    next: workPlanViewer.value?.nextQueued || null
   });
 });
 // What the plan waits on in the background ("the full test suite, part 2 of 9"): the working line above the message box
 // says so while it runs with no AI turn, in the one wording for background work (useVibe64AutopilotView).
 watch(() => workPlanBackgroundWork(workPlanViewer.value?.step || null), (detail) => { backgroundWork.value = detail; }, { immediate: true });
 onScopeDispose(() => { backgroundWork.value = ""; });
-// The newest Workflow details say where a running, waiting or paused plan is now, in the plan bar's own words.
+// The newest Workflow details say where a running, waiting or paused plan is now, in the plan bar's own words, and which
+// queued plan starts next ("Next: <title>").
 const chatTurnsWithPlan = computed(() => {
   const step = workPlanViewer.value?.step || null;
-  return chatTurnsWithPlanState(chatTurns.value, step?.planState ? workPlanStatusLine(step, { request: routingRequest.value }) : "");
+  return chatTurnsWithPlanState(chatTurns.value, workPlanStatusLine(step?.planState ? step : null,
+    { request: routingRequest.value, next: workPlanViewer.value?.nextQueued || null }));
 });
 // A pass is suggested only while the chat is idle and empty: no turn, background work, goal or draft in the way.
 const passSuggestionVisible = computed(() => passesAvailable.value && conversationLogVisible.value && !passesBlockedReason.value &&

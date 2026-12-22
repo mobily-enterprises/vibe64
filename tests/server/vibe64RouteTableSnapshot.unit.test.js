@@ -48,6 +48,7 @@ DELETE /api/app/:slug/vibe64/sessions/:sessionId/files/:area/file public app 209
 DELETE /api/app/:slug/vibe64/sessions/:sessionId/output-runs/:terminalSessionId/terminal public app - vibe64.terminals.output-terminal.close
 DELETE /api/app/:slug/vibe64/sessions/:sessionId/source-editor/explanations/:explanationId public app 131072 vibe64.source-editor.explanation.delete
 DELETE /api/app/:slug/vibe64/sessions/:sessionId/temporary-conversations/:conversationId public app - vibe64.terminals.temporary-conversation.delete
+DELETE /api/app/:slug/vibe64/sessions/:sessionId/work-plan/queue/:entryId public app - vibe64.terminals.work-plan-queue.remove
 DELETE /api/app/:slug/vibe64/usage-recordings/sessions/:sessionId/:recordingId public app - vibe64.usage-recording.delete
 DELETE /api/vibe64/accounts/auth/:sessionId public app - vibe64.accounts.auth-session.cancel
 GET /api/app/:slug/studio/current-app public app - vibe64.current-app.read
@@ -334,6 +335,8 @@ POST /api/app/:slug/vibe64/sessions/:sessionId/updates/apply public app - vibe64
 POST /api/app/:slug/vibe64/sessions/:sessionId/updates/check public app - vibe64.sessions.updates.check
 POST /api/app/:slug/vibe64/sessions/:sessionId/work-plan/accept-part public app - vibe64.terminals.work-plan.accept-part
 POST /api/app/:slug/vibe64/sessions/:sessionId/work-plan/archive public app - vibe64.terminals.work-plan.archive
+POST /api/app/:slug/vibe64/sessions/:sessionId/work-plan/queue/:entryId/move public app - vibe64.terminals.work-plan-queue.move
+POST /api/app/:slug/vibe64/sessions/:sessionId/work-plan/queue/resume public app - vibe64.terminals.work-plan-queue.resume
 POST /api/app/:slug/vibe64/sessions/:sessionId/work-plan/restore public app - vibe64.terminals.work-plan.restore
 POST /api/app/:slug/vibe64/sessions/:sessionId/workspace-setup/retry public app - vibe64.sessions.workspace-setup.retry
 POST /api/app/:slug/vibe64/system-graph/sessions/:sessionId/refresh public app 16384 vibe64.system-graph.refresh

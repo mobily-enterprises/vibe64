@@ -53,6 +53,7 @@ import { createRestartResumeQueue } from "./restartResumeQueue.js";
 import { createHeldProjectRuntimeOpen } from "./heldProjectRuntimeOpen.js";
 import { createServicePlannedRestart } from "./servicePlannedRestart.js";
 import { readPlanState } from "./assistantWorkPlan.js";
+import { noteQueuedPlanToSender } from "./projectPlanQueue.js";
 
 /**
  * The session's Main chat plan's record (`{ on, phase, at, part?, waiting?, automaticFix? }`, null when the plan isn't
@@ -212,6 +213,28 @@ function projectRuntimeSurface(projectRuntime, logger) {
     projectRuntimeKeepAwake: projectRuntime.projectRuntimeKeepAwake,
     projectRuntimeKeepAwakeAll: projectRuntime.projectRuntimeKeepAwakeAll,
     recoverSleepingPreviews: projectRuntime.recoverSleepingPreviews
+  };
+}
+
+/**
+ * The session plan's operations: read a page of it, archive it or make an archived plan current, accept a deep run's
+ * part as it is, and read or change its queue (read, Move up or down, Remove, Resume queue).
+ * @param {import("./serviceSessionWork.js").ServiceAgentConversations} agentConversations
+ */
+function workPlanSurface(agentConversations) {
+  const {
+    readSessionWorkPlan, archiveSessionWorkPlan, restoreSessionWorkPlan, acceptSessionDeepRunPart,
+    readSessionWorkPlanQueue, moveSessionQueuedPlan, removeSessionQueuedPlan, resumeSessionWorkPlanQueue
+  } = agentConversations;
+  return {
+    readSessionWorkPlan,
+    archiveSessionWorkPlan,
+    restoreSessionWorkPlan,
+    acceptSessionDeepRunPart,
+    readSessionWorkPlanQueue,
+    moveSessionQueuedPlan,
+    removeSessionQueuedPlan,
+    resumeSessionWorkPlanQueue
   };
 }
 
@@ -456,11 +479,14 @@ function createService({
     logger,
     signal: state.shutdownSignal.signal
   });
+  // The session a plan was queued from is told what becomes of it there (projectPlanQueue.js).
+  const noteQueuedPlanSender = noteQueuedPlanToSender({ project, publish: publishAgentSessionChanged, logger });
   assistantRouting = createAssistantRouting({
     systemRoot: codexProviderOptions.systemRoot,
     serverRun,
     turnShellRuns: createTurnShellRuns(deepRunHomes),
     checkRunner,
+    noteQueuedPlanSender,
     logger,
     agent: sessionAgent,
     exclusive: async (sessionId, options, operation) => {
@@ -491,9 +517,7 @@ function createService({
       return sessionAgent.interruptTurn(sessionId, { reason: "cancel-message" }, context);
     },
     discardPending: discardAssistantChangeoverMessage,
-    /**
-     * The Save owner supplies what follows a completed plan (automatic save).
-     */
+    // The Save owner supplies what follows a completed plan (automatic save).
     // readable-check: allow optional-call - cycle: vibe64.sessions requires vibe64.terminals
     onPlanCompleted: (sessionId, input) => state.slots.planCompleted?.(sessionId, input) || "",
     ...passFinishing(() => sessionWork),
@@ -623,7 +647,9 @@ function createService({
     workspaceSetup,
     planEnded: assistantRouting.planEnded,
     ...passFinishing(() => sessionWork, assistantRouting),
-    settleGoal: goals.applyAgentGoalReadResult
+    settleGoal: goals.applyAgentGoalReadResult,
+    planQueue: { removeQueued: assistantRouting.removeQueued, resumeQueue: assistantRouting.resumeQueue },
+    noteQueuedPlanSender
   });
   const sessionWork = createServiceSessionWork({
     state,
@@ -792,13 +818,10 @@ function createService({
     updateAgentGoal: goals.updateAgentGoal,
     updateCanonicalAgentGoal: goals.updateCanonicalAgentGoal,
     readAgentPlanUsage: assistant.readAgentPlanUsage,
-    readSessionWorkPlan: agentConversations.readSessionWorkPlan,
     readProblemReportSession: createProblemReportSessionReader({ sessionAccess, projectRuntime }).read,
     readSessionPasses: passes.readSessionPasses,
     changePassRecommendation: passes.changePassRecommendation,
-    archiveSessionWorkPlan: agentConversations.archiveSessionWorkPlan,
-    restoreSessionWorkPlan: agentConversations.restoreSessionWorkPlan,
-    acceptSessionDeepRunPart: agentConversations.acceptSessionDeepRunPart,
+    ...workPlanSurface(agentConversations),
     retrySessionMasterPassRecord: agentConversations.retrySessionMasterPassRecord,
     readSessionReadCoverage: agentConversations.readSessionReadCoverage,
     ensureAgentSession,

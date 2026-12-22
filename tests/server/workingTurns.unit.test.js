@@ -18,6 +18,7 @@ import {
 import { EXTERNAL_PROJECT_LOCAL_ROOTS_DIR } from "../../packages/vibe64-core/src/server/projectState.js";
 import { manageWorkPlan, readWorkPlan, readWorkPlanPage, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { PLAN_LIMIT } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanFiles.js";
+import { coverItems } from "../fixtures/planItemCoverage.js";
 
 // The working-turns reader (workingTurns.js) reads, from outside the editor, what the session list shows: the same
 // run states are working, the runs are where the session store writes them, and a session's runs as the store
@@ -204,6 +205,7 @@ test("each active plan says its state: building, checking or stopped (waiting or
   assert.deepEqual(await states(), ["stopped"], "paused while building");
   // Its Review and Deslop completed it: the final check runs, then the plan waits at a failing part, or is paused.
   await plan.manage({ operation: "write", text: "Status: active\n# One\n\n- [x] Store\n", ...await plan.revisions() }, "review");
+  await coverItems(plan.context);
   await plan.manage({ operation: "complete", ...await plan.revisions() }, "review");
   await record({ phase: "checking" });
   assert.deepEqual(await states(), ["checking"]);
@@ -229,6 +231,7 @@ test("an earlier record says nothing: an active plan with one reads as not runni
   await writeFile(path.join(plans, "state.json"), JSON.stringify({ schemaVersion: 1, state: "stopped", stopped: { reason: "stop" } }) + "\n");
   assert.deepEqual((await readVibe64ActivePlans({ systemRoot: root })).map((entry) => entry.state), [null]);
   await plan.manage({ operation: "write", text: "Status: active\n# One\n\n- [x] Store\n", ...await plan.revisions() }, "review");
+  await coverItems(plan.context);
   await plan.manage({ operation: "complete", ...await plan.revisions() }, "review");
   assert.deepEqual(await readVibe64ActivePlans({ systemRoot: root }), []);
 });

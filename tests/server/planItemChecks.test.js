@@ -48,7 +48,7 @@ function fakeRunner({ always = null } = {}) {
   };
 }
 
-async function world(t, tests, { runner = fakeRunner(), stack = NODE, onBase = [], answerBy, published } = {}) {
+async function world(t, tests, { runner = fakeRunner(), stack = NODE, onBase = [], answerBy, browserChecksMs, published } = {}) {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
   await publishPlanFixture(f.context, PLAN(tests));
   // The item's change and its test, not committed yet: the commit before the plan's changes has neither.
@@ -62,6 +62,7 @@ async function world(t, tests, { runner = fakeRunner(), stack = NODE, onBase = [
   await f.service.send("session-1", { messageId: "implement-1", message: "Implement the plan.", submissionKind: "send", planRevision: saved.revision }, f.context);
   const { plan } = await planCommands(f, {
     checkRunner: runner, planCheckStack: async (root) => (typeof stack === "function" ? stack(root) : stack), planCheckAnswerBy: answerBy,
+    planCheckBrowserChecksMs: browserChecksMs,
     ...(published ? { publishSessionChanged: async () => published() } : {})
   });
   const check = (item) => plan({ operation: "check", item });
@@ -526,14 +527,17 @@ test("items checked together each keep their record: the records file is written
   assert.deepEqual((await readItemChecks(f.context)).map((record) => record.item).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
-test("a browser suite's files are refused by the Stack's suite, never run with a Verification runner, saying how to prove them by hand", async (t) => {
+test("a browser suite's files are refused by the Stack's suite where the host runs no browser checks, never run with a Verification runner, saying how to prove them by hand", async (t) => {
   // mobilynet's Stack, 10 Dec 2026: its specs went to `npm run verify`'s Node runner, which failed them all.
   const scripts = { verify: "jskit test", "test:e2e": "playwright test tests/e2e" };
   const stack = {
     verification: [{ label: "application", argv: ["npm", "run", "verify"] }], testFiles: [], scripts,
     browserSuites: [{ id: "e2e", workdir: ".", argv: ["npm", "run", "test:e2e"], target: "test-app", scripts }]
   };
-  const { check, runner } = await world(t, "`tests/e2e/form.spec.ts`, `tests/form.test.js`", { stack });
+  // A host's runner that doesn't say it runs browser checks (no `runsBrowserChecks`).
+  const runner = fakeRunner();
+  assert.equal(runner.runsBrowserChecks, undefined);
+  const { check } = await world(t, "`tests/e2e/form.spec.ts`, `tests/form.test.js`", { stack, runner });
   const { check: refused } = await check(1);
   assert.equal(refused.passed, false);
   assert.equal(refused.browserSuite, "e2e");
@@ -542,6 +546,106 @@ test("a browser suite's files are refused by the Stack's suite, never run with a
   assert.match(refused.fix, /tests\/form\.test\.js with `vibe64-helper check`/u);
   assert.match(refused.fix, /Checked: by hand/u);
   assert.equal(runner.runs.length, 0, "nothing ran with the Verification's runner");
+  // A host that runs browser checks, but no Verification check runs the suite: refused the same, never sent to the Node runner.
+  runner.runsBrowserChecks = async () => true;
+  const { check: again } = await check(1);
+  assert.deepEqual([again.passed, again.browserSuite, again.reason, again.fix], [false, "e2e", refused.reason, refused.fix]);
+  assert.equal(runner.runs.length, 0, "the spec never went to the Node runner");
+});
+
+// Plan item 10: a host whose runner runs browser checks (a test machine) runs an item's specs through the Verification
+// check that runs their suite, red and green like any file, rather than asking for a proof by hand.
+const BROWSER_SCRIPTS = { verify: "jskit test", "test:e2e": "playwright test tests/e2e" };
+const BROWSER_STACK = {
+  verification: [{ label: "application", argv: ["npm", "run", "verify"] }, { label: "e2e", argv: ["npm", "run", "test:e2e"] }],
+  testFiles: [], scripts: BROWSER_SCRIPTS,
+  browserSuites: [{ id: "e2e", workdir: ".", argv: ["npm", "run", "test:e2e"], target: "test-app", scripts: BROWSER_SCRIPTS }]
+};
+/** A spec of the suite `e2e`, committed where the plan's changes start, so it runs before the change too. */
+async function specOnBase(f) {
+  await mkdir(path.join(f.source.source, "tests", "e2e"), { recursive: true });
+  await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.ts"), "// the refusal shows\n");
+  await commitBase(f, ["tests/e2e/form.spec.ts", "tests/form.test.js"]);
+}
+
+test("a host that runs browser checks runs an item's spec through the Verification check that runs its suite, failing before the change and passing after", async (t) => {
+  const runner = Object.assign(fakeRunner(), { runsBrowserChecks: async () => true });
+  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`", { stack: BROWSER_STACK, runner });
+  await specOnBase(f);
+  const { check: result } = await check(1);
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.equal(result.browserSuite, undefined);
+  assert.deepEqual(runner.runs.map((run) => [run.red, run.worktree, run.runArgv.join(" ")]), [
+    [false, false, "npm run test:e2e -- tests/e2e/form.spec.ts"],
+    [true, true, "npm run test:e2e -- tests/e2e/form.spec.ts"]
+  ], "green on the tree, red on the base, each with the suite's own check, unsharded");
+  assert.deepEqual([result.label, result.exit, result.red.exit], ["e2e", 0, 1]);
+});
+
+test("an item of a spec and a Node test runs each through its own Verification check, no longer refused whole", async (t) => {
+  const runner = Object.assign(fakeRunner(), { runsBrowserChecks: async () => true });
+  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`, `tests/form.test.js`", { stack: BROWSER_STACK, runner });
+  await specOnBase(f);
+  const { check: result } = await check(1);
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.deepEqual(runner.runs.map((run) => [run.red, run.runArgv.join(" ")]), [
+    [false, "npm run verify -- tests/form.test.js"],
+    [false, "npm run test:e2e -- tests/e2e/form.spec.ts"],
+    [true, "npm run verify -- tests/form.test.js"],
+    [true, "npm run test:e2e -- tests/e2e/form.spec.ts"]
+  ], "the Node runner never gets the spec");
+  assert.equal(result.label, "application, e2e");
+});
+
+// Review R15: the runner's runsBrowserChecks is a method, asked once by each item check that names a suite's files, so
+// machines added or removed since the editor started count, and a host whose answer hangs costs the check a bounded wait.
+/** A runner whose runsBrowserChecks answers as `answer()` does, counting its calls. */
+function askedRunner(answer) {
+  const runner = fakeRunner();
+  runner.asked = 0;
+  runner.runsBrowserChecks = () => {
+    runner.asked += 1;
+    return answer();
+  };
+  return runner;
+}
+
+test("a host whose runner answers that it runs no browser checks has the spec refused, and is asked again by the next check", async (t) => {
+  let answer = false;
+  const runner = askedRunner(async () => answer);
+  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`", { stack: BROWSER_STACK, runner });
+  await specOnBase(f);
+  const { check: refused } = await check(1);
+  assert.deepEqual([refused.passed, refused.browserSuite], [false, "e2e"]);
+  assert.match(refused.fix, /`vibe64-helper playwright --target test-app test tests\/e2e\/form\.spec\.ts`/u);
+  assert.equal(runner.runs.length, 0, "nothing ran");
+  assert.equal(runner.asked, 1, "asked once by the check");
+  // A test machine added since: the next check sees it.
+  answer = true;
+  const { check: ran } = await check(1);
+  assert.equal(ran.passed, true, JSON.stringify(ran));
+  assert.equal(runner.asked, 2, "asked again by the next check, once");
+});
+
+test("a host whose runner never answers, or throws, has the spec refused once the wait ends", async (t) => {
+  const runner = askedRunner(() => new Promise(() => {}));
+  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`", { stack: BROWSER_STACK, runner, browserChecksMs: 20 });
+  await specOnBase(f);
+  const { check: refused } = await check(1);
+  assert.deepEqual([refused.passed, refused.browserSuite, runner.asked, runner.runs.length], [false, "e2e", 1, 0]);
+  runner.runsBrowserChecks = () => {
+    runner.asked += 1;
+    throw new Error("mobilynet is unreachable");
+  };
+  const { check: thrown } = await check(1);
+  assert.deepEqual([thrown.passed, thrown.browserSuite, runner.asked, runner.runs.length], [false, "e2e", 2, 0]);
+});
+
+test("an item naming no browser suite's file never asks the runner whether it runs browser checks", async (t) => {
+  const runner = askedRunner(async () => true);
+  const { check } = await world(t, "`tests/form.test.js`", { stack: BROWSER_STACK, onBase: ["tests/form.test.js"], runner });
+  assert.equal((await check(1)).check.passed, true);
+  assert.equal(runner.asked, 0);
 });
 
 // daniela, 10 Dec 2026: its test:e2e became `playwright test`, its folder only in the config's testDir, and the item's

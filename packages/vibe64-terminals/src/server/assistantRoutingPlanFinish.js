@@ -1,11 +1,13 @@
 import { workPlanTitleInText } from "../shared/assistantWorkPlan.js";
-import { PLAN_STATE_CHANGED, readWorkPlan, manageWorkPlan } from "./assistantWorkPlan.js";
+import { PLAN_STATE_CHANGED, readWorkPlan, manageWorkPlan, queueHead } from "./assistantWorkPlan.js";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
 import { assistantAutoSaveNotice } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { automaticSaveWait } from "./automaticSaveWait.js";
 import { endWithPlan, noticeKey, read, savesAutomatically, wasPlanStep } from "./assistantRoutingRequests.js";
 import { endedMasterPass, MASTER_PASS_TASK, masterPassPageNote, masterPassRecordNote } from "./masterPassRecord.js";
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { pauseQueue } from "./assistantRoutingPlanQueue.js";
+import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
@@ -22,13 +24,23 @@ function passFinishedNote(finish) {
     "record, as a commit of its own on main.";
 }
 
+// How automatic save's note begins when Save didn't run (sessions' saveAfterCompletedPlan, or its error here).
+const SAVE_DIDNT_RUN = "Automatic save didn't run";
+
+/** Without a plan queue (a routing that keeps none), a finished plan starts nothing after it. */
+async function startNoQueuedPlan() {
+  return { started: false };
+}
+
 /**
  * How a plan finishes, decided in one place: its Review and Deslop completes it, and Vibe64 archives it, declares
  * finished the pass it ran when it ran one (Genesis records it in a commit of its own), moves the next plan's base to
  * the session's HEAD and saves the work when Automatically save changes is on. The plan's Review and Deslop never count
  * as Genesis's Review or Deslop pass: nothing records either, and their marks move only when the passes themselves run.
  * Nothing asks the person anything. A request whose step belongs to the plan ends with it, however the plan ends:
- * finished here, ended by its own turn (endedWithPlan), or archived by the person (planEnded).
+ * finished here, ended by its own turn (endedWithPlan), or archived by the person (planEnded). Once the finished plan is
+ * saved (or archived, with Automatically save changes off), the next queued plan starts (startQueuedPlan); a save that
+ * didn't run or waited, or a request under way that keeps the next plan from starting, pauses the queue with why.
  * @param {object} dependencies
  * @param {AssistantRoutingRecords} dependencies.records
  * @param {PublishSessionChanged} dependencies.publish
@@ -39,10 +51,21 @@ function passFinishedNote(finish) {
  * @param {(context: object, masterPass: { messageId: string, request: string }) => Promise<object | null>}
  *   dependencies.finishMasterPass records in its passes what an ended Master pass request did (masterPassRecord.js)
  * @param {{ warn: Function }} dependencies.logger
+ * @param {(sessionId: string, context: object) => Promise<{ started: boolean, busy?: boolean }>} [dependencies.startQueuedPlan]
+ *   starts the chat's next queued plan once the lock is free, waiting for it while anything else holds it
+ *   (assistantRoutingPlanQueue.js's startAfterFinish); busy: a request of the chat was under way, so nothing started
+ * @param {import("./assistantRoutingPlanQueue.js").NoteSender} [dependencies.noteSender] the note to the session a
+ *   finished plan was queued from, once its save ended (completedNote)
  */
-function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, finishPlanPass, finishMasterPass, logger }) {
+function createAssistantRoutingPlanFinish({
+  records, publish, onPlanCompleted, finishPlanPass, finishMasterPass, logger, startQueuedPlan = startNoQueuedPlan,
+  noteSender = doNothing
+}) {
   // Master pass requests whose record is being made now: one at a time each, however many saves end them.
   const recording = new Set();
+  // Where each archived plan another session queued came from, by the request that finished it, until its save ends
+  // and that session is told (completedNote).
+  const archivedOrigins = new WeakMap();
   /**
    * Archives the completed plan once its work is finished, with a notice and a plan change; a plan
    * that cannot be archived leaves the request waiting with the reason.
@@ -64,6 +87,7 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, f
       await publish(context.session.sessionId, { reason: "work-plan-changed" });
       return false;
     }
+    if (archived.archivedPlan?.queuedOrigin) archivedOrigins.set(state, archived.archivedPlan.queuedOrigin);
     // The record commit names the person whose request the plan was, as their Save's commits do.
     const finish = await finishPlanPass({ ...context, vibe64User: state.submittedBy || null }, archived.archivedPlan);
     await records.writeNotice(context, state, {
@@ -89,31 +113,80 @@ function createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, f
     await rememberAfterPlanBase(context.runtime.store, context.session);
     endWithPlan(state);
     if (saves) await records.save(context, state);
-    return { context, state, save: savesAutomatically(context.session.metadata) };
+    return { context, state, save: savesAutomatically(context.session.metadata), planFinished: true, planTitle: plan.title };
   }
 
   /**
    * After the lock: finished work's automatic save runs last, once the turn has ended; its start notice and short
    * result note join the chat. While a plan in the session (Main chat's or an open temporary chat's) is Checking or
-   * Stopped it saves nothing, whatever finished, and the chat says why instead (automaticSaveWait.js).
+   * Stopped it saves nothing, whatever finished, and the chat says why instead (automaticSaveWait.js). A finished plan
+   * (`planFinished`, finishPlan's) is followed by the queue: saved, or not saved because automatic save is off, its next
+   * queued plan starts; a save that didn't run, or that waited, pauses the queue with why (followQueue).
    * @param {string} sessionId
-   * @param {{ context: object, state: object, save?: boolean } | null} finished
+   * @param {{ context: object, state: object, save?: boolean, planFinished?: boolean, planTitle?: string } | null} finished
    */
   async function saveFinished(sessionId, finished) {
     if (!finished) return;
     const { context, state } = finished;
     const waits = finished.save ? await automaticSaveWait(context) : null;
+    let saving = { saved: false, note: "" };
     if (waits) {
       await records.writeNotice(context, state, { messageId: `assistant-plan-save-waits:${noticeKey(state)}`, text: waits.notice });
+      saving = { saved: false, note: waits.notice };
     } else if (finished.save) {
       await records.writeNotice(context, state, assistantAutoSaveNotice(noticeKey(state)));
       let note;
       try {
         note = await onPlanCompleted(sessionId, { submittedBy: state.submittedBy });
       } catch (error) {
-        note = `Automatic save didn't run: ${error.message}`;
+        note = `${SAVE_DIDNT_RUN}: ${error.message}`;
       }
       if (note) await records.writeNotice(context, state, { messageId: `assistant-plan-saved:${noticeKey(state)}`, text: note });
+      saving = { saved: Boolean(note) && !note.startsWith(SAVE_DIDNT_RUN), note: note || "" };
+    }
+    await completedNote(finished, saving, waits);
+    if (finished.planFinished) await followQueue(sessionId, finished, saving, waits);
+  }
+
+  /**
+   * A finished plan another session queued tells that session it is done, once its save ended: completed and saved;
+   * completed and archived, with Automatically save changes off (or no save to run); or completed but not saved, and
+   * why (the save didn't run, or waits for another plan).
+   * @param {{ context: object, state: object, save?: boolean }} finished
+   * @param {{ saved: boolean, note: string }} saving
+   * @param {{ plan: string } | null} waits automaticSaveWait's hold, or null
+   */
+  async function completedNote({ context, state, save }, saving, waits) {
+    const origin = archivedOrigins.get(state);
+    if (!origin) return;
+    archivedOrigins.delete(state);
+    const unsaved = !save || saving.saved ? "" : waits ? `automatic save waits for ${waits.plan}` : saving.note;
+    await noteSender(context, origin, "completed", { saved: saving.saved, ...(unsaved ? { reason: unsaved } : {}) });
+  }
+
+  /**
+   * What the queue does once a finished plan's save ended: a save that didn't run pauses it with its note, and a save
+   * automaticSaveWait held, which saved nothing, pauses it naming the plan it waits for; otherwise its next plan starts.
+   * A request of the chat under way then (a turn the person started meanwhile) starts nothing, and nothing would start
+   * the queue after it, so the queue pauses saying so: only a completed plan or the person's Resume queue starts it.
+   * An empty queue is left as it is, without taking the routing lock. Never fails the finish: a failure is logged.
+   * @param {string} sessionId
+   * @param {{ context: object, planTitle?: string }} finished the finished plan's (finishPlan's)
+   * @param {{ saved: boolean, note: string }} saving
+   * @param {{ plan: string } | null} waits automaticSaveWait's hold, or null
+   */
+  async function followQueue(sessionId, { context, planTitle }, saving, waits) {
+    try {
+      if (!(await queueHead(context)).size) return;
+      const title = planTitle ? workPlanTitleInText(planTitle) : "the finished plan";
+      let reason = waits ? `${title} isn't saved: automatic save waits for ${waits.plan}`
+        : saving.note.startsWith(SAVE_DIDNT_RUN) ? saving.note : "";
+      if (!reason && (await startQueuedPlan(sessionId, context)).busy) {
+        reason = `A turn was running when ${title} was ${saving.saved ? "saved" : "archived"}`;
+      }
+      if (reason) await pauseQueue(context, reason, publish);
+    } catch (error) {
+      logger.warn({ sessionId, error: error?.message }, "The next queued plan could not start after the finished plan.");
     }
   }
 

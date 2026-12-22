@@ -12,19 +12,24 @@ import { planWaitingLine, workPlanState } from "./planState.js";
  */
 function parseWorkPlanLines(text, options = {}) {
   const { markTechnicalDetails = false } = options;
-  let fence = "";
-  return text.split("\n").map((line) => {
-    const marker = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1];
-    if (marker) {
-      if (!fence) fence = marker;
-      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = "";
-      return { text: line };
-    }
-    const item = !fence && /^\s*(?:[-*+]|\d+[.)]) \[([ xX~])\] (.+)$/u.exec(line);
+  return markdownLines(text).map(({ line, fenced }) => {
+    const item = !fenced && /^\s*(?:[-*+]|\d+[.)]) \[([ xX~])\] (.+)$/u.exec(line);
     return item ? { text: item[2], checked: item[1] === "x" || item[1] === "X", built: item[1] !== " " } : {
       text: line,
-      ...(markTechnicalDetails && !fence && /^## Technical details\s*$/iu.test(line) ? { technicalDetails: true } : {})
+      ...(markTechnicalDetails && !fenced && /^## Technical details\s*$/iu.test(line) ? { technicalDetails: true } : {})
     };
+  });
+}
+
+/** Each line of Markdown text and whether it is fenced code (``` or ~~~), the fence's own marker lines included. */
+function markdownLines(text) {
+  let fence = "";
+  return String(text).split("\n").map((line) => {
+    const marker = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1];
+    if (!marker) return { line, fenced: Boolean(fence) };
+    if (!fence) fence = marker;
+    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = "";
+    return { line, fenced: true };
   });
 }
 
@@ -329,15 +334,36 @@ function workPlanFreshness(current, now = Date.now()) {
  * runs, when it says), "Waiting for you: <why>" (planWaitingLine), "Paused · N of M built", or "Plan done". It
  * never names an action: the chat's next step (assistantNextStep) shows the one that goes on. A plan behind its work
  * says so: how many files changed since its last update. The chat's next step and the problem report read it.
+ * With `next`, the first plan in the session's queue, the line ends "Next: <title>", and "Next: <title> (paused)" while
+ * the queue is paused. With no step it is alone, and an unpaused queue's says "Next: <title> · Resume queue starts it":
+ * with no plan current, nothing starts it by itself.
  * @param {ReturnType<typeof workPlanStep> & { planState?: object }} step the plan's step, with its state record
- * @param {{ request?: object | null, freshness?: ReturnType<typeof workPlanFreshness> }} [state] the saved request (an
- *   earlier editor's says how far its plan got), and the plan's freshness
+ * @param {{ request?: object | null, freshness?: ReturnType<typeof workPlanFreshness>, running?: boolean,
+ *   next?: { title: string, paused: boolean } | null }} [state] the saved request (an earlier editor's says how far its
+ *   plan got), the plan's freshness, and the next queued plan with whether the queue is paused
  */
-function workPlanStatusLine(step, { request = null, freshness = null, running = false } = {}) {
+function workPlanStatusLine(step, { request = null, freshness = null, running = false, next = null } = {}) {
   const line = workPlanStepLine(step, request, running);
-  if (!line || line === PLAN_DONE || !freshness?.behind) return line;
+  const waits = next?.paused ? " (paused)" : line ? "" : " · Resume queue starts it";
+  const queued = next ? `Next: ${workPlanTitleInText(next.title)}${waits}` : "";
   // No minutes here: the line is a live status, read out again whenever it changes.
-  return `${line} · ${freshness.changed.replace(/ since$/u, " since the plan's last update")}`;
+  const behind = line && line !== PLAN_DONE && freshness?.behind
+    ? ` · ${freshness.changed.replace(/ since$/u, " since the plan's last update")}` : "";
+  return [line && line + behind, queued].filter(Boolean).join(" · ");
+}
+
+/**
+ * A queued plan's row in the plan view's Queued tab, in words: who queued it and how long ago, and the session it came
+ * from ("" for this session's own).
+ * @param {{ queuedAt: string, queuedBy: { name: string }, from: { sessionName?: string, sessionId: string } | null }} entry
+ * @param {number} [now]
+ */
+function workPlanQueuedLines(entry, now = Date.now()) {
+  const at = Date.parse(entry.queuedAt);
+  return {
+    queuedBy: `queued by ${entry.queuedBy.name}${Number.isFinite(at) ? ` ${timeAgo(now - at)}` : ""}`,
+    from: entry.from ? `from ${entry.from.sessionName || entry.from.sessionId}` : ""
+  };
 }
 
 /**
@@ -513,6 +539,7 @@ export {
   WORK_PLAN_ITEM_STATUS,
   workPlanItemList,
   workPlanBackgroundWork,
+  markdownLines,
   parseWorkPlanLines,
   sessionWaitsForPerson,
   workPlanItemsKey,
@@ -521,6 +548,7 @@ export {
   workPlanStartNote,
   workPlanTitles,
   workPlanFreshness,
+  workPlanQueuedLines,
   workPlanStateWord,
   workPlanStatusLine,
   workPlanStep,

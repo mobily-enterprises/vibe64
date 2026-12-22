@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, unref, wat
 import { useShellWebErrorRuntime } from "@jskit-ai/shell-web/client/error";
 import { parseLongTextReviewBlocks } from "@jskit-ai/assistant-core/shared/conversation";
 import {
-  parseWorkPlanLines, workPlanFreshness, workPlanItems, workPlanStateWord, workPlanWaiting
+  parseWorkPlanLines, workPlanFreshness, workPlanItems, workPlanQueuedLines, workPlanStateWord, workPlanWaiting
 } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import { useRealtimeEvent } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
@@ -14,9 +14,12 @@ import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { LOCAL_ASSISTANT_VIEWER, VIBE64_ASSISTANT_VIEWER_KEY, VIBE64_COLLEAGUE_PLAN_KEY } from "@/lib/vibe64AssistantHost.js";
 import Vibe64WorkPlanSections from "./Vibe64WorkPlanSections.vue";
 import Vibe64DeepRunParts from "./Vibe64DeepRunParts.vue";
+import Vibe64WorkPlanQueue from "./Vibe64WorkPlanQueue.vue";
 
 const props = defineProps({ active: Boolean, busy: Boolean, session: { type: Object, default: null },
-  sessionsApiPath: { type: [Function, Object, String], default: "" } });
+  sessionsApiPath: { type: [Function, Object, String], default: "" },
+  // The viewer owns Main chat: only they move, remove and resume its queued plans; everyone else reads them.
+  canChangeQueue: Boolean });
 const projectSlug = useVibe64ProjectSlug();
 /** @type {import("@/lib/vibe64AssistantHost.js").AssistantViewerSource} */
 const viewer = inject(VIBE64_ASSISTANT_VIEWER_KEY, LOCAL_ASSISTANT_VIEWER);
@@ -31,6 +34,12 @@ const notice = ref("");
 const view = ref("current");
 const planDocument = ref("plan");
 const showHistory = computed(() => view.value === "history" && !archiveId.value);
+// The queued plan the person reads (Read in the Queued tab), with its text once read.
+const queueId = ref("");
+const queuedPlan = ref(null);
+const showQueue = computed(() => view.value === "queued" && !queueId.value);
+// What the person pressed in the Queued tab that is still under way (Vibe64WorkPlanQueue's pending).
+const queuePending = ref("");
 const pendingOperation = ref("");
 const feedback = useShellWebErrorRuntime();
 // The plan button needs only whether there is a current plan, its status and
@@ -85,7 +94,16 @@ function reloadPlan() {
 }
 const plan = computed(() => resource.data.value || null);
 const overview = computed(() => summaryResource.data.value || null);
-const visible = computed(() => Boolean(overview.value?.available || overview.value?.history?.length || summaryResource.loadError.value));
+// The plans queued after the current one, in order, as the summary reads them; null until it is read.
+const queue = computed(() => overview.value?.queue || null);
+// The plan the queue starts next, and whether the queue is paused, for the chat's plan line ("Next: <title>").
+const nextQueued = computed(() => {
+  const head = queue.value?.entries?.[0];
+  return head ? { title: head.title, paused: queue.value.paused === true } : null;
+});
+// A paused queue with no plans has nothing to show.
+const visible = computed(() => Boolean(overview.value?.available || overview.value?.history?.length || queue.value?.entries?.length ||
+  summaryResource.loadError.value));
 /** A plan's progress: its built items (half-ticked or proven) and proven items, of every requirement. */
 function requirementsProgress({ built = 0, checked = 0, total = 0 }) {
   return `${built} built · ${checked} proven of ${total} ${total === 1 ? "requirement" : "requirements"}`;
@@ -115,9 +133,15 @@ const label = computed(() => currentActive.value ? "View active plan" : "View pl
 // owner keeps the yellow on purpose, 9 Dec 2026: "this plan needs work or you"). Screen readers hear it as the button's
 // description, after its name.
 const tooltip = computed(() => currentActive.value ? "View active plan: it still needs work or you" : label.value);
+// With no current plan the view opens on History, or on Queued when only plans wait in the queue.
+function defaultView() {
+  if (overview.value?.current) return "current";
+  return overview.value?.history?.length || !queue.value?.entries?.length ? "history" : "queued";
+}
 function showPlan(requestedView = "default") {
   archiveId.value = "";
-  view.value = requestedView === "default" ? (overview.value?.current ? "current" : "history") : requestedView;
+  queueId.value = "";
+  view.value = requestedView === "default" ? defaultView() : requestedView;
   open.value = true;
 }
 // The current plan's state in a word (Working, Checking, Waiting for you, Paused or Done), never "Completed" while its
@@ -136,7 +160,8 @@ const PLAN_CHIP = Object.freeze({
 });
 const planChip = computed(() => PLAN_CHIP[planStateWord.value] || { color: "warning", icon: undefined });
 // When the AI last brought the active plan up to date and how many files changed since: the facts that keep a plan
-// behind its work from looking current. The minutes move on with the clock; the count with each change event.
+// behind its work from looking current. The minutes move on with the clock; the count with each change event. The
+// Queued tab's "queued by Ana 5 min ago" moves on with the same clock.
 const now = ref(Date.now());
 let clock = null;
 onMounted(() => {
@@ -146,7 +171,7 @@ onBeforeUnmount(() => clearInterval(clock));
 const freshness = computed(() => workPlanFreshness(overview.value?.current, now.value));
 // The current plan's revision, which the chat's Implement plan approves.
 const revision = computed(() => overview.value?.current?.revision || "");
-defineExpose({ showPlan, step, freshness, revision });
+defineExpose({ showPlan, step, freshness, revision, nextQueued });
 
 /** @type {import("@/lib/vibe64AssistantHost.js").ShellSlot<typeof planViewer>} */
 const colleaguePlan = inject(VIBE64_COLLEAGUE_PLAN_KEY);
@@ -167,7 +192,9 @@ const planViewer = {
       throw new Error("The selected session changed before its plan opened.");
     }
     if (summaryResource.loadError.value) throw new Error(summaryResource.loadError.value);
-    if (!overview.value?.current && !overview.value?.history?.length) throw new Error("This session has no current plan or plan history.");
+    if (!overview.value?.current && !overview.value?.history?.length && !queue.value?.entries?.length) {
+      throw new Error("This session has no current plan or plan history, and no queued plans.");
+    }
     showPlan(requestedView);
     await nextTick();
     if (!planViewer.open || !isCurrent() || target !== endpoint.value || actor !== actorKey.value) {
@@ -209,6 +236,66 @@ async function changePlan(operation) {
     if (target === endpoint.value && actor === actorKey.value) pendingOperation.value = "";
   }
 }
+/**
+ * One request of the Queued tab, made as the person pressed it: its pending mark, its failure through the shared action
+ * feedback, and the plan read again after a change, or after a refusal, since the queue may have changed under it (a
+ * plan started or was removed). Nothing is reported once the viewer shows another session.
+ * @param {string} pending the mark Vibe64WorkPlanQueue shows on the pressed button
+ * @param {string} failure what the person reads when it fails without saying why
+ * @param {(target: string) => Promise<{ ok?: boolean, error?: string, notice?: string }>} send
+ * @param {{ changes?: boolean }} [options] changes: false for a read, which changes nothing to read again
+ */
+async function queueRequest(pending, failure, send, { changes = true } = {}) {
+  if (queuePending.value) return null;
+  const target = endpoint.value;
+  const actor = actorKey.value;
+  const current = () => target === endpoint.value && actor === actorKey.value;
+  queuePending.value = pending;
+  try {
+    const result = await send(target);
+    if (result?.ok === false) throw new Error(result.error || failure);
+    if (!current()) return null;
+    if (result.notice) notice.value = result.notice;
+    if (changes) await reloadPlan();
+    return result;
+  } catch (error) {
+    if (!current()) return null;
+    feedback.report({ source: "vibe64.work-plan.queue", intent: "action-feedback", severity: "error", message: error.message || failure });
+    void summaryResource.reload();
+    return null;
+  } finally {
+    if (current()) queuePending.value = "";
+  }
+}
+/** Move up or Move down of a queued plan. */
+function moveQueued({ entry, direction }) {
+  return queueRequest(`move:${entry.id}:${direction}`, "The queued plan could not be moved.", (target) =>
+    getHttpWebClient().request(`${target}/queue/${encodeURIComponent(entry.id)}/move`, { method: "POST", body: { direction } }));
+}
+/** Remove of a queued plan, once the person confirmed it in the Queued tab. */
+function removeQueued(entry) {
+  return queueRequest(`remove:${entry.id}`, "The queued plan could not be removed.", (target) =>
+    getHttpWebClient().request(`${target}/queue/${encodeURIComponent(entry.id)}`, { method: "DELETE" }));
+}
+/** Resume queue: the queue's pause ends, and its next plan starts when nothing is building. */
+function resumeQueue() {
+  return queueRequest("resume", "The queue could not be resumed.", (target) =>
+    getHttpWebClient().request(`${target}/queue/resume`, { method: "POST", body: {} }));
+}
+/** Read of a queued plan: its whole text, read only, shown as History shows an archived plan. */
+async function readQueued(entry) {
+  const result = await queueRequest(`read:${entry.id}`, "The queued plan could not be read.", (target) =>
+    getHttpWebClient().request(`${target}?${new URLSearchParams({ queueId: entry.id })}`), { changes: false });
+  if (!result?.queued) return;
+  queuedPlan.value = result.queued;
+  queueId.value = entry.id;
+}
+// Who queued the plan being read, when and from where, above its text.
+const queuedPlanLine = computed(() => {
+  if (!queuedPlan.value) return "";
+  const { queuedBy, from } = workPlanQueuedLines(queuedPlan.value, now.value);
+  return [queuedBy[0].toUpperCase() + queuedBy.slice(1), from].filter(Boolean).join(" · ");
+});
 // The person accepts a deep run's part as it is, with a reason the plan then shows.
 async function acceptPart({ item, reason }) {
   if (!canChangePlan.value || !plan.value?.current || archiveId.value) return;
@@ -243,16 +330,18 @@ const sections = computed(() => {
       prose = [];
     }
   };
-  const text = (planDocument.value === "progress" ? plan.value?.progressText : plan.value?.text) || "";
+  // A queued plan the person reads has no Progress yet and no item checks: its text alone.
+  const reading = queueId.value ? queuedPlan.value : null;
+  const text = (reading ? reading.text : planDocument.value === "progress" ? plan.value?.progressText : plan.value?.text) || "";
   // Each item's status (working on, built, built with its tests passing…), read from its mark and the State and Checked
   // lines under it, which show as its status rather than as text.
   // Built, tests pass comes only from an item check Vibe64 recorded; a check that could not pass says why and the fix.
   // An item proven by hand shows its Checked line's words, never green.
-  const checks = planDocument.value === "plan" && Array.isArray(plan.value?.itemChecks) ? plan.value.itemChecks : [];
+  const checks = !reading && planDocument.value === "plan" && Array.isArray(plan.value?.itemChecks) ? plan.value.itemChecks : [];
   const { items, progressLines } = workPlanItems(text, { passed: checks.filter((check) => check.passed).map((check) => check.item) });
   const checkOf = (number) => checks.find((check) => check.item === number);
   let item = 0;
-  for (const [index, line] of parseWorkPlanLines(text, { markTechnicalDetails: planDocument.value === "plan" }).entries()) {
+  for (const [index, line] of parseWorkPlanLines(text, { markTechnicalDetails: Boolean(reading) || planDocument.value === "plan" }).entries()) {
     if (line.technicalDetails) {
       flush();
       technical = true;
@@ -278,11 +367,18 @@ const sections = computed(() => {
 });
 const overviewSections = computed(() => sections.value.filter(section => !section.technical));
 const technicalSections = computed(() => sections.value.filter(section => section.technical));
-watch([planDocument, archiveId, () => plan.value?.revision], () => { technicalPanel.value = null; });
+watch([planDocument, archiveId, queueId, () => plan.value?.revision], () => { technicalPanel.value = null; });
+// A queued plan being read that leaves the queue (it started, or was removed) is read no more.
+watch(queue, (current) => {
+  if (queueId.value && current && !current.entries.some((entry) => entry.id === queueId.value)) queueId.value = "";
+});
 watch([sessionId, sessionsPath, actorKey], () => {
   open.value = false;
   technicalPanel.value = null;
   archiveId.value = "";
+  queueId.value = "";
+  queuedPlan.value = null;
+  queuePending.value = "";
   notice.value = "";
   view.value = "current";
   planDocument.value = "plan";
@@ -328,9 +424,10 @@ watch(() => props.active, (active) => {
         </v-btn>
         <v-btn icon="$close" variant="text" aria-label="Close plan" title="Close plan" @click="open = false" />
       </v-card-title>
-      <v-tabs :model-value="view" color="primary" grow height="48" class="flex-grow-0 flex-shrink-0" aria-label="Plan views" @update:model-value="view = $event; archiveId = ''">
+      <v-tabs :model-value="view" color="primary" grow height="48" class="flex-grow-0 flex-shrink-0" aria-label="Plan views" @update:model-value="view = $event; archiveId = ''; queueId = ''">
         <v-tab value="current" prepend-icon="$description">Current plan</v-tab>
         <v-tab value="history" prepend-icon="$history">History</v-tab>
+        <v-tab value="queued" prepend-icon="$schedule">Queued</v-tab>
       </v-tabs>
       <v-divider />
       <v-sheet v-if="archiveId" color="surface" class="work-plan-archive-context px-4 py-3">
@@ -341,12 +438,35 @@ watch(() => props.active, (active) => {
         </div>
       </v-sheet>
       <v-divider v-if="archiveId" />
-      <v-card-text class="work-plan-content pa-4 pa-sm-6" :class="{ 'd-flex flex-column': showHistory && !history.length }">
-        <v-alert v-if="resource.loadError.value" type="warning" variant="tonal" class="mb-4">
+      <v-sheet v-if="queueId && queuedPlan" color="surface" class="work-plan-archive-context px-4 py-3">
+        <v-btn variant="text" @click="queueId = ''">Queued plans</v-btn>
+        <div class="work-plan-archive-copy">
+          <v-chip color="primary" variant="tonal" size="small" class="mb-1">Queued · read-only</v-chip>
+          <p class="text-body-small on-surface-variant">{{ queuedPlanLine }}</p>
+        </div>
+      </v-sheet>
+      <v-divider v-if="queueId" />
+      <v-card-text class="work-plan-content pa-4 pa-sm-6" :class="{ 'd-flex flex-column': showQueue || showHistory && !history.length }">
+        <v-alert v-if="resource.loadError.value && !showQueue && !queueId" type="warning" variant="tonal" class="mb-4">
           {{ resource.loadError.value }}
           <v-btn variant="text" @click="resource.reload()">Retry</v-btn>
         </v-alert>
-        <template v-if="showHistory">
+        <Vibe64WorkPlanQueue
+          v-if="showQueue" :queue="queue" :load-error="summaryResource.loadError.value" :current="Boolean(overview?.current)"
+          :can-change="canChangeQueue" :now="now" :pending="queuePending"
+          @read="readQueued" @move="moveQueued" @remove="removeQueued" @resume="resumeQueue" @retry="summaryResource.reload()"
+        />
+        <template v-else-if="queueId && queuedPlan">
+          <Vibe64WorkPlanSections :sections="overviewSections" />
+          <v-expansion-panels v-if="technicalSections.length" v-model="technicalPanel" class="mt-4" variant="accordion">
+            <v-expansion-panel value="technical" title="Technical details">
+              <v-expansion-panel-text>
+                <Vibe64WorkPlanSections :sections="technicalSections" />
+              </v-expansion-panel-text>
+            </v-expansion-panel>
+          </v-expansion-panels>
+        </template>
+        <template v-else-if="showHistory">
           <v-alert v-if="planFileWarning" type="warning" variant="tonal" density="compact" class="work-plan-file-warning mb-4" data-vibe64-plan-file-warning>
             {{ planFileWarning }}
           </v-alert>

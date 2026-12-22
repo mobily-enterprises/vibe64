@@ -75,7 +75,7 @@ const { workPlanPath } = __testables;
 
 test("working plan pages preserve full Unicode text and reject mixing revisions", async (t) => {
   const f = await fixture(t, undefined, { readyPlan: false });
-  assert.deepEqual(await readWorkPlanPage(f.context), { available: false, current: null, history: [] });
+  assert.deepEqual(await readWorkPlanPage(f.context), { available: false, current: null, history: [], queue: { entries: [], paused: false, reason: "" } });
   const text = `${planDocument()}\n${"🙂 quoted \"text\" ".repeat(2300)}\n  `;
   await mkdir(path.dirname(workPlanPath(f.context)), { recursive: true });
   await publishPlanFixture(f.context, text);

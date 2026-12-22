@@ -862,7 +862,7 @@ identity list. Browser identity exchange and downloads remain UI operations.
 Current-app output discovery uses the same fresh project authority before
 inspecting the selected project or session declaration.
 
-Owns assistant messages to exact or selected sessions in open projects through Main admission, with source attribution, self-delivery rejection and existing access checks.
+Owns assistant messages to exact or selected sessions in open projects through Main admission, with source attribution, self-delivery rejection and existing access checks. A plan never travels as a message: it goes in the other session's plan queue.
 
 Coordinates workspace preparation and Save work using the existing project, session, execution and source owners. Working-session preparation consumes the project-owned connection file under existing source admission; Stack supplies generic development treatment. It retains actor/project admission, provider selection, native conversation bindings, checkpoints, output lifecycle and recovery. JSKIT owns shared native-engine and conversation-runtime behavior; Runtime owns the session store and Git workspace records. Voice transport is a separate subsystem.
 Owns each session's connected repository copies (`connected_copies`, whose
@@ -913,7 +913,13 @@ the person's flag, its phase, why it waits and its one automatic fix, which the
 state upgrade `20261215-plan-on-flag`, `planOnFlagUpgrade.js`, moved every
 earlier record to), the person's Pause and Resume (`controlPlan` in
 `assistantRoutingAdmission.js`), the
-plan's finish (`assistantRoutingPlanFinish.js`: archive, automatic save) and its
+plan's finish (`assistantRoutingPlanFinish.js`: archive, automatic save, then the next queued plan), the plan queue
+(`workPlanQueue.js`, the plans folder's `queue/`: plans waiting after the current one, and whether the queue is paused
+and why; `assistantRoutingPlanQueue.js` puts a plan there with Vibe64's line in the chat and starts the next one
+after a completion that is saved (or archived, with automatic save off), or on Resume queue, on Senior first, as its
+queuer; Stop, Pause, a save that didn't run and the rest pause
+it until the person's Resume queue; `projectPlanQueue.js` queues one in another session of the project and tells the
+session it came from what becomes of it), which the plan view's Queued tab reorders, removes and resumes, and its
 final check after the Review and Deslop (`assistantRoutingPlanChecks.js`; skipped, the plan Done at once, when the
 chat's "Run full test suite after plan" is off; after a failed check, one automatic fix, then one report-only turn). Owns when the project's full
 test suite last passed (`fullTestSuiteRecord.js`, the project's `settings/full-test-suite.json`, written by a passing

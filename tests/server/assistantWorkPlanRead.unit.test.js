@@ -8,7 +8,7 @@ import path from "node:path";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { createService } from "../../packages/vibe64-terminals/src/server/service.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
-import { __testables, planProgressUpgradeChanges } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { __testables, planProgressUpgradeChanges, queueAdd } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 
@@ -29,7 +29,7 @@ test("plan service reads the actual session without AI and preserves private ren
     createSessionStore: async () => store, readCurrentProject: unused, readEnv: unused,
     runInProjectContext: unused, saveEnvUserValues: unused },
     codexTerminalController: { codexAppServerProviderFactory() { assert.fail("Reading a plan must not start AI."); } } }));
-  assert.deepEqual(await service.readSessionWorkPlan(sessionId), { ok: true, sessionId, available: false, current: null, history: [] });
+  assert.deepEqual(await service.readSessionWorkPlan(sessionId), { ok: true, sessionId, available: false, current: null, history: [], queue: { entries: [], paused: false, reason: "" } });
   const context = { runtime, session: await store.readSession(sessionId) };
   const file = workPlanPath(context);
   await mkdir(path.dirname(file), { recursive: true });
@@ -92,7 +92,8 @@ async function archivedPlanFixture(t, sessionId) {
     createSessionStore: async () => store, readCurrentProject: unused, readEnv: unused,
     runInProjectContext: unused, saveEnvUserValues: unused },
     codexTerminalController: { codexAppServerProviderFactory() { assert.fail("Reading a plan must not start AI."); } } }));
-  const file = workPlanPath({ runtime, session: await store.readSession(sessionId) });
+  const context = { runtime, session: await store.readSession(sessionId) };
+  const file = workPlanPath(context);
   const text = "# Keep the tally\nStatus: completed\n- [x] Count\n- [~] Recount\n- [ ] Reset\n";
   // Necessary persisted-format fixture adaptation: explicit offline publication, never a reader backfill.
   for (const patch of planProgressUpgradeChanges([{ name: "current.md", text }])) {
@@ -100,7 +101,7 @@ async function archivedPlanFixture(t, sessionId) {
     if (patch.text !== null) { await mkdir(path.dirname(destination), { recursive: true }); await writeFile(destination, patch.text); }
   }
   await store.writeMetadataValue(sessionId, "assistant_routing_request", JSON.stringify({ schemaVersion: 8, status: "complete", delivery: "accepted" }));
-  return { file, service, text };
+  return { context, file, service, text };
 }
 
 test("plan history reads an archived plan in full once and again only when its files change", async (t) => {
@@ -145,11 +146,28 @@ test("a plan summary read names the current plan, its step and history without t
   // With no record of the AI bringing it up to date (a plan from before that record), it was last updated when saved.
   assert.ok(Number.isFinite(Date.parse(summary.current.updatedAt)), summary.current.updatedAt);
   assert.deepEqual(summary, {
-    ok: true, sessionId, available: true, history: [],
+    ok: true, sessionId, available: true, history: [], queue: { entries: [], paused: false, reason: "" },
     current: { title: "Keep the tally", status: "completed", revision: current.revision, progressRevision: current.progressRevision,
       step: { step: "completed" }, updatedAt: summary.current.updatedAt, updatedHow: "saved" }
   });
   const archived = await service.archiveSessionWorkPlan(sessionId, { expectedRevision: current.revision });
   assert.deepEqual(await service.readSessionWorkPlan(sessionId, { summary: true }),
-    { ok: true, sessionId, available: false, current: null, history: archived.history });
+    { ok: true, sessionId, available: false, current: null, history: archived.history, queue: { entries: [], paused: false, reason: "" } });
+});
+
+test("a plan read shows who queued each plan by name only, and a hand archive names the next queued plan", async (t) => {
+  const sessionId = "plan-queued";
+  const { context, service } = await archivedPlanFixture(t, sessionId);
+  const ada = { id: "user-7", name: "Ada", username: "ada", role: "owner", email: "ada@example.com" };
+  const queuedText = (title) => `# ${title}\n\n- [ ] 1. Part\n  Depends on: none\n  Tests: \`tests/server/a.test.js\`\n`;
+  const { entry } = await queueAdd(context, { text: queuedText("Registers, part 2"), queuedBy: ada });
+  await queueAdd(context, { text: queuedText("Registers, part 3"), queuedBy: ada });
+  const current = await service.readSessionWorkPlan(sessionId);
+  assert.deepEqual(current.queue.entries.map((queued) => [queued.title, queued.queuedBy]),
+    [["Registers, part 2", { id: "user-7", name: "Ada" }], ["Registers, part 3", { id: "user-7", name: "Ada" }]]);
+  assert.deepEqual((await service.readSessionWorkPlan(sessionId, { summary: true })).queue, current.queue);
+  assert.deepEqual((await service.readSessionWorkPlan(sessionId, { queueId: entry.id })).queued.queuedBy, { id: "user-7", name: "Ada" });
+  const archived = await service.archiveSessionWorkPlan(sessionId, { expectedRevision: current.revision });
+  assert.equal(archived.ok, true, archived.error);
+  assert.ok(archived.notice.endsWith(" Next queued: Registers, part 2. Resume queue starts it."), archived.notice);
 });

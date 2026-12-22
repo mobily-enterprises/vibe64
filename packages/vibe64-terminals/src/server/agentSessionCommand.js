@@ -88,7 +88,7 @@ import { handPlanOver, refusedPlanChange } from "./assistantPlanHandoff.js";
 import { handActionOver } from "./assistantActHandoff.js";
 import { commandLineFailure } from "./commandFailure.js";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
-import { NO_CHECK_RUNNER, checkPlanItem } from "./planItemChecks.js";
+import { NO_CHECK_RUNNER, checkPlanItem, refuseStaleChecks } from "./planItemChecks.js";
 import { createPlanCheckRuns } from "./planCheckRuns.js";
 import { createAgentCommandRepeats, createTurnCommandRepeats } from "./agentCommandRepeats.js";
 import { commandDatabaseServerWatch } from "./agentCommandDatabaseServers.js";
@@ -107,6 +107,16 @@ const OUTCOME_FIELDS = Object.freeze({
   fields: ["messageId", "turnId", "stage", "status", "decision", "explanation", "progress", "waitsFor", "expectedRevision", "expectedProgressRevision"],
   required: ["messageId", "turnId", "stage", "decision", "explanation", "progress"]
 });
+
+/**
+ * The plan's Review and Deslop completes it only while each item's recorded pass holds on the code as it is now
+ * (refuseStaleChecks).
+ */
+async function refuseStaleCompletion(context, store, descriptor, sessionId) {
+  const plan = await readWorkPlan(context);
+  const session = async () => ({ ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId });
+  if (plan) await refuseStaleChecks(context, session, plan);
+}
 
 // Every route but run is authorized by the control token rather than the
 // shell-execution token, and hands its command the agent's own fields.
@@ -203,6 +213,42 @@ async function followDeepRunPlan({ passRunPages, notePassRunPage, logger }, sess
   }
 }
 
+/** Without routing's plan queue (a host's command service made without one), plan queue is refused. */
+async function queueNoPlan() {
+  throw vibe64Error("This session keeps no plan queue: nothing changed.", "vibe64_assistant_plan_queue_unavailable");
+}
+
+/**
+ * The plan operations of the running turn's own request, each its routing's: plan start (the person asked in chat to
+ * build the plan: the running turn starts it, as Implement plan would) and plan queue (the turn puts a plan in this
+ * session's queue, or with session in another session's of the project; Vibe64 answers with where it stands and the
+ * line it wrote in the chat).
+ * @param {{ startPlan: Function, queuePlan: Function, queuePlanInSession: Function }} routing
+ * @param {string} sessionId
+ * @param {{ projectSlug: string, actor: object | null }} binding the session's command binding
+ * @param {object | null} request the session's routing request
+ * @param {{ operation: "start" | "queue", text?: string, session?: string }} input the command's input
+ */
+async function runningTurnPlan({ startPlan, queuePlan, queuePlanInSession }, sessionId, binding, request, { operation, ...fields }) {
+  const turn = { messageId: request?.messageId, turnId: request?.turnId };
+  const options = { vibe64User: request?.submittedBy || null };
+  if (operation === "queue") {
+    refuseUnreadFields(fields, { operation: "plan queue", fields: ["text", "session"], required: ["text"] });
+    if (fields.session === undefined) return queuePlan(sessionId, { ...turn, text: fields.text }, options);
+    return queuePlanInSession({
+      projectSlug: binding.projectSlug,
+      address: toText(fields.session),
+      text: fields.text,
+      sourceSession: sessionId,
+      actor: request?.submittedBy || binding.actor || null,
+      turn
+    });
+  }
+  refuseUnreadFields(fields, { operation: "plan start", fields: [] });
+  const started = await startPlan(sessionId, turn, options);
+  return { ...started, message: started.started ? "The plan is Building: start every ready item." : "The plan is running already." };
+}
+
 /** Whether a plan command writes a deep run's plan, whose session's pass-run page then follows it. */
 const deepRunPlanChange = (input) => ["new", "write"].includes(input.operation) && /^\s*Deep run:/mu.test(String(input.text || ""));
 
@@ -218,6 +264,10 @@ const deepRunPlanChange = (input) => ["new", "write"].includes(input.operation) 
  *   action a turn that may only answer or plan was asked for, which routing hands on to a turn that may act
  * @param {(sessionId: string, input: object, options: object) => Promise<object>} dependencies.startPlan Starts the plan
  *   for the running turn the person asked in chat to build it: Building, as Implement plan makes it
+ * @param {(sessionId: string, input: object, options: object) => Promise<object>} [dependencies.queuePlan] Puts the
+ *   running turn's plan in the session's queue (routing's plan queue), answering where it stands and Vibe64's line
+ * @param {(request: object) => Promise<object>} [dependencies.queuePlanInSession] Puts the running turn's plan in
+ *   another session's queue of the project (projectPlanQueue.js), answering as queuePlan does
  * @param {(sessionId: string) => Promise<object>} dependencies.retryWorkspaceSetup
  * @param {(sessionId: string, input: object) => Promise<object>} dependencies.updateSessionWork the session's own Update
  * @param {(sessionId: string, input: object) => Promise<object>} dependencies.saveSessionWork the session's own Save, to
@@ -243,6 +293,8 @@ const deepRunPlanChange = (input) => ["new", "write"].includes(input.operation) 
  * @param {(sourceRoot: string) => Promise<object>} [dependencies.planCheckStack] the Stack's checks; tests give their own
  * @param {(signal: AbortSignal) => Promise<unknown>} [dependencies.planCheckAnswerBy] when plan check answers that its
  *   item's check goes on (planCheckRuns.js); tests give their own
+ * @param {number} [dependencies.planCheckBrowserChecksMs] how long an item's check waits for the runner's
+ *   runsBrowserChecks() (planItemChecks.js); tests give a shorter one
  * @param {import("./agentCommandRepeats.js").NoteAgent} dependencies.noteAgent Vibe64's note to the running Main turn
  * @param {ReturnType<typeof createAgentCommandRepeats>} [dependencies.commandRepeats] each Main turn's repeated commands
  * @param {() => number} [dependencies.now] the clock a command's duration for its repeats is read from
@@ -261,6 +313,8 @@ function createAgentSessionCommandService({
   handPlanToSenior,
   handActionOn,
   startPlan,
+  queuePlan = queueNoPlan,
+  queuePlanInSession = queueNoPlan,
   retryWorkspaceSetup,
   updateSessionWork,
   saveSessionWork,
@@ -279,6 +333,7 @@ function createAgentSessionCommandService({
   checkRunner = NO_CHECK_RUNNER,
   planCheckStack,
   planCheckAnswerBy,
+  planCheckBrowserChecksMs,
   noteAgent,
   commandRepeats = createAgentCommandRepeats(),
   now = Date.now,
@@ -522,7 +577,7 @@ function createAgentSessionCommandService({
   }
 
   async function managePlan(sessionId, input) {
-    return runInSessionProject(sessionId, async ({ store, descriptor }) => {
+    return runInSessionProject(sessionId, async ({ binding, store, descriptor }) => {
       const request = JSON.parse(await store.readMetadataValue(sessionId, "assistant_routing_request") || "null");
       const { operation, ...fields } = input;
       if (operation === "outcome") {
@@ -534,12 +589,9 @@ function createAgentSessionCommandService({
         const handed = await (operation === "act" ? handActionOver : handPlanOver)({ sessionId, request, handPlanToSenior, handActionOn });
         return { ok: true, ...handed };
       }
-      // The person asked in chat to build the plan: the running turn starts it, as Implement plan would.
       const turn = { messageId: request?.messageId, turnId: request?.turnId };
-      if (operation === "start") {
-        refuseUnreadFields(fields, { operation: "plan start", fields: [] });
-        const started = await startPlan(sessionId, turn, { vibe64User: request?.submittedBy || null });
-        return { ...started, message: started.started ? "The plan is Building: start every ready item." : "The plan is running already." };
+      if (["start", "queue"].includes(operation)) {
+        return runningTurnPlan({ startPlan, queuePlan, queuePlanInSession }, sessionId, binding, request, input);
       }
       const role = assistantPlanRole(request);
       const context = { runtime: { store }, session: { sessionId } };
@@ -547,7 +599,6 @@ function createAgentSessionCommandService({
       if (operation === "check") {
         refuseUnreadFields(fields, { operation: "plan check", fields: ["item"] });
         const session = { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId };
-        const stack = planCheckStack ? { stack: planCheckStack } : {};
         // The check goes on without its caller, which waits for it only until its answer time (planCheckRuns.js).
         const checked = await planChecks.check({
           key: `${store.paths(sessionId).sessionRoot}\0${input.item}`,
@@ -555,7 +606,9 @@ function createAgentSessionCommandService({
           item: input.item,
           runner: checkRunner,
           async start(runner) {
-            const ended = await checkPlanItem(context, session, input.item, { runner, ...stack });
+            // Tests' own Stack and wait; undefined ones take checkPlanItem's.
+            const given = { stack: planCheckStack, browserChecksMs: planCheckBrowserChecksMs };
+            const ended = await checkPlanItem(context, session, input.item, { runner, ...given });
             await publishSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: "" } });
             return ended;
           }
@@ -573,13 +626,12 @@ function createAgentSessionCommandService({
       // start makes it: the backstop for a turn the person asked in chat that did not start it (whs2, 11 Dec 2026: "Plan
       // ready: 1 of 18 built" while its turn built Plan B).
       const builtBefore = operation === "write" ? builtItems(await readWorkPlan(context).catch(() => null)) : null;
+      if (operation === "complete" && role === "review") await refuseStaleCompletion(context, store, descriptor, sessionId);
       let result;
       try {
         // The AI's change records the session's source as it is now: the plan view counts the files changed since.
         result = await manageWorkPlan(context, input, role, {
-          sourceState: () => sessionSourceState(store, sessionId, descriptor),
-          agent: true,
-          deepRun
+          sourceState: () => sessionSourceState(store, sessionId, descriptor), agent: true, deepRun
         });
       } catch (error) {
         throw await refusedPlanChange({ sessionId, request, input, error, handPlanToSenior, logger });

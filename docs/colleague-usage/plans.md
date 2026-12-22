@@ -17,6 +17,8 @@ Senior checks whether there is a current plan first. If there is, say whether to
 update it or archive it and start another. If your request does not make that
 choice clear, Senior asks before replacing it. An explicit instruction to archive
 and replace the plan already authorizes that choice; the archive stays in History.
+While a plan is building, checking or waiting, a new plan is queued after it
+(see **Queue plans**).
 Senior confirms creation or updates after the plan helper has saved the result.
 
 Both direct Senior and Junior receive the plan format and command instructions.
@@ -52,6 +54,117 @@ the implementation is its **Review and Deslop** (see [Follow a plan's
 steps](plan-steps.md#a-plans-steps)); run any other pass from
 [Passes](passes.md) as a request of its own.
 
+Senior gives each item one behaviour a test can check whole, splitting an item
+whose parts need different tests, and a test of code that reads stored records
+includes records shaped as earlier releases stored them.
+
+## Queue plans
+
+Ask for a plan while another is being built, checked or waiting for you, and
+Senior doesn't replace the building plan: it puts the new one in the session's
+**plan queue**. Vibe64 itself answers in the chat with where it stands, for
+example **Queued 2nd, after Registers made simple**. When nothing is current and
+no other plan is queued, the line says **Queued: <title> starts now.** and it
+starts at once;
+when the current plan still waits for **Implement plan**, the line says the
+queue waits for it. The AI repeats only that line: it never promises that
+something "starts next".
+
+Vibe64 refuses to queue a plan with ticked items or **Checked** lines, since a
+queued plan is built and proven only once it starts, and a deep run, which you
+start once nothing is building. Only the person who may start work in Main
+chat (the workspace owner, or a learner in their own practice project) can
+queue, and only from their own request: never from another session's message
+or Colleague's. Anyone else gets **Only <owner> can queue plans in <session>**,
+also in their own session, and nothing is queued.
+
+To give a plan to another session of the same project, ask for it by that
+session's name (“queue this plan in new owners jobs”). The plan goes in that
+session's queue, not in a message or a Project Dropzone file: its AI gets no
+message. That session's chat shows Vibe64's line, such as **Queued 2nd, after
+…**, and yours shows the same line beginning **In new owners jobs:**. The same
+rule applies there: only the person who may start work in that session's main
+chat can queue in it.
+
+A queued plan starts by itself once the plan before it is completed by its
+Review and Deslop and saved (or archived, with **Automatically save changes**
+off), when you select **Resume queue**, or at once when nothing is current and
+it is the only queued plan. It
+starts only when no plan is current, or the current plan is completed and
+nothing about it still waits. It runs as the person who queued it, after Vibe64
+checks they still have access. Its first turn is Senior's (also in a Junior
+chat): it compares each item with the code as it is now and notes in Progress
+what is already built, without changing the agreed items or the application's
+files, and it
+can't complete the plan; then the plan is built as **Implement plan** builds
+it. Queued plans start only in Main chat, in **Auto**, **Senior** or
+**Junior**; a temporary chat says **Queued plans start in the main chat only.**
+
+While plans wait in it, the queue **pauses**, and nothing queued starts, when:
+
+- you **Stop** or **Pause** the plan, or the application, its shutdown or the
+  time limit stops it;
+- the automatic save fails, or waits for another plan;
+- a turn was running when the plan was saved, archived or queued;
+- a goal is running;
+- the chat's mode is **Custom**;
+- the next plan can't start: the person who queued it no longer has access, or
+  it was refused for another reason (**<title> couldn't start: …**), its first
+  turn included;
+- the queue's state can't be read.
+
+Its reason shows in the **Queued** tab. **Pause** pauses the queue, and the
+plan's own **Resume** leaves the queue paused, so only **Resume queue** resumes
+it. Archiving a plan by hand neither starts nor pauses the queue: its notice
+names the next queued plan, which you start with **Resume queue** (queueing
+another plan doesn't start it). If you **Pause** a plan that started at once,
+it waits for its own **Resume**.
+
+The session a plan was queued from gets a line of Vibe64's, naming the session
+it is in, when that plan starts, is completed (and saved, archived, or not
+saved and why), pauses (and why, including that it couldn't start or that its
+queuer no longer has access), is removed or is archived by hand (and by whom).
+
+### See, reorder, remove and resume the queue
+
+1. Open the plan with the document icon beside the usage percentage. When the
+   queue has plans, the plan line above the message box ends with **Next:
+   <title>**, or **Next: <title> (paused)** while the queue is paused; with no
+   current plan it shows that alone, as **Next: <title> · Resume queue starts
+   it** when the queue isn't paused.
+2. Select **Queued**. Each queued plan shows its title, **queued by <name>**
+   with how long ago, and **from <session>** when another session queued it, in
+   the order they start. An empty queue says **No queued plans**. If the queue
+   can't be read, the tab says why (select **Retry**); the rest of the plan
+   view, and **Stop**, work as usual.
+3. Select the eye button to **Read** a queued plan (read-only, like an archived
+   one); **Queued plans** returns to the list. On a phone, **Read** is the first
+   item of the plan's ⋮ menu; someone who can't change the queue taps the plan
+   itself.
+4. Select the up or down arrow to move a plan one place; the first can't move
+   up and the last can't move down. On a phone, **Move up** and **Move down**
+   are in the plan's ⋮ menu.
+5. Select the bin button (on a phone, **Remove** in the plan's ⋮ menu) to
+   remove a plan, then confirm **Remove** in **Remove queued plan?**. It will
+   not start; when another session queued it, that session is told who removed
+   it. **Cancel** keeps it. Removing the last queued plan also ends a pause.
+6. When the queue is paused, a warning says **The queue is paused** with the
+   reason. When plans wait and no plan is current (after you archive a plan by
+   hand, say), the tab says **Nothing is building**. Either way select **Resume
+   queue** (it says **Resuming…** meanwhile): with nothing current, the first
+   queued plan starts now; beside a current plan, the queue only runs again and
+   starts once that plan is finished. Resume queue never resumes a paused
+   plan: that is the plan's own **Resume**. While a request of the chat is under
+   way, Resume queue is refused, saying to try once it ends. A paused queue with
+   no plans shows nothing.
+
+Only the person who may start work in Main chat (the workspace owner, or a
+learner in their own practice project) moves, removes or resumes queued plans:
+only they see those controls. Others see the list and can read each plan;
+Colleague and coding assistants can read the queue but not change it. Colleague
+can open the **Plan and history** dialog for you to do it, also when the session
+has only queued plans.
+
 ## Read the current plan
 
 1. Select the document icon beside the usage percentage inside the chat composer.
@@ -83,8 +196,9 @@ or guesses how to divide its content.
 The same controls appear on desktop and mobile. The dialog fits the viewport and
 keeps its dimensions when you change views. Select **Close plan** to return to chat.
 The icon remains available after completion and when only archived plans remain.
-When there is no current plan, the icon opens **History** directly.
-There is no icon when the session has neither a current plan nor history.
+When there is no current plan, the icon opens **History** directly, or
+**Queued** when there is no history and plans are queued. There is no icon when
+the session has no current plan, no history and no queued plans.
 
 ### Checklist marks and item statuses
 
@@ -138,10 +252,29 @@ item, the item stays **Built** and says why and how to fix it, for example:
   run: declare the runner's own command for named files under the Stack's
   `## Test files`;
 - this host runs no checks for Vibe64 (a host provides them as described in
-  [the host check runner contract](../host-check-runner-contract.md)).
+  [the host check runner contract](../host-check-runner-contract.md));
+- a test is a browser spec of one of the Stack's `## Browser suites`, and
+  either no part of the Verification runs that suite or the host can't run
+  browser checks (on a host with test machines, it can): run the spec with
+  `vibe64-helper playwright`, see it fail without the change, and full-tick the
+  item with a Checked line saying how it was proven. Where both hold, the spec
+  runs like any other test, through the part that runs its suite, and an item
+  of specs and other tests runs each through its own part.
 
 A check that already passed on the same code (with the same installed
-dependencies and Development Env) is not run again. An item's check that failed
+dependencies and Development Env) is not run again. A pass counts only for the
+code it ran on: when the code changes after an item is proven (the review's
+fixes, Deslop), Vibe64 refuses to take the plan as finished, or to complete it,
+until those items are checked again, naming them and why (**Items 3, 7 passed
+on code that has changed since; item 5 failed its last check: run
+vibe64-helper plan check --item N for each, then report again.**). It also
+names an item whose title or Tests line changed since its check. A Checked line by hand excuses only an item whose
+check ran nothing. When Vibe64 can't read the session's code to tell, it
+refuses too, saying so. Their ticks stay as they are. Checking such an item
+again runs only the run on the current code while the plan's starting commit,
+the item's test files, the Stack, the dependencies (each `package.json` and
+lockfile) and the connected copies' starting commits are as they were: the
+earlier run before the change still counts. An item's check that failed
 runs only the files that failed when it runs again, saying so; once those pass,
 the next check of the item runs all its files once, and the plan's final check
 runs everything. A refactor item needs no tests of its own; the plan's full run
@@ -254,8 +387,8 @@ update the plan first; writing Progress alone doesn't count.
 
 Only proven items go to Review and Deslop. The implementing turn reports the
 plan finished once every item is proven (`- [x]`); Vibe64 refuses that report
-while an item is still not built or only built, naming each, and the turn goes
-on proving them. The bar then reads, for example, **Plan: working · 5 of 5
+while an item is still not built or only built, or its recorded check doesn't
+prove it on the code as it is now, naming each, and the turn goes on proving them. The bar then reads, for example, **Plan: working · 5 of 5
 built, 3 proven**. A plan that was already in its Review and Deslop with items
 only built when this rule came goes back to them the same way: your next
 message (or **Resume**) starts the implementing turn, which hears that the
@@ -355,11 +488,19 @@ Vibe64 say so too. See [Follow a plan's steps](plan-steps.md#the-next-step-above
 
 A plan is completed only when every item is proven and no question is open,
 and only by its Review and Deslop, the one Senior turn Vibe64 starts once the
-implementing turn reports every item proven. Junior and Custom never complete a
+implementing turn reports every item proven. The review writes in Progress,
+under **Item coverage**, one line for every item (lines inside a code block
+don't count), naming the test and assertion
+(or the proof by hand) that checks each part of the item's wording, and fixes
+any part nothing checks. Vibe64 refuses to complete the plan while an item has
+no such line, naming the items; a deep run's plan, proven by the reads Vibe64
+records, needs none. Junior and Custom never complete a
 plan themselves. Vibe64 then moves that exact Plan and Progress pair into
 History. Chat shows **Completed plan archived** with **View plan history**,
 which opens this session's existing viewer. The plan icon remains available and
-opens History when there is no current plan. With **Automatically save
+opens History when there is no current plan. Once the plan is saved (or
+archived, with automatic save off), the next queued plan starts (see [Queue
+plans](#queue-plans)). With **Automatically save
 changes** on (the default; see [Choose what happens once work is
 finished](chat-settings.md)), Vibe64 then runs the ordinary **Save** once and
 notes the result in chat. When you stop the review or it needs you, the plan
@@ -381,8 +522,8 @@ inspect Current plan and History before retrying Archive. Older completed plans
 are not moved retroactively just by opening or restoring a session.
 
 Discussing a new plan leaves the current one untouched. After successful automatic
-archival, there is no current plan to replace. Otherwise, explicitly choose an
-update or archive-and-replace; Senior asks if that choice is unclear.
+archival, there is no current plan to replace. Otherwise, explicitly choose an update or archive-and-replace; Senior asks if
+that choice is unclear.
 
 ## Archive the current plan manually
 

@@ -12,7 +12,16 @@ import {
   PLAN_ITEMS_TOGETHER,
   assistantPlanReviewMessage
 } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { STATE_KEY, failure, usesWorkPlan, followupConversation, runsFullTestSuite, steeringLine } from "./assistantRoutingRequests.js";
+import {
+  QUEUED_START_STAGE,
+  STATE_KEY,
+  failure,
+  usesWorkPlan,
+  followupConversation,
+  runsFullTestSuite,
+  steeringLine
+} from "./assistantRoutingRequests.js";
+import { QUEUED_START_INSTRUCTIONS } from "./assistantWorkPlanInstructions.js";
 import { ACCOUNT_REFUSALS } from "./turnInterruptions.js";
 import { planReviewRequests } from "./planPasses.js";
 import { ASSISTANT_PLAN_CHANGE_MESSAGE, ASSISTANT_PLAN_HANDOFF_MESSAGE } from "./assistantPlanHandoff.js";
@@ -276,7 +285,9 @@ function createAssistantRoutingRecords({
    * The request's next automatic turn: the plan's Review and Deslop sends Genesis's requests for Review and Deslop over
    * the plan's changes as the message's last paragraphs (planReviewMessage); Senior's planning turn after a plan
    * handoff writes the plan from the request and the conversation; the acting turn after an act handoff does what the
-   * person asked, from the request and the conversation; every other stage continues the request's own work.
+   * person asked, from the request and the conversation; the Senior turn that starts the next queued plan compares it
+   * with the code first (QUEUED_START_INSTRUCTIONS), with no earlier outcome to tell until it reports one; every other
+   * stage continues the request's own work.
    */
   async function prepareFollowup(context, state, stage, { resumeNote = "" } = {}) {
     state.stage = stage;
@@ -296,13 +307,18 @@ function createAssistantRoutingRecords({
     }
     if (handoff) lead = handoff.implementing ? ASSISTANT_PLAN_CHANGE_MESSAGE : ASSISTANT_PLAN_HANDOFF_MESSAGE;
     if (acting) lead = ASSISTANT_ACT_HANDOFF_MESSAGE;
+    const queued = stage === QUEUED_START_STAGE;
+    if (queued) {
+      displayMessage = "Senior compares the queued plan with the code.";
+      lead = QUEUED_START_INSTRUCTIONS;
+    }
     let previous = `Previous outcome: ${state.outcome?.explanation || "The previous turn was interrupted or ended without a valid outcome."}`;
     if (handoff) previous = `The previous turn (${assistantModeLabel(handoff.role)}) handed this request to Senior and wrote no plan.`;
     if (acting) {
       previous = `The previous turn (${assistantModeLabel(acting.role)}) could only ${acting.reason === "planning" ? "plan" : "answer"} ` +
         "and handed this request on without acting.";
     }
-    const told = [`Original request: ${state.input.message}`, steeringLine(state.steering), previous];
+    const told = [`Original request: ${state.input.message}`, steeringLine(state.steering), ...(queued && !state.outcome ? [] : [previous])];
     // The plan's Review and Deslop ends with Genesis's two requests, where Genesis recognises each run.
     const message = planReview ? [...told, await planReviewMessage(context)].join("\n\n") : [lead, ...told].join("\n\n");
     state.followup = {

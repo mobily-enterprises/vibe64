@@ -24,6 +24,7 @@ import {
   assistantWholeChecksInstructions
 } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import {
+  QUEUED_START_STAGE,
   failure,
   activeMessage,
   withSelection,
@@ -293,7 +294,7 @@ function createAssistantRoutingDelivery({
       const startNote = state.planInvolved === true ? workPlanStartNote(step) : "";
       if (startNote) request = `[Vibe64: ${startNote}]\n\n${request}`;
     }
-    let intent = taskPurpose || (state.stage === "review" ? "review" : state.mode === "auto" ? state.reason : "");
+    let intent = taskPurpose || (["review", QUEUED_START_STAGE].includes(state.stage) ? state.stage : state.mode === "auto" ? state.reason : "");
     if (checks) intent = "checks";
     // A workflow turn's outcome instructions follow its request, except where Genesis's requests must stay the
     // message's last paragraphs: the whole-project checks carry their own, and the plan's Review and Deslop gets them

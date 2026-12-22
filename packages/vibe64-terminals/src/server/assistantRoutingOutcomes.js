@@ -12,10 +12,21 @@ import {
   assistantReplyAsksPerson,
   latestAssistantQuestionsAwaitingUserReply
 } from "@local/vibe64-runtime/shared/conversationQuestions";
-import { read, endWithPlan, failure, activeMessage, receiptTurnId, worksPlan, savesAutomatically, usesWorkPlan } from "./assistantRoutingRequests.js";
+import {
+  QUEUED_START_STAGE,
+  read,
+  endWithPlan,
+  failure,
+  activeMessage,
+  receiptTurnId,
+  worksPlan,
+  savesAutomatically,
+  usesWorkPlan
+} from "./assistantRoutingRequests.js";
+import { queuedPlanBuilds } from "./assistantRoutingPlanQueue.js";
 import { createAssistantRoutingHandoffs } from "./assistantRoutingHandoffs.js";
 import { createAssistantRoutingInterruptions } from "./assistantRoutingInterruptions.js";
-import { NO_CHECK_RUNNER } from "./planItemChecks.js";
+import { NO_CHECK_RUNNER, refuseStaleChecks } from "./planItemChecks.js";
 import { restartResumes } from "./turnInterruptions.js";
 import { checkingNow, createAssistantRoutingPlanChecks } from "./assistantRoutingPlanChecks.js";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
@@ -113,6 +124,28 @@ function unfinishedPlanRefusal(step) {
 }
 
 /**
+ * A refused automatic step (the request's next turn): the request ends with why, and nothing starts it by itself
+ * later; where its message may have left, its delivery stays uncertain for Check delivery, which never sends it twice.
+ * @param {{ save: Function }} records
+ */
+async function settleRefused(records, context, state, error) {
+  state.status = "complete";
+  state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
+  state.error = error.message;
+  await records.save(context, state);
+}
+
+/**
+ * Finished work is saved when the chat's Automatically save changes is on now; Save itself runs after the lock, and
+ * waits while a plan in the session is Checking, waiting or paused (planFinish.saveFinished). A plan archived as the
+ * work finished (`planFinished`, its title `planTitle`) is followed by the plan queue there, saved or not.
+ */
+function saveAfter(context, state, planFinished = false, planTitle = "") {
+  const save = savesAutomatically(context.session.metadata);
+  return save || planFinished ? { context, state, save, planFinished, planTitle } : null;
+}
+
+/**
  * Refuses the outcome of an implementation turn on the active plan that changed the session's files and moved no item:
  * its items' marks, State and Checked lines (workPlanItemsKey) are as the turn found them, and a file's content changed
  * since (turnChangedFiles), against what the turn recorded when it started (`planTurn`, assistantRoutingDelivery). A
@@ -175,6 +208,11 @@ async function refuseWholeSuiteRun(context, state, { involvesPlan, planReview, p
  * @param {{ decision: string }} input the reported outcome
  */
 function refusePlanningOutcome(state, input) {
+  // The queued plan's first turn compares it with the code: it hands on to building it, or waits for the person.
+  if (state.stage === QUEUED_START_STAGE && input.decision === "complete") {
+    throw failure("A queued plan's first turn completes nothing: report handoff with the plan's revisions to build it, or ask " +
+      "the person a numbered question and report wait.", "vibe64_assistant_workflow_queued_start_complete");
+  }
   if (state.stage !== "planning" || input.decision !== "handoff") return;
   throw failure("Planning alone does not authorise implementation.", "vibe64_assistant_workflow_planning_outcome_refused");
 }
@@ -330,6 +368,8 @@ function keptSteeredReport(state, run, works) {
  * @param {{ start: Function, wholeSuiteRuns: Function }} dependencies.turnShellRuns what a turn ran in the shell
  * @param {import("./types.js").CheckRunner | null} dependencies.checkRunner the host's check runner, which runs the plan's
  *   final check; null: an AI turn runs it
+ * @param {(context: object, state: object) => Promise<void>} [dependencies.continueQueuedStart] the plan queue's start of
+ *   a queued plan's first turn once the turn that queued it ends (assistantRoutingPlanQueue.js)
  */
 function createAssistantRoutingOutcomes({
   routingState,
@@ -344,7 +384,8 @@ function createAssistantRoutingOutcomes({
   serverRun,
   logger,
   turnShellRuns,
-  checkRunner = NO_CHECK_RUNNER
+  checkRunner = NO_CHECK_RUNNER,
+  continueQueuedStart
 }) {
   /**
    * The lock for what follows a Main chat turn, which is never lost to a busy lock, whoever holds it: it queues again
@@ -363,23 +404,22 @@ function createAssistantRoutingOutcomes({
     }
   }
 
-  /**
-   * A refused automatic step (the request's next turn): the request ends with why, and nothing starts it by itself
-   * later; where its message may have left, its delivery stays uncertain for Check delivery, which never sends it twice.
-   */
-  async function settleRefusedStep(context, state, error) {
-    state.status = "complete";
-    state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
-    state.error = error.message;
-    await records.save(context, state);
-  }
+  const settleRefusedStep = (context, state, error) => settleRefused(records, context, state, error);
 
   // What follows a turn an interruption ended: its red entry, then its resume after an orderly restart, or its end with
   // the reason, a plan waiting for the person (assistantRoutingInterruptions.js).
   const interruptions = createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger });
   const { interruptionOf, afterInterruption, resumeUnsent, stopUnrecovered } = interruptions;
   // A turn's request handed on to the turn that may do it (assistantRoutingHandoffs.js).
-  const handoffs = createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAfterWrites, settleRefusedStep, serverRun });
+  const handoffs = createAssistantRoutingHandoffs({
+    records,
+    delivery,
+    agent,
+    exclusiveAfterWrites,
+    settleRefusedStep,
+    serverRun,
+    continueQueuedStart
+  });
   // The plan's final check, Checking, and the wait for the person that ends a plan's request (assistantRoutingPlanChecks.js).
   const planChecks = createAssistantRoutingPlanChecks({
     records,
@@ -449,9 +489,10 @@ function createAssistantRoutingOutcomes({
           throw failure("Only the plan's Review and Deslop completes a plan: leave it active and report handoff once its work is finished.", "vibe64_assistant_workflow_plan_handoff_required");
         }
       }
-      // The server, not the marks alone, decides that a plan is finished: every item proven when its turn reports it.
+      // The server, not the marks alone, decides that a plan is finished: every item proven, on the code as it is now.
       const open = finishReport ? workPlanStep(plan) : null;
       if (open?.step === "implementation") throw unfinishedPlanRefusal(open);
+      if (finishReport) await refuseStaleChecks(context, context.session, plan);
       await refuseUnmovedPlan(context, state, { involvesPlan, planReview, decision, plan });
       await refuseWholeSuiteRun(context, state, { involvesPlan, planReview, plan }, { turnShellRuns, records });
       // The plan's Review and Deslop is Done once the plan is completed: every item proven, then completed with the plan
@@ -493,15 +534,6 @@ function createAssistantRoutingOutcomes({
       await records.save(context, state);
       return { ok: true, outcome: state.outcome };
     });
-  }
-
-  /**
-   * Finished work is saved when the chat's Automatically save changes is on
-   * now; Save itself runs after the lock, and waits while a plan in the session
-   * is Checking, waiting or paused (planFinish.saveFinished).
-   */
-  function saveAfter(context, state) {
-    return savesAutomatically(context.session.metadata) ? { context, state, save: true } : null;
   }
 
   /**
@@ -701,14 +733,14 @@ function createAssistantRoutingOutcomes({
       if (outcome.decision === "complete") {
         // A plan found completed but not archived (an earlier archive failed) is archived at once, and the request ends
         // with it: only the plan's Review and Deslop completes a plan (vibe64_work_plan_review_completes).
-        if (plan?.status === "completed") {
-          if (!await planFinish.archiveCompletedPlan(context, state, plan)) return;
-          endWithPlan(state);
-        }
+        const archives = plan?.status === "completed";
+        if (archives && !await planFinish.archiveCompletedPlan(context, state, plan)) return;
+        if (archives) endWithPlan(state);
         state.status = "complete";
         await records.save(context, state);
-        // A finished review is saved last; an answer or work that changed no files is not.
-        if (state.stage === "review") completed = await saveAfter(context, state);
+        // A finished review is saved last; an answer or work that changed no files is not. A plan archived here is
+        // finished as finishPlan finishes one, whatever the stage: saved, and followed by the plan queue.
+        if (state.stage === "review" || archives) completed = saveAfter(context, state, archives, plan?.title);
         return;
       }
       // The AI reported it waits, asking nothing (a question waits above): the plan waits for what the report names, in
@@ -755,6 +787,10 @@ function createAssistantRoutingOutcomes({
         // Senior saved a change to the plan being implemented: the implementation goes on, Junior's in Auto.
         nextStage = "implementation";
         Object.assign(state, { resolvedMode: "junior", reason: "implementation", workflow: true, review: true, planInvolved: true });
+      } else if (outcome.decision === "handoff" && state.stage === QUEUED_START_STAGE) {
+        // The queued plan's first turn compared it with the code: it is built as Implement plan builds a plan.
+        nextStage = "implementation";
+        Object.assign(state, queuedPlanBuilds(state));
       } else if (outcome.decision === "handoff" && assistantRunsPlanReview(state)) {
         // The plan's Review and Deslop is the one review that sends rework back: to implementation, Junior's in Auto,
         // the same agent's otherwise.
@@ -928,7 +964,9 @@ function createAssistantRoutingOutcomes({
     reconcile,
     stopUnrecovered,
     beginPlanCheck: planChecks.beginPlanCheck,
-    startPlanCheck: planChecks.startPlanCheck
+    startPlanCheck: planChecks.startPlanCheck,
+    refusedStep: planChecks.refusedStep,
+    exclusiveAtTurnEnd
   });
 }
 

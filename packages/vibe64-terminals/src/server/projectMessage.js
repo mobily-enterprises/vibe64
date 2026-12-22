@@ -2,6 +2,7 @@ import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server";
 import { sessionIsClosing } from "@local/vibe64-runtime/server/sessionLifecycle";
+import { writeSessionSystemTurn } from "./sessionSystemTurn.js";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 /** @typedef {import("@local/vibe64-runtime/server/runtime").Vibe64SessionRuntime} Vibe64SessionRuntime */
@@ -191,51 +192,27 @@ async function sendProjectMessage(input, { project, authorize, assertOpen, prepa
       messageId: input.messageId,
       body: input.message
     };
-    async function writeReceipt(status, error = "") {
-      return project.runInProjectContext(input.sourceProject, async () => {
-        const store = await project.createSessionStore({ sessionId: input.sourceSession });
-        const noticeId = `project-message:${receipt.projectSlug}:${receipt.sessionId}:${input.messageId}`;
-        const turn = await store.conversationStorage.write(input.sourceSession, async (transaction) => {
-          // The notice's own turn, found by its id. A notice in a hidden turn is looked for again among the visible
-          // ones, newest first: only a historical rewind leaves one.
-          let previous;
-          const noticeTurnId = await transaction.findMessageTurnId(noticeId);
-          if (noticeTurnId) {
-            const candidate = await transaction.readTurn(noticeTurnId);
-            if (candidate?.system?.messageId === noticeId) previous = candidate;
-          } else if (await transaction.hasMessage(noticeId)) {
-            for (const id of (await transaction.listTurnIds()).reverse()) {
-              const candidate = await transaction.readTurn(id);
-              if (candidate?.system?.messageId === noticeId) {
-                previous = candidate;
-                break;
-              }
-            }
-          }
-          if (previous && previous.metadata?.projectMessage?.body !== input.message) {
-            throw vibe64Error(
-              "This project message ID already identifies different text. Use a new ID.",
-              "vibe64_project_message_id_reused"
-            );
-          }
-          if (previous && (status === "accepted" || previous.metadata?.projectMessage?.status === "delivered")) return null;
-          const id = previous?.turnId || await transaction.nextTurnId();
-          await transaction.appendMessage(id, {
-            role: "system",
-            messageId: noticeId,
-            at: previous?.system?.at || new Date().toISOString(),
-            text: `Message to ${receipt.projectSlug}: ${status}${error ? ` — ${error}` : ""}\n\n${input.message}`,
-            turnMetadata: { projectMessage: { ...projectMessage, direction: "sent", status, error } }
-          });
-          return transaction.readTurn(id);
-        });
-        if (turn) {
-          await publish(input.sourceSession, {
-            reason: "project-message-changed",
-            payload: { conversationLogPatch: { type: "upsert-turn", turn } }
-          }).catch(publishError => reportFailure(publishError, receipt));
+    function writeReceipt(status, error = "") {
+      return writeSessionSystemTurn({ project, publish }, {
+        projectSlug: input.sourceProject,
+        sessionId: input.sourceSession,
+        messageId: `project-message:${receipt.projectSlug}:${receipt.sessionId}:${input.messageId}`,
+        reason: "project-message-changed",
+        vibe64User: actor,
+        onPublishFailure: (publishError) => reportFailure(publishError, receipt)
+      }, (previous) => {
+        if (previous && previous.metadata?.projectMessage?.body !== input.message) {
+          throw vibe64Error(
+            "This project message ID already identifies different text. Use a new ID.",
+            "vibe64_project_message_id_reused"
+          );
         }
-      }, { vibe64User: actor });
+        if (previous && (status === "accepted" || previous.metadata?.projectMessage?.status === "delivered")) return null;
+        return {
+          text: `Message to ${receipt.projectSlug}: ${status}${error ? ` — ${error}` : ""}\n\n${input.message}`,
+          turnMetadata: { projectMessage: { ...projectMessage, direction: "sent", status, error } }
+        };
+      });
     }
     await writeReceipt("accepted");
     // The ordinary delivery owner still handles routing, steering and duplicate
@@ -331,4 +308,4 @@ async function readProjectPreview(input, { project, authorize, assertOpen, launc
   }, { vibe64User: actor });
 }
 
-export { listProjectSessions, readProjectPreview, sendProjectMessage };
+export { addressedSession, listProjectSessions, readProjectPreview, sendProjectMessage, sessionReceivesMessages };

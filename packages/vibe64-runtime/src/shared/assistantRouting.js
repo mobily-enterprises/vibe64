@@ -482,6 +482,11 @@ function assistantModePrompt(mode, message, options = {}) {
         "If the latest message also asks you to act beyond the plan (it accepts your own offer or recommendation to act, or it authorises or asks for an action, implementing the plan included), save the plan change it asks for first, then run vibe64-helper plan act instead of reporting an outcome, and end your turn with one short line saying the work starts now: Vibe64 continues this request in a turn that may act, without the person asking again. " +
         "Agreeing to make or change a plan never asks you to act.";
       break;
+    // The Senior turn that starts the next queued plan: it compares the plan with the code before anything is built.
+    case "queued-start":
+      instruction = "Compare the queued plan with the code as it is now, as this request says, and record in Progress what is " +
+        "already built. Do not change application files in this turn: building starts in the next turn.";
+      break;
     case "implementation":
       instruction = direct +
         " Implement the requested work, including any explicitly requested planning changes within your role's authority. " +
@@ -498,9 +503,10 @@ function assistantModePrompt(mode, message, options = {}) {
   if (!planInstructions && intent !== "conversation") {
     planInstructions = "This direct request is independent of the current Auto plan unless the user explicitly refers to it. Senior may use vibe64-helper plan to manage it; Junior may update Progress and existing checklist ticks after reading both documents, never change scope or mark the plan completed.";
   }
-  // Reviews, passes and the whole-project checks are Senior's own turns, and conversation and planning implement nothing.
+  // Reviews, passes and the whole-project checks are Senior's own turns, and conversation, planning and a queued plan's
+  // start implement nothing.
   const seniorTurns = ["review", "deslop", "ui_pass", "pass", "checks"];
-  if (![...seniorTurns, "conversation", "planning"].includes(intent) && !seniorTurns.includes(mode)) {
+  if (![...seniorTurns, "conversation", "planning", "queued-start"].includes(intent) && !seniorTurns.includes(mode)) {
     instruction += " When the requested feature is implemented, its required runtime resources are prepared and Preview is responding, promptly tell the user: Ready to try—give it a spin. Verification is still running. Do not claim full completion before verification, and do not wait for the user to test before continuing your checks. If Preview is unavailable, report that instead of inviting the user to try it.";
     instruction += browserReview
       ? " A separate Senior review owns in-depth browser testing and visual inspection. Do not run those checks in this implementation turn. Run relevant focused code tests and basic smoke checks: confirm server startup, relevant routes and API responses, and if needed make a brief managed-browser check that the changed page renders and its main control is present. Leave full end-to-end browser suites, multi-step user journeys and visual inspection to Senior; do not expand the smoke check into those checks. Prepare the app and report exact checks, remaining gaps and browser acceptance cases to Senior; browser verification pending is an expected handoff, not an implementation blocker. Tell the user that Senior will perform the remaining browser checks."
@@ -601,6 +607,8 @@ function assistantRoutingOutcomeNotice(request) {
     handoff = "Work finished.";
   } else if (request.outcome.stage === "planning") {
     handoff = "Plan changed. Implementation continues.";
+  } else if (request.outcome.stage === "queued-start") {
+    handoff = "The queued plan is checked against the code. Building starts.";
   } else if (request.stage === "review") {
     handoff = "Plan finished: Review and Deslop.";
   }

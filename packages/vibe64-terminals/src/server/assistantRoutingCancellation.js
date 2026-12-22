@@ -16,6 +16,7 @@ import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { conversationStopFields } from "./conversationStop.js";
 import { planWaiting } from "../shared/planState.js";
+import { stoppedPlanDoing } from "./assistantRoutingPlanQueue.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -74,6 +75,8 @@ function markStopped(state, stoppedBy) {
  * @param {(sessionId: string, context: object) => Promise<object>} dependencies.interrupt
  * @param {typeof import("./assistantChangeover.js").discardAssistantChangeoverMessage} dependencies.discardPending
  * @param {import("./types.js").WritesWhileAssistantWorks} dependencies.writesWhileAssistantWorks
+ * @param {(context: object, doing: string) => Promise<unknown>} [dependencies.pausePlanQueue] pauses the chat's plan
+ *   queue for what was done to its plan ("Ana stopped"), when a plan waits in it (assistantRoutingPlanQueue.js)
  */
 function createAssistantRoutingCancellation({
   routingState,
@@ -86,7 +89,8 @@ function createAssistantRoutingCancellation({
   interrupt,
   discardPending,
   writesWhileAssistantWorks,
-  logger
+  logger,
+  pausePlanQueue = doNothing
 }) {
   /**
    * Whether the only work running for the request is the plan's final check on the host's runner, which no AI turn
@@ -158,6 +162,8 @@ function createAssistantRoutingCancellation({
         const works = await worksPlan(context, state);
         const checkRuns = records.checkRunning(context);
         const stoppedPlan = (works || checkRuns) && await records.waitForPerson(context, stoppedWaiting(checkRuns));
+        // Nothing queued starts after a plan the person stopped until they resume the queue.
+        if (works || checkRuns) await pausePlanQueue(context, stoppedPlanDoing(state.stoppedBy));
         if (works) endWithPlan(state);
         await records.save(context, state);
         if (!task && state.helper) {
@@ -274,6 +280,7 @@ function createAssistantRoutingCancellation({
     await records.announce(context, state);
     const checkRuns = records.checkRunning(context);
     const stoppedPlan = (bound || checkRuns) && await records.waitForPerson(context, stoppedWaiting(checkRuns));
+    if (bound || checkRuns) await pausePlanQueue(context, stoppedPlanDoing(state.stoppedBy));
     if (!task && state.helper) {
       const releasing = exclusive(sessionId, routingOptions, async current => {
         const latest = await read(current.runtime.store, sessionId);

@@ -121,7 +121,8 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       "output-terminal.read", "outputs.read", "pass-recommendation.change", "passes.read", "preview-diagnostics.record", "preview-identity.select",
       "project-runtime.close", "project-runtime.open", "prompt-hints.cancel", "prompt-hints.generate", "read-coverage.read",
       "temporary-conversation.create", "temporary-conversation.delete", "temporary-conversation.list", "temporary-conversation.read",
-      "temporary-conversation.stop", "temporary-conversation.turn.start", "temporary-conversation.update", "work-plan.accept-part",
+      "temporary-conversation.stop", "temporary-conversation.turn.start", "temporary-conversation.update",
+      "work-plan-queue.move", "work-plan-queue.read", "work-plan-queue.remove", "work-plan-queue.resume", "work-plan.accept-part",
       "work-plan.archive", "work-plan.read", "work-plan.restore"
     ].map((operation) => `vibe64.terminals.${operation}`));
     for (const [method, suffix, operation, serviceMethod, data] of cases) {

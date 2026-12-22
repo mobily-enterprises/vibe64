@@ -1894,6 +1894,8 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `tests/server/vibe64ConversationActionDispatch.unit.test.js`
 
 - `packages/vibe64-terminals/src/server/projectMessage.js`
+- `packages/vibe64-terminals/src/server/projectPlanQueue.js`
+- `packages/vibe64-terminals/src/server/sessionSystemTurn.js`
 
 - `tests/server/agentSessionCommand.unit.test.js`
 
@@ -1932,6 +1934,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/assistantRoutingAdmission.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingContinue.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js`
+- `packages/vibe64-terminals/src/server/assistantRoutingPlanQueue.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingDecisions.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingDelivery.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingCancellation.js`
@@ -1954,6 +1957,8 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/serviceAgentConversations.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlan.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlanFiles.js`
+- `packages/vibe64-terminals/src/server/workPlanQueue.js`
+- `packages/vibe64-terminals/src/server/serviceWorkPlanQueue.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlanAgentWrites.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js`
 - `packages/vibe64-terminals/src/server/planLeftovers.js`
@@ -1976,6 +1981,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-core/src/server/commandInput.js`
 - `packages/vibe64-terminals/src/server/assistantPlanUpgrade.js`
 - `src/components/studio/vibe64-session/Vibe64WorkPlan.vue`
+- `src/components/studio/vibe64-session/Vibe64WorkPlanQueue.vue`
 - `src/components/studio/vibe64-session/Vibe64DeepRunParts.vue`
 - `src/components/studio/vibe64-session/Vibe64WorkPlanSections.vue`
 - `packages/vibe64-terminals/src/server/terminalActions.js`
@@ -1994,6 +2000,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/assistantRoutingPlanChecks.js`
 - `packages/vibe64-terminals/src/shared/planState.js`
 - `packages/vibe64-terminals/src/server/hostChecks.js`
+- `packages/vibe64-terminals/src/server/planItemChecks.js`
 - `tests/server/assistantPlanMachine.test.js`
 - `tests/server/planStatusLine.unit.test.js`
 - `tests/server/assistantNextStep.unit.test.js`
@@ -2830,9 +2837,29 @@ revision is still the digest of exact Plan text; progress updates change only th
 own revision. Unreferenced immutable documents are removed by this owner after
 publication and after validating every retained reference; they are not an extra
 progress journal. All public current/page/history reads and mutations share the original
-per-path queue for the entire pair read or publication/cleanup; internal owner
-reads remain unlocked to avoid recursive queue waits. Reads reject missing,
+per-path lock (`workPlanLock`) for the entire pair read or publication/cleanup; internal owner
+reads remain unlocked to avoid recursive lock waits. Reads reject missing,
 linked, conflicting or changed documents.
+The plan queue lives beside them in `queue/` (`workPlanQueue.js`, under the
+same lock): one `<id>.json` per queued plan, `{ schemaVersion: 1, id, title,
+text, queuedAt, queuedBy: { id, name, … }, from: { projectSlug, sessionId,
+sessionName } | null, position }`, ordered by `position` then `queuedAt`, its
+`text` a whole plan as `new` takes it, at most 100 entries; and `state.json`,
+`{ schemaVersion: 1, paused, reason?, pausedAt? }`. Entries are not
+content-addressed documents, so cleanup never reads or removes them; a missing
+folder is an empty queue that runs, and an unreadable entry is left out and
+named in the read's `planFileProblems` (with its `warning`). A missing
+`state.json` is a queue that runs; one that can't be read or isn't schema 1
+reads as paused ("The queue's state can't be read: <problem>"), never as
+running. Removing the last entry clears the pause. A temporary chat's plans folder has a queue the
+same way, whose plans start only in the main chat. `read` adds `queue: {
+entries: [{ id, title, queuedAt, queuedBy: { id, name }, from }], paused, reason }`, without
+the plans' text; `read` with only a `queueId` returns that queued plan with its
+text (`queued`). `history` is unchanged, and the active-plan reader hosts use
+(`readVibe64ActivePlans`) reads none of it. The current plan another session
+queued keeps `queued-origin.json` (`{ schemaVersion: 1, id, title, from }`) so
+that session is told when it pauses or completes; its archive answers with it
+(`queuedOrigin`).
 A plan file the owner cannot use never holds the plan up (assistantWorkPlanFiles.js
 reads each file and names the ones it cannot use): an unreadable current
 record or document refuses with vibe64_work_plan_file_unreadable naming the file
@@ -3074,7 +3101,15 @@ record to History. Reopening an archive publishes its body as the active current
 plan, then removes the selected history entry; replacing another current plan
 archives that other plan first. Reopening the current plan creates no duplicate.
 Completion is an
-explicit admitted Senior/review operation at exact Plan and Progress revisions. A nonempty scope is required, and every checklist item must be proven (`[x]`): an item at `[ ]` or `[~]` refuses completion with `vibe64_work_plan_items_unproven`, whose message names up to eight such items with each one's mark. The marks gate completion but are not its proof: Senior must review actual evidence against every acceptance requirement. Ending a coding or
+explicit admitted Senior/review operation at exact Plan and Progress revisions. A nonempty scope is required, and every checklist item must be proven (`[x]`): an item at `[ ]` or `[~]` refuses completion with `vibe64_work_plan_items_unproven`, whose message names up to eight such items with each one's mark. The marks gate completion but are not its proof: Senior must review actual evidence against every acceptance requirement. Completion also refuses
+while an item's recorded check doesn't prove it on the tree as it is now (`vibe64_work_plan_checks_stale`, or
+`vibe64_work_plan_checks_unreadable` when the tree can't be read, below), and while
+Progress has no `## Item coverage` section with a `- N:` line for every checklist item (lines in fenced code count
+for nothing; `refuseUncoveredItems`, `vibe64_work_plan_coverage_missing`, `details.items`): the
+plan's Review and Deslop is told (`planReviewInstructions`, `PLAN_ITEM_COVERAGE` in `assistantFinishing.js`) to
+write for every item `- N: <each part of the item's wording> → <the test and assertion, or the by-hand proof, that
+checks it>` and to fix any part nothing checks before completing. A deep run's plan (`Deep run:` line) is exempt:
+its parts' proof is the read record. Ending a coding or
 review turn only ends execution and cannot promote a plan's status.
 After the plan's Review and Deslop in which Senior completed the plan ends
 successfully, Routing archives an explicitly completed, unchanged scope
@@ -3142,7 +3177,10 @@ item's test files (or `refactor`). `vibe64-helper plan check --item N`
 (`planItemChecks.js`, `checkPlanItem`) resolves the files' runner through
 `namedFilesPlan` for each of the Stack's Verification checks (its `## Test files`
 entry, else its command), asks the host's check runner (the optional
-`vibe64.terminals.check-runner` capability, `{ runNamedFiles, runWhole }`, each
+`vibe64.terminals.check-runner` capability, `{ runNamedFiles, runWhole }`, with
+optional `runsBrowserChecks()` (a method answering a promise of a boolean, called
+once by each item check that names a browser suite's file, false when it throws or
+answers after 10 s), each of the two
 answering `{ command, counts, exit, runId, failedFiles }`, `runWhole` also `parts`, or a refusal) to run them green on the
 session's tree (each file with the check whose listing names it: a check asked with
 the files no earlier one took and refused with `listed` runs those alone, so each
@@ -3175,10 +3213,35 @@ summary's `step.tested`, the read's `itemChecks`); a red run that passes, a run
 that ran nothing (its host's reason, a red one prefixed "Its run before the
 change (on <commit>) ran nothing"), an unreadable Stack, a run that threw, an
 unknown runner or no host runner leaves it Built with the reason and fix, and a
-check that passed on the same tree returns its record. Files a Stack `## Browser
+check that passed on the same tree returns its record. Each run's record keeps
+`fileDigests` (`redInputDigests`: sha256, on the tree it ran on, of each named
+file, the Stack's `genesis/stack.md` and `genesis/version`, and each npm root's
+`package.json`, lockfiles and `node_modules/.package-lock.json`); checked again
+on a changed tree, an item whose earlier passed record has a red run on the same
+base, with the connected copies at the same start commits (`red.connected`) and
+the same digests, reuses that red run (`redReusedFrom`, the earlier record's
+time) and runs green only. A passed record counts only on its tree:
+`staleItems` lists the full-ticked items that name test files (not `Tests:
+refactor`, a deep run's part, or an item with a Checked line by hand whose
+check ran nothing) and whose record of the item as it is now worded
+doesn't prove it on the tree as it is now: `stale` (it passed on another tree),
+`failed` (its last check failed) or `unchecked` (no record of its current title
+and Tests line). `refuseStaleChecks` refuses with
+`vibe64_work_plan_checks_stale` (409, `params.items`, `stale`, `failed`,
+`unchecked`: "Items 3, 7 passed on code that has changed since; item 5 failed
+its last check: run vibe64-helper plan check --item N for each, then report
+again."), or, when a pass must be compared with the tree and the tree can't be
+read, with `vibe64_work_plan_checks_unreadable` (409), the implementing turn's
+report that the plan is finished (`assistantRoutingOutcomes.js`, `plan
+outcome`) and the review's `complete` (`agentSessionCommand.js`); ticks are
+never taken back. Files a Stack `## Browser
 suites` suite runs (under a path its command gives its runner, from its Workdir:
-`runnerOf`'s operands) run nothing: the host's check runner has no browser or
-test target, so the record names the suite (`browserSuite`) and says to run
+`runnerOf`'s operands) run, red and green like any file, only through a
+Verification check whose runner for them is the suite's own, and only when the
+host's runner says it runs browser checks (`runsBrowserChecks()`, a test machine);
+every other check refuses them (`suiteRoutedRuns`), so an item of specs and Node
+tests runs each through its own check. Otherwise they run nothing: the record
+names the suite (`browserSuite`) and says to run
 `vibe64-helper playwright --target <target> test <files>` (a Playwright suite on
 a target, else `vibe64-helper playwright suite <id>`) and full-tick by hand. Records are written one
 check at a time, so items checked together each keep theirs. The item's check is
@@ -3251,7 +3314,7 @@ refreshes the normal authorized resource, rejects missing data or changed actor
 and session identity, and publishes the actual open tab for browser acknowledgement.
 The opener uses the button's default selection or the requested Current/History
 tab, with no lifecycle mutation or coding request. Implement and
-Recover controls are removed. Current plan and History are labelled Material tabs
+Recover controls are removed. Current plan, History and Queued are labelled Material tabs
 with a visible selection indicator. The dialog keeps the same viewport-bounded
 width and height across documents, loading, and empty or populated history;
 its content scrolls internally. History rows show title, archived date, completion
@@ -3259,8 +3322,11 @@ state and their built, proven and total requirements. An opened archive keeps a 
 and Back to history action above the scrolling document. Loading uses a skeleton;
 action failures use shared feedback and preserve the displayed plan. Archive invokes the authenticated work-plan.archive action at
 the displayed current revision, preserves the snapshot without completing it,
-and refuses while agent work or its routing handoff is pending. With no current
-plan the composer icon opens History directly. An opened archive then offers
+and refuses while agent work or its routing handoff is pending; it neither starts
+nor pauses the plan queue, and its notice adds "Next queued: <title>. Resume
+queue starts it." when a plan waits there. With no current
+plan the composer icon opens History directly, or Queued when there is no
+history and plans are queued (the Queued tab: Plan queue below). An opened archive then offers
 Make current, invoking work-plan.restore with the archive identity. The shared
 plan owner reopens it as active and moves it out of History, preserving its
 checklist and evidence; the viewer switches to Current plan. The server rejects
@@ -6793,8 +6859,11 @@ existing bound session command socket. `agentSessionCommand.js` supplies the
 server-owned source project/session and admitted actor; `projectMessage.js`
 resolves the explicit destination session or, when omitted, the current
 selected session, and sends through ordinary
-Main admission/steering in the background. There is no separate inbox or queue for
-closed projects. Learning sessions cannot use this command. Self-delivery is
+Main admission/steering in the background. There is no separate inbox for
+closed projects: a message to one is refused, never held. A plan is never sent
+as a message: `vibe64-helper plan queue` with `session` puts it in that session's
+plan queue (Plan queue below), and the message-project instructions
+(`promptContext.js`) say so. Learning sessions cannot use this command. Self-delivery is
 rejected before assistant preparation or receipt writes, as is a message ID that
 the recipient conversation would refuse (anything but letters, digits, `_` and `-`,
 up to 128 characters). The self-delivery refusal tells the assistant to list the
@@ -6879,6 +6948,212 @@ host key through the filtered runtime environment before constructing any provid
 Public Vibe64 does not define a platform update
 policy; hosts without this guidance keep their original instructions.
 
+
+## Plan queue
+
+Each plans folder keeps a queue of plans waiting after its current plan
+(storage: see the plan owner above). It exists so a plan asked for while another
+is building starts by itself once that plan is saved, with Vibe64, never the AI,
+saying where it stands: an AI's "starts next" was only words, and the plan it
+promised was never built (22 Dec 2026).
+
+`vibe64-helper plan queue` takes JSON `{ text, session? }` and nothing else
+(`agentPlanCommand.js`; `runningTurnPlan` in `agentSessionCommand.js` refuses any
+other field). Only the running turn of the session's routing request may run it
+(`queueingRequest`, else `vibe64_assistant_plan_queue_turn_inactive`), and
+`refuseQueueing` refuses, saying why and what to do instead: a turn answering
+another session's message (`vibe64_assistant_plan_queue_project_message`) or
+Colleague's (`vibe64_assistant_plan_queue_colleague`); a pass started on its own,
+a Custom or repair chat (`vibe64_assistant_plan_queue_task`); a turn that may only
+answer (`vibe64_assistant_plan_queue_answer_only`); and any role but Senior or a
+planning turn (`vibe64_assistant_plan_queue_senior_only`). In Auto, the refused
+turn is told to run `plan handoff`, and Senior queues the plan in its own turn.
+Anyone who may not start work in the target's main chat is refused, in their
+own session too (`refuseQueueingForOthers`: the workspace owner, local Studio,
+or a learner in their own practice project may; else
+`vibe64_plan_queue_owner_only`, "Only <owner> can queue plans in <session>"),
+since a member's main-chat messages wait for the owner's approval and a queued
+plan starts work without it. `refuseUnqueueablePlan` then refuses the text `plan
+new` refuses on the AI's plan, since a queued plan is proven only once it
+starts: a ticked item (`vibe64_work_plan_tick_unproven`), a Checked line
+(`vibe64_work_plan_check_unrecorded`) and a deep run or a plan worded as one
+(`vibe64_assistant_plan_queue_deep_run`).
+
+Without `session` the plan goes in this session's queue (`queuePlan`, routing's
+`assistantRoutingPlanQueue.js`), its queuer the request's `submittedBy`
+(`queuerOf`: their id, or username, and the name they go by). With nobody
+signed in (local Studio) the queuer is local Studio's owner, named as the chat
+names them, with role `local`, which `submitterOf` maps back to no person.
+`placement` decides the line Vibe64 writes in the chat as its own notice
+(`records.writeNotice`) and returns with `{ ok, queued: { id, position, ahead,
+startsNow, paused, reason }, line }`, which the AI repeats and nothing else:
+with nothing current, the queue not paused and no other plan queued, it starts the
+plan at once, "Queued: <title> starts now.": its first turn starts once the
+queueing turn ends when that turn is this chat's own (`continueQueuedStart`), and
+at once when another session queued it into an idle chat; a plan queued beside
+older ones starts none of them. Otherwise "Queued <ordinal>, after <title of the plan just
+ahead>", counting the current plan as first ("Queued 2nd, after Registers made
+simple."); beside an active plan not yet started, ", after <title> (it waits for
+Implement plan or for that plan to be archived)"; and a paused queue adds " The
+queue is paused: <reason>. Resume queue starts it." Every change publishes
+`work-plan-changed`.
+
+With `session`, `queueProjectPlan` (`projectPlanQueue.js`) asks routing's
+`queueingTurn` for the same turn checks, authorizes the actor with the host's
+project check (`authorizeProjectMessage`), and resolves the session with
+`addressedSession` as messages do. It refuses an empty address
+(`vibe64_plan_queue_session_required`), a closed project
+(`vibe64_plan_queue_project_closed`), the sender's own session
+(`vibe64_plan_queue_own_session`), an inactive session
+(`vibe64_plan_queue_session_unavailable`) and, as above, anyone who may not
+start work in that session's main chat (`vibe64_plan_queue_owner_only`). The
+entry keeps `from: { projectSlug, sessionId, sessionName }`; routing's
+`queueFrom` places it there, and the target's chat gets the plain line
+("Queued 2nd, after …"). Only the sender's chat gets it prefixed "In <session>:
+", through `writeSessionSystemTurn` (`sessionSystemTurn.js`, also the project
+message receipt's writer). No message reaches the target's AI.
+
+What starts the queue: a finished plan once it is saved, or archived with
+Automatically save changes off (`followQueue`); the person's Resume queue
+(`resumeQueue`); and `placement`, at once, when nothing is current and the plan
+just queued is the only one. Nothing else starts it: no timer or poll, and
+archiving by hand (`serviceAgentConversations.js`) neither starts nor pauses
+it, so plans it leaves queued wait for Resume queue, even when another is
+queued after them.
+
+Starting (`startNext`, under the session's routing lock) reads the queue's head
+(`queueHead`), never taking it. Nothing starts while the queue is empty or
+paused, or while a plan is current: only with no plan, or a completed plan with
+no plan-state record (`nothingCurrent`; such a plan is archived as the next
+starts). A temporary chat leaves its queue as it is and writes "Queued plans
+start in the main chat only." A request of the chat being prepared, under way
+or unsettled starts nothing (`busy`), unless it is the running turn that queued
+the plan (`duringTurn`). Otherwise the start's request is made as the queuer
+(`queuedStartRequest`, resolving their AI as every automatic step's delivery
+does, which checks their access again) and saved first; the plan is made
+current with `manageWorkPlan` `new` as role `queue`, its Progress starting
+"Queued by <name> at <time> (from <session>).", and only then leaves the queue,
+so a restart between the two leaves a request saying its preparation was
+interrupted, never a lost plan. It is recorded Building, on, and the sender is
+told it started.
+
+Its first turn is a fresh request of Vibe64's at stage `queued-start`,
+`workflow` true, acting as the queuer (`submitterOf`: a local Studio queuer
+starts and builds as local Studio's owner, never as a person), with the notice
+"Starting the next queued plan: <title> (queued by <name>)." It resolves
+Senior's route in a Senior or Junior chat, and Auto's in Auto, whose purpose
+holds Senior. Its instructions (`QUEUED_START_INSTRUCTIONS` in
+`assistantWorkPlanInstructions.js`, and the `queued-start` role line in
+`assistantRouting.js`) compare every item with the code as it is now and note in
+Progress what is already built, with its evidence. It is told to change no
+application files, only Progress and Technical details that name moved code, and
+it may not complete the plan
+(`vibe64_assistant_workflow_queued_start_complete`): it asks a numbered
+question and waits when an item can't be built as written, and otherwise hands
+off, which builds the plan as Implement plan does (`queuedPlanBuilds`: Junior in
+Auto, the chat's own role in a Senior or Junior chat). After a plan that started
+during the queueing turn, its first turn starts as that turn ends; a plan that
+turn archived, or the person paused meanwhile, starts nothing, and a goal or a
+chat mode that builds no plan leaves it waiting for the person, pausing the
+queue (`continueQueuedStart`).
+
+The queue pauses (`pauseQueue`) only while plans remain in it, which the
+store's `writePaused` checks in the same locked step, so an empty queue is
+never paused, and its reason shows in the Queued tab:
+
+- the person's Stop (`assistantRoutingCancellation.js`) or Pause
+  (`controlPlan`): "<name> stopped <title>", "<name> paused <title>"
+  (`pauseQueueForPlan`); a stop by the application, its shutdown or the time
+  limit: "The application stopped <title>", "The application's shutdown stopped
+  <title>", "The time limit stopped <title>" (`stoppedPlanDoing`);
+- a failed save, with its note ("Automatic save didn't run: …"), or a save
+  `automaticSaveWait` held: "<title> isn't saved: automatic save waits for
+  <plan>";
+- a turn running when the plan was saved, archived or queued, since nothing
+  would start the queue after it: "A turn was running when <title> was saved"
+  (or archived, or queued);
+- a goal running: "A goal is running in this chat: queued plans start once it
+  ends and you resume the queue";
+- a Custom chat mode: "Queued plans build in Auto, Senior or Junior: choose one
+  in Chat mode, then resume the queue";
+- the queuer's access refused (`vibe64_assistant_actor_unavailable`,
+  `vibe64_assistant_owner_required`, `vibe64_main_chat_approval_required`):
+  "<name> no longer has access: <message>"; any other refusal: "<title>
+  couldn't start: <message>", or "<title> couldn't become the current plan:
+  <message>" when `manageWorkPlan` refuses it;
+- a refused first turn: its delivery refused leaves the plan current, waiting
+  for the person (`refusedStep`), with the refusal's reason as above;
+- an unreadable queue state, which reads as paused: "The queue's state can't be
+  read: <problem>". A queue folder that can't be read shows as the queue's
+  problem and never fails Stop or the plan view.
+
+Pause pauses the queue, and the plan's own Resume leaves the queue paused, so only
+Resume queue resumes it. Every refused start also tells the sender (`refuseStart`).
+A queue folder Vibe64 can't read (a link, or one it may not open) is an empty
+queue whose folder a read of the plan names among its `planFileProblems`;
+queueing into it is refused, and a Stop or Pause that can't pause the queue is
+logged and goes on.
+
+Resume queue (`resumeQueue`) clears the pause and, with nothing current, starts
+the first plan (`startNext`, which pauses it again, saying why, when it can't);
+beside a current plan it only unpauses. It never resumes a paused plan, which
+stays the plan's own Resume. With nothing current and a request of the chat
+under way, with a plan queued, it refuses before changing anything
+(`vibe64_assistant_plan_queue_resume_busy`). Remove (`removeQueued`) refuses a
+plan no longer queued (`vibe64_work_plan_queue_entry_missing`). Both are
+called only through the routes below, which check who asks.
+
+The sender's chat follows its plan (`noteQueuedPlanToSender` in
+`projectPlanQueue.js`, routing's `noteSender`): for an entry with `from` naming
+another session, a system turn there when the plan starts ("<title> started
+building in <session>."), completes ("<title> was completed and saved in
+<session>.", "… was completed and archived in <session>." with automatic save
+off, or "… was completed in <session>, but isn't saved: <why>."), pauses
+("<title> is paused in <session>: <reason>.", each time, the reason calling the
+plan "it": "Ana stopped it", "it couldn't start: …", or "Ana no longer has
+access: …"), is removed ("<title> was removed from <session>'s queue by <name>.") or is
+archived there by hand ("<title> was archived in <session> by <name>."). A
+sender no longer active is skipped, and a note that can't be written is logged;
+neither fails the plan's step.
+
+Routes and actions (`registerRoutes.js`, `terminalActions.js`;
+`serviceWorkPlanQueue.js`): `GET /sessions/:id/work-plan` returns `queue`, and
+`?queueId=` one queued plan's text; `vibe64.terminals.work-plan-queue.read` is a
+tool (the queue, or with `queueId` one plan). `POST
+/sessions/:id/work-plan/queue/:entryId/move` (`{ direction: "up" | "down" }`,
+`…queue.move`, answering `moved` false at an end), `DELETE
+/sessions/:id/work-plan/queue/:entryId` (`…queue.remove`) and `POST
+/sessions/:id/work-plan/queue/resume` (`…queue.resume`) are `NOT_A_TOOL`, and
+`queueChanger` refuses anyone but the workspace owner or a learner in their own
+practice project (`vibe64_work_plan_queue_owner_only`). Colleague's `planView`
+values are unchanged.
+
+The viewer's Queued tab (`Vibe64WorkPlanQueue.vue`, in `Vibe64WorkPlan.vue`)
+lists the entries in order with "queued by <name> <time ago>" and "from
+<session>" (`workPlanQueuedLines`, on the plan view's own clock, `now`), and per
+row Read (the plan's text, read-only, as History shows an archive), Move up, Move
+down and Remove behind a confirmation naming the plan, and the session it came
+from only when another session queued it. Every control is `v-pending` while a
+request runs, and Move up and Move down are `v-pending` at the ends too (never
+disabled), so a plan moved to an end keeps its button's focus. The Remove dialog
+has no activator: Cancel or a dismissal gives focus back to the control that
+asked, and a removal to the next row's control, or the list. At compact width
+the changer's Read, Move up, Move down and Remove sit in a `$moreVert` menu and
+the row is no control itself; a reader's row, with no menu, reads its plan when
+tapped. Only someone the server's `queueChanger` allows (`canChangeQueue`, the
+chat's `useVibe64MainChatApprovals` `canChangeQueue`: the owner, or a learner in
+their own practice project) gets Move, Remove and Resume queue. A paused queue with plans shows a tonal warning
+with the reason and Resume queue; plans waiting with no current plan, unpaused
+(a hand archive), show "Nothing is building" with Resume queue; a paused empty
+queue shows nothing. The empty state reads "No plans are queued. Ask for a plan
+while another is building, or queue one from another session."; a failed
+summary read shows its error with Retry. Failures use the shared action
+feedback, and a refused request reads the summary again. Colleague's `openPlan`
+opens a session with only queued plans. `assistantNextStep` hands `next` (the
+first entry and whether the queue is paused, `nextQueued`) to
+`workPlanStatusLine`, which adds "Next: <title>", with "(paused)", to the line
+above the message box, alone when no plan is current, and then, unpaused, with
+"· Resume queue starts it", since nothing starts it by itself.
 
 ## Save and Update notice dismissals
 

@@ -68,6 +68,9 @@ function useVibe64MainChatApprovals({
   const isOwner = computed(() => view.value?.owner !== false);
   // A team member's own lesson runs on the team AI and is never queued.
   const lessonTeamAi = computed(() => loaded.value && !isOwner.value && view.value?.practice === true);
+  // Who moves, removes and resumes Main chat's queued plans: the owner, or a learner in their own practice project, as
+  // the server's queue routes allow (serviceWorkPlanQueue's queueChanger).
+  const canChangeQueue = computed(() => isOwner.value || view.value?.practice === true);
   // Before the read arrives the composer keeps its ordinary owner behaviour.
   const memberMode = computed(() => loaded.value && !isOwner.value && !lessonTeamAi.value);
   const ownerName = computed(() => view.value?.ownerName || "the owner");
@@ -182,7 +185,7 @@ function useVibe64MainChatApprovals({
     if (typeof document !== "undefined") document.title = titleWithoutCount(document.title);
   });
 
-  return { loaded, isOwner, memberMode, lessonTeamAi, ownerName, viewerId, entries, open, waitingCount, recentDecided, earlierDecided,
+  return { loaded, isOwner, canChangeQueue, memberMode, lessonTeamAi, ownerName, viewerId, entries, open, waitingCount, recentDecided, earlierDecided,
     pending, sending, own, send, edit, withdraw, decline, approve, loadError: resource.loadError };
 }
 

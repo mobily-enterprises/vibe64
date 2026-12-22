@@ -8,6 +8,7 @@ import { createAssistantRoutingCancellation } from "./assistantRoutingCancellati
 import { createAssistantRoutingAdmission } from "./assistantRoutingAdmission.js";
 import { createAssistantRoutingPlanFinish } from "./assistantRoutingPlanFinish.js";
 import { createAssistantRoutingOutcomes } from "./assistantRoutingOutcomes.js";
+import { createAssistantRoutingPlanQueue, pauseQueueForPlan } from "./assistantRoutingPlanQueue.js";
 import { NO_TURN_SHELL_RUNS } from "./wholeSuiteRuns.js";
 import { NO_CHECK_RUNNER } from "./planItemChecks.js";
 import { createAssistantRoutingGoals } from "./assistantRoutingGoals.js";
@@ -86,6 +87,10 @@ async function chooseNoSessionStart() {
  *   Verification; none: an AI turn runs it
  * @param {{ start: Function, wholeSuiteRuns: Function }} [dependencies.turnShellRuns] what a turn ran in the shell
  *   (wholeSuiteRuns.js): where its transcripts ended as it started, and the whole-suite runs since
+ * @param {import("./assistantRoutingPlanQueue.js").NoteSender} [dependencies.noteQueuedPlanSender] the line in the chat
+ *   of the session a plan was queued from, when it starts, completes, pauses or is removed here (projectPlanQueue.js's
+ *   noteQueuedPlanToSender; a hand archive's note is serviceAgentConversations.js's); none: a routing whose plans no
+ *   other session queues
  */
 function createAssistantRouting({
   systemRoot,
@@ -108,7 +113,8 @@ function createAssistantRouting({
   listPasses = listGenesisPasses,
   serverRun = NO_SERVER_RUN,
   turnShellRuns = NO_TURN_SHELL_RUNS,
-  checkRunner = NO_CHECK_RUNNER
+  checkRunner = NO_CHECK_RUNNER,
+  noteQueuedPlanSender = doNothing
 }) {
   const routingState = createAssistantRoutingState({ systemRoot, allowAuto });
   // Every request this chat sends goes out here, the person's and Vibe64's alike (a workflow's or plan's step, a pass,
@@ -159,7 +165,14 @@ function createAssistantRouting({
     logger,
     turnShellRuns
   }));
+  // The person's Stop or Pause of a plan pauses the plan queue after it, naming who did it, and tells the session the
+  // plan was queued from, if another (assistantRoutingPlanQueue.js). A queue that can't be paused (its folder can't be
+  // written) is logged: the Stop or Pause goes on.
+  const pausePlanQueue = (context, doing) => pauseQueueForPlan(context, doing, publish, noteQueuedPlanSender).catch((error) => {
+    logger.warn({ sessionId: context.session.sessionId, error: error?.message }, "The plan queue could not be paused after the plan.");
+  });
   const cancellation = createAssistantRoutingCancellation({
+    pausePlanQueue,
     routingState,
     records,
     decisions,
@@ -172,8 +185,18 @@ function createAssistantRouting({
     writesWhileAssistantWorks,
     logger
   });
-  // How a plan finishes, one owner for a turn's end and the person's Continue alike.
-  const planFinish = createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, finishPlanPass, finishMasterPass, logger });
+  // How a plan finishes, one owner for a turn's end and the person's Continue alike; the plan queue, made below, starts
+  // the next queued plan once it is saved.
+  const planFinish = createAssistantRoutingPlanFinish({
+    records,
+    publish,
+    onPlanCompleted,
+    finishPlanPass,
+    finishMasterPass,
+    logger,
+    startQueuedPlan: (sessionId, context) => planQueue.startAfterFinish(sessionId, context),
+    noteSender: noteQueuedPlanSender
+  });
   const admission = createAssistantRoutingAdmission({
     routingState,
     records,
@@ -195,7 +218,8 @@ function createAssistantRouting({
       begin: (...args) => outcomes.beginPlanCheck(...args),
       start: (...args) => outcomes.startPlanCheck(...args)
     },
-    serverRun
+    serverRun,
+    pausePlanQueue
   });
   const outcomes = createAssistantRoutingOutcomes({
     routingState,
@@ -210,7 +234,21 @@ function createAssistantRouting({
     serverRun,
     logger,
     turnShellRuns,
-    checkRunner
+    checkRunner,
+    continueQueuedStart: (...args) => planQueue.continueQueuedStart(...args)
+  });
+  // The session's plan queue at work: the next queued plan starts by itself (assistantRoutingPlanQueue.js).
+  const planQueue = createAssistantRoutingPlanQueue({
+    routingState,
+    records,
+    decisions,
+    delivery,
+    agent,
+    publish,
+    exclusiveAfterWrites,
+    exclusiveAtTurnEnd: outcomes.exclusiveAtTurnEnd,
+    refusedStep: (...args) => outcomes.refusedStep(...args),
+    noteSender: noteQueuedPlanSender
   });
   const goals = createAssistantRoutingGoals({
     records,
@@ -268,6 +306,12 @@ function createAssistantRouting({
     reconcile: outcomes.reconcile,
     stopUnrecovered: outcomes.stopUnrecovered,
     planEnded: planFinish.planEnded,
+    startQueuedPlan: planQueue.startQueuedPlan,
+    resumeQueue: planQueue.resumeQueue,
+    removeQueued: planQueue.removeQueued,
+    queuePlan: planQueue.queuePlan,
+    queueingTurn: planQueue.queueingTurn,
+    queueFrom: planQueue.queueFrom,
     retryMasterPassRecord: planFinish.retryMasterPassRecord,
     close: admission.close
   });

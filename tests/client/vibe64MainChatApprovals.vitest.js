@@ -191,6 +191,8 @@ describe("approval queue reader", () => {
     expect(mocks.resourceOptions.realtime.matches({ payload: { sessionId: "session-1", reason: "main-chat-approval-sent" } })).toBe(true);
     expect(mocks.resourceOptions.realtime.matches({ payload: { sessionId: "session-1", reason: "session-agent-message-accepted" } })).toBe(false);
     expect(value.memberMode.value).toBe(true);
+    // A member reads Main chat's plan queue but never changes it (serviceWorkPlanQueue's queueChanger).
+    expect(value.canChangeQueue.value).toBe(false);
     expect(await value.send("Add dark mode")).toBe(true);
     const [path, request] = mocks.request.mock.calls[0];
     expect(path).toBe("/api/sessions/session-1/agent-message");
@@ -206,6 +208,8 @@ describe("approval queue reader", () => {
     mocks.data.value = { ok: true, owner: false, practice: true, viewer: ana, ownerName: "Tony", entries: [] };
     const { value, scope } = reader();
     expect([value.memberMode.value, value.lessonTeamAi.value]).toEqual([false, true]);
+    // A learner in their own practice project changes its plan queue, as the server allows.
+    expect(value.canChangeQueue.value).toBe(true);
     scope.stop();
   });
 
@@ -257,6 +261,7 @@ describe("approval queue reader", () => {
     report.action.handler();
     expect(onReview).toHaveBeenCalledWith("session-2");
     expect(value.memberMode.value).toBe(false);
+    expect(value.canChangeQueue.value).toBe(true);
     scope.stop();
     expect(document.title).toBe("Hello Node");
   });

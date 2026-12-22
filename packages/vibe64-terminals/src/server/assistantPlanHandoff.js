@@ -18,13 +18,15 @@ const ASSISTANT_PLAN_HANDOFF_MESSAGE = [
   "Make the plan:",
   "my request asks to make or change a plan, and only Senior creates a plan, changes its scope, reopens or archives it.",
   "Write it now through vibe64-helper plan from my request, the conversation and accepted steering: read the current Plan and Progress first, and if a current plan exists and I have not said whether to update it or archive and replace it, ask me.",
+  "If the current plan is building, checking or waiting and my request asks for another plan, write it with vibe64-helper plan queue instead of asking: never archive or replace that plan for it.",
   "This is a planning-only turn: change no application files and do not implement the plan."
 ].join(" ");
-// Senior's turn for a plan change handed over while the plan was being implemented.
+// Senior's turn for a plan change handed over while the plan was being implemented: another plan goes in the queue.
 const ASSISTANT_PLAN_CHANGE_MESSAGE = [
   "Change the plan:",
   "the plan is being implemented, and the implementing turn handed this plan change to Senior, who alone changes a plan's scope.",
   "Read the current Plan and Progress, then make the change in the current plan through vibe64-helper plan, from my request, the conversation and accepted steering.",
+  "If my request asks for another plan rather than a change to this one, write that plan with vibe64-helper plan queue instead and leave the current plan as it is: never archive or replace the plan being implemented for it.",
   "This turn changes the plan only: change no application files and do not implement it; once the change is saved, Vibe64 continues the implementation in a new turn."
 ].join(" ");
 

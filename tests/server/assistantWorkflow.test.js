@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fixture, planCommands, publishPlanFixture, planDocument, reportOutcome } from "../fixtures/assistantRouting.js";
 import { startPlan } from "../fixtures/assistantPlanFlow.js";
+import { coverItems } from "../fixtures/planItemCoverage.js";
 import { manageWorkPlan, readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { planRunState } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { parseRoutingDecision, assistantWorkflowInstructions, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
@@ -55,6 +56,7 @@ test("implementation, Senior's check of the plan and its explicit completion arc
   assert.match(f.sends[1].input.message, /Verify EVERY checklist item against the code as it is now/u, "the check verifies every item");
   assert.equal(f.sends[1].input.genesisTask, "review", "the plan's Review and Deslop renders Genesis's review task");
   assert.deepEqual(started(f), [], "nothing starts automatically before the plan is completed");
+  await coverItems(f.context);
   const plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "complete", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "review");
   const terminal = f.state(); await finish(f, "complete");
@@ -74,6 +76,7 @@ test("a refused automatic save leaves a short note and keeps the completed plan"
   const f = await fixture(t, { mode: "auto" }, { onPlanCompleted: async () => { throw new Error("Nothing changed."); } });
   await publishPlanFixture(f.context, planDocument() + "\n- [x] Required-name validation verified\n");
   await review(f);
+  await coverItems(f.context);
   const plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "complete", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "review");
   await finish(f, "complete");
@@ -99,6 +102,7 @@ test("Senior can reconcile checklist ticks during review and archive the complet
   plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "write", text: plan.text.replace("- [~] Cancel", "- [x] Cancel"),
     expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "review");
+  await coverItems(f.context);
   plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "complete", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "review");
   const completed = await readWorkPlan(f.context);
@@ -120,6 +124,7 @@ for (const change of ["wording", "fenced example"]) test(`completion still rejec
   let plan = await readWorkPlan(f.context);
   const text = change === "wording" ? plan.text.replace("Block invoice", "Allow invoice") : plan.text.replace("- [ ] literal", "- [x] literal");
   await manageWorkPlan(f.context, { operation: "write", text, expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "review");
+  await coverItems(f.context);
   plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "complete", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "review");
   await assert.rejects(report(f, "complete"), /explicitly complete/);
@@ -379,6 +384,7 @@ for (const final of ["missing", "archive-failure", "obsolete"]) test(`${final} c
   const f = await fixture(t);
   await publishPlanFixture(f.context, planDocument() + "\n- [x] Required-name validation verified\n");
   await review(f);
+  await coverItems(f.context);
   const plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "complete", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "review");
   await report(f, "complete");
@@ -537,6 +543,7 @@ test("Stop after a plan's question marks its ended request stopped, changes noth
 
 const checkedPlan = planDocument() + "\n- [x] Required-name validation verified\n";
 async function completePlan(f, role = "review") {
+  if (role === "review") await coverItems(f.context);
   const plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "complete", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, role);
 }

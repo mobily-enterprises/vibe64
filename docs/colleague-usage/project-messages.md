@@ -141,6 +141,12 @@ If the destination has a pinned source session, that is its server-selected
 session for messages without `--session`, even while someone browses another tab. Unpinning restores ordinary
 selection. Pinning does not change message permissions or acknowledgement rules.
 
+## Send a plan to another session
+
+A plan is never sent as a message or a Project Dropzone file. Ask for it to be
+queued in the other session instead (“queue this plan in new owners jobs”): see
+[Queue plans](plans.md#queue-plans).
+
 ## View another project's Preview
 
 A coding assistant can open another project's running Preview, for example to

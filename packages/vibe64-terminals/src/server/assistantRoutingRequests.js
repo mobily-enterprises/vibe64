@@ -17,6 +17,9 @@ import { readPlanState } from "./assistantWorkPlan.js";
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
 
 const STATE_KEY = "assistant_routing_request";
+// The stage of the Senior turn that starts the next queued plan: it compares the plan with the code before it is built
+// (assistantRoutingPlanQueue.js).
+const QUEUED_START_STAGE = "queued-start";
 // Since 20261205-plan-review-only: a plan has no passes; its Review and Deslop is the review stage's `planReview`.
 const ASSISTANT_ROUTING_REQUEST_SCHEMA = 8;
 // Messages the person cancelled in this chat, newest last and bounded. A send
@@ -50,11 +53,12 @@ const receiptTurnId = result => result?.turnId || result?.turn?.id || result?.co
 const steeringLine = (steering) => `Accepted steering: ${JSON.stringify((steering || []).map(({ messageId, text }) => ({ messageId, text })))}`;
 
 /**
- * Whether the request's turn decided its step before it ended: it reported its outcome, or handed the request on to
- * the turn that may do it (a plan change to Senior, an action to an implementation turn).
+ * Whether the request's turn decided its step before it ended: it reported its outcome, handed the request on to the
+ * turn that may do it (a plan change to Senior, an action to an implementation turn), or queued a plan that became
+ * current at once, whose first turn starts as it ends (queuedStart).
  * @param {object} request the saved routing request
  */
-const decidedStep = (request) => [request.outcome, request.planHandoff, request.actHandoff]
+const decidedStep = (request) => [request.outcome, request.planHandoff, request.actHandoff, request.queuedStart]
   .some((decided) => Boolean(decided) && decided.turnId === request.turnId);
 
 /**
@@ -191,13 +195,14 @@ async function worksPlan(context, request) {
   return plans || record.on && !fromAnotherSession(request.input) && !fromColleague(request.input);
 }
 /**
- * Whether the request was a step of a plan: its Review and Deslop, Senior's review of it, an implementation from it, or
- * Senior's change to it while it is built. Read only once the plan is gone (archived, by the person, a turn or Vibe64),
- * when no plan state is left to say so: such a request ends with its plan (endWithPlan). While a plan exists its state
- * decides (worksPlan).
+ * Whether the request was a step of a plan: its Review and Deslop, Senior's review of it, an implementation from it,
+ * Senior's start of it from the queue, or Senior's change to it while it is built. Read only once the plan is gone
+ * (archived, by the person, a turn or Vibe64), when no plan state is left to say so: such a request ends with its plan
+ * (endWithPlan). While a plan exists its state decides (worksPlan).
  * @param {object | null} request the saved routing request
  */
-const wasPlanStep = (request) => Boolean(request) && (usesWorkPlan(request) && ["review", "implementation"].includes(request.stage) ||
+const wasPlanStep = (request) => Boolean(request) && (usesWorkPlan(request) &&
+  ["review", "implementation", QUEUED_START_STAGE].includes(request.stage) ||
   request.resumeImplementation === true);
 // What a request keeps only while its step can go on: what Continue would send, the reported outcome it would act on,
 // and what it waits for.
@@ -416,6 +421,7 @@ export {
   CONVERSATION_BUSY,
   MAX_CANCELLED_MESSAGES,
   PLAN_CHANGING_ROLES,
+  QUEUED_START_STAGE,
   STATE_KEY,
   activeMessage,
   assistantCancelledMessageIds,

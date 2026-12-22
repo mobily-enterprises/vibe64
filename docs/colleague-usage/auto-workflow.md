@@ -51,7 +51,9 @@ appears, the chat shows the automatic **Senior makes the plan.** message, and as
 soon as the first turn ends Senior writes the plan from your request and the
 conversation in a Planning turn of its own, asking first when a current plan exists and you
 haven't said whether to update it or archive and replace it. Planning then waits
-for your go-ahead as usual. A plan Junior writes anyway is refused and handed
+for your go-ahead as usual. While the current plan is building, checking or
+waiting, Senior asks nothing: a request for another plan goes in the queue after
+it, and only a change to the current plan changes it. A plan Junior writes anyway is refused and handed
 over the same way, without its text. **Stop** during the first turn hands
 nothing on. This happens only in Auto: in a Junior chat, which you chose, Junior
 writes nothing and tells you that plans need **Senior** or **Auto**, which you

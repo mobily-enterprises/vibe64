@@ -10,7 +10,9 @@
 // session's tree. A red run that ran nothing says why on the item. Only that record makes the item "Built, tests pass";
 // an agent's word never does. A runner Vibe64
 // doesn't know, or a host with no check runner, leaves the item Built with the reason and the fix. A check that passed
-// on the same tree is never run again: its record comes back (the project's check records, checkRecords.js).
+// on the same tree is never run again: its record comes back (the project's check records, checkRecords.js). A pass
+// counts only on the tree it ran on (staleItems): checked again on a changed tree, an item whose test files are as they
+// were reuses its earlier run before the change and runs only green.
 //
 // The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
 // supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
@@ -22,22 +24,27 @@ import {
   inspectGenesisVerification, inspectVibe64BrowserSuites, inspectVibe64TestFiles, namedFilesPlan, runnerOf
 } from "@local/vibe64-genesis/server";
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { sessionCheckCopiesPath, sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { MANUAL_PROOF_FORM, workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { planRunState } from "../shared/planState.js";
-import { readItemChecks, readPlanState, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
+import { currentItemChecks, readItemChecks, readPlanState, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
 import { commitNamed, planStartCommit, planStartCopies, sourceGit } from "./afterPlanBase.js";
 import { createCheckRecords, treeIdentityOf } from "./checkRecords.js";
+import { parseDeepRunPlan } from "./deepRunParts.js";
 
 /** @typedef {import("./types.js").CheckRunner} CheckRunner */
 
 // A composed host registers how it runs checks through this token: { runNamedFiles, runWhole }, each answering
-// { command, counts, exit, runId }, or { refusal: { reason, fix } } when it runs nothing. Without one Vibe64 runs no
-// check, and an item stays Built.
+// { command, counts, exit, runId }, or { refusal: { reason, fix } } when it runs nothing, and `runsBrowserChecks()`
+// answering whether it runs a Browser suite's files now (browserSuiteRefusal). Without one Vibe64 runs no check, and an
+// item stays Built.
 const TERMINALS_CHECK_RUNNER_TOKEN = "vibe64.terminals.check-runner";
 const NO_CHECK_RUNNER = null;
+// How long an item's check waits for the runner's runsBrowserChecks(): one that answers later runs none.
+const BROWSER_CHECKS_ANSWER_MS = 10_000;
 
 /**
  * Checks a host's check runner when it is received.
@@ -48,6 +55,32 @@ function assertCheckRunner(runner) {
   // readable-check: allow method-probe - input validation: a host's check runner is checked when it is received
   if (typeof runner?.runNamedFiles !== "function" || typeof runner?.runWhole !== "function") {
     throw new TypeError("A host's check runner needs runNamedFiles and runWhole.");
+  }
+  // readable-check: allow method-probe - input validation: an optional runsBrowserChecks is a method, not a value
+  if (runner.runsBrowserChecks !== undefined && typeof runner.runsBrowserChecks !== "function") {
+    throw new TypeError("A host's check runner's runsBrowserChecks is a method answering a promise of true or false.");
+  }
+}
+
+/**
+ * Whether the host's runner runs browser checks now, as its runsBrowserChecks() answers within `ms`: false without the
+ * method, or when it throws, rejects or answers later (a machines' listing that hangs costs one bounded wait).
+ * @param {CheckRunner | null} runner
+ * @param {number} ms
+ */
+async function runsBrowserChecksNow(runner, ms) {
+  // readable-check: allow method-probe - optional operation: a host's runner may run browser checks
+  if (typeof runner?.runsBrowserChecks !== "function") return false;
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, ms, false);
+  });
+  try {
+    return (await Promise.race([Promise.resolve().then(() => runner.runsBrowserChecks()), late])) === true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -104,20 +137,43 @@ async function playwrightTestDir(workdir, tokens = []) {
 }
 
 /**
- * The item's files a Browser suite of the Stack runs, and why an item check can't run them, saying how to prove them
- * instead: a file under a path the suite's command gives its runner, or under its config's testDir when the command
- * names none (playwrightTestDir), from its Workdir (10 Dec 2026: mobilynet's
- * `playwright test tests/e2e` specs went to the Verification's Node runner, which failed them all). An item check runs
- * the Verification's runners on the host's check runner, which has no browser or test target. Null when none is.
+ * Each Browser suite of the Stack with the item's files it runs and its runner: a file under a path the suite's command
+ * gives its runner, or under its config's testDir when the command names none (playwrightTestDir), from its Workdir (10
+ * Dec 2026: mobilynet's `playwright test tests/e2e` specs went to the Verification's Node runner, which failed them all).
  * @param {{ browserSuites?: object[] }} stack
  * @param {string[]} files
  */
-function browserSuiteRefusal(stack, files) {
-  for (const suite of stack.browserSuites || []) {
+function browserSuiteFiles(stack, files) {
+  return (stack.browserSuites || []).map((suite) => {
     const runner = runnerOf({ argv: suite.argv, scripts: suite.scripts });
     const named = runner?.operands?.length ? runner.operands : runner?.name === "playwright test" && suite.testDir ? [suite.testDir] : [];
     const roots = named.map((operand) => path.posix.join(suite.workdir || ".", operand));
-    const owned = files.filter((file) => roots.some((root) => file === root || file.startsWith(`${root}/`)));
+    return { suite, runner, owned: files.filter((file) => roots.some((root) => file === root || file.startsWith(`${root}/`))) };
+  }).filter(({ owned }) => owned.length > 0);
+}
+
+/**
+ * Whether the Verification check `run` runs `file` of a Browser suite whose runner is `suiteRunner`: its runner for the
+ * file is the suite's own (JSKIT's `npm run test:e2e`, Playwright's), never another that would take it as it is.
+ */
+const runsSuiteFile = (run, file, suiteRunner) => {
+  const planned = run.plan([file]);
+  return !planned.refusal && Boolean(suiteRunner) && planned.runner === suiteRunner;
+};
+
+/**
+ * Why an item check can't run the item's files of a Browser suite, saying how to prove them instead; null when it can
+ * run each. It runs a suite's file only through a Verification check that runs that suite (`runs`, given only when the
+ * host's runner runs browser checks, `runsBrowserChecks()`): a file no such check runs, or any where the host runs none,
+ * is refused, since the Verification's other runners would fail it, and the host's check runner has no browser or test
+ * target.
+ * @param {ReturnType<typeof browserSuiteFiles>} suites the suites with the item's files they run (browserSuiteFiles)
+ * @param {string[]} files
+ * @param {{ plan: (files: string[]) => object }[]} [runs] the Verification checks that may run them (plannedRuns)
+ */
+function browserSuiteRefusal(suites, files, runs = []) {
+  for (const { suite, runner, owned: all } of suites) {
+    const owned = all.filter((file) => !runs.some((run) => runsSuiteFile(run, file, runner?.name)));
     if (!owned.length) continue;
     const command = suite.target && runner.name === "playwright test"
       ? `vibe64-helper playwright --target ${suite.target} test ${owned.join(" ")}`
@@ -134,6 +190,25 @@ function browserSuiteRefusal(stack, files) {
     };
   }
   return null;
+}
+
+/**
+ * The Verification checks with each Browser suite's file kept from a check that doesn't run that suite: it refuses
+ * them, so runNamed asks it with its other files alone and the suite's check with them.
+ * @param {ReturnType<typeof browserSuiteFiles>} suites the suites with the item's files they run (browserSuiteFiles)
+ * @param {{ label: string, argv: string[], plan: (files: string[]) => object }[]} runs plannedRuns'
+ */
+function suiteRoutedRuns(suites, runs) {
+  const suiteFiles = suites.flatMap(({ runner, owned }) => owned.map((file) => ({ file, runner: runner?.name })));
+  return runs.map((run) => {
+    const foreign = suiteFiles.filter(({ file, runner }) => !runsSuiteFile(run, file, runner)).map(({ file }) => file);
+    if (!foreign.length) return run;
+    const plan = (named) => {
+      const kept = named.filter((file) => foreign.includes(file));
+      return kept.length ? { refusal: { reason: `${kept.join(", ")}: a browser suite's tests, which ${run.label} doesn't run`, fix: "" } } : run.plan(named);
+    };
+    return { ...run, plan };
+  });
 }
 
 /**
@@ -555,7 +630,8 @@ function sweepPlanCheckCopies(session) {
  * @param {object} context the plan's context
  * @param {{ sessionId: string, metadata?: Record<string, string> }} session the session, with its metadata
  * @param {number} number the item, numbered from 1
- * @param {{ runner?: CheckRunner | null, stack?: (sourceRoot: string) => Promise<object>, now?: () => Date }} [options]
+ * @param {{ runner?: CheckRunner | null, stack?: (sourceRoot: string) => Promise<object>, now?: () => Date,
+ *   browserChecksMs?: number }} [options] `browserChecksMs`: how long to wait for the runner's runsBrowserChecks()
  */
 async function checkPlanItem(context, session, number, options = {}) {
   const runner = options.runner ?? NO_CHECK_RUNNER;
@@ -570,7 +646,9 @@ async function checkPlanItem(context, session, number, options = {}) {
 }
 
 /** checkPlanItem's check of the item, with the runner its runs go to. */
-async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, stack = readStackChecks, now = () => new Date() } = {}) {
+async function checkItem(context, session, number, {
+  runner = NO_CHECK_RUNNER, stack = readStackChecks, now = () => new Date(), browserChecksMs = BROWSER_CHECKS_ANSWER_MS
+} = {}) {
   const plan = await readWorkPlan(context);
   if (plan?.status !== "active") throw checkError("There is no active plan to check an item of.", "vibe64_plan_check_plan_inactive");
   const entry = workPlanItems(plan.text).items[Number(number) - 1];
@@ -601,17 +679,23 @@ async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, s
   } catch (error) {
     return save({ passed: false, reason: `The Stack's checks can't be read: ${error?.message || error}`, fix: "make genesis/stack.md read again (genesis check)" });
   }
-  const browser = browserSuiteRefusal(declared, files);
+  const { runs: planned, refusal } = plannedRuns(declared, files);
+  // A browser suite's files run through the Verification check that runs the suite, where the host runs browser checks
+  // now: its runner is asked once, and only for an item that names such files.
+  const suites = browserSuiteFiles(declared, files);
+  const browserRuns = suites.length && await runsBrowserChecksNow(runner, browserChecksMs) ? planned : [];
+  const browser = browserSuiteRefusal(suites, files, browserRuns);
   if (browser) return save({ passed: false, ...browser });
-  const { runs, refusal } = plannedRuns(declared, files);
+  const runs = suiteRoutedRuns(suites, planned);
   if (!runs.length) return save({ passed: false, ...refusal });
   if (!runner) {
     return save({ passed: false, reason: "This host runs no checks for Vibe64, so no recorded run can prove the item.", fix: "a host that runs checks (vibe64-helper check) records them" });
   }
   const tree = await treeIdentity(session);
   const earlier = (await readItemChecks(context)).find((check) => check.item === number && check.title === entry.title &&
-    JSON.stringify(check.files) === JSON.stringify(files) && Boolean(tree) && check.tree === tree && check.passed === true);
-  if (earlier) return { item: number, check: earlier, already: true };
+    JSON.stringify(check.files) === JSON.stringify(files) && check.passed === true);
+  if (earlier && Boolean(tree) && earlier.tree === tree) return { item: number, check: earlier, already: true };
+  const digests = await redInputDigests(sourceRoot, files);
   let green;
   try {
     green = await runNamed(runner, session, runs, files, sourceRoot, false);
@@ -619,10 +703,18 @@ async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, s
     return save({ passed: false, tree, reason: `Its run on the session's tree could not be made: ${error?.message || error}`, fix: "run the item's check again" });
   }
   if (green?.refusal) return save({ passed: false, tree, ...green.refusal });
-  const ran = { label: green.label, command: green.command, counts: green.counts ?? null, exit: green.exit, runId: green.runId, tree };
+  const { label, command, exit, runId } = green;
+  const ran = { label, command, counts: green.counts ?? null, exit, runId, tree, fileDigests: digests };
   if (green.exit !== 0) return save({ passed: false, ...ran, reason: `Its tests fail: ${green.command} exited ${green.exit}.`, fix: "" });
   const base = await planStartCommit(session) || await commitNamed(sourceRoot, "HEAD");
   const short = base.slice(0, 12);
+  // Each connected repository as it was where the plan began, as the source is (ticket #88, 14 Dec 2026).
+  const starts = await planStartCopies(session, base);
+  // The earlier pass's run before the change still holds while its base, the connected copies' starts, the test files
+  // and what routes and installs them are as they were then.
+  if (earlier?.red?.base === base && sameStarts(earlier.red.connected, starts) && sameDigests(files, earlier.fileDigests, digests)) {
+    return save({ passed: true, ...ran, red: earlier.red, redReusedFrom: earlier.redReusedFrom || earlier.at });
+  }
   // A file new in the plan fails on the base without a run; the others run there, routed as the green run was.
   let before;
   try {
@@ -635,8 +727,6 @@ async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, s
       const left = existing.filter((file) => !newPart.includes(file));
       return left.length ? runNamed(runner, session, runs, left, folder, true, connected) : null;
     };
-    // Each connected repository as it was where the plan began, as the source is (ticket #88, 14 Dec 2026).
-    const starts = existing.length === 0 ? [] : await planStartCopies(session, base);
     const red = existing.length === 0 ? null : await withPreChangeWorktree(sourceRoot, base, existing, runRed, stack, starts);
     const differ = red?.dependencies ? { dependencies: red.dependencies } : {};
     if (red?.refusal) {
@@ -662,6 +752,103 @@ async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, s
     });
   }
   return save({ passed: true, ...ran, red: before });
+}
+
+/**
+ * The content digest (sha256) on the session's tree of what its run before the change takes from it: the item's test
+ * files, the Stack that routes them, and each npm root's package.json, lockfiles and installed dependencies' record;
+ * null for a file the source doesn't hold.
+ * @param {string} sourceRoot
+ * @param {string[]} files the item's test files
+ */
+async function redInputDigests(sourceRoot, files) {
+  const installed = (await npmRoots(sourceRoot))
+    .flatMap((root) => ["package.json", ...LOCKFILES, "node_modules/.package-lock.json"].map((name) => path.posix.join(root, name)));
+  const digests = {};
+  for (const file of [...files, ...CURRENT_STACK, ...installed]) {
+    digests[file] = await readFile(path.join(sourceRoot, file)).then(sha256Hex, () => null);
+  }
+  return digests;
+}
+
+/** Whether the item's test files are known and every input is as it was. */
+const sameDigests = (files, then, now) => files.every((file) => Boolean(then?.[file])) && JSON.stringify(then) === JSON.stringify(now);
+/** Whether the connected copies start where they did for an earlier run before the change (its red's `connected`). */
+const sameStarts = (then, now) => JSON.stringify(then || []) === JSON.stringify(now.map(({ name, commit }) => ({ name, commit })));
+
+/** Whether an item check's record ran none of its tests: there is none, or it was refused before any run (no exit). */
+const ranNothing = (record) => !record || (record.passed !== true && !Number.isInteger(record.exit));
+
+/**
+ * The plan's full-ticked items that name test files and whose recorded check doesn't prove them on the session's tree
+ * as it is now: `stale`, it passed on another tree; `failed`, its last check failed; `unchecked`, no record of the item
+ * as it is now worded (its title or Tests line changed since). `unreadable` when a pass must be compared with the tree
+ * and the tree can't be read. Items proven another way never count: `Tests: refactor`, a deep run's parts, and a Checked
+ * line by hand while the item's recorded check ran nothing (none, or a refusal with no exit, such as a browser suite's).
+ * A by-hand line never hides a check whose tests ran: one that failed stays failed, and a pass holds only on its tree.
+ * @param {object} context the plan's context
+ * @param {{ sessionId: string, metadata?: Record<string, string> }} session
+ * @param {{ text: string }} plan
+ * @returns {Promise<{ stale: number[], failed: number[], unchecked: number[], unreadable: boolean }>}
+ */
+async function staleItems(context, session, plan) {
+  const parts = parseDeepRunPlan(plan.text);
+  const deepRunParts = new Set(parts.request ? parts.parts.map((part) => part.item + 1) : []);
+  const records = new Map(currentItemChecks(plan.text, await readItemChecks(context)).map((record) => [record.item, record]));
+  const proven = workPlanItems(plan.text).items.map((entry) => ({ entry, record: records.get(entry.item) }))
+    .filter(({ entry, record }) => entry.checked && !entry.tests?.refactor && entry.tests?.files.length > 0 &&
+      !deepRunParts.has(entry.item) && !(entry.byHand && ranNothing(record)));
+  const found = { stale: [], failed: [], unchecked: [], unreadable: false };
+  // The session is read only when a recorded pass has to be compared with the code (`session` may be its reader).
+  const tree = proven.some(({ record }) => record?.passed === true)
+    ? await treeIdentity(typeof session === "function" ? await session() : session) : null;
+  for (const { entry, record } of proven) {
+    if (!record) found.unchecked.push(entry.item);
+    else if (record.passed !== true) found.failed.push(entry.item);
+    else if (!tree) found.unreadable = true;
+    else if (record.tree !== tree) found.stale.push(entry.item);
+  }
+  return found;
+}
+
+// How refuseStaleChecks names each kind of item whose recorded check doesn't prove it now, one item or several.
+const NOT_PROVEN_NOW = Object.freeze({
+  stale: ["passed on code that has changed since", "passed on code that has changed since"],
+  failed: ["failed its last check", "failed their last check"],
+  unchecked: ["has no recorded check of its title and Tests line as they are now", "have no recorded check of their titles and Tests lines as they are now"]
+});
+
+/**
+ * Refuses a report that the plan is finished, or its completion, while an item's recorded check doesn't prove it on the
+ * code as it is now (staleItems), naming those items and why; and, when the code can't be read to tell, with a refusal of
+ * its own.
+ * @param {object} context the plan's context
+ * @param {{ sessionId: string, metadata?: Record<string, string> } | (() => Promise<object>)} session the session, or its
+ *   reader, called only when a recorded pass is compared with the code
+ * @param {{ text: string }} plan
+ */
+async function refuseStaleChecks(context, session, plan) {
+  const found = await staleItems(context, session, plan);
+  const named = Object.entries(NOT_PROVEN_NOW).filter(([kind]) => found[kind].length > 0).map(([kind, [one, several]], index) => {
+    const items = found[kind];
+    return `${index === 0 ? "Item" : "item"}${items.length === 1 ? "" : "s"} ${items.join(", ")} ${items.length === 1 ? one : several}`;
+  });
+  if (named.length) {
+    const { stale, failed, unchecked } = found;
+    throw vibe64Error(
+      `${named.join("; ")}: run vibe64-helper plan check --item N for each, then report again.`,
+      "vibe64_work_plan_checks_stale",
+      { status: 409, params: { items: [...stale, ...failed, ...unchecked].sort((a, b) => a - b), stale, failed, unchecked } }
+    );
+  }
+  if (found.unreadable) {
+    throw vibe64Error(
+      "Vibe64 can't read the session's code, so it can't tell whether the items' recorded checks still hold on it: make it " +
+        "readable (Save and Update say what keeps it from being read), then report again.",
+      "vibe64_work_plan_checks_unreadable",
+      { status: 409 }
+    );
+  }
 }
 
 /**
@@ -749,6 +936,6 @@ async function recordNamedCheck(context, session, check) {
 
 export {
   NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, connectedCopiesOf, namedCheckRecord, namedChecksPassed,
-  playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, redFailed, runNamed, sweepPlanCheckCopies, treeIdentity,
-  wholeCheckRefusal
+  playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, redFailed, refuseStaleChecks, runNamed, staleItems,
+  sweepPlanCheckCopies, treeIdentity, wholeCheckRefusal
 };

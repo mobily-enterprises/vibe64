@@ -16,6 +16,9 @@ import {
 import { registerTerminalWebSocketRoute } from "@local/vibe64-core/server/terminalWebSocketRoutes";
 import {
   ACTION_ARCHIVE_WORK_PLAN,
+  ACTION_MOVE_QUEUED_PLAN,
+  ACTION_REMOVE_QUEUED_PLAN,
+  ACTION_RESUME_WORK_PLAN_QUEUE,
   ACTION_CANCEL_SESSION_PROMPT_HINTS,
   ACTION_CHECK_AGENT_TERMINAL_TEXT,
   ACTION_CHECK_GLOBAL_TERMINAL_TEXT,
@@ -240,6 +243,23 @@ function registerRoutes(http, { fastify, localhostCheckBypassed, projectContext,
     actionId: ACTION_RESTORE_WORK_PLAN,
     buildInput: (request) => withoutVibe64User(bodyWithSessionId(request)),
     summary: "Reopen an archived plan as active when there is no current plan."
+  });
+  // Main chat's plan queue, the person's own: Move up or down, Remove, Resume queue. A queued plan's text is read with
+  // the plan's read (GET work-plan?queueId=).
+  routes.actionRoute("POST", "/sessions/:sessionId/work-plan/queue/:entryId/move", {
+    actionId: ACTION_MOVE_QUEUED_PLAN,
+    buildInput: (request) => ({ ...withoutVibe64User(bodyWithSessionId(request)), entryId: request.params.entryId }),
+    summary: "Move a queued plan one place up or down in Main chat's plan queue."
+  });
+  routes.actionRoute("DELETE", "/sessions/:sessionId/work-plan/queue/:entryId", {
+    actionId: ACTION_REMOVE_QUEUED_PLAN,
+    buildInput: (request) => ({ sessionId: request.params.sessionId, entryId: request.params.entryId }),
+    summary: "Remove a queued plan from Main chat's plan queue."
+  });
+  routes.actionRoute("POST", "/sessions/:sessionId/work-plan/queue/resume", {
+    actionId: ACTION_RESUME_WORK_PLAN_QUEUE,
+    buildInput: (request) => sessionInput(request),
+    summary: "Resume Main chat's paused plan queue, starting its next plan when nothing is building."
   });
   routes.actionRoute("GET", "/sessions/:sessionId/read-coverage", {
     actionId: ACTION_READ_COVERAGE,

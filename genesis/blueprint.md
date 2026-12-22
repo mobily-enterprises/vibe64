@@ -636,6 +636,20 @@ recommended answer. Vibe64 states only these facts and never
 judges which item a change built. Unfinished, interrupted,
 replaced and unrelated plans stay current; a new planning discussion does not
 silently replace them.
+A plan the person asks for while another is building, checking or waiting
+never replaces it: it joins the session's plan queue, and Vibe64 itself, not
+the AI, says in the chat where the plan stands; the AI repeats only that line.
+The person may also queue a plan in another session of the same project, from
+their own request, when they may start work in that session's main chat; a
+plan is never sent there as a message. Once the current plan is completed and
+saved (or archived, with automatic save off), the next queued plan starts by
+itself in the main chat, as the person who queued it; with nothing current, a
+plan queued alone starts at once. It first compares the plan with the code as it is
+now, then builds it. Events such as the person's Stop or Pause of a plan, or a
+save that didn't run, pause the queue, saying why, until the person presses
+Resume queue. The Plan and history
+window's Queued tab lists the queued plans in order; only the person who may
+start work in the main chat reorders, removes or resumes them.
 Interrupted-review notices disappear; errors and recovery actions remain.
 Routing is visible before delivery, and each routed exchange retains its mode
 and answering model. Auto planning restricts Senior to plan management. Junior
@@ -1810,8 +1824,9 @@ the selected role's authority instead of imposing a separate planning workflow.
 Asking Senior to make a plan, directly or through Auto, creates a saved Vibe64
 checklist unless the person explicitly requests a chat-only draft or another
 format. Both Senior and Junior know the plan format and commands. Senior checks
-for a current plan and asks whether to update or archive and replace it when the
-person has not chosen. Creation and update confirmations follow successful saves.
+for a current plan first. For one that isn't building, checking or waiting,
+Senior asks whether to update it or archive and replace it when the person has not chosen. Creation
+and update confirmations follow successful saves.
 
 Each Main conversation has one current plan outside the repository, plus accessible
 archived snapshots. Senior creates, changes, reopens and archives plans. Starting
@@ -1892,7 +1907,17 @@ Verification command, or a runner Vibe64 knows given no files), found in its
 transcripts, has its report refused once, naming the command. Junior marks work as it proceeds, changing only the marks and each item's State
 lines; Senior
 can move unsupported claims back and add missing acceptance checks within the
-agreed scope, and can complete the plan only once every item is proven. Saved edits appear live
+agreed scope, and can complete the plan only once every item is proven.
+
+A pass counts only for the code it ran on: when the code changes after an item
+is proven, Vibe64 won't take the plan as finished or complete it until those
+items are checked again; checking again reuses the earlier failing run while
+nothing it depended on has changed. An item's browser tests run the same way
+where the host can run them, and are proven by hand elsewhere. Before
+completing, the review records which test checks each part of every item, and
+Vibe64 refuses to complete a plan without that record. Planning gives each item
+one behaviour a test can check whole, and a test of code that reads stored
+records includes records shaped as earlier releases stored them. Saved edits appear live
 in open viewers without resetting their scroll position.
 
 Only Senior explicitly marks a plan completed after checking its requirements

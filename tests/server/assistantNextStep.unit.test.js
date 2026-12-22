@@ -440,3 +440,25 @@ test("what waits on the person reads as the plan's line does, naming each item t
     "Needs you: 11 of 12 built, 9 tested");
   assert.doesNotMatch(asked.headline, /undefined|item \d+ of|,\s*$/u);
 });
+
+// The line above the message box names the plan the queue starts next ("Next: <title>"), after the plan's own line or
+// alone once no plan is current (a plan archived by hand leaves its queue waiting for Resume queue, which the line then
+// says, as nothing starts it by itself), and says "(paused)" while the queue is paused.
+test("the line above the message box names the next queued plan, and says when the queue is paused", () => {
+  const queued = { title: "Registers, part 2.", paused: false };
+  const pausedQueue = { title: "Registers, part 2", paused: true };
+  const alone = next({ next: queued });
+  assert.deepEqual([alone.state, alone.headline, alone.primary], ["plan", "Next: Registers, part 2 · Resume queue starts it", null]);
+  assert.equal(next({ next: pausedQueue }).headline, "Next: Registers, part 2 (paused)");
+  const working = next({ step: { ...implementing, planState: record() }, running: true, next: queued });
+  assert.equal(working.headline, "Plan: working · 1 of 3 built · Next: Registers, part 2");
+  const paused = next({ step: { ...implementing, planState: record({ on: false }) }, planControls: true, next: pausedQueue });
+  assert.deepEqual([paused.state, paused.headline], ["paused", "Paused · 1 of 3 built · Next: Registers, part 2 (paused)"]);
+  const ready = next({ step: implementing, planControls: true, next: queued });
+  assert.deepEqual([ready.headline, ready.primary?.kind], ["Plan ready: 1 of 3 built · Next: Registers, part 2", "implement"]);
+  const done = next({ step: { step: "completed" }, next: queued });
+  assert.deepEqual([done.state, done.headline], ["finished", "Plan done · Next: Registers, part 2"]);
+  // With nothing queued the line is as it was.
+  assert.equal(next({ step: { ...implementing, planState: record() }, running: true, next: null }).headline, "Plan: working · 1 of 3 built");
+  assert.equal(next({ next: null }), null);
+});

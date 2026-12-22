@@ -12,12 +12,13 @@ import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
 import { createAssistantRoutingPlanFinish } from "../../packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js";
-import { manageWorkPlan, readPlanFinish, readPlanState, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { manageWorkPlan, readPlanFinish, readPlanState, readWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { planWaiting } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { createServiceAgentConversations } from "../../packages/vibe64-terminals/src/server/serviceAgentConversations.js";
 import { createServiceState } from "../../packages/vibe64-terminals/src/server/serviceState.js";
 import { createServiceSessionWork } from "../../packages/vibe64-terminals/src/server/serviceSessionWork.js";
 import { commandRunner, git } from "./connectedCopiesTestHelpers.js";
+import { coverItems } from "../fixtures/planItemCoverage.js";
 import { withSessionWorkOperationsInProcess } from "./sessionWorkOperationsInProcess.js";
 
 const SECURITY_REQUEST = "Security pass the whole app deeply.";
@@ -126,12 +127,14 @@ async function sessionWithPlans(t) {
     sessionAccess: { runMainAgentWrite: (_sessionId, _options, operation) => operation(context) }
   });
 
-  /** A plan made and, with `completed`, every item proven and completed by its Review and Deslop. */
+  /** A plan made and, with `completed`, every item proven, covered and completed by its Review and Deslop. */
   async function plan(text, { completed = true } = {}) {
     const made = await manageWorkPlan(context, { operation: "new", text, expectedRevision: "", expectedProgressRevision: "" }, "senior");
     if (!completed) return made;
+    await coverItems(context);
+    const covered = await readWorkPlan(context);
     return manageWorkPlan(context, {
-      operation: "complete", expectedRevision: made.revision, expectedProgressRevision: made.progressRevision
+      operation: "complete", expectedRevision: covered.revision, expectedProgressRevision: covered.progressRevision
     }, "review");
   }
   return {

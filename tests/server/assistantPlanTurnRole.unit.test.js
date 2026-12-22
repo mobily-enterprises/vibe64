@@ -7,6 +7,7 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { createAgentSessionCommandService } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { GENESIS_MASTER_PASS, GENESIS_PASSES } from "../fixtures/genesisPasses.js";
+import { coverItems } from "../fixtures/planItemCoverage.js";
 
 // Which plan changes the agent's plan command takes from the turn it runs in: the role comes from the chat's saved
 // routing request, as `vibe64-helper plan` reaches it, never from the command's input.
@@ -115,6 +116,8 @@ test("only the plan's Review and Deslop completes a plan through the plan comman
   }
   f.turn({ mode: "auto", resolvedMode: "junior", reason: "implementation", stage: "review", workflow: true, planReview: true,
     planInvolved: true, followup: { messageId: "followup-2" } });
+  // It records what checks each item, then completes the plan.
+  await coverItems(f.context);
   await complete();
   assert.equal((await readWorkPlan(f.context)).status, "completed", "the plan's Review and Deslop completes it");
 });
