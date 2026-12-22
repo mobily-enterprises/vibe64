@@ -133,9 +133,12 @@ for (const row of rows) {
 const p50 = (client, command) => summary.results[`${client}:${command}`]?.p50;
 const overhead = p50("managed", "git --version") - p50("real", "git --version");
 if (Number.isFinite(overhead)) {
-  const rest = overhead - (p50("node", "node -e ''") || 0) - (p50("control", "POST health") || 0);
-  console.log(`\nmanaged overhead p50 ${overhead.toFixed(1)} ms = node start ${p50("node", "node -e ''")} + control round trip `
-    + `${p50("control", "POST health") ?? "?"} + rest (peer check, run) ${rest.toFixed(1)}`);
+  // Only the Node client pays a Node start on each call; the native client starts as plain git does.
+  const nodeClient = readFileSync(wrapperGit).subarray(0, 2).toString("latin1") === "#!";
+  const start = nodeClient ? p50("node", "node -e ''") || 0 : 0;
+  const rest = overhead - start - (p50("control", "POST health") || 0);
+  console.log(`\nmanaged overhead p50 ${overhead.toFixed(1)} ms = ${nodeClient ? `node start ${start} + ` : "(native client) "}`
+    + `control round trip ${p50("control", "POST health") ?? "?"} + rest (peer check, run) ${rest.toFixed(1)}`);
   Object.assign(summary, { overheadP50: Math.round(overhead * 10) / 10, peerAndRunP50: Math.round(rest * 10) / 10 });
 }
 console.log(JSON.stringify(summary));

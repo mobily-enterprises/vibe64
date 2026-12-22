@@ -451,12 +451,13 @@ texts and exit codes, and the wrapper tests run every `git` case against both
 clients. The editor builds it with the host's `cc` from that source and a
 header it generates from the Node wrapper's own constants (the environment
 names it forwards, the timeouts, the control file and the refusals), so no list
-is kept twice. The build's key is the SHA-256 of the source, the header and the
-first line of `cc --version`; each editor process builds a key at most once and
-keeps the program at `<attachments root>/codex-git-command/.native/<first 16 of
-the key>/git`, reusing a kept one only when it prints that key for
-`--vibe64-client-version`. Each session's folder gets its own copy as `git`, so
-a removed `.native` folder breaks no session. A session's prepare never waits for
+is kept twice. The build's key is the SHA-256 of the source and the header, which
+the program prints for `--vibe64-client-version`; each editor process builds a
+key at most once, in a folder made for that build and removed after it, and
+holds the program in memory. It never runs or takes a program it finds where
+sessions may write (the attachments root): one a session left there would run
+outside any session and reach every session as its git (review, 22 Dec 2026).
+Each session's folder gets its own copy as `git`. A session's prepare never waits for
 the build (5 s on a fresh machine, which once moved a fresh editor's Preview
 start into the canary's release check, 22 Dec 2026): its `git` is the Node
 script until the native client is ready, then the native one. Where there is no `cc` or the

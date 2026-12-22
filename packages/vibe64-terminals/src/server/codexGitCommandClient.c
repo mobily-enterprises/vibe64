@@ -36,11 +36,18 @@ extern char **environ;
 
 typedef struct { char *data; size_t len, cap; } Buf;
 
+/* All of `bytes`, as Node's blocking stdout writes them: an output another process left non-blocking waits for room
+ * rather than dropping the rest. */
 static void write_all(int fd, const char *bytes, size_t n) {
   while (n > 0) {
     ssize_t written = write(fd, bytes, n);
     if (written < 0) {
       if (errno == EINTR) continue;
+      if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        struct pollfd room = { .fd = fd, .events = POLLOUT };
+        poll(&room, 1, -1);
+        continue;
+      }
       return;
     }
     bytes += written;
@@ -503,7 +510,9 @@ static int parse_response(const char *bytes, size_t n, Buf *body) {
       char *size_text = strndup(at, (size_t)(line_end - at));
       int numeric = js_parse_int(size_text, 16, &size);
       free(size_text);
-      if (!numeric || size < 0 || end - line_end < 2 + size + 2) return 0;
+      /* The chunk, its line end and the next size line's start must have arrived; compared without adding to `size`,
+       * which a bogus answer can make as large as a long long holds. */
+      if (!numeric || size < 0 || size > (end - line_end) - 4) return 0;
       if (size == 0) return 1;
       buf_add(body, line_end + 2, (size_t)size);
       at = line_end + 2 + size + 2;

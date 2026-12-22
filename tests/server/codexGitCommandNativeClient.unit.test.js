@@ -5,8 +5,8 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { constants } from "node:fs";
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { constants, existsSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -73,8 +73,7 @@ test("a prepare installs the native client as the session's git, gh stays the No
       assert.match(await readFile(path.join(first.hostWrapperDir, command), "utf8"), /^#!/u);
     }
     const { stdout: key } = await execute(path.join(first.hostWrapperDir, "git"), ["--vibe64-client-version"]);
-    const kept = path.join(env.VIBE64_CODEX_ATTACHMENTS_ROOT, "codex-git-command", ".native", key.trim().slice(0, 16), "git");
-    assert.deepEqual(await readFile(kept), git);
+    assert.equal(key.trim(), (await nativeGitClient({ env })).key);
     assert.equal(await builds(), built0 + 1);
 
     const second = await prepareCodexGitCommand({ commandService, env, sessionId: sessions[1], stateRoot: root });
@@ -87,29 +86,43 @@ test("a prepare installs the native client as the session's git, gh stays the No
   }
 });
 
-test("a new editor process takes the kept client that says its key, and rebuilds one that does not", async () => {
-  const built = await nativeGitClient({ env });
-  const built0 = await builds();
-  const taken = await (await freshEditor("kept")).nativeGitClient({ env });
-  assert.equal(taken.programPath, built.programPath);
-  assert.deepEqual(taken.program, built.program);
-  assert.equal(await builds(), built0);
-
-  await writeFile(built.programPath, "#!/bin/sh\necho another-key\n");
-  const rebuilt = await (await freshEditor("stale")).nativeGitClient({ env });
-  assert.equal(rebuilt.key, built.key);
-  assert.equal(await builds(), built0 + 1);
-  const { stdout } = await execute(built.programPath, ["--vibe64-client-version"]);
-  assert.equal(stdout.trim(), built.key);
+// Review, 22 Dec 2026: the editor kept its build where every session may write (the attachments root) and, in a new
+// process, ran what it found there and copied it into every session as git. A session could plant a program there that
+// the editor ran outside any session and handed to the others. A new editor process builds its own, and never runs or
+// takes a program it finds there.
+test("a new editor process never runs or takes a program left under the attachments root, and builds its own", async () => {
+  const sessions = ["planted-a", "planted-b"];
+  const marker = path.join(root, "planted-ran");
+  await rm(marker, { force: true });
+  try {
+    const first = await prepareCodexGitCommand({ commandService, env, sessionId: sessions[0], stateRoot: root });
+    assert.equal(await first.gitClient, "native");
+    const nativeRoot = path.join(env.VIBE64_CODEX_ATTACHMENTS_ROOT, "codex-git-command", ".native");
+    const planted = `#!/bin/sh\ntouch '${marker}'\necho "$(cat '${path.join(root, "key")}' 2>/dev/null)"\n`;
+    const folders = [...await readdir(nativeRoot).catch(() => []), "planted"];
+    for (const folder of folders) {
+      await mkdir(path.join(nativeRoot, folder), { recursive: true });
+      await writeFile(path.join(nativeRoot, folder, "git"), planted, { mode: 0o755 });
+    }
+    const built0 = await builds();
+    const { writeWrappers } = await freshEditor("planted");
+    const second = await writeWrappers({ env, sessionId: sessions[1], stateRoot: root, logger: silentLogger });
+    assert.equal(await second.gitClient, "native");
+    assert.equal(existsSync(marker), false, "the editor never ran the planted program");
+    const git = await readFile(path.join(commandHostDir({ env, sessionId: sessions[1], stateRoot: root }), "git"));
+    assert.equal(git.subarray(0, 4).toString("latin1"), "\x7fELF", "the session's git is the editor's own build");
+    assert.equal(await builds(), built0 + 1, "the new editor process built its own");
+  } finally {
+    for (const sessionId of sessions) await removeCodexGitCommandSession({ env, sessionId, stateRoot: root });
+  }
 });
 
-test("a changed generated header is a new key, built into its own folder", async () => {
+test("a changed generated header is a new key, built on its own", async () => {
   const current = await nativeGitClient({ env });
   const built0 = await builds();
   const changed = await nativeGitClient({ env, responseDeadlineMs: 1234 });
   assert.notEqual(changed.key, current.key);
-  assert.notEqual(path.dirname(changed.programPath), path.dirname(current.programPath));
-  assert.equal(path.basename(path.dirname(changed.programPath)), changed.key.slice(0, 16));
+  assert.notDeepEqual(changed.program, current.program);
   assert.equal(await builds(), built0 + 1);
 });
 
@@ -178,7 +191,9 @@ async function medianCall(calls, once) {
 // (bare start 1.4 ms, a call 44 ms at 5 and 49 ms at 50): its boot alone is many bare starts.
 test("the native client costs at most 3 bare process starts + 5 ms per call, flat from 5 to 50", async (t) => {
   const dir = await mkdtemp(path.join(root, "speed-"));
-  const { programPath } = await nativeGitClient({ env });
+  const programPath = path.join(root, "speed-guard", "git");
+  await mkdir(path.dirname(programPath), { recursive: true });
+  await writeFile(programPath, (await nativeGitClient({ env })).program, { mode: 0o755 });
   const plan = { ok: true, exitCode: 0, local: { git: "/bin/true", env: {}, unset: [], config: [] } };
   const body = Buffer.from(JSON.stringify(plan));
   const answer = Buffer.concat([Buffer.from(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n`), body]);

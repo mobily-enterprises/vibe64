@@ -165,6 +165,12 @@ function identityEnv(socketPath, { generationId = "raw-generation", sessionId = 
 test("git, gh and vibe64-github are written executable, and a wrapper whose mode alone changed is repaired in place", async () => {
   await withTemporaryRoot(async (root) => {
     const { prepared } = await prepareWrappers(root, "mode-session");
+    // The editor's own git, as it left it: prepareWrappers puts this file's client in its place.
+    const own = await prepareCodexGitCommand({ commandService: { logger: silentLogger, run: async () => ({}) },
+      env: { VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(root, "attachments"), PATH: process.env.PATH }, sessionId: "mode-session-own", stateRoot: root });
+    assert.equal((await stat(path.join(own.hostWrapperDir, "git"))).mode & 0o777, 0o755, "the editor's git, before its client is settled");
+    assert.equal(await own.gitClient, "native");
+    assert.equal((await stat(path.join(own.hostWrapperDir, "git"))).mode & 0o777, 0o755, "the editor's git, once its client is settled");
     for (const command of ["git", "gh", "vibe64-github"]) {
       assert.equal((await stat(path.join(prepared.hostWrapperDir, command))).mode & 0o777, 0o755, command);
     }
@@ -361,6 +367,56 @@ for (const client of CLIENTS) {
       const result = await runWrapper(wrapper(client.command), ["issue", "list"], { cwd: root, env: { ...env, ...identityEnv(socketPath) } });
       assert.equal(result.exitCode, 1);
       assert.equal(result.stderr, `connect ENOTDIR ${socketPath}\n`);
+    });
+  });
+}
+
+// Review, 22 Dec 2026: an impossible chunk size overflowed the native client's chunk arithmetic. Both clients answer
+// it alike, as an answer that never completed, and neither crashes.
+test("an impossible chunk size ends both clients alike, as an answer that never completed", async () => {
+  await withTemporaryRoot(async (root) => {
+    const control = await rawControl(root, "huge-chunk", (socket) =>
+      socket.end("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7fffffffffffffff\r\n{}\r\n"));
+    try {
+      const results = [];
+      for (const client of CLIENTS) {
+        const { env, wrapper } = await prepareWrappers(root, `huge-chunk-${client.native ? "native" : "node"}`, undefined, client);
+        results.push(await runWrapper(wrapper(client.command), ["status"], { cwd: root, env: { ...env, ...identityEnv(control.socketPath) } }));
+      }
+      const [node, native] = results;
+      assert.equal(native.signal, null, native.stderr);
+      assert.equal(node.exitCode, 1, node.stderr);
+      assert.deepEqual([native.exitCode, native.stderr, native.stdout], [node.exitCode, node.stderr, node.stdout]);
+    } finally {
+      await control.close();
+    }
+  });
+});
+
+// Review, 22 Dec 2026: the native client dropped what a non-blocking stdout could not take at once (EAGAIN). A reader
+// that starts late still gets an answer bigger than the pipe holds, whole.
+for (const client of CLIENTS) {
+  test(`an answer bigger than the pipe reaches a late reader of a non-blocking stdout whole (${client.name})`, async () => {
+    await withTemporaryRoot(async (root) => {
+      const big = "y".repeat(1 << 20);
+      const { env, wrapper } = await prepareWrappers(root, "nonblocking-session", () => ({ ok: true, exitCode: 0, stdout: big }), client);
+      const reader = [
+        "import fcntl, os, subprocess, sys, time",
+        "r, w = os.pipe()",
+        "fcntl.fcntl(w, fcntl.F_SETFL, fcntl.fcntl(w, fcntl.F_GETFL) | os.O_NONBLOCK)",
+        "child = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=w)",
+        "os.close(w)",
+        "time.sleep(0.3)",
+        "total = 0",
+        "while True:",
+        "    data = os.read(r, 65536)",
+        "    if not data:",
+        "        break",
+        "    total += len(data)",
+        "print(total, child.wait())"
+      ].join("\n");
+      const result = await runWrapper("python3", ["-c", reader, wrapper(client.command), "status"], { cwd: root, env });
+      assert.equal(result.stdout.trim(), `${big.length} 0`, result.stderr);
     });
   });
 }

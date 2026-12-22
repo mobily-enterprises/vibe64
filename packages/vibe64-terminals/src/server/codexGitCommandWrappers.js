@@ -1,7 +1,8 @@
 // The git and gh wrappers an agent session gets: their folder, script and environment.
 
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -39,10 +40,6 @@ const REQUEST_ENV_NAMES = Object.freeze([...CODEX_GIT_COMMAND_FORWARDED_ENV_NAME
 const NATIVE_CLIENT_SOURCE_PATH = fileURLToPath(new URL("./codexGitCommandClient.c", import.meta.url));
 const NATIVE_CLIENT_HEADER_NAME = "codexGitCommandClient.h";
 const NATIVE_CLIENT_BUILD_TIMEOUT_MS = 30_000;
-// Where the editor keeps the native clients it built, by key, beside the sessions' folders; and how long a kept one has
-// to say its key.
-const NATIVE_CLIENT_DIR_NAME = ".native";
-const NATIVE_CLIENT_CHECK_TIMEOUT_MS = 5000;
 
 const VIBE64_CODEX_GIT_COMMAND_ENV_PREFIX = "VIBE64_CODEX_GIT_COMMAND";
 const VIBE64_CODEX_GIT_COMMAND_SESSION_ID_ENV = "VIBE64_CODEX_GIT_COMMAND_SESSION_ID";
@@ -476,7 +473,7 @@ async function buildCodexGitCommandClient({ outputDir, env, key = "", responseDe
   } catch (error) {
     await rm(building, { force: true });
     if (error?.code === "ENOENT") {
-      throw new Error("The native git client needs a C compiler: no cc is on PATH.", { cause: error });
+      throw new Error("no cc is on PATH.", { cause: error });
     }
     const said = String(error?.stderr || error?.message || error).trim();
     throw new Error(`The native git client did not build: ${said}`, { cause: error });
@@ -484,65 +481,36 @@ async function buildCodexGitCommandClient({ outputDir, env, key = "", responseDe
   return programPath;
 }
 
-// What this editor process knows of the native client: the first line of `cc --version` on each PATH, and the program
-// of each key, so it builds each key at most once; and whether it has said that git uses the Node client.
-// readable-check: allow no-process-state - per-process: the compiler's version on each PATH this editor saw
-const compilerVersions = new Map();
-// readable-check: allow no-process-state - per-process: the native client this editor built or took, by key
+// The native client this editor process built, by key and PATH, so it builds each at most once; and whether it has said
+// that git uses the Node client.
+// readable-check: allow no-process-state - per-process: the native client this editor built, by key and PATH
 const nativeClients = new Map();
 let nodeClientReported = false;
 
-/** @param {RuntimeEnv} env */
-function compilerVersion(env) {
-  const searchPath = String(env.PATH ?? "");
-  if (!compilerVersions.has(searchPath)) {
-    compilerVersions.set(searchPath, execFileCommand("cc", ["--version"], { env, timeout: NATIVE_CLIENT_BUILD_TIMEOUT_MS }).then(
-      ({ stdout }) => stdout.split("\n", 1)[0].trim(),
-      (error) => {
-        if (error?.code === "ENOENT") throw new Error("no cc is on PATH.", { cause: error });
-        throw new Error(`cc --version failed: ${String(error?.stderr || error?.message || error).trim()}`, { cause: error });
-      }
-    ));
-  }
-  return compilerVersions.get(searchPath);
-}
-
 /**
- * The kept program at `programPath`, when it is whole and says it is `key`'s.
- * @param {{ programPath: string, key: string, env: RuntimeEnv }} options
- */
-async function keptNativeClient({ programPath, key, env }) {
-  try {
-    if (!(await stat(programPath)).size) return null;
-    const { stdout } = await execFileCommand(programPath, ["--vibe64-client-version"], { env, timeout: NATIVE_CLIENT_CHECK_TIMEOUT_MS });
-    return stdout.trim() === key ? readFile(programPath) : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The native git client for this editor's source, generated header and C compiler: their SHA-256 is its key, and it
- * is kept as <attachments root>/codex-git-command/.native/<first 16 of the key>/git. A kept program that says its key
- * is taken as it is; otherwise it is built, once per key in this process. Throws, saying why, when there is none.
+ * The native git client for this editor's source and generated header, whose SHA-256 is its key: built once per key
+ * and PATH in this process, in a folder made for that build alone and removed after it, and held in memory. The editor
+ * never runs or takes a program it finds where sessions may write (the attachments root): one a session left there
+ * would run outside any session and reach every session as its git. Throws, saying why, when there is none.
  * @param {{ env: RuntimeEnv, responseDeadlineMs?: number }} options
- * @returns {Promise<{ key: string, program: Buffer, programPath: string }>}
+ * @returns {Promise<{ key: string, program: Buffer }>}
  */
 async function nativeGitClient({ env, responseDeadlineMs }) {
-  const [source, version] = await Promise.all([readFile(NATIVE_CLIENT_SOURCE_PATH), compilerVersion(env)]);
-  const key = createHash("sha256").update(source).update("\0").update(nativeClientHeader({ responseDeadlineMs }))
-    .update("\0").update(version).digest("hex");
-  if (!nativeClients.has(key)) {
-    const outputDir = path.join(codexAttachmentHostRoot({ env }), CODEX_GIT_COMMAND_DIR_NAME, NATIVE_CLIENT_DIR_NAME, key.slice(0, 16));
-    const programPath = path.join(outputDir, "git");
-    nativeClients.set(key, (async () => {
-      const kept = await keptNativeClient({ programPath, key, env });
-      if (kept) return { key, program: kept, programPath };
-      await buildCodexGitCommandClient({ outputDir, env, key, responseDeadlineMs });
-      return { key, program: await readFile(programPath), programPath };
+  const key = createHash("sha256").update(await readFile(NATIVE_CLIENT_SOURCE_PATH)).update("\0")
+    .update(nativeClientHeader({ responseDeadlineMs })).digest("hex");
+  // Remembered by the PATH it was built with too: a build with no compiler on one PATH says nothing of another.
+  const built = `${key}\0${env.PATH ?? ""}`;
+  if (!nativeClients.has(built)) {
+    nativeClients.set(built, (async () => {
+      const outputDir = await mkdtemp(path.join(os.tmpdir(), "vibe64-native-git-"));
+      try {
+        return { key, program: await readFile(await buildCodexGitCommandClient({ outputDir, env, key, responseDeadlineMs })) };
+      } finally {
+        await rm(outputDir, { force: true, recursive: true });
+      }
     })());
   }
-  return nativeClients.get(key);
+  return nativeClients.get(built);
 }
 
 /**
