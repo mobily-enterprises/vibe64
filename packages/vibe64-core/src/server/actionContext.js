@@ -44,6 +44,14 @@ function isWorkspaceOwner(user) {
   return user?.role === "owner";
 }
 
+/**
+ * Whether an action context is the person's own request: channel api, never Colleague's (its in-app tools carry
+ * `colleague`, its MCP door `orchestrator`), an automation's, Vibe64's own or another session's (none of which is a
+ * person's request). Only server code sets these.
+ * @param {{ channel?: string, colleague?: object, orchestrator?: object } | null | undefined} context
+ */
+const personTyped = (context) => context?.channel === "api" && !context.colleague && !context.orchestrator;
+
 function actionProjectSlug(input, context) {
   const routeSlug = context.requestMeta?.request?.params?.slug;
   const requestedSlug = input.projectSlug;
@@ -66,6 +74,7 @@ function authenticatedVibe64User(context = {}) {
  * @property {boolean} projectScoped
  * @property {boolean} ownerRequired
  * @property {boolean} allowDeleting
+ * @property {boolean} [personOnly] whether only the person's own request runs it (PERSON_ACT)
  */
 
 /** A project's operation, open to every member who can open the project. */
@@ -92,6 +101,12 @@ const WORKSPACE_OWNER_OPERATION = Object.freeze({
   ownerRequired: true,
   allowDeleting: false
 });
+
+/**
+ * Added to a scope (`{ ...PROJECT_OWNER_OPERATION, ...PERSON_ACT }`): an act only the person does (the owner, 22 Dec
+ * 2026), which runs only for the person's own request (personTyped), whatever access another caller acts with.
+ */
+const PERSON_ACT = Object.freeze({ personOnly: true });
 
 /** The extensions of an action that is never offered to an assistant as a tool. */
 const NOT_A_TOOL = Object.freeze({ assistant: Object.freeze({ exclude: true }) });
@@ -148,6 +163,12 @@ async function executeVibe64Action({ definition, input, context, run }, { localh
     isLocalStudioRequest(Object.assign(Object.create(request), { vibe64User: null }), { localhostCheckBypassed });
   if (ownerRequired && !isWorkspaceOwner(user) && !localOwner) {
     throw ownerRequiredError();
+  }
+  if (scope.personOnly && !personTyped(context)) {
+    throw actionContextError(
+      "vibe64_person_act_person_only",
+      "Only the person does this: their own yes in the chat, or the button on its page. No assistant, automation or other session does it."
+    );
   }
   const operationInput = { ...input };
   delete operationInput.projectSlug;
@@ -304,10 +325,12 @@ export {
   authenticatedVibe64User,
   CONTEXT_IDENTITY_FIELDS,
   NOT_A_TOOL,
+  PERSON_ACT,
   PROJECT_OPERATION,
   PROJECT_OWNER_OPERATION,
   createVibe64ActionPolicy,
   isWorkspaceOwner,
+  personTyped,
   registerVibe64ActionContext,
   WORKSPACE_OPERATION,
   WORKSPACE_OWNER_OPERATION

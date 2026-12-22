@@ -1,4 +1,4 @@
-import { personTyped } from "@local/vibe64-terminals/server/personActs";
+import { personTyped } from "@local/vibe64-core/server/actionContext";
 import crypto from "node:crypto";
 import { createHeldWork } from "@local/vibe64-core/server/heldWork";
 import { currentProjectScopeKey, currentRequestIsPracticeProject } from "@local/vibe64-core/server/projectRequestContext";

@@ -7,9 +7,11 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { createCapabilityRuntime, defineProvider } from "@jskit-ai/kernel/shared/capabilities";
 import { createSchema } from "@jskit-ai/kernel/shared/validators";
 import {
+  PERSON_ACT,
   PROJECT_OPERATION,
   PROJECT_OWNER_OPERATION,
   createVibe64ActionPolicy,
+  personTyped,
   WORKSPACE_OPERATION,
   WORKSPACE_OWNER_OPERATION
 } from "@local/vibe64-core/server/actionContext";
@@ -113,6 +115,24 @@ test("owner operations refuse every other person with today's message", async ()
     assert.deepEqual(result.input, { text: "hello", vibe64User: OWNER });
     assert.equal(result.project, scope.projectScoped ? "alpha" : null);
   }
+});
+
+// The acts only the person does (the owner, 22 Dec 2026) are done by the person's own typed answer: an operation
+// marked PERSON_ACT runs only for the person's own request, never for Colleague (in-app or MCP), an automation or Vibe64's
+// own work, whoever they act for.
+test("a person's act runs only for the person's own request, whatever access another caller has", async () => {
+  const definition = operation("vibe64.test.person-act", { ...PROJECT_OWNER_OPERATION, ...PERSON_ACT });
+  const input = { text: "hello", projectSlug: "alpha" };
+  const person = { channel: "api", ...resolvedFor(OWNER) };
+  assert.equal((await runUnderPolicy(definition, input, person)).project, "alpha");
+  const PERSON_ONLY = { code: "vibe64_person_act_person_only", statusCode: 403 };
+  for (const context of [{ ...person, colleague: { thread: "develop" } }, { ...person, orchestrator: { client: "Claude Code", forPerson: "Ada" } },
+    { ...person, channel: "automation" }, { ...person, channel: "internal" }, resolvedFor(OWNER)]) {
+    await assert.rejects(runUnderPolicy(definition, input, context), PERSON_ONLY, JSON.stringify(Object.keys(context)));
+  }
+  await assert.rejects(runUnderPolicy(definition, input, { channel: "api", ...resolvedFor(MEMBER) }), OWNER_REQUIRED);
+  assert.equal(personTyped(person), true);
+  assert.deepEqual(PERSON_ACT, { personOnly: true });
 });
 
 test("a project operation refuses a slug other than its URL's or its authorized project's, with today's messages", async () => {

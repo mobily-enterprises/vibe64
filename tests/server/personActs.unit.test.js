@@ -12,8 +12,9 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { measureNothing } from "../../packages/vibe64-sessions/src/server/conversationSize.js";
 import { createSessionMessages } from "../../packages/vibe64-sessions/src/server/sessionMessages.js";
 import { PERSON_ACTS_INSTRUCTION } from "../../packages/vibe64-genesis/src/server/promptContext.js";
+import { personTyped } from "@local/vibe64-core/server/actionContext";
 import {
-  answeringPersonActs, PERSON_ACTS, personActQuestion, personActsAnswered, personActsFromAnswer, personTyped
+  answeringPersonActs, PERSON_ACTS, personActQuestion, personActsAnswered, personActsFromAnswer
 } from "../../packages/vibe64-terminals/src/server/personActs.js";
 
 const PERSON = Object.freeze({ channel: "api", surface: "app", requestMeta: { request: {} }, projectSlug: "shop" });

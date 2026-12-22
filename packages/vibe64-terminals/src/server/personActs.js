@@ -1,5 +1,6 @@
 import { parseNumberedQuestionPrompt } from "@jskit-ai/assistant-core/shared/conversation";
 import { latestAssistantQuestionsAwaitingUserReply } from "@local/vibe64-runtime/shared/conversationQuestions";
+import { personTyped } from "@local/vibe64-core/server/actionContext";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { messageWithMainChatNote } from "./mainChatNote.js";
 
@@ -10,8 +11,11 @@ import { messageWithMainChatNote } from "./mainChatNote.js";
 // (`[N] <asks> <about>`), and the person's own typed yes does it, as them, with every check the act's own button makes
 // (personActsFromAnswer). The buttons stay, as the person's own act. Each act names what does it: the action, run as
 // the person with { asked: the AI's words after the question's opening }, or, for Save and a deep run's part,
-// Vibe64's own (save below; serviceAgentConversations.js acceptPartsFromAnswer). An action this editor doesn't have
-// (Staging, Production and packages are a host's) says so.
+// Vibe64's own (save below; serviceAgentConversations.js acceptPartsFromAnswer). The packages' is the Packages page's
+// (vibe64-publishing, or a host's own publishing in its place); Staging's and Production's are a host's, and an action
+// this editor doesn't have says so. Each such action is a PERSON_ACT (actionContext.js): the action policy runs it only
+// for the person's own request, whatever access another caller has, and none is an assistant tool
+// (personActTools.unit.test.js).
 const PERSON_ACTS = Object.freeze([
   Object.freeze({ act: "save", name: "Save", asks: "Save this session's work?", about: "<what it saves>" }),
   Object.freeze({
@@ -65,14 +69,6 @@ function nestedActionExecutor(actionCatalogue) {
 
 /** The act's question as the AI writes it, for its instructions. */
 const personActQuestion = ({ asks, about }) => `\`[1] ${asks} ${about}\``;
-
-/**
- * Whether an action context is the person's own typed message: their own request (channel api), never Colleague's
- * (its in-app tools carry `colleague`, its MCP door `orchestrator`), an automation's, Vibe64's own or another
- * session's (none of which is a person's request). Only server code sets these.
- * @param {{ channel?: string, colleague?: object, orchestrator?: object } | null | undefined} context
- */
-const personTyped = (context) => context?.channel === "api" && !context.colleague && !context.orchestrator;
 
 /**
  * The acts the person's answer says yes to: each numbered question of the AI's open question set that asks one of
@@ -182,4 +178,4 @@ function sendWithPersonActs({ assistant, assistantContext, actions, agentConvers
   return answeringPersonActs(assistant, actsFromAnswer, logger);
 }
 
-export { answeringPersonActs, sendWithPersonActs, PERSON_ACTS, personActQuestion, personActsAnswered, personActsFromAnswer, personTyped };
+export { answeringPersonActs, sendWithPersonActs, PERSON_ACTS, personActQuestion, personActsAnswered, personActsFromAnswer };
