@@ -93,7 +93,9 @@ out when none was resumed.
 The restart keeps where the work was. The AI in each session whose turn was
 running resumes by itself, once, as the person who sent the request, told what
 was stopped ("Restarted at 07:40. This was stopped: your turn; the command
-`npm test`. Continue from your notes."), and a plan whose final check was
+`npm test`. Continue from your notes."). That includes an AI that had ended its
+turn and then started it again by itself (to read a background task's result,
+say): that turn belongs to its request again, so it is resumed too. A plan whose final check was
 running runs its whole check again, also when you had sent a message while it
 ran. Nothing else starts: an AI that ended its
 turn before the restart, or a turn you stopped, stays as it was; send a message

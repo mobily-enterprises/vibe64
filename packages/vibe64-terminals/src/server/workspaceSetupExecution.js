@@ -39,6 +39,9 @@ const WORKSPACE_SETUP_CANCELLED = "Workspace preparation was cancelled. Prepare 
 const STEP_RUNTIME_DECLARATION = "this step's `with` runtimes in genesis/stack.md";
 const RECIPE_RUNTIME_DECLARATION = "a `## Workspace setup` step's `with` runtimes in genesis/stack.md";
 const STEP_SKIPPED = "Skipped: what it reads and runs is unchanged since it last succeeded";
+const STEP_INPUTS_CHANGED = "What it reads changed while it ran, so it runs again";
+// How many times a step that failed while its inputs changed runs again before its failure stands.
+const STEP_CHANGED_INPUT_RERUNS = 3;
 
 /**
  * The project's setup cache, every step's VIBE64_SETUP_CACHE_DIR, made when missing: it outlives the session, and a
@@ -325,7 +328,7 @@ function createWorkspaceSetupExecution({
           return await cancelled(currentLabel, index);
         }
         const inputs = step.recordKey ? await readInputs({ inputs: step.inputs, sourcePath }) : null;
-        const record = inputs ? stepRecordValue(inputs, resources) : "";
+        let record = inputs ? stepRecordValue(inputs, resources) : "";
         if (record && records.get(step.recordKey) === record) {
           logPreparation("vibe64.workspace_setup.step", session.sessionId, { phase: "skipped", index, label: currentLabel });
           // The first step was announced as running before this run knew it would skip it.
@@ -381,8 +384,8 @@ function createWorkspaceSetupExecution({
           ...request
         });
         // A typed connected dependency's step is Vibe64's own: its adapter runs the commands it needs.
-        const result = step.connectedAdapter
-          ? await project.runConnectedAdapterStep({
+        const runStep = () => step.connectedAdapter
+          ? project.runConnectedAdapterStep({
             action: step.connectedAdapter.action,
             repository: step.connectedAdapter.repository,
             repositories: connected.repositories,
@@ -396,7 +399,22 @@ function createWorkspaceSetupExecution({
               ...(env ? { baseEnv: { ...baseEnv, ...env } } : {})
             })
           })
-          : await command({ args: step.argv.slice(1), command: step.argv[0], cwd: step.cwd });
+          : command({ args: step.argv.slice(1), command: step.argv[0], cwd: step.cwd });
+        let result = await runStep();
+        // A step that failed while what it reads changed under it (another install in this tree: 22 Dec 2026, `npm ci`
+        // failed EUSAGE, "not in sync", with TAR_ENTRY_ERROR, while the session's AI ran `npm run jskit:update` in the
+        // same folder) failed on files that were not settled: it runs again on what they hold now, a few times at most.
+        for (let rerun = 0; result?.ok !== true && record && !signal?.aborted && rerun < STEP_CHANGED_INPUT_RERUNS; rerun += 1) {
+          const now = stepRecordValue(await readInputs({ inputs: step.inputs, sourcePath }), resources);
+          if (now === record) break;
+          record = now;
+          logPreparation("vibe64.workspace_setup.step", session.sessionId, { phase: "rerun", index, label: currentLabel });
+          context.transcript = appendWorkspaceSetupTranscript(
+            context.transcript,
+            `${capturedCommandOutput(result, redactionSecrets)}\n${stepStatus(currentLabel, STEP_INPUTS_CHANGED, redactionSecrets)}`
+          );
+          result = await runStep();
+        }
         logPreparation("vibe64.workspace_setup.step", session.sessionId, {
           phase: "finished",
           index,

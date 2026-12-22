@@ -8,6 +8,7 @@ import { createAssistantRoutingCancellation } from "./assistantRoutingCancellati
 import { createAssistantRoutingAdmission } from "./assistantRoutingAdmission.js";
 import { createAssistantRoutingPlanFinish } from "./assistantRoutingPlanFinish.js";
 import { createAssistantRoutingOutcomes } from "./assistantRoutingOutcomes.js";
+import { createAssistantRoutingResumedTurns } from "./assistantRoutingResumedTurns.js";
 import { createAssistantRoutingPlanQueue, pauseQueueForPlan } from "./assistantRoutingPlanQueue.js";
 import { NO_TURN_SHELL_RUNS } from "./wholeSuiteRuns.js";
 import { NO_CHECK_RUNNER } from "./planItemChecks.js";
@@ -237,6 +238,8 @@ function createAssistantRouting({
     checkRunner,
     continueQueuedStart: (...args) => planQueue.continueQueuedStart(...args)
   });
+  // A turn its engine starts again by itself after its request ended is that request's again.
+  const resumedTurns = createAssistantRoutingResumedTurns({ exclusiveAtTurnEnd: outcomes.exclusiveAtTurnEnd, records, serverRun, logger });
   // The session's plan queue at work: the next queued plan starts by itself (assistantRoutingPlanQueue.js).
   const planQueue = createAssistantRoutingPlanQueue({
     routingState,
@@ -282,6 +285,16 @@ function createAssistantRouting({
     };
   }
 
+  /**
+   * What follows a Main turn's report: its start again takes back the request it ended (resumedTurns), and its end is
+   * decided (outcomes.afterTurn).
+   */
+  async function afterTurn(sessionId, change, options) {
+    if (change?.payload?.agentRun?.active === true) return resumedTurns.noteTurnChange(sessionId, change);
+    await resumedTurns.noteTurnChange(sessionId, change);
+    return outcomes.afterTurn(sessionId, change, options);
+  }
+
   /** Shows a Master pass's new live page in the session's chat (planFinish's masterPassPageShown). */
   async function noteMasterPassPage(sessionId, page) {
     return planFinish.masterPassPageShown(await open(sessionId), page);
@@ -300,7 +313,8 @@ function createAssistantRouting({
     handPlanToSenior: handingOn(outcomes.handPlanToSenior),
     handActionOn: handingOn(outcomes.handActionOn),
     startPlan: outcomes.startPlan,
-    afterTurn: outcomes.afterTurn,
+    afterTurn,
+    noteTurnChange: resumedTurns.noteTurnChange,
     prepareGoal: goals.prepareGoal,
     applyGoalSelection: goals.applyGoalSelection,
     reconcile: outcomes.reconcile,

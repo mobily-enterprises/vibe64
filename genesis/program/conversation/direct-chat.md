@@ -166,7 +166,14 @@ and that turn's end without a report goes on with the step as prepared
 (`reportSteered`), the final check's turn starting again. The plan's own turn,
 which its engine resumed by itself after it ended (Claude Code answering a
 background task's notice), carries the step the same way (19 Dec 2026: such a
-resumed second left a plan's Review and Deslop refused and the plan waiting). A turn that ends so
+resumed second left a plan's Review and Deslop refused and the plan waiting). When that turn starts again after its
+request had already ended (its end was decided "without reporting", or as a reply), the request takes it back as soon
+as the turn reports it runs (`assistantRoutingResumedTurns.js`, through `afterTurn`, which the turn publication calls
+once the end before it has been decided): it works again with that turn and this run's id, its report kept as a steer's
+is (`reportSteered`), and a plan that waited for the person because of that end goes on, so its plan acts count and a
+restart that cuts it resumes it (22 Dec 2026: two sessions' AI worked on with no request, one's plan completion was
+refused, and the 12:04 UTC update resumed neither). A request the person stopped, one waiting for their answer, a
+task's, a plan the person paused or that waits for their answer, and a step of a plan that is gone stay as they are. A turn that ends so
 (`goesOn`: the person's own, or one whose report their steer made stale) moves
 no count of turns without progress, which only reports move (12 Dec 2026: Senior's change to a
 building plan had reported, the person's message 9 s later started a turn of its

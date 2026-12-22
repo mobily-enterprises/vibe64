@@ -382,7 +382,7 @@ test("a plan's next step refused because its engine resumed the plan's own turn 
   assert.equal(f.sends.length, 2, "an end published again decides nothing twice");
 });
 
-// 22 Dec 2026, mercbot-online's "better builder OG": an Auto chat's Junior, working with no plan, reported handoff, then
+// 22 Dec 2026, an Auto chat's Junior, working with no plan, reported handoff, then
 // the person's questions joined its running turn as steers, which threw the report away (item 31), and the turn ended
 // answering them. With no plan to go on with, the request ended "The implementation turn ended without reporting how
 // far it got. Send a message to go on." and the chat read "Stopped before it finished.", though the work was done. A

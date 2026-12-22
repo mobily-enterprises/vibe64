@@ -242,6 +242,28 @@ test("a person's send names its route, through Main's copy of their request too;
   });
 });
 
+// A turn its engine starts again by itself (Claude Code answering a background task's notice, 22 Dec 2026) reaches
+// routing, which gives it back its request, only once the end of the turn before it has been decided: decided after it,
+// that end would end the request again while its turn runs.
+test("a Main turn's report that it runs reaches routing once the turn before it has been decided", async () => {
+  const calls = [];
+  let decide;
+  const published = turnPublication({ afterRoutedTurn: async (_sessionId, change) => {
+    if (change.payload.agentRun.active) return calls.push("running");
+    calls.push("ended");
+    await new Promise((resolve) => { decide = resolve; });
+    calls.push("decided");
+    return undefined;
+  } });
+  await published.ended("turn-1", "completed");
+  await published.running("turn-1");
+  await Promise.resolve();
+  assert.deepEqual(calls, ["ended"], "the start waits for the end's decision");
+  decide();
+  await published.settled();
+  assert.deepEqual(calls, ["ended", "decided", "running"]);
+});
+
 test("a session request that fails on Vibe64's side is in its timeline; a refusal and a request outside a session are not", async (t) => {
   const { projectRuntimeRoot, stateRoot } = await withStateRoot(t);
   const projectsRoot = path.join(stateRoot, "sources");
