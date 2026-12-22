@@ -14,8 +14,6 @@ import { recordSessionTurnChange } from "./sessionTurnTimeline.js";
 /** @typedef {import("./types.js").TerminalSessionChangedPublishers} TerminalSessionChangedPublishers */
 /** @typedef {import("./types.js").ConversationTurnPublishers} ConversationTurnPublishers */
 
-// A Main turn's report that it runs: a temporary chat's is not one.
-const MAIN_TURN_ACTIVE = /^(?!temporary-).*-turn-active$/u;
 // The engine whose Main turn each idle reason ends.
 const MAIN_TURN_IDLE_ENGINES = new Map([
   ["claude-stream-turn-idle", "claude"],
@@ -31,8 +29,7 @@ const MAIN_TURN_IDLE_ENGINES = new Map([
  * @param {object} dependencies
  * @param {SessionConversations["afterTemporaryTurn"]} dependencies.afterTemporaryTurn
  * @param {SessionConversations["finishInterruptedCloses"]} dependencies.finishInterruptedCloses
- * @param {AssistantRouting["afterTurn"]} dependencies.afterRoutedTurn what follows a Main turn's end, and its start
- *   again: one its engine starts again by itself after its request ended takes that request back
+ * @param {AssistantRouting["afterTurn"]} dependencies.afterRoutedTurn
  * @param {ServiceGoals["cancelGoalIfMainAiChanged"]} dependencies.cancelGoalIfMainAiChanged
  * @param {ServiceGoals["continueGoalWhenLimitResets"]} dependencies.continueGoalWhenLimitResets
  * @param {ServiceGoals["resumeGoalAfterTurn"]} dependencies.resumeGoalAfterTurn
@@ -65,21 +62,14 @@ function createServiceTurnPublication({
   workspacePreparation,
   conversationTurns
 }) {
-  // Each session's last Main turn end still being decided by routing, which a turn running again waits for.
-  const turnEnds = new Map();
   /**
    * The follow-up work after a Main turn; each part logs its own failure.
    * @param {string} sessionId
    * @param {object} payload
    */
   function followMainTurn(sessionId, payload) {
-    const routed = afterRoutedTurn(sessionId, payload, {});
-    const decided = routed.catch(() => {}).finally(() => {
-      if (turnEnds.get(sessionId) === decided) turnEnds.delete(sessionId);
-    });
-    turnEnds.set(sessionId, decided);
     return Promise.all([
-      routed.catch((error) => {
+      afterRoutedTurn(sessionId, payload, {}).catch((error) => {
         logOperationalEvent(logger, "warn", {
           component: "vibe64.assistant_routing",
           event: "vibe64.assistant_routing.review_deferred",
@@ -130,20 +120,6 @@ function createServiceTurnPublication({
     // for a running engine is whichever request last read or used the session (a page's poll, say), never one that
     // asked for it.
     const reason = String(payload.reason || "").trim();
-    // A Main turn running again after its request ended takes that request back (assistantRoutingResumedTurns.js),
-    // once the end of the turn before it has decided that request.
-    if (MAIN_TURN_ACTIVE.test(reason)) {
-      const endDecided = turnEnds.get(sessionId) || Promise.resolve();
-      const noteChange = () => endDecided.then(() => afterRoutedTurn(sessionId, payload, {}));
-      state.trackShutdownWork(runWithoutActionRequest(noteChange).catch((error) => {
-        logOperationalEvent(logger, "warn", {
-          component: "vibe64.assistant_routing",
-          event: "vibe64.assistant_routing.resumed_turn_failed",
-          sessionId,
-          code: error.code
-        }, "A turn its engine started again could not take its request back.");
-      }));
-    }
     if (reason === "temporary-agent-turn-idle" || MAIN_TURN_IDLE_ENGINES.has(reason)) {
       // A restore that cannot start the app shows on the Preview as one that needs recovery.
       state.trackShutdownWork(runWithoutActionRequest(async () => restorePreviewAfterTurn(sessionId)).catch((error) => {

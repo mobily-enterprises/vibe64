@@ -7,7 +7,6 @@ import test from "node:test";
 import { configurePlannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { createServerRun } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { readPlanState, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { assistantPlanRole } from "../../packages/vibe64-terminals/src/server/assistantRoutingRequests.js";
 import { planRunState } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { fixture, planDocument, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { completePlan, finish, implement, tickItems } from "../fixtures/assistantPlanFlow.js";
@@ -533,61 +532,4 @@ test("the planned-restart notice is information only: the next automatic step st
   assert.equal(f.sends.length, 2, "the next step is sent, not owed");
   assert.match(f.sends[1].input.message, /^\[Vibe64: this workspace restarts at/u);
   assert.deepEqual([f.state().status, f.state().delivery, f.state().followup?.owed, f.state().error], ["working", "accepted", undefined, undefined]);
-});
-
-// 22 Dec 2026, a 12:04 UTC update: Claude Code answers a background task's notice in the same turn, seconds
-// after that turn finished, so two sessions worked on with no request. One's Review and Deslop had ended "without
-// reporting" and its plan completion was refused; the other's watch was cut by the restart and nothing resumed either.
-const runningAgain = (turnId) => ({ reason: "claude-stream-turn-active", payload: { agentRun: { active: true, state: "active", providerTurnId: turnId } } });
-
-test("a turn its engine starts again by itself after its request ended is the request's again: a planned restart resumes it", async t => {
-  const h = await runningTurn(t);
-  const turnId = h.f.state().turnId;
-  await h.f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: turnId } } }, h.f.context);
-  assert.equal(h.f.state().status, "complete");
-  assert.equal(await h.f.service.noteTurnChange("session-1", runningAgain(turnId)), true);
-  assert.deepEqual([h.f.state().status, h.f.state().delivery, h.f.state().serverRunId], ["working", "accepted", h.first.id]);
-  assert.equal(await h.f.service.noteTurnChange("session-1", runningAgain(turnId)), false, "its progress reports change nothing");
-  await h.first.recordPlannedStop("server-shutdown");
-  await (await h.next()).routing.reconcile("session-1", h.f.context);
-  assert.equal(h.f.sends.length, 2, "the restart resumes it once");
-  assert.match(h.f.sends[1].input.message, NOTE);
-  assert.deepEqual(h.entries().map(entry => [entry.cause, entry.outcome]), [["restart", "resumed"]]);
-  // A turn the person stopped stays stopped, whatever its engine does.
-  const stopped = await runningTurn(t);
-  const stoppedTurn = stopped.f.state().turnId;
-  await stopped.f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: stoppedTurn } } }, stopped.f.context);
-  stopped.f.metadata.assistant_routing_request = JSON.stringify({ ...stopped.f.state(), stopped: true });
-  assert.equal(await stopped.f.service.noteTurnChange("session-1", runningAgain(stoppedTurn)), false);
-  assert.equal(stopped.f.state().status, "complete");
-});
-
-test("a plan's Review turn its engine starts again after it ended unfinished carries the plan: its completion counts, and a planned restart that cuts it resumes it", async t => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "v64-resumed-review-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const first = createServerRun({ systemRoot: root, version: APP_VERSION });
-  await first.started;
-  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, serverRun: first });
-  await implement(f);
-  const review = f.state();
-  // The Review and Deslop's turn finishes, waiting on its checks, without reporting.
-  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: review.followup?.messageId || review.messageId, text: "Execute the plan" },
-    assistant: { text: "Waiting for the checks." }, messages: [{ role: "assistant", text: "Waiting for the checks." }] }];
-  await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: review.turnId } } }, f.context);
-  assert.equal(await runState(f), "waiting");
-  assert.equal(assistantPlanRole(f.state()), "", "no request works: its plan acts would be refused");
-  // Its checks' notice starts the same turn again.
-  assert.equal(await f.service.noteTurnChange("session-1", runningAgain(review.turnId)), true);
-  assert.equal(await runState(f), "working", "the plan's wait goes");
-  assert.equal(assistantPlanRole(f.state()), "review", "its plan completion counts");
-  // The planned restart cuts it as it completes the plan; the next server resumes it, as the Review.
-  const sent = f.sends.length;
-  await first.recordPlannedStop("server-shutdown");
-  const next = createServerRun({ systemRoot: root, version: APP_VERSION });
-  await next.started;
-  await f.restart({ serverRun: next }).reconcile("session-1", f.context);
-  assert.equal(f.sends.length, sent + 1, "resumed once");
-  assert.ok(f.sends.at(-1).input.message.includes("[Vibe64 note: your previous turn was interrupted. Vibe64 restarted at"),
-    "led by the restart's note");
-  assert.deepEqual([f.state().status, assistantPlanRole(f.state())], ["working", "review"]);
 });
