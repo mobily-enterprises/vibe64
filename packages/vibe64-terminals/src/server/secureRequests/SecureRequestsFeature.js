@@ -8,6 +8,7 @@ import { createSecureRequestsActions } from "./secureRequestsActions.js";
 import { createSecureRequestsService } from "./secureRequestsService.js";
 import { createSecureRequestTools } from "./secureRequestTools.js";
 import { registerSecureRequestsRoutes } from "./registerSecureRequestsRoutes.js";
+import { nestedActionExecutor } from "../nestedActionExecutor.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEvents} RuntimeEvents */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
@@ -16,17 +17,6 @@ import { registerSecureRequestsRoutes } from "./registerSecureRequestsRoutes.js"
 /** @typedef {import("../types.js").StagingEnvironmentProvider} StagingEnvironmentProvider */
 /** @typedef {import("../types.js").ProductionEnvironmentProvider} ProductionEnvironmentProvider */
 
-/**
- * An action as the person whose context it carries: the nested action resolves that person's authority itself, so
- * the outer action's resolved authority stays behind.
- * @param {import("@jskit-ai/kernel/server/types").ActionCatalogue} actionCatalogue
- */
-function nestedActionExecutor(actionCatalogue) {
-  return (actionId, input, context = {}) => {
-    const { vibe64Action: _authority, actor: _actor, projectSlug, ...rest } = context;
-    return actionCatalogue.execute({ actionId, input: { ...input, projectSlug }, context: { ...rest, projectSlug } });
-  };
-}
 
 // Secure requests: an asker (Colleague, or an MCP client) asks the signed-in person for a secret or a confirmation,
 // answered in Vibe64's own UI; the value goes straight to its store (the session's secret questions, or an Env through

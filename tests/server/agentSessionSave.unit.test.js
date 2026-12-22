@@ -135,8 +135,9 @@ test("session save refuses outside the main chat's own turn with automatic save 
       name: "automatic save off",
       setup: { metadata: { assistant_routing: routing(false) } },
       code: "vibe64_agent_session_save_off",
-      message: "Not saved: Automatically save changes is off in this chat's settings, so the person saves its work with the Save button.",
-      next: "Don't run it again in this chat. When the work is ready, tell the person it is ready to save."
+      message: "Not saved: Automatically save changes is off in this chat's settings, so only the person saves its work.",
+      next: "Don't run it again in this chat. When the work is ready, end your reply with `[1] Save this session's work? <what it saves>`: " +
+        "the person's own yes saves it."
     },
     {
       name: "unreadable chat settings",

@@ -133,6 +133,23 @@ passed, so the AI tells you the work waits for that check to pass, or for you
 to choose **Save**.
 The same applies on desktop and mobile.
 
+## Acts only you do, by your answer in the chat
+
+Some acts are yours alone: **Save** (unless **Automatically save changes** is
+on, which is your standing yes), **Publish to Staging**, publishing the
+packages, **Deploy to Production**, and accepting a deep run's part as it is.
+No tool of the AI's or Colleague's does any of them. When one is due, the AI
+ends its reply with the act's numbered question, such as
+`[1] Save this session's work? The form's 3 files.`, and your own reply
+starting **Yes** does it, as you, with every check its button makes. The AI's
+next turn is told how it went and says so. Only the message you type counts:
+a message Colleague or another agent sends for you, another session's, or the
+AI's own never does any of these acts, whatever it says. The **Save**,
+**Publish to staging** and **Deploy** buttons stay, as your own act too. Where
+an act needs a choice its page asks for (Production's sizes, a Staging publish
+that migrates the live database), the answer says so and the page is where
+you choose.
+
 ## What the AI's Git does with your GitHub sign-in
 
 In a GitHub project's session, the AI's `git fetch`, `pull`, `push`,

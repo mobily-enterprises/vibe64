@@ -6590,6 +6590,20 @@ derived from a turn ending: a wait with no why of its own reads "your next
 message carries it on". `assistantNextStep.unit.test.js` holds the bar to the
 plan across every request while the engine runs.
 
+The acts only the person does ([personActs.js](../../../packages/vibe64-terminals/src/server/personActs.js),
+`PERSON_ACTS`, the owner, 22 Dec 2026): Save (unless the person's own
+Automatically save is on), publish to Staging, publish the packages, deploy to
+Production, accept a deep run's part as it is. No assistant tool does any of
+them. The AI asks with the act's numbered question, word for word (the Main
+chat's instructions list them: `PERSON_ACTS_INSTRUCTION` in the Genesis prompt
+context), and the person's own typed yes does it before the message goes on:
+the Main chat's send (sessionMessages.js `sendMainChatMessage`) passes the
+person's own action context only for their own request (`personTyped`: channel
+`api`, never Colleague's in-app tools or MCP door), and the terminals' send
+(`answeringPersonActs`) runs each act as that person, Save through Save's own
+actions and a host's acts through the action each names, then tells the AI
+what each did with the message. `personActs.unit.test.js`.
+
 ## Refused automatic steps
 
 A follow-up's delivery refuses a step decided before something else reached the chat: a turn still running

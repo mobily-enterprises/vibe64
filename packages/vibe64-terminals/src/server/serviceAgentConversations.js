@@ -46,15 +46,17 @@ const ATTACHMENT_UPLOAD_LOCK_WAIT_MS = 30_000;
  * button in the plan view, and a person's act is never blocked by the AI being busy): recorded with their name and
  * their reason (acceptDeepRunPartAsIs), before their message goes to the AI. A message not the person's own
  * (Colleague's, another session's, a lesson's, a plan action or Check delivery) accepts nothing, nor can any assistant
- * tool. What it accepted, or why it couldn't, is the plan's notice; the message goes on either way.
+ * tool. What it accepted, or why it couldn't, is the plan's notice, and what it answers (personActs.js tells the AI);
+ * the message goes on either way.
  * @param {{ assistantContext: object, deepRunHomes: object, publishAgentSessionChanged: Function }} owners
  * @param {string} sessionId
  * @param {{ message?: string, turnMetadata?: { source?: string }, reviewAction?: string, planAction?: string }} input
  * @param {{ vibe64User?: object }} [options]
+ * @returns {Promise<string[]>} each part's notice
  */
 async function acceptPartsFromAnswer({ assistantContext, deepRunHomes, publishAgentSessionChanged }, sessionId, input, options = {}) {
   if (fromColleague(input) || fromAnotherSession(input) || input.turnMetadata?.source || input.reviewAction || input.planAction ||
-    !answerMayAccept(input.message)) return;
+    !answerMayAccept(input.message)) return [];
   const context = await assistantContext.assistantSessionOptions(sessionId, options);
   const question = latestAssistantQuestionsAwaitingUserReply(await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 }));
   const current = question ? await readWorkPlan(context) : null;
@@ -62,6 +64,7 @@ async function acceptPartsFromAnswer({ assistantContext, deepRunHomes, publishAg
   const by = personName(currentProjectRequestContext()?.vibe64User || options.vibe64User);
   const sessionRoot = context.runtime.store.paths(sessionId).sessionRoot;
   const sources = async () => deepRunSources(context.session, deepRunHomes, sessionRoot);
+  const notices = [];
   for (const { item, reason } of accepted) {
     let notice;
     try {
@@ -72,7 +75,9 @@ async function acceptPartsFromAnswer({ assistantContext, deepRunHomes, publishAg
       notice = `Part ${item} was not accepted: ${error.message}`;
     }
     await publishAgentSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: notice } });
+    notices.push(notice);
   }
+  return notices;
 }
 
 /** @typedef {import("./types.js").ServiceSessionAccess} ServiceSessionAccess */

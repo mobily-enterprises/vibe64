@@ -127,8 +127,9 @@ function agentSessionSaveRefusal({ session, conversations, planWait = null }) {
   if (!savesAutomatically(metadata)) {
     return refusal(
       "vibe64_agent_session_save_off",
-      "Automatically save changes is off in this chat's settings, so the person saves its work with the Save button.",
-      "Don't run it again in this chat. When the work is ready, tell the person it is ready to save."
+      "Automatically save changes is off in this chat's settings, so only the person saves its work.",
+      "Don't run it again in this chat. When the work is ready, end your reply with `[1] Save this session's work? <what it saves>`: " +
+        "the person's own yes saves it."
     );
   }
   if (planWait) return refusal("vibe64_agent_session_save_plan_unchecked", ...PLAN_WAITS[planWait.state](planWait.plan));

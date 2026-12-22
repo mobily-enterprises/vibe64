@@ -1,3 +1,4 @@
+import { personTyped } from "@local/vibe64-terminals/server/personActs";
 import crypto from "node:crypto";
 import { createHeldWork } from "@local/vibe64-core/server/heldWork";
 import { currentProjectScopeKey, currentRequestIsPracticeProject } from "@local/vibe64-core/server/projectRequestContext";
@@ -95,9 +96,12 @@ function createSessionMessages({
    * @param {{
    *   browserAuthority?: object,
    *   orchestrator?: { client: string, forPerson: string } | null,
+   *   personContext?: object | null,
    *   stage?: (name: string) => void,
    *   signal?: AbortSignal | null
-   * }} [options] `orchestrator`: an outside agent sent it for the person, through Colleague's MCP door
+   * }} [options] `orchestrator`: an outside agent sent it for the person, through Colleague's MCP door; `personContext`:
+   *   the person's own typed message's action context (personTyped), with which their answer does the acts only the
+   *   person does (personActs.js)
    */
   async function sendAgentMessage(sessionId, input, options = {}) {
     const stage = options.stage || doNothing;
@@ -161,6 +165,7 @@ function createSessionMessages({
         message: request
       }, {
         ...(options.browserAuthority ? { browserAuthority: options.browserAuthority } : {}),
+        ...(options.personContext ? { personContext: options.personContext } : {}),
         runtime,
         vibe64User
       });
@@ -321,12 +326,14 @@ function createSessionMessages({
       client: normalizeText(context.orchestrator.client).slice(0, 100),
       forPerson: normalizeText(context.orchestrator.forPerson).slice(0, 100)
     } : null;
+    // The person's own typed message, never Colleague's or an automation's: its answer may do an act only they do.
+    const personContext = personTyped(context) ? context : null;
     const messageId = normalizeText(message.messageId);
-    if (!messageId) return sendAgentMessage(sessionId, message, { browserAuthority, orchestrator });
+    if (!messageId) return sendAgentMessage(sessionId, message, { browserAuthority, orchestrator, personContext });
     // Answers at once with the message held when its delivery waits (for the workspace preparation, the project or
     // the assistant's start), and the delivery goes on.
     return heldMessages.send(normalizeText(sessionId), messageId, ({ stage, signal }) =>
-      sendAgentMessage(sessionId, message, { browserAuthority, orchestrator, stage, signal }));
+      sendAgentMessage(sessionId, message, { browserAuthority, orchestrator, personContext, stage, signal }));
   }
 
   /**
