@@ -71,9 +71,9 @@ list of passes, and no pass runs after it: run passes from
   (see [A plan's Review and Deslop is not a
   pass](passes.md#a-plans-review-and-deslop-is-not-a-pass)).
 - **Waiting for you**: the plan is still on, but can't go on by itself: the AI
-  asked you something, it ended its turn without finishing, two turns made no
-  progress, you pressed **Stop**, the AI's turn was interrupted (a lost
-  connection, a usage limit, a sign-in, the editor stopping unexpectedly), or
+  asked you something (until it says more: once the AI goes on past its
+  question by itself, the question no longer counts), two turns
+  made no progress, you pressed **Stop**, its next turn couldn't start, or
   the final check failed again after its one automatic fix, couldn't run, was
   stopped or ran while the code changed. Your next message carries the plan
   on: its next turn answers you first, then goes on with the plan. Anything
@@ -149,15 +149,18 @@ plan on.** and **Pause**. There is no button that carries it on: the message
 box does.
 
 - The headline says why, in a few plain words after **Waiting for you:**, such
-  as **the AI asked you something**, **the AI ended its turn without
-  finishing**, **2 turns without progress**, **you stopped the AI's turn**,
-  **the AI's turn was interrupted**, **the final check still fails after one
-  fix**, **the final check couldn't run**, **the final check was stopped** or
-  **the code changed while the final check ran**: never a part's internal
-  name. A wait for something outside the chat reads **Waiting for: …** in the
-  AI's words.
-- Where no AI explains it (2 turns without progress, a turn that ended or was
-  interrupted), **More** shows Vibe64's own words in **Details**. A final
+  as **the AI asked you something**, **2 turns without progress**, **you
+  stopped the AI's turn**, **the final check still fails after one fix**,
+  **the final check couldn't run**, **the final check was stopped** or **the
+  code changed while the final check ran**: never a part's internal name. A
+  wait for something outside the chat reads **Waiting for: …** in the AI's
+  words.
+- Where no AI explains it (2 turns without progress), **More** shows Vibe64's
+  own words in **Details**.
+- A plan turn that ends without saying where it got is not a wait: the AI may
+  still be at it, and once nothing runs the card reads **The AI stopped
+  without saying where it got**, with **Continue** (its step again) and
+  **Pause**. Nothing retries it by itself. A final
   check's wait has none: the AI's own message in the chat says what failed,
   why, what was tried and what to do (see [When it
   fails](full-test-suite.md#when-it-fails)).

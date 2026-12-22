@@ -56,12 +56,14 @@ happened and when, for example **Vibe64 crashed at 12:18: read ECONNRESET.** or
 **The connection to the AI was lost at 13:32.**, then **Not resumed.** (**Not
 resumed: sign in to the AI account again in AI Accounts.** after a sign-out;
 **Not resumed: the AI account reached its usage limit.** at a usage limit). The
-entry stays after a reload and every member of the session sees it. The
-request ended: in Main chat the next step above the message box says **Stopped
-before it finished.** with the same reason in one plain sentence, ending **Send
-a message to go on.**, and no button. A plan whose turn was interrupted waits
-for you instead, still on: its bar reads **Waiting for you:** with what
-interrupted it, and **Your next message carries the plan on.** (see [Auto
+entry stays after a reload and every member of the session sees it. A request
+that asked only for a reply ended: in Main chat the next step above the message
+box says **Stopped before it finished.** with the same reason in one plain
+sentence, ending **Send a message to go on.**, and no button. An Auto request,
+or a plan's turn, stays where it was: the interruption is not an act of yours
+or the AI's, so nothing moves and nothing waits for you. Its card reads **The
+AI stopped without saying where it got**, with one **Continue**, which sends
+its step again; your next message goes on too (see [Auto
 workflow](auto-workflow.md)).
 
 Going on is always yours: your next message goes on (a waiting plan's next

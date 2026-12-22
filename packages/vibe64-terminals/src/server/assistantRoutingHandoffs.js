@@ -4,7 +4,8 @@
 // for the running turn; when that turn completes unstopped, the same request continues in the turn that may do it,
 // with no new message from the person, before any other outcome of the ended turn. The plan start too is the running
 // turn's plan command under the same lock: the person asked in chat to build the plan, so it is Building at once.
-import { read, failure, assistantActHandsOn, assistantPlanHandsOff, takePersonsTurn } from "./assistantRoutingRequests.js";
+import { REQUEST_OPEN, moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
+import { read, failure, assistantActHandsOn, assistantPlanHandsOff, stepWaitsForIdle } from "./assistantRoutingRequests.js";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { planRunState } from "../shared/planState.js";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
@@ -29,13 +30,11 @@ const PLAN_PAUSED_REFUSAL = "The person paused this plan: only their Resume turn
  *   dependencies.exclusiveAfterWrites The lock for what a turn leaves behind, which waits out a Save or Update.
  * @param {(context: object, state: object, error: any) => Promise<void>} dependencies.settleRefusedStep a refused
  *   automatic step, which waits for the person's Continue (assistantRoutingOutcomes.js)
- * @param {import("./types.js").ServerRun} dependencies.serverRun this editor's run, which a person's turn a refused step
- *   of a plan waits for is read against (takePersonsTurn)
  * @param {(context: object, state: object) => Promise<void>} [dependencies.continueQueuedStart] starts the first turn of
  *   a queued plan the ended turn queued and made current (assistantRoutingPlanQueue.js)
  */
 function createAssistantRoutingHandoffs({
-  records, delivery, agent, exclusiveAfterWrites, settleRefusedStep, serverRun, continueQueuedStart = doNothing
+  records, delivery, agent, exclusiveAfterWrites, settleRefusedStep, continueQueuedStart = doNothing
 }) {
   /**
    * The plan command refused Auto's running turn a plan change only Senior may make (creating a plan, changing its
@@ -82,14 +81,13 @@ function createAssistantRoutingHandoffs({
     await records.prepareFollowup(context, state, "planning");
     const notice = assistantPlanHandoffNotice(state);
     delete state.planHandoff;
-    state.status = "working";
-    await records.save(context, state);
+    await records.save(context, moveRequest(state, "nextStep"));
     await records.writeNotice(context, state, notice);
     try {
       await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
     } catch (error) {
-      // Refused beside the person's own turn, a plan's step waits for that turn's end, which carries the plan on.
-      if (!await takePersonsTurn({ agent, records, serverRun }, context, state, error)) await settleRefusedStep(context, state, error);
+      // Refused beside another turn (the person's own, say), a plan's step waits for the engine to be idle again.
+      if (!await stepWaitsForIdle({ agent, records }, context, state, error)) await settleRefusedStep(context, state, error);
     }
   }
 
@@ -125,7 +123,7 @@ function createAssistantRoutingHandoffs({
     return exclusiveAfterWrites(sessionId, options, async context => {
       const state = await read(context.runtime.store, sessionId);
       const native = await agent.sessionState(sessionId, context);
-      if (!state || state.stopped || state.status !== "working" || state.delivery !== "accepted" || !state.turnId ||
+      if (!state || state.stopped || state.status !== REQUEST_OPEN || state.delivery !== "accepted" || !state.turnId ||
           input.messageId !== state.messageId || input.turnId !== state.turnId ||
           !native?.turn?.active || native.turn.id && native.turn.id !== state.turnId) {
         throw failure("Only the running request's turn starts the plan: nothing changed.", "vibe64_assistant_plan_start_turn_inactive");
@@ -172,14 +170,13 @@ function createAssistantRoutingHandoffs({
     await records.prepareFollowup(context, state, "implementation");
     const notice = assistantActHandoffNotice(state);
     delete state.actHandoff;
-    state.status = "working";
-    await records.save(context, state);
+    await records.save(context, moveRequest(state, "nextStep"));
     await records.writeNotice(context, state, notice);
     try {
       await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
     } catch (error) {
-      // Refused beside the person's own turn, a plan's step waits for that turn's end, which carries the plan on.
-      if (!await takePersonsTurn({ agent, records, serverRun }, context, state, error)) await settleRefusedStep(context, state, error);
+      // Refused beside another turn (the person's own, say), a plan's step waits for the engine to be idle again.
+      if (!await stepWaitsForIdle({ agent, records }, context, state, error)) await settleRefusedStep(context, state, error);
     }
   }
 

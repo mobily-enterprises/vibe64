@@ -159,42 +159,30 @@ entry; where the request's turn had already decided its step as it ended (it
 reported, or handed the request on: `decidedStep`), the steer never reached that
 turn, so the step stands and the turn's end decides it. That step's delivery,
 refused because the person's turn runs (`CONVERSATION_BUSY`), stops nothing:
-the request takes the person's turn as its own (`takePersonsTurn`, at every step
-a turn's end sends: the next stage, the Review and Deslop, Senior's change or
-the acting turn a hand-over starts, and the AI turn that runs the final check),
-and that turn's end without a report goes on with the step as prepared
-(`reportSteered`), the final check's turn starting again. The plan's own turn,
-which its engine resumed by itself after it ended (Claude Code answering a
-background task's notice), carries the step the same way (19 Dec 2026: such a
-resumed second left a plan's Review and Deslop refused and the plan waiting). When that turn starts again after its
-request had already ended (its end was decided "without reporting", or as a reply), the request takes it back as soon
-as the turn reports it runs (`assistantRoutingResumedTurns.js`, through `afterTurn`, which the turn publication calls
-once the end before it has been decided): it works again with that turn and this run's id, its report kept as a steer's
-is (`reportSteered`), and a plan that waited for the person because of that end goes on, so its plan acts count and a
-restart that cuts it resumes it (22 Dec 2026: two sessions' AI worked on with no request, one's plan completion was
-refused, and the 12:04 UTC update resumed neither). A request the person stopped, one waiting for their answer, a
-task's, a plan the person paused or that waits for their answer, and a step of a plan that is gone stay as they are. A turn that ends so
-(`goesOn`: the person's own, or one whose report their steer made stale) moves
-no count of turns without progress, which only reports move (12 Dec 2026: Senior's change to a
-building plan had reported, the person's message 9 s later started a turn of its
-own, and Junior's implementation, refused beside it, stopped the plan). A
-refusal beside any other turn (a goal's, another session's message's) settles
-as before.
-A steer the request's turn received makes the outcome that turn reported before
-it stale, whatever the step (`joinSteering` removes it), as the turn's answer to
-the steer may change the work. A workflow turn that ends without reporting
-again, completed and not stopped, ends its request, naming which way it ended
-(`endedWithoutReport`: "the AI's turn <state>", "the AI ended its turn without
-reporting", "the AI's report named another turn", "the plan changed after the
-AI's report"); a turn that carries the plan leaves the plan waiting for the
-person with that reason (`waiting` kind `ended`), and any other request ends with it as its error, "Send a message to go
-on."; a direct chat's implementation turn that ends without reporting is an
-ordinary reply that nothing follows (`afterTurn` in
-`assistantRoutingOutcomes.js`). A turn working no plan, whose report a steer
-made stale and which made no newer one, keeps that report (`keptSteeredReport`,
-22 Dec 2026: an Auto chat's finished turn, after answering the person's
-questions, ended "without reporting" and its chat read "Stopped before it
-finished."). The steer's reply line asks the AI not to say its answer again at
+the step stays prepared, unsent (`delivery` pending, `stepWaitsForIdle`, at
+every step a turn's end sends: the next stage, the Review and Deslop, Senior's
+change or the acting turn a hand-over starts, and the AI turn that runs the
+final check), and goes when the engine is idle again, at the end of the turn
+that ran, prepared afresh from the conversation then (the pending-step rule at
+the top of `endTurn`). The plan's own turn, which its engine started again by
+itself after it ended (Claude Code answering a background task's notice), holds
+the step the same way (19 Dec 2026: such a resumed second left a plan's Review
+and Deslop refused and the plan waiting). The request never takes another turn
+as its own (12 Dec 2026: Senior's change to a building plan had reported, the
+person's message 9 s later started a turn of its own, and Junior's
+implementation, refused beside it, stopped the plan). A refusal beside any
+other turn (a goal's, another session's message's) leaves the plan waiting for
+the person, saying why.
+A steer the request's turn received joins it and leaves the outcome that turn
+reported as it is: the AI's report stands until it reports again (22 Dec 2026,
+one truth). A workflow turn that ends without a report it can act on (none, a
+failed or interrupted turn, a report naming another turn, a plan that changed
+after it) moves nothing (assistantRequestState.js: a turn's end is no act);
+its request stays open, and reads "The AI stopped without saying where it got"
+(`requestView` "unreported") with one Continue, while its engine is idle; a
+request that asked only for a reply (`requestReports` false) ends with it
+(`reply`), naming a turn that did not complete as its error ("Send a message to
+go on."). The steer's reply line asks the AI not to say its answer again at
 the turn's end, which showed it twice (`steerReplyLine`).
 
 Claude reads a steer only when its running tool call returns, and the steer's
@@ -4233,9 +4221,10 @@ checklist; only the report of a turn that changed files without moving an item
 is refused (above). The plan guidance (`workPlanInstructions`) tells every role
 to keep the marks, State lines and Progress current itself, the last item too before its turn ends, and an implementation turn that
 stops short of reporting the plan finished goes on with its next turn when it
-reported continue, and otherwise leaves the plan waiting for the person ("the AI
-ended its turn without finishing"), whose next message carries it on to its
-Review and Deslop (Resume, where the person had paused it). A Junior chat's turn reports the plan
+reported continue, and otherwise moves nothing: the plan builds on and the
+chat reads "The AI stopped without saying where it got" with Continue, or the
+person's next message carries it on to its Review and Deslop (Resume, where
+the person had paused it). A Junior chat's turn reports the plan
 finished like any other in Main chat's own requests (`reviewsPlan`), so its
 built plan goes on to the plan's Review and Deslop on Senior too.
 
@@ -6541,6 +6530,34 @@ The composer uses the same shared eligibility predicate; output speech is not
 an admission condition. Router's existing request-routing workload allows 8,192
 output characters, accommodating its bounded review schema including JSON
 escaping. The original lifecycle tests now use the actual shared schema validator.
+
+## One truth about whether the AI is busy
+
+The owner's rule (22 Dec 2026): whether the AI is busy is its engine's (a turn
+running, read live from the agent's session state), never a request's stored
+state; and what was asked and where Vibe64 left it is stored, moving only on an
+explicit act. [assistantRequestState.js](../../../packages/vibe64-runtime/src/shared/assistantRequestState.js)
+holds both in one table, `REQUEST_MOVES`: each row names who acts (the person,
+the AI, Vibe64 acting on one of theirs), the state it leaves (`working`, which
+means open, or `complete`) and when; `moveRequest` is the only writer of a
+request's `status`. Nothing moves because a turn ended: the engine may start the
+same turn again (Claude Code reading a background task's notice), a planned
+restart may cut it, a person's message may reach it. What the person sees is
+computed when it is read (`requestView`): working while the engine runs or
+Vibe64 sends or acts on a reported step (`requestInFlight`), asked when the AI's
+numbered question ended it, reported, ended, or, for a request whose turn
+reports where it got (`requestReports`: Auto's workflow, a plan's turn) and
+ended without saying so, unreported: "The AI stopped without saying where it
+got" with one Continue, which nothing presses by itself. A question is open only
+until the AI says more: the question that ends a request counts the AI's words
+so far (`askedWords`, `assistantWordsSincePerson` in conversationQuestions.js;
+a short closing line in the same reply still leaves the question open), and a
+later word of the AI's in that turn its engine started again, none of which
+asks again, or its report there, moves the request on (`pastQuestion`), its plan
+no longer waiting for the answer. After a restart a request whose turn the restart cut goes on once
+(`resume`); one whose turn had ended moves nothing. `assistantRequestState.unit.test.js`
+walks every row through the real routing and fails when routing code writes a
+state outside the table.
 
 ## Refused automatic steps
 

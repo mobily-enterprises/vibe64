@@ -16,6 +16,14 @@ import {
   assistantGoalIsActive
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantExplicitTask, assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
+import {
+  REQUEST_MOVES,
+  decidedStep,
+  moveRequest,
+  requestInFlight,
+  requestIsOpen,
+  requestView
+} from "@local/vibe64-runtime/shared/assistantRequestState";
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { ASSISTANT_FULL_TEST_SUITE_MESSAGE, CHECK_ENVIRONMENT_FIRST } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { wholeCheckRefusal } from "./planItemChecks.js";
@@ -84,7 +92,7 @@ const provedNotSent = (error) => error?.delivery === "not-sent" || error?.detail
 function settleNotSent(state) {
   delete state.attemptedMessageId;
   state.delivery = state.followup ? "pending" : "failed";
-  state.status = "complete";
+  moveRequest(state, "refuse");
 }
 // How a refusal names the plan's running full test suite, in the one wording for background work.
 const PLAN_SUITE_RUNNING = "The plan is waiting on background commands (its full test suite)";
@@ -306,20 +314,22 @@ async function joinPlan({ records, continueRequest }, sessionId, context, state,
 
 /**
  * The request's `unanswered` steering (joinPlan, or an answer that carried the plan on), taken once no turn of the plan
- * will receive it: its request ended, its host check runs, or the plan waits for the person or is paused. A plan's turn
- * still takes it while one runs, or while a step whose delivery is unconfirmed may still be that turn as the plan builds;
- * a request the person stopped keeps it (Stop stops).
+ * will receive it: its request ended or its turn ended without saying where it got, its host check runs, or the plan
+ * waits for the person or is paused. A plan's turn still takes it while one runs or Vibe64 sends its next step, or while
+ * a step whose delivery is unconfirmed may still be that turn as the plan builds; a request the person stopped keeps it
+ * (Stop stops).
  * Called under the session's lock.
  * @returns {Promise<{ input: object, user: object | null } | null>} the request of the person's own that answers it
  */
-async function takeUnanswered(records, context) {
+async function takeUnanswered({ records, agent }, context) {
   const sessionId = context.session.sessionId;
   const state = await read(context.runtime.store, sessionId);
   const waiting = (state?.steering || []).filter((entry) => entry.unanswered);
   if (!waiting.length || state.stopped) return null;
   const building = planRunState(await readPlanState(context).catch(() => null)) === "working";
+  const busy = (await agent.sessionState(sessionId, context).catch(() => null))?.turn?.active === true;
   // A plan's step whose message may have left (Check delivery) may still be the turn that takes it.
-  if (!records.checkRunning(context) && (state.status === "working" || state.delivery === "uncertain" && building)) return null;
+  if (!records.checkRunning(context) && (busy || requestInFlight(state) || state.delivery === "uncertain" && building)) return null;
   for (const entry of waiting) delete entry.unanswered;
   await records.save(context, state);
   const input = {
@@ -340,10 +350,10 @@ async function takeUnanswered(records, context) {
  * @param {string} sessionId
  * @param {object} options the routing options of the caller
  */
-async function answerJoined({ exclusive, records, send, logger, isClosing }, sessionId, options) {
+async function answerJoined({ exclusive, records, agent, send, logger, isClosing }, sessionId, options) {
   try {
     if (isClosing()) return;
-    const taken = await exclusive(sessionId, options, (context) => takeUnanswered(records, context));
+    const taken = await exclusive(sessionId, options, (context) => takeUnanswered({ records, agent }, context));
     if (taken) await send(sessionId, taken.input, { ...options, ...(taken.user ? { vibe64User: taken.user } : {}) });
   } catch (error) {
     logOperationalEvent(logger, "warn", {
@@ -395,11 +405,12 @@ async function afterStoppedTurn(agent, sessionId, context, state, native) {
  * (shared/assistantNextStep.js planControls): never in a temporary chat, or while a goal holds the chat. Pause turns it
  * off and interrupts nothing: a running turn, or a running final check, finishes and records its result, and nothing
  * starts after it (assistantRoutingOutcomes.js, decision point 2). Resume turns it on; where the plan's own turn or check
- * still runs (or the plan waits for the person, whose next message carries it on), that is all, and that turn's end goes
- * on. Beside any other turn, or a message still being prepared, Resume is refused: its turn would end as the plan's
- * without working it, and nothing would carry the plan on. Neither writes a message to the chat. Pause also pauses the
- * chat's plan queue, "<name> paused <title>", which Resume leaves paused: only Resume queue resumes it. Called under the
- * session's lock.
+ * still runs, or Vibe64 sends its next step (or the plan waits for the person, whose next message carries it on), that
+ * is all, and that turn's end goes on. Beside any other turn, or a message still being prepared, Resume is refused: its
+ * turn would end as the plan's without working it, and nothing would carry the plan on. Whether a turn runs is the
+ * engine's, read now, never the request's state (assistantRequestState.js). Neither writes a message to the chat.
+ * Pause also pauses the chat's plan queue, "<name> paused <title>", which Resume leaves paused: only Resume queue
+ * resumes it. Called under the session's lock.
  * @param {{ records: AssistantRoutingRecords, agent: SessionAgentManager, allowAuto: boolean, preparing: boolean,
  *   pausePlanQueue: (context: object, doing: string) => Promise<unknown> }} routing
  * @param {string} sessionId
@@ -429,18 +440,21 @@ async function controlPlan({ records, agent, allowAuto, preparing, pausePlanQueu
   }
   if (!record) throw notSent("There's no paused plan to resume.", "vibe64_assistant_routing_plan_not_running");
   const request = await read(context.runtime.store, sessionId);
+  const turn = (await agent.sessionState(sessionId, context))?.turn;
+  const busy = turn?.active === true;
   // Retry: Resume of a plan that is on and waits for the person goes on with its next step now, as their message would
   // (its final check again, its fix, its next turn), once nothing else runs (the owner, 21 Dec 2026: every stop shows
   // its reason and Retry). A paused plan's Resume only turns it on and shows why it waited again.
   if (record.waiting && record.on !== false) {
-    if (records.checkRunning(context) || request?.status === "working" || preparing ||
-        (await agent.sessionState(sessionId, context))?.turn?.active === true) {
+    if (records.checkRunning(context) || requestInFlight(request) || preparing || busy) {
       throw notSent("The AI's turn is still running: choose Retry once it ends.", "vibe64_assistant_routing_plan_resume_turn_active");
     }
     return null;
   }
-  if (!record.waiting && !records.checkRunning(context) && !(request?.status === "working" && await worksPlan(context, request))) {
-    if (preparing || (await agent.sessionState(sessionId, context))?.turn?.active === true) {
+  // The plan's own turn runs (the engine's, on the plan's request), or Vibe64 sends its next step.
+  const ownTurn = busy && requestIsOpen(request) && (!turn.id || turn.id === request.turnId);
+  if (!record.waiting && !records.checkRunning(context) && !((ownTurn || requestInFlight(request)) && await worksPlan(context, request))) {
+    if (preparing || busy) {
       throw notSent("The AI's turn is still running: choose Resume once it ends.", "vibe64_assistant_routing_plan_resume_turn_active");
     }
     return null;
@@ -659,7 +673,9 @@ function createAssistantRoutingAdmission({
         if (!routingState.allowAuto && state?.mode === "auto") {
           throw failure("Auto is available in Main chat only. Choose Senior or Junior and send a fresh request.", "vibe64_assistant_routing_auto_retry_unavailable");
         }
-        if (state?.messageId !== input.messageId || !continuable(state)) {
+        // Check delivery, or Continue of a turn that ended without saying where it got, its engine idle.
+        const busy = (await agent.sessionState(sessionId, context).catch(() => null))?.turn?.active === true;
+        if (state?.messageId !== input.messageId || !continuable(state) && requestView(state, { busy }) !== "unreported") {
           throw failure("There is no pending workflow to resume.", "vibe64_assistant_routing_nothing_to_resume");
         }
         direct = await continueRequest(sessionId, context, state);
@@ -676,7 +692,7 @@ function createAssistantRoutingAdmission({
       records.mark(input.messageId, "duplicate-checked");
       if (duplicate) {
         if (state?.messageId === input.messageId && ["uncertain", "sending"].includes(state.delivery)) {
-          state.status = "working";
+          moveRequest(state, "continue");
           state.delivery = "accepted";
           delete state.error;
           await records.save(context, state);
@@ -753,8 +769,8 @@ function createAssistantRoutingAdmission({
             "Send it again once the plan's next turn runs or the plan waits for the person.";
           throw notSent(words, `vibe64_assistant_routing_${sender.code}_message_plan_between_turns`);
         }
-        // Only a request whose next turn will run (working, or its delivery unconfirmed) takes it: a refused step has none.
-        if (!sender && planNow === "working" && (state.status === "working" || continuable(state))) {
+        // Only a request whose next turn will run (Vibe64 sends it or acts on its reported step) or is unconfirmed takes it.
+        if (!sender && planNow === "working" && (requestInFlight(state) || continuable(state))) {
           // A follow-up turn carries no attachments: such a message waits for the plan's running turn (a steer) or its end.
           if (input.attachmentIds?.length) {
             throw notSent("A message with attachments can't join the plan between its turns: send it while the plan's turn " +
@@ -775,10 +791,10 @@ function createAssistantRoutingAdmission({
           throw notSent("The plan's final check is running: send your message again once it ends.", "vibe64_assistant_routing_plan_running");
         }
       }
-      if (state?.messageId !== input.messageId && assistantRoutingRequestCanBeReplaced(state)) {
-        state.stopped = true;
-        state.review = false;
-        state.status = "complete";
+      // It replaces one it can (an unsent step), and one whose turn, no longer running, ended without saying where it got.
+      if (state?.messageId !== input.messageId && (assistantRoutingRequestCanBeReplaced(state) ||
+          requestIsOpen(state) && state.delivery === "accepted" && !decidedStep(state))) {
+        Object.assign(moveRequest(state, "stop"), { stopped: true, review: false });
         delete state.error;
         await records.save(context, state);
       }
@@ -789,9 +805,8 @@ function createAssistantRoutingAdmission({
       if (state?.helper && state.messageId !== input.messageId) {
         throw failure("Retry cleanup of the previous routing helper before sending another request.", "vibe64_assistant_routing_helper_cleanup_required");
       }
-      // A direct chat waits only once its agent has reported, while its next step is prepared.
-      if (state?.messageId !== input.messageId && state?.status === "working" && state.delivery === "accepted" && state.workflow === true &&
-          (state.mode === "auto" || state.outcome)) {
+      // A workflow waits only once its agent has reported, while its next step is prepared.
+      if (state?.messageId !== input.messageId && state?.delivery === "accepted" && state.workflow === true && requestInFlight(state)) {
         const next = state.mode === "auto" ? "Senior review" : "next step";
         throw failure(`The coding turn is preparing its ${next}. Wait for it to finish before sending another request.`, "vibe64_assistant_routing_review_preparing");
       }
@@ -805,7 +820,7 @@ function createAssistantRoutingAdmission({
         if (state.stopped) throw failure("This request was cancelled. Send your draft as a new request.", "vibe64_assistant_routing_request_stopped");
         await decisions.admitMigratedRequest(context, state);
         if (!state.attemptedMessageId) {
-          state.status = "working";
+          moveRequest(state, "admit");
           state.delivery = state.resolvedMode ? "sending" : "routing";
           delete state.error;
           await records.save(context, state);
@@ -891,7 +906,7 @@ function createAssistantRoutingAdmission({
           } : undefined)
             : !options.purpose && preferences.override ? { role: mode, selection: preferences.override } : undefined,
           settingsRevision: pinnedGoal?.settingsRevision ?? saved.revision,
-          status: "working",
+          status: REQUEST_MOVES.admit.to,
           delivery: resolvedMode ? "sending" : "routing",
           createdAt: new Date().toISOString(),
           review,
@@ -1052,7 +1067,7 @@ function createAssistantRoutingAdmission({
         }
         if (provedNotSent(error)) delete state.attemptedMessageId;
         state.delivery = state.attemptedMessageId ? "uncertain" : "failed";
-        state.status = "complete";
+        moveRequest(state, "refuse");
         state.error = error.message;
         await records.save(current, state);
       });
@@ -1072,7 +1087,7 @@ function createAssistantRoutingAdmission({
 
   // The person's messages that joined the plan and that no turn of it will receive, answered (answerJoined).
   const answerJoinedMessages = (sessionId, options) =>
-    answerJoined({ exclusive, records, send, logger, isClosing: () => closing }, sessionId, options);
+    answerJoined({ exclusive, records, agent, send, logger, isClosing: () => closing }, sessionId, options);
 
   async function close() {
     closing = true;

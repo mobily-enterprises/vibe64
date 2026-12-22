@@ -1,3 +1,4 @@
+import { moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { createAssistantRoutingStore } from "@local/vibe64-core/server/assistantRoutingStore";
@@ -67,7 +68,7 @@ function createAssistantRoutingRecords({
     if (assistantWorkflowMessageIds(state).some(id => isCancelling(sessionId, context, id) ||
         routingState.stopping.has(cancelKey(sessionId, context, id)))) {
       state.stopped = true;
-      state.status = "complete";
+      moveRequest(state, "stop");
     }
     const written = await context.runtime.store.writeMetadataValue(sessionId, STATE_KEY, JSON.stringify(state));
     await announce(context, state, written?.revision);

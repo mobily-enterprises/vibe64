@@ -20,6 +20,7 @@ import {
   assistantRoutingStatusIsPending,
   isAssistantRoutingOwner
 } from "@local/vibe64-runtime/shared/assistantRouting";
+import { requestIsOpen } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { publicSession, sessionResult } from "./sessionResults.js";
 import { trustedAssistantUser } from "./trustedAssistantUser.js";
 import { normalizeObject, normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -258,7 +259,7 @@ function createSessionAssistant({
           }
           const routingRequest = assistantRoutingRequestFromMetadata(session.metadata);
           if (routingRequest?.helper || !routingRequest?.stopped && (assistantRoutingStatusIsPending(routingRequest) ||
-              routingRequest?.status === "working" && routingRequest.workflow && routingRequest.delivery === "accepted")) {
+              requestIsOpen(routingRequest) && routingRequest.workflow && routingRequest.delivery === "accepted")) {
             return { cancelRouting: routingRequest.messageId };
           }
           await terminals.prepareRoutingSelection(sessionId, next, { runtime, session, vibe64User });

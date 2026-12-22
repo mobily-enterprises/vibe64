@@ -1,3 +1,4 @@
+import { moveRequest, requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { workPlanTitleInText } from "../shared/assistantWorkPlan.js";
 import { PLAN_STATE_CHANGED, readWorkPlan, manageWorkPlan, queueHead } from "./assistantWorkPlan.js";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
@@ -80,7 +81,7 @@ function createAssistantRoutingPlanFinish({
         expectedProgressRevision: plan.progressRevision || ""
       }, "review");
     } catch (error) {
-      state.status = "complete";
+      moveRequest(state, "finish");
       state.error = `The work finished, but the plan could not be archived: ${error.message}. Use Plan history recovery after inspecting the saved pair.`;
       if (saves) await records.save(context, state);
       // The plan view shows the completed plan, which stays current, and whatever the archive left.
@@ -203,14 +204,14 @@ function createAssistantRoutingPlanFinish({
   }
 
   /**
-   * The person archived the session's plan, under the session's lock, which the caller holds: a request waiting at one
-   * of its steps, stopped or not, ends with it. A request whose turn is at work is left to that turn's end, which ends
-   * it the same way (endedWithPlan); any other request stays as it is.
+   * The person archived the session's plan, under the session's lock, which the caller holds, with no turn running
+   * (serviceAgentConversations.js): a request at one of its steps, stopped or not, ends with it. One Vibe64 still sends
+   * or acts on is left to that, which ends it the same way (endedWithPlan); any other request stays as it is.
    * @param {object} context the caller's context under the session's lock
    */
   async function planEnded(context) {
     const state = await read(context.runtime.store, context.session.sessionId);
-    if (!wasPlanStep(state) || state.status === "working") return;
+    if (!wasPlanStep(state) || requestInFlight(state)) return;
     endWithPlan(state);
     await records.save(context, state);
   }

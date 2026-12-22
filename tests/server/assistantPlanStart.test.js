@@ -4,6 +4,7 @@ import { fixture, planCommands, planDocument, publishPlanFixture, reportOutcome 
 import { readPlanState, readWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { workPlanStatusLine, workPlanStep } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { planRunState, planWaiting } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { requestView } from "@local/vibe64-runtime/shared/assistantRequestState";
 
 // A plan the person approves by asking in chat is Building as soon as the turn starts it, as Implement plan makes it.
 // 11 Dec 2026, whs2 on pass: the person said "go ahead with Plan B" in chat, the AI started four helpers on its first
@@ -183,7 +184,9 @@ test("an amendment while the plan is Building goes Junior, Senior, Junior, and t
 // with nothing running and no Retry: the request's own fields said it wasn't the plan's. The plan's state decides
 // (worksPlan): Building, the chat's request is the plan's, and plan start marks it so (`planInvolved`), so it stays the
 // plan's once the person pauses it.
-test("a plan the AI started is the chat's request's: Stop leaves it waiting for the person, and so does a turn that ends unfinished", async t => {
+// Stop is the person's act and leaves the plan waiting for them; a turn that ends without reporting moves nothing (the
+// owner, 22 Dec 2026): the plan builds on, and its request reads as the AI having stopped without saying where it got.
+test("a plan the AI started is the chat's request's: Stop leaves it waiting for the person; a turn that ends unfinished leaves it building, for Continue", async t => {
   for (const ending of ["stop", "ended"]) {
     const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
     await f.service.send("session-1", { messageId: "request-1", submissionKind: "send",
@@ -197,8 +200,12 @@ test("a plan the AI started is the chat's request's: Stop leaves it waiting for 
     if (ending === "stop") await f.service.stop("session-1", f.context);
     await f.service.afterTurn("session-1", end(f.state(), ending === "stop" ? "interrupted" : "completed"), f.context);
     const { on, waiting } = await readPlanState(f.context);
-    assert.deepEqual([on, waiting.kind], [true, "ended"], ending);
-    assert.equal(waiting.why, ending === "stop" ? "you stopped the AI's turn" : "the AI ended its turn without reporting", ending);
-    assert.match(await barLine(f, false), /^Waiting for you: /u, ending);
+    if (ending === "stop") {
+      assert.deepEqual([on, waiting.kind, waiting.why], [true, "ended", "you stopped the AI's turn"], ending);
+      assert.match(await barLine(f, false), /^Waiting for you: /u, ending);
+    } else {
+      assert.deepEqual([on, waiting, requestView(f.state(), { reports: true })], [true, undefined, "unreported"], ending);
+      assert.doesNotMatch(await barLine(f, false), /^Waiting for you: /u, ending);
+    }
   }
 });

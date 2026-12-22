@@ -1,3 +1,4 @@
+import { moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
 import path from "node:path";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
@@ -168,8 +169,7 @@ function createAssistantRoutingDelivery({
       if (receipt?.admission === "not-admitted") {
         delete state.attemptedMessageId;
         state.delivery = followup ? "pending" : "failed";
-        state.status = "complete";
-        await records.save(context, state);
+        await records.save(context, moveRequest(state, "refuse"));
         if (inspectionOnly) return { status: "not-sent", messageId, error: "This request was not sent." };
       } else {
         if (inspectionOnly && receipt?.admission !== "accepted") return { ok: false, delivered: false, messageId };
@@ -190,7 +190,7 @@ function createAssistantRoutingDelivery({
             ...vibe64Sends
           }
         });
-        state.status = "working";
+        moveRequest(state, "continue");
         state.delivery = "accepted";
         // The attempt's own run (saved with it) sent this turn, which may have been an earlier one.
         state.turnId = receiptTurnId(receipt);
@@ -224,7 +224,7 @@ function createAssistantRoutingDelivery({
     if (native?.turn?.active) throw failure("Wait for the current turn to finish before sending a new request.", "vibe64_assistant_routing_turn_active");
     // The goal read above is already inside this same exclusive section.
     if (followup && assistantGoalIsActive(goal)) {
-      state.status = "complete";
+      moveRequest(state, "refuse");
       state.error = "The goal runs, so this request's next step didn't start.";
       await records.save(context, state);
       return { ok: true, skipped: true };
@@ -336,7 +336,7 @@ function createAssistantRoutingDelivery({
     // Save the delivery selection before the session selection changes. The
     // sending status adds no recovery meaning before dispatch, so one save
     // records both.
-    state.status = "working";
+    moveRequest(state, "send");
     state.delivery = "sending";
     await records.save(context, state);
     const switched = !sameVibe64AssistantSelection(vibe64AssistantSelectionFromMetadata(context.session.metadata), selection);
@@ -376,8 +376,7 @@ function createAssistantRoutingDelivery({
       onPromptRejected: async () => {
         delete state.attemptedMessageId;
         state.delivery = followup ? "pending" : "failed";
-        state.status = "complete";
-        await records.save(context, state);
+        await records.save(context, moveRequest(state, "refuse"));
       }
     }, sendContext);
     const timelineTrigger = automatic ? followupTimelineTrigger(state, { checks }) : "";
@@ -396,7 +395,7 @@ function createAssistantRoutingDelivery({
         error: error?.message
       }, "Stopping a cancelled message's turn failed; the cancel stays recorded."));
     }
-    state.status = "working";
+    moveRequest(state, "send");
     state.delivery = "accepted";
     state.serverRunId = serverRun.id;
     state.turnId = receiptTurnId(result);

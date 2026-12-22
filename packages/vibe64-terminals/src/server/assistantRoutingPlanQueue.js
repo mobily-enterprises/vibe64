@@ -3,6 +3,7 @@
 // (stage queued-start), which compares the plan with the code as it is now before anything is built; its handoff then
 // builds the plan as Implement plan does, as the person who queued it. The queue's records are workPlanQueue.js's,
 // under the plan's own lock (assistantWorkPlan.js); this module decides when one starts.
+import { REQUEST_MOVES, REQUEST_OPEN, moveRequest, requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { randomUUID } from "node:crypto";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { currentActorUser } from "@local/vibe64-execution/server";
@@ -353,7 +354,7 @@ function createAssistantRoutingPlanQueue({
       configuration: { revision: saved.revision, owner: saved.owner, nonOwner: saved.nonOwner },
       override: preferences?.override ? { role: mode, selection: preferences.override } : undefined,
       settingsRevision: saved.revision,
-      status: "working",
+      status: REQUEST_MOVES.admit.to,
       delivery: "pending",
       createdAt: new Date().toISOString(),
       review: mode === "auto",
@@ -398,7 +399,7 @@ function createAssistantRoutingPlanQueue({
    */
   async function startTurn(context, state, entry) {
     await records.prepareFollowup(context, state, QUEUED_START_STAGE);
-    Object.assign(state, { status: "working", delivery: "pending" });
+    Object.assign(moveRequest(state, "nextStep"), { delivery: "pending" });
     await records.save(context, state);
     await records.writeNotice(context, state, {
       messageId: `assistant-queued-plan-started:${entry.id}:${state.messageId}`,
@@ -438,9 +439,9 @@ function createAssistantRoutingPlanQueue({
     const selection = vibe64AssistantSelectionFromMetadata(context.session.metadata);
     const turn = (await agent.sessionState(sessionId, context).catch(() => null))?.turn;
     const running = turn?.active === true;
-    const ownTurn = duringTurn && running && current?.status === "working" && current.delivery === "accepted" && !current.stopped &&
+    const ownTurn = duringTurn && running && current?.status === REQUEST_OPEN && current.delivery === "accepted" && !current.stopped &&
       Boolean(current.turnId) && (!turn.id || turn.id === current.turnId);
-    const busy = routingState.running.has(records.keyFor(sessionId, context)) || (running || current?.status === "working") && !ownTurn ||
+    const busy = routingState.running.has(records.keyFor(sessionId, context)) || (running || requestInFlight(current)) && !ownTurn ||
       !running && Boolean(current) && assistantRoutingRequestIsUnresolved(current, selection);
     return { busy, ownTurn };
   }
@@ -500,7 +501,7 @@ function createAssistantRoutingPlanQueue({
     } catch (error) {
       const reason = `${workPlanTitleInText(entry.title)} couldn't become the current plan: ${trimSentenceEnd(error.message)}`;
       if (ownTurn) delete current.queuedStart;
-      else Object.assign(state, { status: "complete", delivery: "pending", error: reason });
+      else Object.assign(moveRequest(state, "refuse"), { delivery: "pending", error: reason });
       await records.save(context, ownTurn ? current : state);
       return refuseStart(context, entry, reason);
     }
@@ -597,7 +598,7 @@ function createAssistantRoutingPlanQueue({
   async function queueingRequest(context, sessionId, input) {
     const state = await read(context.runtime.store, sessionId);
     const native = await agent.sessionState(sessionId, context);
-    if (!state || state.stopped || state.status !== "working" || state.delivery !== "accepted" || !state.turnId ||
+    if (!state || state.stopped || state.status !== REQUEST_OPEN || state.delivery !== "accepted" || !state.turnId ||
         input.messageId !== state.messageId || input.turnId !== state.turnId ||
         !native?.turn?.active || native.turn.id && native.turn.id !== state.turnId) {
       throw failure("Only the running request's turn queues a plan: nothing changed.", "vibe64_assistant_plan_queue_turn_inactive");

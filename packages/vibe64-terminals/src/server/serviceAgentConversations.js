@@ -19,6 +19,7 @@ import {
   assistantRoutingRequestIsUnresolved
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
+import { requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { replaceNativeConversation, requireCompletedConversationRewind } from "./assistantChangeover.js";
 import { isZapHandover, zapHandover, zapHandoverTime, zapNotice } from "../shared/conversationZap.js";
 import path from "node:path";
@@ -104,7 +105,7 @@ function createServiceAgentConversations({
     return vibe64Result(() => sessionAccess.runMainAgentWrite(sessionId, {}, async (context) => {
       const request = assistantRoutingRequestFromMetadata(context.session.metadata);
       if (sessionHasActiveAgentRun(context.session) || unresolvedRouting(request, context.session.metadata) ||
-          request?.status === "working" && request.workflow) {
+          requestInFlight(request) && request.workflow) {
         return {
           ok: false,
           error: restoring

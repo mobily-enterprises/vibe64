@@ -128,9 +128,12 @@ test("Pause pauses the queue; the plan's Resume leaves it paused, so nothing sta
   await control(f, "pause");
   const pausedBy = { titles: ["Registers, part 2", "Registers, part 3"], paused: true, reason: "Ana paused Required-field validation" };
   assert.deepEqual(await queued(f), pausedBy);
-  // The plan's own Resume, while its review turn runs, only turns the plan on: the queue stays paused.
+  // The plan's own Resume, while its review turn runs (as its engine says), only turns the plan on: the queue stays
+  // paused.
+  f.turnRuns();
   await control(f, "resume");
   assert.deepEqual(await queued(f), pausedBy);
+  f.turnIdle();
   await completeReview(f);
   assert.deepEqual(saves, ["complete"], "the finished plan was saved");
   assert.equal(await readWorkPlan(f.context), null, "and archived");

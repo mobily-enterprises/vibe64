@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { __testables, manageWorkPlan, readPlanState, readWorkPlan, readWorkPlanPage, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { CHECK_FAILED_AFTER_FIX, planRunState, planWaiting, planWaitingLine } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { requestView } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { end, finish, fixedOnce, implement, implementAndReview, noticeTexts, planWith, startPlan, tickItems, completePlan, writePlan } from "../fixtures/assistantPlanFlow.js";
@@ -490,6 +491,8 @@ test("a final check that fails while the person's answer runs starts its automat
     await gate.started;
     f.context.runtime.store.readConversationTail = ROUTER_TAIL;
     await f.service.send("session-1", message("m-2", "Why is the check so slow?"), f.context);
+    // The person's answer runs, as its engine says (never the request's state).
+    f.turnRuns();
     const sends = f.sends.length;
     gate.answer(answer);
     await ending;
@@ -500,6 +503,7 @@ test("a final check that fails while the person's answer runs starts its automat
   const failing = await checkBesideAnswer(FAILED);
   assert.deepEqual(fields(await waitingOf(failing.f.context), ["kind", "why", "owed"]),
     { kind: "check-failed", why: "the final check failed", owed: "fix" });
+  failing.f.turnIdle();
   await finish(failing.f, "handoff", { involved: false });
   await waitFor(() => failing.f.sends.length > failing.sends);
   assert.equal(failing.f.sends.length, failing.sends + 1, "the automatic fix, and nothing else");
@@ -515,6 +519,7 @@ test("a final check that fails while the person's answer runs starts its automat
   // A check that couldn't run: its report turn waits for the answer's end, then explains it in its reply, once.
   const refused = await checkBesideAnswer({ refusal: { reason: "the test machine refused the check", part: "unit tests", runId: "c-9" } });
   assert.equal((await waitingOf(refused.f.context)).owed, "report");
+  refused.f.turnIdle();
   await finish(refused.f, "handoff", { involved: false });
   assert.equal(refused.f.sends.length, refused.sends + 1, "the report turn, and nothing else");
   assert.equal(refused.f.sends.at(-1).input.displayMessage, "Why couldn't the final check run?");
@@ -537,6 +542,8 @@ test("no automatic fix and no report turn beside a message's turn that still run
   await gate.started;
   f.context.runtime.store.readConversationTail = ROUTER_TAIL;
   await f.service.send("session-1", message("m-2", "Also rename the Save button"), f.context);
+  // Its turn runs, as its engine says.
+  f.turnRuns();
   const sends = f.sends.length;
   gate.answer(FAILED);
   await ending;
@@ -657,6 +664,8 @@ test("a check a message ran beside that fails leaves the plan waiting with its f
   await gate.started;
   f.context.runtime.store.readConversationTail = ROUTER_TAIL;
   await f.service.send("session-1", message("m-2", "Also rename the Save button"), f.context);
+  // Its turn runs, as its engine says.
+  f.turnRuns();
   gate.answer(FAILED);
   await ending;
   const failed = await readPlanState(f.context);
@@ -687,6 +696,10 @@ test("a message between the plan's turns joins its next turn: the plan builds on
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await implement(f);
   const sent = f.sends.length;
+  // Between the plan's turns: the running Review and Deslop reported where it got, and its turn's end is still to act
+  // on it. (A turn that reported nothing has no next turn coming: a message then carries the plan on itself,
+  // assistantRequestState.unit.test.js.)
+  await reportOutcome(f, "continue", { involved: true });
   const answer = await f.service.send("session-1", message("m-2", "What does item 1 change?"), f.context);
   assert.deepEqual(fields(answer, ["ok", "delivered", "messageId"]), { ok: true, delivered: true, messageId: "m-2" });
   assert.equal(f.sends.length, sent, "no turn of its own");
@@ -730,8 +743,8 @@ test("a joined message no turn received is answered as the person's own request:
   await ending;
   assert.equal(await readWorkPlan(f.context), null, "the check's pass made the plan Done");
 
-  // The implementing turn ends without reporting: the plan waits for the person, and their joined message, answered,
-  // carries it on as its next turn.
+  // The implementing turn ended without reporting, so no next turn of it is coming (the owner, 22 Dec 2026): the person's
+  // message is the plan's next turn at once, their own words, answering them first.
   const g = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await publishPlanFixture(g.context, planWith().replace("- [x] Required", "- [ ] Required"));
   const { revision } = await readWorkPlan(g.context);
@@ -740,7 +753,7 @@ test("a joined message no turn received is answered as the person's own request:
   g.context.runtime.store.readConversationTail = turnTail(g);
   await g.service.afterTurn("session-1", end(g.state()), g.context);
   assert.deepEqual(await runState(g.context), "working", "carried on");
-  assert.equal(g.sends.at(-1).input.displayMessage, ANSWER_JOINED);
+  assert.equal(g.sends.at(-1).input.displayMessage, "Also rename the Save button");
   assert.match(g.sends.at(-1).input.message, new RegExp(`${literal(PERSONS_MESSAGE_FIRST)}\\n\\nAlso rename the Save button\\n\\nContinue implementing the plan`, "u"));
   assert.deepEqual(fields(g.state(), ["stage", "planInvolved"]), { stage: "implementation", planInvolved: true });
 });
@@ -748,20 +761,26 @@ test("a joined message no turn received is answered as the person's own request:
 test("a joined message the plan's next turn received is not answered again when the plan later waits for the person", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await implement(f);
+  // Between the plan's turns: the running turn reported, and its end is still to act on it.
+  await reportOutcome(f, "continue", { involved: true });
   await f.service.send("session-1", message("m-2", "What does item 1 change?"), f.context);
   await finish(f, "continue");
   assert.match(f.sends.at(-1).input.message, STEERED("m-2", "What does item 1 change?"));
   const sent = f.sends.length;
-  // That turn ends without reporting: the plan waits, and nothing is sent for the message it received.
+  // That turn ends without reporting: nothing moves (the owner, 22 Dec 2026), and nothing is sent for the message it
+  // received; the person reads that the AI stopped without saying where it got.
   f.context.runtime.store.readConversationTail = turnTail(f);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal((await waitingOf(f.context))?.kind, "ended");
+  assert.equal((await waitingOf(f.context))?.kind, undefined);
+  assert.equal(requestView(f.state()), "unreported");
   assert.equal(f.sends.length, sent);
 });
 
 test("a message with attachments can't join the plan's next turn: it is refused unsent, the plan building on", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
   await implement(f);
+  // Between the plan's turns: the running turn reported, and its end is still to act on it.
+  await reportOutcome(f, "continue", { involved: true });
   await assert.rejects(f.service.send("session-1", message("m-2", "Like this", { attachmentIds: ["upload-1"] }), f.context),
     (error) => error.code === "vibe64_assistant_routing_attachments_plan_between_turns" && error.delivery === "not-sent");
   assert.equal(f.state().messageId, "request-1");
@@ -1029,20 +1048,24 @@ test("where the AI that needs the person had completed the plan, the reply is an
   assert.equal(await readWorkPlan(f.context), null, "the check's pass made the plan Done");
 });
 
-// An interruption leaves the plan waiting for the person, still on: its one message says their next message goes on
-// (7 Dec 2026: never the chat's Continue; 15 Dec 2026: no Retry).
-test("a plan turn the AI's error or a lost connection ends leaves the plan waiting for the person, its one message saying how to go on", async (t) => {
-  for (const [error, message] of [
-    ["", "The AI stopped with an error. Send a message to go on."],
-    ["The connection to Codex was lost.", "The connection to the AI was lost: The connection to Codex was lost. Send a message to go on."],
-    ["Not logged in · Please run /login", "The AI account needs signing in again: Not logged in · Please run /login. Sign in to it again in AI Accounts, then send a message."]
+// An interruption is the engine's, never an act of the request's (the owner, 22 Dec 2026): the plan builds on, waiting for
+// no one, and its request stays open, read as the AI having stopped without saying where it got, with Continue
+// (assistantRequestState.js requestView). The chat's red entry says what ended the turn; nothing goes on by itself
+// (7 Dec 2026).
+test("a plan turn the AI's error or a lost connection ends leaves the plan building and its request open for Continue; its red entry says why", async (t) => {
+  for (const [error, headline] of [
+    ["", /^The AI stopped with an error at \d\d:\d\d UTC\.\n/u],
+    ["The connection to Codex was lost.", /^The connection to the AI was lost at \d\d:\d\d UTC: The connection to Codex was lost\.\n/u],
+    ["Not logged in · Please run /login", /^The AI account needs signing in again at \d\d:\d\d UTC: Not logged in · Please run \/login\.\n/u]
   ]) {
     const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
     await implement(f);
     const sends = f.sends.length;
     await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "failed", error, providerTurnId: f.state().turnId } } }, f.context);
     const { on, phase, waiting } = await readPlanState(f.context);
-    assert.deepEqual([on, phase, waiting.kind, waiting.message], [true, "building", "interrupted", message], error);
+    assert.deepEqual([on, phase, waiting], [true, "building", undefined], error);
+    assert.deepEqual([f.state().status, f.state().error, requestView(f.state())], ["working", undefined, "unreported"], error);
+    assert.ok(noticeTexts(f).some((text) => headline.test(text)), noticeTexts(f).join("\n---\n"));
     assert.equal(f.sends.length, sends, "nothing goes on by itself");
   }
 });
@@ -1175,6 +1198,9 @@ test("a message while Senior changes the plan being built joins the next turn: t
   f.agent.sessionState = native;
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.deepEqual([f.state().stage, f.state().resumeImplementation], ["planning", true]);
+  // Between Senior's turns: its change is saved and reported, and its turn's end is still to act on it.
+  await writePlan(f, (text) => text.replace("- [ ] Required-name validation", "- [ ] Required-name validation\n- [ ] Blank surname"), "senior");
+  await reportOutcome(f, "handoff", { involved: true, progress: false });
   const sent = f.sends.length;
   await f.service.send("session-1", message("m-2", "Actually, keep the old label."), f.context);
   assert.equal(f.sends.length, sent, "no turn of its own");
@@ -1298,7 +1324,9 @@ test("a turn the person steered after its report, that ends without reporting ag
 // message to a plan whose earlier turn made none stopped it ("Two turns reported no progress"). It counts as neither now.
 // And a steer into Senior's change to a building plan joined nothing, so the change's report stood whatever the person
 // said; it joins that change as any plan turn's steer does, and Senior goes on with it.
-test("a turn the person steered after its report moves no count of turns without progress, and Senior's change to a building plan takes the steer too", async (t) => {
+// The AI's report stands until it reports again (one truth, 22 Dec 2026): the steered turn's end acts on it, counting its
+// progress as reported, and the step's next turn reads the steer.
+test("a turn the person steered after its report goes on with that report, its next turn reading the steer, and Senior's change to a building plan takes the steer too", async (t) => {
   const steer = { messageId: "steer-1", message: "Also keep the old label.", submissionKind: "steer" };
   async function steered(f) {
     const native = f.agent.sessionState;
@@ -1312,7 +1340,7 @@ test("a turn the person steered after its report moves no count of turns without
     assert.equal(planRunState(record), "working", record?.waiting?.message);
     assert.equal(f.sends.length, sent + 1, "the step goes on with a turn of its own");
     assert.match(f.sends.at(-1).input.message, STEERED(steer.messageId, steer.message));
-    assert.equal(f.state().stalledTurns, stalled, "the steered turn moves no count of turns without progress");
+    return stalled;
   }
   const building = async () => {
     const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: hostRunner(PASSED) });
@@ -1327,6 +1355,7 @@ test("a turn the person steered after its report moves no count of turns without
   await reportOutcome(f, "continue", { involved: true });
   await steered(f);
   assert.equal(f.sends.at(-1).input.displayMessage, "Continue implementation.");
+  assert.equal(f.state().stalledTurns, 0, "its report said it made progress");
   // Senior's change, which reported no progress: the steer after its report joins it, and Senior goes on changing the
   // plan with it, to hand the implementation back once saved.
   const g = await building();
@@ -1337,9 +1366,11 @@ test("a turn the person steered after its report moves no count of turns without
   await g.service.afterTurn("session-1", end(g.state()), g.context);
   await writePlan(g, (text) => text.replace("- [ ] Required-name validation", "- [ ] Required-name validation\n- [ ] Blank surname"), "senior");
   await reportOutcome(g, "handoff", { involved: true, progress: false });
-  await steered(g);
-  assert.deepEqual(fields(g.state(), ["stage", "resolvedMode", "resumeImplementation"]), { stage: "planning", resolvedMode: "senior", resumeImplementation: true });
-  assert.equal(g.sends.at(-1).input.displayMessage, "Continue planning.");
+  const stalled = await steered(g);
+  // Senior's saved change hands the implementation back, Junior's in Auto, with the steer.
+  assert.deepEqual(fields(g.state(), ["stage", "resolvedMode", "resumeImplementation"]), { stage: "implementation", resolvedMode: "junior", resumeImplementation: undefined });
+  assert.equal(g.sends.at(-1).input.displayMessage, "Continue implementation.");
+  assert.equal(g.state().stalledTurns, stalled + 1, "its report said it made no progress");
 });
 
 test("a message at a plan whose first turn never left (refused) is answered, never joined to a turn nobody sends", async (t) => {
@@ -1459,7 +1490,9 @@ test("another session's message neither stops nor continues a Building plan", as
   assert.equal(steered.delivered, true);
   assert.equal(await runState(f.context), "working", "not stopped");
   assert.equal(f.state().messageId, planRequest.messageId, "the plan's own request goes on");
-  // Between the plan's turns it starts no turn of its own, which would leave the plan Building with nothing working it.
+  // Between the plan's turns (the running turn reported, and its end is still to act on it) it starts no turn of its
+  // own, which would leave the plan Building with nothing working it.
+  await reportOutcome(f, "continue", { involved: true });
   await assert.rejects(f.service.send("session-1", projectMessage("pm-2", "Please run vibe64-helper session update."), f.context),
     (error) => error.code === "vibe64_assistant_routing_project_message_plan_between_turns" && error.delivery === "not-sent");
   assert.equal(await runState(f.context), "working", "not stopped");
@@ -1514,16 +1547,21 @@ test("a final check that couldn't run offers Retry: held while the explaining tu
   const f = await checked(t, runner);
   const waiting = await waitingOf(f.context);
   assert.equal(waiting.kind, "check-not-run");
-  const session = () => ({ status: "active", planWaiting: waiting,
+  // The session as it reads: its engine's turn (agentSession.turn) says whether the AI works, never the request's state.
+  let turn = { active: true, id: f.state().turnId };
+  const session = () => ({ status: "active", planWaiting: waiting, agentSession: { turn },
     metadata: { assistant_routing_request: JSON.stringify({ schemaVersion: 8, delivery: "accepted", stage: f.state().stage, status: f.state().status }) } });
   const retry = (messageId) => f.service.send("session-1", { messageId, message: "Resume", planAction: "resume", submissionKind: "send" }, f.context);
   assert.equal(f.state().status, "working", "the turn explaining why it couldn't run");
+  f.turnRuns();
   assert.deepEqual(sessionWaitsForPerson(session()), { needsPerson: false, waitsFor: "" }, "a running turn is work, not the person's");
   await assert.rejects(retry("retry-1"), (error) => {
     assert.deepEqual([error.code, error.delivery], ["vibe64_assistant_routing_plan_resume_turn_active", "not-sent"]);
     return true;
   });
   assert.equal(runner.calls.whole, 1);
+  f.turnIdle();
+  turn = { active: false };
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.deepEqual(sessionWaitsForPerson(session()), { needsPerson: true, waitsFor: "Waiting for you: the final check couldn't run" });
   const answer = await retry("retry-2");

@@ -3,6 +3,7 @@ import test from "node:test";
 import { readPlanState, readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { planRunState, planWaitingLine } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { fixture, reportOutcome } from "../fixtures/assistantRouting.js";
+import { requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { end, finish, fixedOnce, implement, tickItems, completePlan } from "../fixtures/assistantPlanFlow.js";
 
@@ -231,9 +232,11 @@ test("an orderly restart after a message during the final check runs the check a
   const answer = await f.service.send("session-1", message("m-1", "Where are the tests running now?"), f.context);
   assert.equal(answer.delivered, true);
   assert.notEqual(f.state().planVerification?.status, "running", "the message's request owns no check");
-  // The message's answer ends: the chat's request is not at work, only the plan's record says Checking.
+  // The message's answer ends, as its engine's run record says: nothing is at work on the chat's request (Vibe64's own
+  // work on it, never its stored state, assistantRequestState.js), only the plan's record says Checking.
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.notEqual(f.state().status, "working");
+  f.context.session.agentRuns = [{ providerTurnId: f.state().turnId, state: "completed" }];
+  assert.equal(requestInFlight(f.state()), false);
   assert.equal(await runState(f), "checking");
   const request = f.state();
 
@@ -288,6 +291,8 @@ test("an orderly restart during the answer to a message sent while the final che
   assert.equal(f.sends.at(-1).input.displayMessage, "Continue after the interruption.", "the answer resumed first");
   assert.deepEqual([f.state().messageId, f.state().status], ["m-1", "working"]);
   assert.equal(await runState(f), "checking");
+  // The resumed answer's turn runs, as its engine says.
+  f.turnRuns();
 
   // Lint fails while the answer runs: the plan waits, its automatic fix owed to the answer's end.
   const sent = f.sends.length;
@@ -298,6 +303,7 @@ test("an orderly restart during the answer to a message sent while the final che
   const { waiting } = await readPlanState(f.context);
   assert.deepEqual([waiting?.kind, waiting?.owed], ["check-failed", "fix"]);
   assert.equal(f.sends.length, sent, "nothing starts beside the answer");
+  f.turnIdle();
   await restarted.afterTurn("session-1", end(f.state()), f.context);
   assert.equal(f.sends.length, sent + 1, "the answer's end starts the fix, once");
   assert.equal(f.sends.at(-1).input.displayMessage, FIX);
@@ -547,6 +553,8 @@ test("a stopped final check that answers after the person's message began the ne
   const rechecking = f.service.afterTurn("session-1", end(f.state()), f.context);
   const second = await runner.started(1);
   assert.equal((await f.service.send("session-1", message("m-1", "Why is this taking so long?"), f.context)).delivered, true);
+  // The message's answer runs, as its engine says.
+  f.turnRuns();
   // The stopped check's answer arrives now.
   runner.answer(0, { refusal: { reason: "check c-0 was stopped", runId: "c-0" } });
   await checking;
@@ -575,6 +583,8 @@ test("Stop of a final check a message's request sits beside says no turn is left
     const first = await runner.started(0);
     f.context.runtime.store.readConversationTail = ROUTER_TAIL;
     await f.service.send("session-1", message("m-1", "Why is this taking so long?"), f.context);
+    // The message's answer runs, as its engine says, until its turn ends.
+    if (!turnEnded) f.turnRuns();
     if (turnEnded) {
       await f.service.afterTurn("session-1", end(f.state()), f.context);
       // The message's answer finished its request (a conversation's, say): nothing of it is left to send or stop.

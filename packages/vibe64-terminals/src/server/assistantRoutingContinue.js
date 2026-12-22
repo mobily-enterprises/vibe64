@@ -1,3 +1,4 @@
+import { REQUEST_OPEN, moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { readWorkPlan } from "./assistantWorkPlan.js";
 import { endWithPlan, wasPlanStep } from "./assistantRoutingRequests.js";
 
@@ -10,14 +11,17 @@ const settled = (state) => ({ ok: true, delivered: false, messageId: state.messa
 
 /**
  * Whether the saved request waits for Check delivery: its next step's message may have left, unconfirmed. Nothing
- * else of a request waits for the person (10 Dec 2026, one status per chat): a request runs or ends; a plan waits in its
- * own record (shared/planState.js).
+ * else of a request waits for the person (10 Dec 2026, one status per chat): a request is open or ended, and a turn that
+ * ended without saying where it got is read as such (assistantRequestState.js requestView), with Continue; a plan waits
+ * in its own record (shared/planState.js).
  */
-const continuable = (state) => state?.status !== "working" && state?.delivery === "uncertain" && Boolean(state.followup || state.attemptedMessageId);
+const continuable = (state) => state?.status !== REQUEST_OPEN && state?.delivery === "uncertain" && Boolean(state.followup || state.attemptedMessageId);
 
 /**
- * Check delivery of a request's step whose message may have left (`reviewAction: "retry"`, assistantRoutingAdmission.js):
- * the AI's receipt decides, so the step is never sent twice.
+ * The person's Continue (`reviewAction: "retry"`, assistantRoutingAdmission.js): Check delivery of a request's step whose
+ * message may have left, where the AI's receipt decides, so the step is never sent twice; or, for an open request whose
+ * turn ended without saying where it got, its step sent again from the conversation as it is now, as the restart's
+ * resume sends it (REQUEST_MOVES.continue).
  * @param {{ records: AssistantRoutingRecords, decisions: AssistantRoutingDecisions, delivery: AssistantRoutingDelivery }} collaborators
  */
 function createAssistantRoutingContinue({ records, decisions, delivery }) {
@@ -35,10 +39,14 @@ function createAssistantRoutingContinue({ records, decisions, delivery }) {
     }
     try {
       await decisions.admitMigratedRequest(context, state);
+      if (state.status === REQUEST_OPEN && state.delivery === "accepted") {
+        await records.prepareFollowup(context, state, state.stage ?? null);
+        moveRequest(state, "continue");
+      }
       return await delivery.deliver(sessionId, { ...context, continuedByPerson: true }, state, Boolean(state.followup));
     } catch (error) {
       state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
-      state.status = "complete";
+      moveRequest(state, "refuse");
       state.error = error.message;
       await records.save(context, state);
       throw error;

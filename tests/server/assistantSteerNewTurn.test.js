@@ -240,12 +240,16 @@ async function personSpeaks(f, turnId, input = person) {
   return own;
 }
 
-/** The person's turn ran beside the plan's ended turn, nothing else started, and the request now waits for its end. */
+/**
+ * The person's turn runs beside the plan's ended turn, as its engine says, nothing else started, and the plan's step,
+ * prepared, waits unsent for the engine to be idle again (one truth, 22 Dec 2026: the request never takes another turn
+ * as its own).
+ */
 async function carriedBy(f, own, sends, stage) {
   assert.equal(await planState(f), "working", await stopMessage(f));
   assert.equal(f.sends.length, sends, "nothing starts beside the person's turn");
-  assert.deepEqual([f.state().status, f.state().delivery, f.state().turnId, f.state().stage, f.state().error],
-    ["working", "accepted", own, stage, undefined]);
+  assert.equal((await f.agent.sessionState("session-1", f.context)).turn.id, own, "that turn runs");
+  assert.deepEqual([f.state().status, f.state().delivery, f.state().stage, f.state().error], ["working", "pending", stage, undefined]);
 }
 
 /**
@@ -335,7 +339,7 @@ test("the plan's final check an AI turn runs waits for the person's own turn the
   await f.service.afterTurn("session-1", end("turn-2"), f.context);
   assert.equal(await planState(f), "checking", await stopMessage(f));
   assert.equal(f.sends.length, 3, "no check turn beside the person's turn");
-  assert.deepEqual([f.state().status, f.state().turnId], ["working", own]);
+  assert.deepEqual([f.state().status, f.state().delivery, (await f.agent.sessionState("session-1", f.context)).turn.id], ["working", "pending", own]);
   f.agent.sessionState = idle;
   await f.service.afterTurn("session-1", end(own), f.context);
   assert.equal(f.sends.length, 4, await stopMessage(f));

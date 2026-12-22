@@ -12,3 +12,31 @@ export { latestAssistantQuestionsAwaitingUserReply };
 export function assistantReplyAsksPerson(text) {
   return parseNumberedQuestionPrompt(text).questions.length > 0 || parseAnswerChoicePrompt(text).choices.length > 0;
 }
+
+/**
+ * The AI's words since the person's latest message, oldest first: its replies and commentary, each one's text, as the
+ * conversation stores them (a turn's message list, else its reply and commentary). A question the AI asked stays open
+ * only until it says more (the owner, 22 Dec 2026): routing counts these words when the question ends a request, and
+ * any word after them moves the request on (assistantRoutingOutcomes.js).
+ * @param {object | object[]} conversationLog
+ * @returns {string[]}
+ */
+export function assistantWordsSincePerson(conversationLog) {
+  const turns = Array.isArray(conversationLog) ? conversationLog : conversationLog?.turns || [];
+  const words = [];
+  for (const turn of [...turns].reverse()) {
+    // Newest first: the turn's reply, its commentary from the last, then the person's message.
+    const newestFirst = Array.isArray(turn?.messages) && turn.messages.length ? [...turn.messages].reverse() : [
+      ...turn?.assistant ? [{ ...turn.assistant, role: "assistant" }] : [],
+      ...[...(turn?.commentary || [])].reverse().map((message) => ({ ...message, role: "commentary" })),
+      ...turn?.user ? [{ ...turn.user, role: "user" }] : []
+    ];
+    for (const message of newestFirst) {
+      const text = String(message?.text || "").trim();
+      if (!text) continue;
+      if (message.role === "user") return words.reverse();
+      if (["assistant", "commentary"].includes(message.role)) words.push(text);
+    }
+  }
+  return words.reverse();
+}

@@ -1,10 +1,8 @@
 import { conversationObservation, watchUpdate } from "@local/vibe64-core/server/watch-observations";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
+import { requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { sessionWaitsForPerson } from "@local/vibe64-terminals/shared/assistantWorkPlan";
-
-const working = new Set(["starting", "inProgress", "working", "preparing"]);
-const attention = new Set(["failed", "interrupted", "cancelled", "closing", "archived", "uncertain"]);
 
 /**
  * These reads use ordinary actions and their current actor/project authority.
@@ -39,9 +37,10 @@ async function readWatchedConversation(actions, watch, context) {
     const session = await execute("vibe64.sessions.inspect", { sessionId: watch.sessionId });
     const turn = session.agentSession?.turn;
     route = assistantRoutingRequestForDisplay(session.metadata);
+    // Whether the AI works is its engine's turn; Vibe64 at work on the request (sending it, or about to act on what its
+    // turn reported) is working too. A request's own state never says the AI works (assistantRequestState.js).
     status = session.status === "archived" ? "archived"
-      : route && (working.has(route.status) || attention.has(route.status)) ? route.status
-        : turn?.active ? "inProgress" : turn?.state || "unknown";
+      : turn?.active || requestInFlight(route) ? "working" : turn?.state || "unknown";
     // No AI turn works, but the plan's full test suite runs: the session's work is not finished until its check ends.
     // The host runs it under the plan's own request, which stays working, so only the turn tells an AI at work.
     if (status !== "archived" && session.planChecking === true && !turn?.active) status = "background";

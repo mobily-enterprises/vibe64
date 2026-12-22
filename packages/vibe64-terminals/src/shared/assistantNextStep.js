@@ -1,4 +1,5 @@
 import { assistantRoutingRequestCanBeReplaced, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
+import { REQUEST_ENDED, requestReports, requestView } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import {
   workPlanBackgroundWork, workPlanCurrent, workPlanStatusLine, workPlanTitles, workPlanWaitingWork, workPlanWork
@@ -19,6 +20,7 @@ const PROGRESS = Object.freeze({
   goal: "Continuing…",
   lost: "Continuing…",
   check: "Checking…",
+  continue: "Continuing…",
   pause: "Pausing…",
   resume: "Resuming…",
   retry: "Retrying…"
@@ -35,6 +37,10 @@ const PLAN_PAUSED_GOES_ON = "Resume carries the plan on.";
 // its report turn's reply, a question's reply in chat says what, and a wait outside the chat's line says what it waits
 // for. Every other wait's message (2 turns without progress, a turn that ended or was interrupted) is there, whole.
 const WAITS_WITHOUT_WHY = Object.freeze(["check-failed", "check-not-run", "check-stale", "check-stopped", "question", "outside"]);
+// A request whose turn, one that reports, ended without saying where it got (assistantRequestState.js requestView): the
+// owner's words, 22 Dec 2026, and how it goes on. Nothing retries it by itself.
+const UNREPORTED = "The AI stopped without saying where it got";
+const UNREPORTED_GOES_ON = "Continue sends its step again; your next message goes on too.";
 // The goal statuses that wait for Continue, which resumes them (the server's RESUMABLE_GOAL_STATUSES).
 const GOAL_WAITS = Object.freeze(["paused", "blocked", "usageLimited"]);
 
@@ -69,17 +75,19 @@ function stepWork(step, request) {
 
 /**
  * The saved request's own state: whether it shows, the action it takes (Implement plan, or Check delivery, with whether
- * it can be pressed now), and the delivery it was left in. A request never waits for a Continue (10 Dec 2026): it runs or
- * it ends, and the person's next message goes on; a plan waits in its own record (shared/planState.js).
+ * it can be pressed now), and the delivery it was left in. A request never waits for the person (10 Dec 2026): it is
+ * open or it ended, and the person's next message goes on; a plan waits in its own record (shared/planState.js).
+ * `view` is what the request is now, read with its engine (assistantRequestState.js requestView).
  */
-function requestState(request, { mode, selection, busy, pendingAction, step }) {
+function requestState(request, { mode, selection, busy, pendingAction, step, view }) {
   const previousAttempt = Boolean(request.stopped && request.delivery === "uncertain" &&
     assistantRoutingRequestCanBeReplaced(request, selection));
   const label = previousAttempt ? "Previous assistant delivery unconfirmed" : assistantRoutingStatusLabel(request);
   // A plan the person hasn't approved (Plan ready, nothing built: shared/planState.js), once what answered since has
-  // ended or they stopped it: Implement plan is its next step, in every role's chat but Custom's (approvable).
-  const approves = approvable(step, mode) &&
-    !request.helper && (request.status === "complete" || request.stopped) && ["pending", "accepted"].includes(request.delivery);
+  // ended, stopped without saying where it got, or they stopped it: Implement plan is its next step, in every role's
+  // chat but Custom's (approvable).
+  const approves = approvable(step, mode) && !request.helper &&
+    (request.status === REQUEST_ENDED || request.stopped || view === "unreported") && ["pending", "accepted"].includes(request.delivery);
   const needsAction = approves || request.delivery === "uncertain" && Boolean(request.followup || previousAttempt);
   // The original unsent message's delivery controls stay on its bubble.
   const hidden = request.stopped && !request.followup && !request.attemptedMessageId && !request.helper && !needsAction ||
@@ -125,7 +133,8 @@ const behindLine = (freshness) => freshness?.behind ? freshness.changed.replace(
  * runs. It is the only place that decides whether something waits and what continues it, so the chat shows one
  * action for one waiting thing. Precedence, top wins: a decision (questions, Implement plan); a paused plan, with
  * Resume; a plan waiting for the person, with Retry and Pause (their next message carries it on too), or, while a turn
- * still runs beside it, that turn with Stop and Retry held until it ends; a delivery left unconfirmed
+ * still runs beside it, that turn with Stop and Retry held until it ends; a turn that ended without saying where it got,
+ * with Continue (the owner, 22 Dec 2026: read from the request and the engine, never stored); a delivery left unconfirmed
  * (Check delivery); a request's error, which only says what went wrong (a request never waits: the person's next message
  * goes on, 10 Dec 2026); a goal waiting for Continue; what runs, with Stop, and Pause beside it while a plan works or
  * checks; the progress Vibe64 lost track of; the plan's line. Continue carries on a goal (`goal`) or a turn whose
@@ -162,7 +171,10 @@ function assistantNextStep({
   clock = localClock
 } = {}) {
   const options = { busy, pendingAction };
-  const own = request ? requestState(request, { mode, selection, busy, pendingAction, step }) : null;
+  // Whether the request's turn reports where it got: Auto's workflow, or the plan's own turn while the plan builds.
+  const planBuilds = step?.planState?.on !== false && step?.planState?.phase === "building" && !step.planState.waiting;
+  const view = requestView(request, { busy: running, reports: requestReports(request, planBuilds) });
+  const own = request ? requestState(request, { mode, selection, busy, pendingAction, step, view }) : null;
   // A headline leads with its status ("Waiting for you: 2 of 6 built, 1 tested · …"), as the plan's status line does: the
   // card is one row whose headline a phone cuts with an ellipsis, so a long title is what is cut, never what waits or runs.
   const work = stepWork(step, request);
@@ -249,6 +261,15 @@ function assistantNextStep({
       primary: retry(false),
       secondary: pause("secondary"),
       details: why
+    };
+  }
+  // The request's turn ended without saying where it got, and nothing runs: one Continue, and Pause beside it while the
+  // plan is on. If the engine wakes again, this reads as running again.
+  if (view === "unreported") {
+    return {
+      ...facts("stopped", "$pending", UNREPORTED, UNREPORTED_GOES_ON, behindLine(freshness)),
+      primary: hold("continue", "Continue", options),
+      secondary: pause("secondary")
     };
   }
   if (own?.shown) {

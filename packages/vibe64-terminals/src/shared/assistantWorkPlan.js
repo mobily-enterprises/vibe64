@@ -488,10 +488,12 @@ function workPlanWaiting(step) {
  * waiting for them (shared/planState.js), or its chat's request ended asking them something, or its step's delivery
  * waits for Check delivery. A paused plan never needs them: only their Resume turns it back on. `waitsFor` is the
  * waiting plan's line (planWaitingLine), "" otherwise: a request's question the chat shows. An archived session waits
- * for no one.
- * @param {{ status?: string, metadata?: object, planWaiting?: { kind: string, why: string }, planPaused?: boolean }
- *   | null} session a session as the session list and sessions.inspect give it: its metadata and, while its plan waits,
- *   why (`planWaiting`), and whether its plan is paused (`planPaused`)
+ * for no one, and nor does one whose AI's turn runs: whether it runs is its engine's (`agentSession.turn.active`, or the
+ * session list's `agentThinking`), never the request's state (shared assistantRequestState.js).
+ * @param {{ status?: string, metadata?: object, planWaiting?: { kind: string, why: string }, planPaused?: boolean,
+ *   agentSession?: { turn?: { active?: boolean } }, agentThinking?: boolean } | null} session a session as the session
+ *   list and sessions.inspect give it: its metadata, its engine's turn, and, while its plan waits, why (`planWaiting`),
+ *   and whether its plan is paused (`planPaused`)
  * @returns {{ needsPerson: boolean, waitsFor: string }}
  */
 function sessionWaitsForPerson(session) {
@@ -501,9 +503,11 @@ function sessionWaitsForPerson(session) {
   // A request never waits (10 Dec 2026): it needs the person only where its AI asked them something, or its next step's
   // delivery waits for Check delivery.
   const request = assistantRoutingRequestForDisplay(session.metadata);
-  // A turn that still runs beside a waiting plan is work, not the person's to answer, until it ends (21 Dec 2026).
-  const turnRuns = request?.status === "working";
-  return { needsPerson: Boolean(waiting) && !turnRuns || request?.awaitingAnswer === true || request?.delivery === "uncertain", waitsFor: turnRuns ? "" : waitsFor };
+  // A turn that still runs beside a waiting plan, or after the AI's question (its engine started it again), is work, not
+  // the person's to answer, until it ends (21 Dec 2026); its engine says so (one truth, 22 Dec 2026).
+  const turnRuns = session.agentSession?.turn?.active === true || session.agentThinking === true;
+  const asked = Boolean(waiting) || request?.awaitingAnswer === true;
+  return { needsPerson: asked && !turnRuns || request?.delivery === "uncertain", waitsFor: turnRuns ? "" : waitsFor };
 }
 
 function workPlanStepLine(step, request, running = false) {

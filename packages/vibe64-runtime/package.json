@@ -10,6 +10,7 @@
     "./shared": "./src/shared/index.js",
     "./shared/assistantExplicitTask": "./src/shared/assistantExplicitTask.js",
     "./shared/assistantFinishing": "./src/shared/assistantFinishing.js",
+    "./shared/assistantRequestState": "./src/shared/assistantRequestState.js",
     "./shared/assistantRouting": "./src/shared/assistantRouting.js",
     "./shared/assistantRoutingAssignments": "./src/shared/assistantRoutingAssignments.js",
     "./shared/assistantWholeChecks": "./src/shared/assistantWholeChecks.js",

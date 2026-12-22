@@ -1,3 +1,4 @@
+import { moveRequest, requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { vibe64AgentRunStateIsActive } from "@local/vibe64-runtime/server/sessionStore";
 import { sameVibe64AssistantSelection, vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import { assistantGoalIsActive, assistantWorkflowMessageIds } from "@local/vibe64-runtime/shared/assistantRouting";
@@ -52,7 +53,7 @@ const stoppedWaiting = (checkRuns) => checkRuns ? STOPPED_CHECK : STOPPED_TURN;
 function markStopped(state, stoppedBy) {
   const unsent = ["routing", "pending", "failed"].includes(state.delivery) && !state.attemptedMessageId;
   const asked = state.awaitingAnswer === true;
-  Object.assign(state, { stopped: true, stoppedBy, status: "complete" });
+  Object.assign(moveRequest(state, "stop"), { stopped: true, stoppedBy });
   delete state.outcome;
   delete state.awaitingAnswer;
   // Its error said it was unsent, or that it asked the person: neither is so now.
@@ -94,11 +95,12 @@ function createAssistantRoutingCancellation({
 }) {
   /**
    * Whether the only work running for the request is the plan's final check on the host's runner, which no AI turn
-   * runs: the request is the check's own (Resume starts no turn), or a message's that is not at work (E81). Stopping
-   * that check leaves Stop no turn to interrupt. Read before Stop marks the request.
+   * runs: the request is the check's own (Resume starts no turn), or a message's whose turn its engine no longer runs and
+   * Vibe64 is not sending (E81). Stopping that check leaves Stop no turn to interrupt. Read before Stop marks the request.
    */
-  const onlyHostCheck = (context, state) => records.checkRunning(context) &&
-    (state.planVerification?.status === "running" || state.status !== "working");
+  const onlyHostCheck = async (context, state) => records.checkRunning(context) &&
+    (state.planVerification?.status === "running" || !requestInFlight(state) &&
+      (await agent.sessionState(context.session.sessionId, context).catch(() => null))?.turn?.active !== true);
   function inspectDelivery(sessionId, { messageId }, options) {
     return exclusive(sessionId, options, async context => {
       const state = await read(context.runtime.store, sessionId);
@@ -153,7 +155,7 @@ function createAssistantRoutingCancellation({
           finished = task.finished.promise;
         }
         if (!state) return false;
-        const checkOnly = onlyHostCheck(context, state);
+        const checkOnly = await onlyHostCheck(context, state);
         const pending = markStopped(state, conversationStopFields(routingOptions));
         // The person's Stop of a request working the plan ends its turn and its request, and aborts the plan's final
         // check on the host: the plan, still on (Stop never touches the person's flag), waits for their next message
@@ -267,7 +269,7 @@ function createAssistantRoutingCancellation({
     await store.mutateSession(sessionId, async () => {
       state = await read(store, sessionId);
       if (!state) return;
-      checkOnly = onlyHostCheck(context, state);
+      checkOnly = await onlyHostCheck(context, state);
       bound = await worksPlan(context, state);
       pending = markStopped(state, conversationStopFields(routingOptions));
       if (bound) endWithPlan(state);
@@ -317,7 +319,7 @@ function createAssistantRoutingCancellation({
       // Cancelled, unlike Stop, never returns the message to the draft.
       route.stopped = true;
       route.cancelled = true;
-      route.status = "complete";
+      moveRequest(route, "stop");
       delete route.outcome;
       if (unsent) delete route.error;
       await store.writeMetadataValue(sessionId, STATE_KEY, JSON.stringify(route));

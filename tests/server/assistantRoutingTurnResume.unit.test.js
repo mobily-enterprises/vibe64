@@ -8,6 +8,7 @@ import { configurePlannedRestart } from "@local/vibe64-core/server/plannedRestar
 import { createServerRun } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { readPlanState, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { planRunState } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { requestView } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { fixture, planDocument, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { completePlan, finish, implement, tickItems } from "../fixtures/assistantPlanFlow.js";
 
@@ -300,7 +301,10 @@ for (const [cause, run, outcome, error] of [
   });
 }
 
-test("a plan's turn an interruption ends leaves the plan waiting with its reason: nothing runs until the person's next message", async t => {
+// An interruption is the engine's, never an act of the request's (the owner, 22 Dec 2026): the plan builds on, waiting for
+// no one, its request open and read as the AI having stopped without saying where it got (Continue); the red entry says
+// why. Nothing runs by itself.
+test("a plan's turn an interruption ends leaves the plan building and its request open for Continue, its red entry saying why: nothing runs by itself", async t => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await publishPlanFixture(f.context, planDocument());
   await resumeReview(f);
@@ -311,10 +315,9 @@ test("a plan's turn an interruption ends leaves the plan waiting with its reason
   assert.deepEqual(timers, []);
   assert.equal(f.sends.length, sent, "nothing is sent");
   const { on, phase, waiting } = await readPlanState(f.context);
-  assert.deepEqual([on, phase, waiting?.kind, waiting?.why], [true, "building", "interrupted", "the connection to the AI was lost"]);
-  // Its message says how to go on: the person's next message (nothing failed for the AI to fix), never Retry or Continue.
-  assert.equal(waiting.message, "The connection to the AI was lost: The connection to Codex was lost. Send a message to go on.");
-  assert.deepEqual([f.state().status, f.state().followup], ["complete", undefined], "the request ends: the person's next message goes on");
+  assert.deepEqual([on, phase, waiting], [true, "building", undefined]);
+  assert.deepEqual([f.state().status, f.state().error, requestView(f.state())], ["working", undefined, "unreported"]);
+  assert.deepEqual(outcomes(f), ["not-resumed"], "its red entry says what ended the turn");
   await f.service.reconcile("session-1", f.context);
   assert.equal(f.sends.length, sent);
   await f.service.send("session-1", { messageId: "next-1", message: "Go on.", submissionKind: "send" }, f.context);
@@ -441,13 +444,15 @@ test("a resume refused because the person's message is starting a turn stops not
   assert.equal(await runState(f), "working");
 });
 
-test("the person's message's turn that carries the plan on after a restart is this server's: its own failure leaves the plan waiting, never resumed as the restart", async t => {
+test("the person's message's turn that carries the plan on after a restart is this server's: its own failure is never resumed as the restart", async t => {
   const { f, routing } = await steeredAfterRestart(t);
   f.agent.sessionState = async () => ({ turn: { active: false } });
   await routing.afterTurn("session-1", end("turn-2", "failed", { error: "Codex stopped.", observationError: "The connection to Codex was lost." }), f.context);
   assert.equal(f.sends.length, 2, "nothing is resumed");
+  // The engine's failure moves nothing (the owner, 22 Dec 2026): the plan waits for no one, the request reads as the AI
+  // having stopped without saying where it got, and its red entry says what ended it.
   const { waiting } = await readPlanState(f.context);
-  assert.deepEqual([waiting?.kind, waiting?.why], ["interrupted", "the connection to the AI was lost"]);
+  assert.deepEqual([waiting, requestView(f.state()), outcomes(f).at(-1)], [undefined, "unreported", "not-resumed"]);
 });
 
 // The same incident's second half. A resume that can't be sent stops the plan, and its request ends keeping the delivery

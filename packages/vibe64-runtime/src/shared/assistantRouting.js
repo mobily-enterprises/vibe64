@@ -3,6 +3,7 @@ import { defineVibe64AssistantSelection, sameVibe64AssistantSelection } from "./
 import { vibe64AssistantSelectionLabel } from "./assistantLabels.js";
 import { ASSISTANT_FINISHING_DEFAULTS, ASSISTANT_NO_FINISHING, PLAN_ITEMS_TOGETHER, assistantWorkflowEnding } from "./assistantFinishing.js";
 import { ASSISTANT_WHOLE_CHECKS_INSTRUCTION, WHOLE_CHECKS_LABEL, assistantRunsWholeChecks, planNoWholeChecks } from "./assistantWholeChecks.js";
+import { REQUEST_ENDED, REQUEST_OPEN, REQUEST_STATES } from "./assistantRequestState.js";
 
 const ASSISTANT_MODES = Object.freeze([
   { id: "custom", label: "Custom", description: "Choose a model and thinking level for this chat." },
@@ -217,9 +218,9 @@ function assistantRoutingRequestForDisplay(metadata = {}) {
 const goalStatusIsComplete = (status) => status === "complete" || status === "completed" || status === "cancelled";
 const assistantGoalIsActive = (goal) => Boolean(goal) && !goalStatusIsComplete(goal.status);
 
-// The saved workflow request's own states (schema version 8): it runs or it ended. A request never waits for the person
-// (10 Dec 2026): a plan waits in its own record (shared/planState.js).
-const ASSISTANT_WORKFLOW_STATUSES = Object.freeze(["working", "complete"]);
+// The saved workflow request's own states (schema version 8): open or ended, moved only as assistantRequestState.js's
+// table says. A request never waits for the person (10 Dec 2026): a plan waits in its own record (shared/planState.js).
+const ASSISTANT_WORKFLOW_STATUSES = REQUEST_STATES;
 const ASSISTANT_WORKFLOW_DELIVERIES = Object.freeze(["routing", "pending", "sending", "uncertain", "accepted", "failed"]);
 const assistantWorkflowStateIsSupported = (request) =>
   ASSISTANT_WORKFLOW_STATUSES.includes(request?.status) && ASSISTANT_WORKFLOW_DELIVERIES.includes(request?.delivery);
@@ -303,7 +304,7 @@ function assistantMainAiChanged(previousOwner, nextOwner) {
 // AI unconfirmed (an uncertain delivery, or a send attempted), whether its turn runs or ended.
 function assistantRoutingStatusIsPending(request) {
   if (!["routing", "pending", "sending", "uncertain"].includes(request?.delivery)) return false;
-  return request.status === "working" || request.delivery === "uncertain" || Boolean(request.attemptedMessageId);
+  return request.status === REQUEST_OPEN || request.delivery === "uncertain" || Boolean(request.attemptedMessageId);
 }
 
 // Delivery belongs to the original message and assistant, independently of stage. A cancelled message is
@@ -313,7 +314,7 @@ function assistantRoutingRequestCanBeReplaced(request, selection) {
   if (request?.cancelled) return true;
   const previous = request?.deliverySelection || request?.observedSelection;
   if (request?.stopped && previous && selection && !sameVibe64AssistantSelection(previous, selection)) return true;
-  return request?.delivery === "pending" && (request.status !== "working" || Boolean(request.error)) && !request.attemptedMessageId;
+  return request?.delivery === "pending" && (request.status !== REQUEST_OPEN || Boolean(request.error)) && !request.attemptedMessageId;
 }
 
 /**
@@ -603,7 +604,7 @@ function assistantRoutingOutcomeNotice(request) {
   if (!request?.messageId || !request.outcome || request.stopped) return null;
   const auto = request.mode === "auto";
   let handoff = auto ? "Returning to Junior for rework." : "Returning to implementation for rework.";
-  if (request.status === "complete") {
+  if (request.status === REQUEST_ENDED) {
     handoff = "Work finished.";
   } else if (request.outcome.stage === "planning") {
     handoff = "Plan changed. Implementation continues.";
@@ -637,7 +638,7 @@ function assistantRoutingStatusLabel(request) {
     review: request.planReview ? "Review and Deslop" : "Reviewing"
   }[request.stage] || assistantModeLabel(request.resolvedMode);
   if (request.delivery === "uncertain") return `Delivery unconfirmed · ${recipient}`;
-  if (request.status === "complete") {
+  if (request.status === REQUEST_ENDED) {
     // Said to everyone who reads the chat: its stop entry names who stopped it (turnStopText.js), never "you".
     if (request.stopped) return "Stopped.";
     if (request.error) return "Stopped before it finished.";

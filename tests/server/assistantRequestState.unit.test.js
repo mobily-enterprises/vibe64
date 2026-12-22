@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  REQUEST_ENDED, REQUEST_MOVES, REQUEST_OPEN, REQUEST_STATES, moveRequest, requestView
+} from "@local/vibe64-runtime/shared/assistantRequestState";
+import { readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { assistantPlanRole } from "../../packages/vibe64-terminals/src/server/assistantRoutingRequests.js";
+import { createServerRun } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
+import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
+import { sessionWaitsForPerson, workPlanStep } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
+import { end, planWith } from "../fixtures/assistantPlanFlow.js";
+import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
+
+// A chat's request moves only on an explicit act, each a row of one table (assistantRequestState.js REQUEST_MOVES; the
+// owner, 22 Dec 2026), and whether the AI is busy is its engine's, read live. Each row is walked here through the real
+// routing; a row without its walk, or a state written outside the table, fails.
+
+const PUBLIC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const QUESTION = "I need one thing from you.\n\n[1] Should the surname be required too?";
+// The conversation since the person's latest message, as the store keeps it: their message, then the AI's replies.
+const tail = (...texts) => async () => [{ user: { messageId: "request-1", text: "Go." }, assistant: { messageId: "reply", text: texts.at(-1) },
+  messages: [{ role: "user", messageId: "request-1", text: "Go." },
+    ...texts.map((text, index) => ({ role: "assistant", messageId: `reply-${index}`, text }))] }];
+const turnRuns = (turnId) => async () => ({ turn: { active: true, id: turnId } });
+const idle = async () => ({ turn: { active: false } });
+const session = (f) => ({ status: "active", metadata: f.metadata });
+
+/** Auto's request that works no plan yet: its first, planning, turn runs (turn-1). */
+async function autoRequest(t, message = "Add validation to the form.") {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+  await f.service.send("session-1", { messageId: "request-1", message, submissionKind: "send" }, f.context);
+  return f;
+}
+/** A plan Building in Auto: Implement plan sent the implementation of its one open item (turn-1). */
+async function building(t, options = {}) {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, ...options });
+  await publishPlanFixture(f.context, planWith().replace("- [x] Required", "- [ ] Required"));
+  const { revision } = await readWorkPlan(f.context);
+  await f.service.send("session-1", { messageId: "request-1", message: "Execute the plan", submissionKind: "send", planRevision: revision }, f.context);
+  return f;
+}
+
+// One walk per row: it drives the act through the real routing and checks where the request is afterwards.
+const WALKS = {
+  async admit(t) {
+    const f = await building(t);
+    assert.deepEqual([f.state().status, f.state().messageId, f.sends.length], [REQUEST_OPEN, "request-1", 1]);
+  },
+  async send(t) {
+    const f = await building(t);
+    assert.deepEqual([f.state().status, f.state().delivery, f.state().turnId], [REQUEST_OPEN, "accepted", "turn-1"]);
+  },
+  async nextStep(t) {
+    const f = await building(t);
+    await reportOutcome(f, "continue", { involved: true });
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
+    assert.deepEqual([f.state().status, f.sends.length, f.state().turnId], [REQUEST_OPEN, 2, "turn-2"]);
+  },
+  async continue(t) {
+    const f = await building(t);
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
+    assert.equal(requestView(f.state()), "unreported");
+    const { messageId, input } = f.state();
+    await f.service.send("session-1", { messageId, message: input.message, reviewAction: "retry" }, f.context);
+    assert.deepEqual([f.state().status, f.sends.length], [REQUEST_OPEN, 2], "Continue sends the step again");
+  },
+  async resume(t) {
+    const root = await mkdtemp(path.join(os.tmpdir(), "v64-request-state-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const first = createServerRun({ systemRoot: root });
+    await first.started;
+    const f = await building(t, { serverRun: first });
+    await first.recordPlannedStop("server-shutdown");
+    const next = createServerRun({ systemRoot: root });
+    await next.started;
+    await f.restart({ serverRun: next }).reconcile("session-1", f.context);
+    assert.deepEqual([f.state().status, f.sends.length], [REQUEST_OPEN, 2]);
+    assert.match(f.sends.at(-1).input.message, /your previous turn was interrupted/u);
+  },
+  async steer(t) {
+    const f = await building(t);
+    f.agent.sessionState = turnRuns("turn-1");
+    f.deliverNextAs({ deliveryMode: "new_turn" });
+    await f.service.send("session-1", { messageId: "steer-1", message: "Also the surname.", submissionKind: "steer" }, f.context);
+    assert.deepEqual([f.state().status, f.state().messageId, f.state().turnId], [REQUEST_OPEN, "request-1", "turn-2"]);
+  },
+  async reply(t) {
+    const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
+    await f.service.send("session-1", { messageId: "request-1", message: "What does the form check?", submissionKind: "send" }, f.context);
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
+    assert.deepEqual([f.state().status, requestView(f.state(), { reports: false })], [REQUEST_ENDED, "ended"]);
+  },
+  async ask(t) {
+    const f = await autoRequest(t);
+    f.context.runtime.store.readConversationTail = tail(QUESTION);
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
+    assert.deepEqual([f.state().status, f.state().awaitingAnswer, requestView(f.state())], [REQUEST_ENDED, true, "asked"]);
+    assert.equal(sessionWaitsForPerson(session(f)).needsPerson, true);
+  },
+  async pastQuestion(t) {
+    const f = await autoRequest(t);
+    f.context.runtime.store.readConversationTail = tail(QUESTION);
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
+    // The same end read again (a later recovery, say) finds no new word: still asked.
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
+    assert.deepEqual([f.state().status, f.state().awaitingAnswer], [REQUEST_ENDED, true]);
+    // Its engine starts the same turn again (a background task's notice): working, not the person's, while it runs.
+    assert.equal(sessionWaitsForPerson({ ...session(f), agentSession: { turn: { active: true } } }).needsPerson, false);
+    // The AI goes past its question.
+    f.context.runtime.store.readConversationTail = tail(QUESTION, "I found it in the spec: the surname stays optional. Done.");
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
+    assert.deepEqual([f.state().status, f.state().awaitingAnswer, requestView(f.state())], [REQUEST_OPEN, undefined, "unreported"]);
+    assert.equal(sessionWaitsForPerson(session(f)).needsPerson, false, "no one is asked any more");
+  },
+  async finish(t) {
+    const f = await autoRequest(t);
+    await reportOutcome(f, "wait", { waitsFor: "the design" });
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
+    assert.equal(f.state().status, REQUEST_ENDED);
+  },
+  async planEnd(t) {
+    const f = await building(t);
+    f.context.runtime.store.readConversationTail = tail(QUESTION);
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
+    assert.deepEqual([f.state().status, (await readPlanState(f.context)).waiting?.kind], [REQUEST_ENDED, "question"]);
+  },
+  async refuse(t) {
+    const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+    f.rejectAdmission({ ok: false, delivered: false, code: "conversation_invalid_message", error: "Refused." });
+    await assert.rejects(f.service.send("session-1", { messageId: "request-1", message: "Go.", submissionKind: "send" }, f.context));
+    assert.deepEqual([f.state().status, f.state().delivery], [REQUEST_ENDED, "failed"]);
+  },
+  async stop(t) {
+    const f = await building(t);
+    await f.service.stop("session-1", f.context);
+    assert.deepEqual([f.state().status, f.state().stopped], [REQUEST_ENDED, true]);
+  }
+};
+
+test("every move of the table has its walk, and every move leaves one of the table's states", () => {
+  assert.deepEqual(Object.keys(WALKS).sort(), Object.keys(REQUEST_MOVES).sort());
+  for (const [act, move] of Object.entries(REQUEST_MOVES)) {
+    assert.ok(REQUEST_STATES.includes(move.to), act);
+    assert.ok(["person", "ai", "vibe64"].includes(move.by), act);
+    assert.equal(moveRequest({}, act).status, move.to, act);
+  }
+  assert.throws(() => moveRequest({}, "turnEnded"), /no move "turnEnded"/u);
+});
+
+for (const [act, walk] of Object.entries(WALKS)) test(`the table's "${act}" move: ${REQUEST_MOVES[act].when}`, walk);
+
+// The owner's cases, each a turn's end or the engine's own doing, never an act of the request's.
+test("a plan turn that ends without reporting moves nothing: it reads stopped, offers one Continue, and nothing retries it", async (t) => {
+  const f = await building(t);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  const plan = await readPlanState(f.context);
+  assert.deepEqual([f.state().status, plan.on, plan.phase, plan.waiting], [REQUEST_OPEN, true, "building", undefined]);
+  assert.equal(f.sends.length, 1, "nothing goes on by itself");
+  const card = assistantNextStep({ request: f.state(), step: { ...workPlanStep(await readWorkPlan(f.context)), planState: plan } });
+  assert.deepEqual([card.headline, card.primary?.kind, card.primary?.label], ["The AI stopped without saying where it got", "continue", "Continue"]);
+  assert.equal(sessionWaitsForPerson({ ...session(f), planWaiting: plan.waiting }).needsPerson, false, "not waiting for the person");
+  await f.service.reconcile("session-1", f.context);
+  assert.equal(f.sends.length, 1, "a later recovery retries nothing either");
+});
+
+test("the engine starting the plan's turn again after it ended is working again, and the plan's acts in it still count", async (t) => {
+  const f = await building(t);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  f.agent.sessionState = turnRuns(f.state().turnId);
+  // Busy is the engine's: the same stored request reads as working while the turn runs.
+  assert.equal(requestView(f.state(), { busy: true }), "working");
+  assert.equal(assistantPlanRole(f.state()), "junior", "its plan commands act as the turn's own role");
+  await reportOutcome(f, "continue", { involved: true });
+  f.agent.sessionState = idle;
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual([f.sends.length, f.state().turnId], [2, "turn-2"], "its report, once it ends, starts the next turn");
+});
+
+test("a report after the question that ended its request, in that same turn, is the AI's word after it: the plan goes on", async (t) => {
+  const f = await building(t);
+  f.context.runtime.store.readConversationTail = tail(QUESTION);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal((await readPlanState(f.context)).waiting?.kind, "question");
+  await reportOutcome(f, "continue", { involved: true });
+  assert.equal((await readPlanState(f.context)).waiting, undefined, "the plan no longer waits for an answer");
+  f.context.runtime.store.readConversationTail = tail(QUESTION, "Carrying on with the next item.");
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual([f.state().status, f.sends.length], [REQUEST_OPEN, 2]);
+});
+
+test("a short closing line after the questions keeps them open; asked again after the wake, they stay open", async (t) => {
+  const f = await autoRequest(t);
+  f.context.runtime.store.readConversationTail = tail(QUESTION, "I'll continue once you've answered.");
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual([f.state().status, f.state().awaitingAnswer], [REQUEST_ENDED, true]);
+  f.context.runtime.store.readConversationTail = tail(QUESTION, "I'll continue once you've answered.", "Still waiting:\n\n[1] Should the surname be required too?");
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual([f.state().status, f.state().awaitingAnswer], [REQUEST_ENDED, true], "the AI asked again: still the person's");
+  f.context.runtime.store.readConversationTail = tail(QUESTION, "I'll continue once you've answered.",
+    "Still waiting:\n\n[1] Should the surname be required too?", "Never mind: the spec says optional.");
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual([f.state().status, f.state().awaitingAnswer], [REQUEST_OPEN, undefined], "past its newest asking, it goes on");
+});
+
+test("a restart after the request's turn ended resumes nothing; only the turn it cut goes on, once", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-request-state-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = createServerRun({ systemRoot: root });
+  await first.started;
+  const f = await building(t, { serverRun: first });
+  // The engine's record: the turn completed before the restart.
+  f.context.session.agentRuns = [{ providerTurnId: f.state().turnId, state: "completed" }];
+  await first.recordPlannedStop("server-shutdown");
+  const next = createServerRun({ systemRoot: root });
+  await next.started;
+  const routing = f.restart({ serverRun: next });
+  await routing.reconcile("session-1", f.context);
+  await routing.reconcile("session-1", f.context);
+  assert.equal(f.sends.length, 1, "nothing is resumed");
+});
+
+// The guard: the request's state is written only by moveRequest, by a row of the table.
+const GUARDED = [
+  "packages/vibe64-runtime/src/shared/assistantRouting.js",
+  "packages/vibe64-terminals/src/shared/assistantNextStep.js",
+  "packages/vibe64-terminals/src/server/serviceTurnPublication.js"
+];
+test("no routing code writes a request's state but the table's moves", async () => {
+  const server = path.join(PUBLIC, "packages/vibe64-terminals/src/server");
+  const files = [...GUARDED, ...(await readdir(server)).filter((name) => /^assistantRouting.*\.js$/u.test(name))
+    .map((name) => `packages/vibe64-terminals/src/server/${name}`)];
+  const problems = [];
+  for (const file of files) {
+    const text = await readFile(path.join(PUBLIC, file), "utf8");
+    for (const [line, at] of text.split("\n").map((value, index) => [value, index + 1])) {
+      if (/\.status\s*=[^=]/u.test(line)) problems.push(`${file}:${at} assigns a status: ${line.trim()}`);
+      if (/\bstatus:\s*["'](?:working|complete)["']/u.test(line)) problems.push(`${file}:${at} writes a status word: ${line.trim()}`);
+      for (const [, act] of line.matchAll(/moveRequest\([^,]+,\s*["']([^"']+)["']\)/gu)) {
+        if (!Object.hasOwn(REQUEST_MOVES, act)) problems.push(`${file}:${at} moves by "${act}", no row of the table`);
+      }
+    }
+  }
+  assert.deepEqual(problems, []);
+});

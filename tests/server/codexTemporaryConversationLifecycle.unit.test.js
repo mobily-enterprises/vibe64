@@ -3786,7 +3786,12 @@ test("The main chat's AI counts as working while a turn runs or a request it has
   assert.equal(sessionAssistantWorking(session(null)), false);
   assert.equal(sessionAssistantWorking(session(null, [{ active: true, state: "running" }])), true);
   assert.equal(sessionAssistantWorking(session({ status: "working", delivery: "routing" })), true, "being routed");
-  assert.equal(sessionAssistantWorking(session({ status: "working", delivery: "accepted", workflow: true })), true, "between workflow turns");
+  // Between workflow turns is the step the AI reported, about to start; a workflow turn that ended reporting nothing is
+  // not the AI at work (the owner, 22 Dec 2026: busy is the engine's, or Vibe64 acting on a decided step).
+  assert.equal(sessionAssistantWorking(session({ status: "working", delivery: "accepted", workflow: true, turnId: "t-1",
+    outcome: { turnId: "t-1", decision: "continue" } })), true, "between workflow turns");
+  assert.equal(sessionAssistantWorking(session({ status: "working", delivery: "accepted", workflow: true, turnId: "t-1" })), false,
+    "a workflow turn that ended reporting nothing");
   // Neither a delivery still being checked nor a stopped request's helper cleanup is the AI at work.
   assert.equal(sessionAssistantWorking(session({ status: "complete", delivery: "uncertain", attemptedMessageId: "sent" })), false);
   assert.equal(sessionAssistantWorking(session({ status: "complete", delivery: "routing", stopped: true, helper: { id: "helper" } })), false);

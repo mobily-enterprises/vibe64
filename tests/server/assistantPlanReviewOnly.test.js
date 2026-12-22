@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
+import { requestView } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import {
   completePlan, end, finish, implement, implementAndReview, noticeTexts, planHistory, planWith, request, requestOf, tickItems, writePlan, startPlan } from "../fixtures/assistantPlanFlow.js";
@@ -173,7 +174,7 @@ test("a turn outside a plan, a plan's ticks or edits without a finish report, an
   assert.equal(reviewSends(auto).length, 0);
 });
 
-/** The person steers a message into the request's running turn, which takes it: the outcome it reported goes stale. */
+/** The person steers a message into the request's running turn, which takes it: the outcome it reported stands. */
 async function steerIn(f, message = "Also handle edits.") {
   const { turnId } = f.state();
   const native = f.agent.sessionState;
@@ -184,7 +185,7 @@ async function steerIn(f, message = "Also handle edits.") {
     f.agent.sessionState = native;
   }
   assert.equal(f.state().turnId, turnId, "the steer joined the running turn");
-  assert.equal(f.state().outcome, undefined, "its reported outcome is stale");
+  assert.equal(f.state().outcome?.turnId, turnId, "its reported outcome stands until the AI reports again");
 }
 
 test("a steer during an unfinished plan never starts the review, at that turn's end or any later one", async (t) => {
@@ -202,7 +203,8 @@ test("a steer during an unfinished plan never starts the review, at that turn's 
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   await f.service.afterTurn("session-1", end({ turnId: "another-turn" }), f.context);
   assert.equal(reviewSends(f).length, 0, "nothing is decided again at a later turn's end");
-  assert.equal(await planState(f), "waiting", "the plan waits: only the person's next message goes on");
+  // That turn reported nothing: nothing moves (the owner, 22 Dec 2026), and the person reads that the AI stopped.
+  assert.deepEqual([await planState(f), requestView(f.state())], ["working", "unreported"]);
 });
 
 // Item 32, 8 Dec 2026: a message sent between the plan's turns (its implementing turn has reported and ended, and its
@@ -226,9 +228,9 @@ test("a message between the plan's turns joins its Review and Deslop as accepted
 });
 
 // Item 31 (8 Dec 2026, the owner: "A plan continues when a person speaks"): until then the steer's turn end stopped
-// the plan and waited for its Continue. Its stale report starts no review; the step goes on with a turn that reads the
-// steer, and that turn's own finish report starts the review once.
-test("a steer after a finish report makes it stale: the turn's end starts no review but goes on with the implementation, whose next report starts it once", async (t) => {
+// the plan and waited for its Continue. The AI's report stands until it reports again (one truth, 22 Dec 2026), so a
+// finish report the person steered after starts the Review and Deslop at the turn's end, with the steer in it.
+test("a steer after a finish report keeps it: the turn's end starts the Review and Deslop, which reads the steer", async (t) => {
   for (const mode of ["auto", "senior"]) {
     const f = await fixture(t, { mode }, { readyPlan: false });
     await publishPlanFixture(f.context, planWith());
@@ -239,14 +241,11 @@ test("a steer after a finish report makes it stale: the turn's end starts no rev
     const sent = f.sends.length;
     await f.service.afterTurn("session-1", end(f.state()), f.context);
     await f.service.afterTurn("session-1", end({ turnId: "another-turn" }), f.context);
-    assert.equal(f.sends.length, sent + 1, `${mode}: one implementation turn reads the steer, and no review starts`);
-    assert.equal(f.state().stage, "implementation", mode);
-    assert.match(f.sends.at(-1).input.message, /Wait, also check the surname\./u, mode);
-    assert.equal(await planState(f), "working", mode);
-    await finish(f, "handoff");
-    assert.equal(f.sends.length, sent + 2, `${mode}: its finish report starts the review`);
+    assert.equal(f.sends.length, sent + 1, `${mode}: one Review and Deslop`);
     assert.deepEqual([f.state().stage, f.state().planReview, f.sends.at(-1).input.genesisTask, f.sends.at(-1).selection.modelId],
       ["review", true, "review", f.assignments.senior.modelId], mode);
+    assert.match(f.sends.at(-1).input.message, /Wait, also check the surname\./u, mode);
+    assert.equal(await planState(f), "working", mode);
   }
 });
 

@@ -10,6 +10,7 @@ import {
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import {
   assistantReplyAsksPerson,
+  assistantWordsSincePerson,
   latestAssistantQuestionsAwaitingUserReply
 } from "@local/vibe64-runtime/shared/conversationQuestions";
 import {
@@ -30,6 +31,7 @@ import { NO_CHECK_RUNNER, refuseStaleChecks } from "./planItemChecks.js";
 import { restartResumes } from "./turnInterruptions.js";
 import { checkingNow, createAssistantRoutingPlanChecks } from "./assistantRoutingPlanChecks.js";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
+import { REQUEST_ENDED, REQUEST_OPEN, moveRequest, requestIsOpen, requestReports } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
@@ -129,7 +131,7 @@ function unfinishedPlanRefusal(step) {
  * @param {{ save: Function }} records
  */
 async function settleRefused(records, context, state, error) {
-  state.status = "complete";
+  moveRequest(state, "refuse");
   state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
   state.error = error.message;
   await records.save(context, state);
@@ -217,26 +219,6 @@ function refusePlanningOutcome(state, input) {
   throw failure("Planning alone does not authorise implementation.", "vibe64_assistant_workflow_planning_outcome_refused");
 }
 
-/**
- * Why a turn ended without a report Vibe64 can act on, in its own words (10 Dec 2026: four causes read alike as "ended
- * without reporting how far it got", and neither the person nor the AI could tell which): the turn didn't complete, it
- * reported nothing, its report named another turn, or the plan or its Progress changed after the report.
- * @returns {{ summary: string, message: string }} the wait's short words (its `why`) and its message
- */
-function endedWithoutReport(state, run, outcome, plan) {
-  const turn = `The ${state.stage} turn`;
-  if (run.state !== "completed") return { summary: `the AI's turn ${run.state || "stopped"}`, message: `${turn} ${run.state || "stopped"}.` };
-  if (!outcome) return { summary: "the AI ended its turn without reporting", message: `${turn} ended without reporting how far it got.` };
-  if (outcome.turnId !== state.turnId) {
-    return { summary: "the AI's report named another turn", message: `${turn} ended, and its report named another turn.` };
-  }
-  const changed = (plan?.revision || null) !== outcome.planRevision ? "the plan" : "the plan's Progress";
-  return {
-    summary: `${changed} changed after the AI's report`,
-    message: `${turn} ended after ${changed} changed since its report, so the report no longer says where it got.`
-  };
-}
-
 // What a request reporting the plan's revisions hears while the plan isn't its to move: the person paused it, or it waits
 // for the person, and only their own Resume or message carries it on (15 Dec 2026).
 const PAUSED_REPORT = "The plan is paused: only the person's Resume carries it on. Report this request's outcome without " +
@@ -275,6 +257,137 @@ async function refuseHeldReport(context, state, input, resumes) {
 }
 
 /**
+ * The plan's record when `state`, a request its AI's numbered question ended (REQUEST_MOVES.ask, or its plan waiting for
+ * the answer), ended so in turn `turnId`, its AI's words then counted (`askedWords`); else null.
+ * @param {object} context @param {object | null} state @param {string} turnId
+ * @returns {Promise<object | null>}
+ */
+async function askedIn(context, state, turnId) {
+  if (!state || requestIsOpen(state) || state.stopped || state.delivery !== "accepted" || !turnId || state.turnId !== turnId ||
+      !Number.isInteger(state.askedWords)) {
+    return null;
+  }
+  const plan = await readPlanState(context).catch(() => null);
+  return state.awaitingAnswer === true || plan?.waiting?.kind === "question" ? plan || {} : null;
+}
+
+/**
+ * A question is open only until the AI says more (the owner, 22 Dec 2026): the request it ended goes on
+ * (REQUEST_MOVES.pastQuestion), and its plan stops waiting for an answer nobody is asked any more. The words up to the
+ * question are past for the rest of that turn (`pastQuestion`, read by questionAtEnd). Saved by the caller.
+ * @param {{ recordPhase: Function }} records @param {object} context @param {object} state changed in place
+ * @param {object} plan its plan's record (askedIn)
+ */
+async function movePastQuestion(records, context, state, plan) {
+  state.pastQuestion = { turnId: state.turnId, words: state.askedWords };
+  delete state.awaitingAnswer;
+  delete state.askedWords;
+  moveRequest(state, "pastQuestion");
+  if (plan.waiting?.kind === "question") await records.recordPhase(context, plan.phase);
+}
+
+/**
+ * At the end of a turn whose numbered question ended its request (askedIn), the AI's words since that question, in the
+ * same turn its engine started again: none moves nothing (the same end read again); one that asks again keeps the
+ * question open, counted from its newest asking; any other moves the request past it (movePastQuestion), and this end
+ * decides the request as any other. Saved here.
+ * @param {{ recordPhase: Function, save: Function }} records
+ */
+async function wordsAfterQuestion(records, context, state, turnId) {
+  const asked = await askedIn(context, state, turnId);
+  if (!asked) return;
+  const words = assistantWordsSincePerson(await context.runtime.store.readConversationTail(context.session.sessionId, { userLimit: 1 }));
+  const since = words.slice(state.askedWords);
+  if (!since.length) return;
+  if (since.some((text) => assistantReplyAsksPerson(text))) state.askedWords = words.length;
+  else await movePastQuestion(records, context, state, asked);
+  await records.save(context, state);
+}
+
+/**
+ * Whether a turn's end finds the AI asking the person something: its questions, also when it added a short message
+ * after them, as far as the lookback reads (latestAssistantQuestionsAwaitingUserReply); in the turn where it moved past
+ * a question (movePastQuestion), only in its words since that question.
+ * @param {object | object[]} conversation the tail since the person's latest message
+ * @param {object} state the request
+ */
+function questionAtEnd(conversation, state) {
+  const past = state.pastQuestion?.turnId === state.turnId ? state.pastQuestion.words : null;
+  if (!Number.isInteger(past)) return assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(conversation));
+  return assistantWordsSincePerson(conversation).slice(past).some((text) => assistantReplyAsksPerson(text));
+}
+
+/**
+ * The AI's report a turn's end acts on, or null with the request settled here. The person's Stop ended the request
+ * already, and left its plan waiting for them (assistantRoutingCancellation.js, its one owner): what its turn did since
+ * decides nothing. Otherwise a turn's end is no act (the owner, 22 Dec 2026): with nothing reported for it, or a report
+ * the plan's change since made stale (void, so nothing acts on it later), the request stays open and its plan as it is.
+ * Its engine may start the same turn again (Claude Code reading a background task's notice), and a planned restart that
+ * cuts it resumes it; idle, the person reads that the AI stopped without saying where it got, with Continue
+ * (assistantRequestState.js requestView). A request that asks only for a reply (a direct chat's own work, beside no
+ * plan) ends with its turn: an ordinary reply, or one that says how its turn ended.
+ * @param {{ save: Function }} records
+ * @param {{ run: { state?: string }, reported: object | null, plan: object | null, works: boolean }} turn
+ * @returns {Promise<object | null>}
+ */
+async function outcomeToActOn(records, context, state, { run, reported, plan, works }) {
+  if (state.stopped) {
+    if (works) {
+      await endPlanRequest(records, context, state);
+    } else {
+      delete state.error;
+      await records.save(context, moveRequest(state, "stop"));
+    }
+    return null;
+  }
+  const outcome = reported && (plan?.revision || null) === reported.planRevision &&
+    (plan?.progressRevision || null) === reported.progressRevision ? reported : null;
+  if (outcome) return outcome;
+  if (!requestReports(state, works)) {
+    moveRequest(state, "reply");
+    if (run.state !== "completed") state.error = `The ${state.stage || "AI's"} turn ${run.state || "stopped"}. Send a message to go on.`;
+    await records.save(context, state);
+  } else if (reported) {
+    delete state.outcome;
+    await records.save(context, state);
+  }
+  return null;
+}
+
+/**
+ * The AI's report in the turn whose numbered question ended its request (askedIn), while its engine runs that turn
+ * again: its word after that question, which then no longer counts, whatever the report's own checks then say of it.
+ * @param {{ agent: { sessionState: Function }, records: { recordPhase: Function, save: Function } }} owners
+ */
+async function reportAfterQuestion({ agent, records }, context, state, input) {
+  const asked = await askedIn(context, state, input.turnId);
+  const running = asked && (await agent.sessionState(context.session.sessionId, context).catch(() => null))?.turn;
+  if (!asked || running?.active !== true || running.id && running.id !== input.turnId) return;
+  await movePastQuestion(records, context, state, asked);
+  await records.save(context, state);
+}
+
+/**
+ * A plan's step Vibe64 prepared and could not send while another turn ran (stepWaitsForIdle): it goes now that the
+ * engine is idle, prepared afresh from the conversation as it is (REQUEST_MOVES.nextStep); its final check, begun again.
+ * @returns {Promise<{ sent: boolean, checking?: object | null }>} whether the request held such a step
+ */
+async function sendPendingStep({ records, delivery, planChecks }, context, state) {
+  if (state?.status !== REQUEST_OPEN || state.delivery !== "pending" || !state.followup || state.attemptedMessageId || state.stopped) {
+    return { sent: false };
+  }
+  if (assistantRunsWholeChecks(state)) return { sent: true, checking: await planChecks.beginPlanCheck(context, state) };
+  await records.prepareFollowup(context, state, state.stage ?? null);
+  await records.save(context, moveRequest(state, "nextStep"));
+  try {
+    await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
+  } catch (error) {
+    await planChecks.refusedStep(context, state, error);
+  }
+  return { sent: true };
+}
+
+/**
  * Ends the request that worked the plan, and nothing starts after it: the person paused the plan as its turn ran
  * (decision point 2: the plan keeps its phase, and Resume carries it on), or their Stop already left it waiting
  * (assistantRoutingCancellation.js).
@@ -286,19 +399,15 @@ async function endPlanRequest(records, context, state) {
 
 /**
  * The person's message that carried on a plan whose next step is its final check, answered first (admission's
- * `checkAfterAnswer`), ended: once its turn completed, the check runs, as after the plan's Review and Deslop; a turn that
- * didn't complete leaves the plan waiting for the person (a question already did), and a paused plan starts nothing.
+ * `checkAfterAnswer`), ended with its turn completed: the check runs, as after the plan's Review and Deslop, and a
+ * paused plan starts nothing. A turn that didn't complete leaves the request as it is, for Continue (a question already
+ * asked the person).
  * @returns {Promise<object | null>} what beginPlanCheck answered, for the turn's end to run
  */
-async function checkAfterAnswer({ planChecks, records }, context, state, run, paused) {
+async function checkAfterAnswer({ planChecks, records }, context, state, paused) {
   delete state.checkAfterAnswer;
   if (paused) {
     await endPlanRequest(records, context, state);
-    return null;
-  }
-  if (run.state !== "completed") {
-    const message = `The answer before the plan's final check ${run.state || "stopped"}: your next message runs the check.`;
-    await planChecks.waitWithRequest(context, state, planWaiting({ kind: "ended", message }));
     return null;
   }
   Object.assign(state, { workflow: true, stage: "implementation", reason: "implementation" });
@@ -318,32 +427,6 @@ async function finalReplyConfirmed(store, sessionId, state) {
   const own = entries.findIndex(turn => turn.user?.messageId === (activeMessage(state).messageId || state.messageId));
   const other = entries.findIndex((turn, index) => index > own && turn.user && !steered.includes(turn.user.messageId));
   return own >= 0 && entries.slice(own, other < 0 ? undefined : other).some(turn => turn.assistant?.text?.trim());
-}
-
-/**
- * What a plan's turn that ended without a report after the person's message (its report made stale by their steer, or
- * the person's own turn the request took, takePersonsTurn) counts as: continue, at the plan as it is, so its step goes
- * on (item 31: a message never stops a plan). It reported nothing, so it moves no count of turns without progress.
- * @param {object} state the saved routing request
- * @param {{ revision?: string, progressRevision?: string } | null} plan the plan as the turn ended
- */
-const steeredContinue = (state, plan) => ({
-  decision: "continue",
-  progress: false,
-  explanation: "The person's message came after the turn's report.",
-  turnId: state.turnId,
-  planRevision: plan?.revision || null,
-  progressRevision: plan?.progressRevision || null
-});
-
-/**
- * The report a turn made before the person's steers made it stale (joinSteering), when nothing goes on with its step: a
- * turn working no plan that answered them and made no newer report keeps it (22 Dec 2026: an Auto chat's finished turn
- * answered questions after its handoff and ended "The implementation turn ended without reporting how far it got.").
- */
-function keptSteeredReport(state, run, works) {
-  return !works && !state.stopped && run.state === "completed" && state.steeredOutcome?.turnId === state.turnId
-    ? state.steeredOutcome : null;
 }
 
 /**
@@ -417,7 +500,6 @@ function createAssistantRoutingOutcomes({
     agent,
     exclusiveAfterWrites,
     settleRefusedStep,
-    serverRun,
     continueQueuedStart
   });
   // The plan's final check, Checking, and the wait for the person that ends a plan's request (assistantRoutingPlanChecks.js).
@@ -437,14 +519,19 @@ function createAssistantRoutingOutcomes({
 
   /**
    * The active agent declares an outcome; this does not dispatch while its turn runs. Its identity is the workflow a
-   * plan read returns (messageId, turnId, stage and, when given, status), under the same names.
+   * plan read returns (messageId, turnId, stage and, when given, status), under the same names. Reported in the turn
+   * whose numbered question ended its request (its engine started it again), it is the AI's word after that question,
+   * which then no longer counts (movePastQuestion).
    */
   async function recordOutcome(sessionId, input, options) {
     return exclusiveAfterWrites(sessionId, options, async context => {
       const state = await read(context.runtime.store, sessionId);
+      // The status the AI read, before a report after its question opens the request again (reportAfterQuestion).
+      const status = state?.status;
+      await reportAfterQuestion({ agent, records }, context, state, input);
       if (!state || (!state.workflow && state.stage !== "planning") || state.stopped ||
-          state.status !== "working" || state.delivery !== "accepted" || input.messageId !== state.messageId ||
-          input.turnId !== state.turnId || input.stage !== state.stage || (input.status !== undefined && input.status !== state.status)) {
+          state.status !== REQUEST_OPEN || state.delivery !== "accepted" || input.messageId !== state.messageId ||
+          input.turnId !== state.turnId || input.stage !== state.stage || (input.status !== undefined && input.status !== status)) {
         throw failure("The workflow outcome does not match the active request and turn.", "vibe64_assistant_workflow_outcome_mismatch");
       }
       await decisions.validateDecision(context, state, Boolean(state.followup));
@@ -557,8 +644,7 @@ function createAssistantRoutingOutcomes({
       return;
     }
     await records.prepareFollowup(context, state, "review");
-    state.status = "working";
-    await records.save(context, state);
+    await records.save(context, moveRequest(state, "nextStep"));
     await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
     try {
       await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
@@ -607,11 +693,17 @@ function createAssistantRoutingOutcomes({
       if (admission.isClosing() || routingState.running.has(key)) return;
       const state = await read(context.runtime.store, sessionId);
       joined = Boolean(state?.steering?.some((entry) => entry.unanswered));
+      const pending = await sendPendingStep({ records, delivery, planChecks }, context, state);
+      if (pending.sent) {
+        checking = pending.checking ?? checking;
+        return;
+      }
+      await wordsAfterQuestion(records, context, state, run.providerTurnId || run.turnId);
       // Nothing is decided again at a turn's end but that turn's own request: a request another turn came before, or
       // one the person stopped, has already ended.
-      if (!state || state.status !== "working" || state.delivery !== "accepted") return;
+      if (!state || state.status !== REQUEST_OPEN || state.delivery !== "accepted") return;
       if (!routingState.allowAuto && state.mode === "auto") {
-        state.status = "complete";
+        moveRequest(state, "refuse");
         state.error = "Auto is available in Main chat only. Choose Senior or Junior and send a fresh request.";
         await records.save(context, state);
         return;
@@ -625,7 +717,7 @@ function createAssistantRoutingOutcomes({
         if (receipt?.admission === "accepted") state.turnId = receiptTurnId(receipt);
       }
       if (!state.turnId) {
-        state.status = "complete";
+        moveRequest(state, "refuse");
         state.error = "The AI's turn for this request could not be confirmed. Send a message to go on.";
         await records.save(context, state);
         return;
@@ -640,51 +732,42 @@ function createAssistantRoutingOutcomes({
       if (interruption && await afterInterruption(sessionId, context, state, interruption)) return;
       // Whether this request works the chat's plan, as the plan's state says (worksPlan): read once, as the turn ended.
       const works = await worksPlan(context, state);
-      // Decision point 2 (15 Dec 2026): Vibe64 goes on with a plan only while the person has it on (endPlanRequest); why
-      // the plan waits (a question, an unfinished turn) is still recorded.
+      // Decision point 2 (15 Dec 2026): Vibe64 goes on with a plan only while the person has it on (endPlanRequest); a
+      // question the AI asked is still recorded.
       const paused = works && (await readPlanState(context).catch(() => null))?.on === false;
+      // A request that asks only for a reply ends with the AI's final reply (REQUEST_MOVES.reply).
       if (!state.workflow && state.stage !== "planning" && !works) {
-        state.status = "complete";
+        moveRequest(state, "reply");
         await records.save(context, state);
         return;
       }
       // A turn that ends asking the person something ends its request, whatever outcome was reported, also when the AI
       // added a short message after its questions: their reply is the next request. The tail holds every message since
       // the person's latest one, as far as the lookback can read. A plan this turn worked waits for the person's answer,
-      // which carries it on.
-      if (!state.stopped && run.state === "completed" && assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(
-        await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 })
-      ))) {
+      // which carries it on. The AI's words so far are counted: any it says after them closes the question (askedIn).
+      const conversation = !state.stopped && run.state === "completed"
+        ? await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 }) : null;
+      if (conversation && questionAtEnd(conversation, state)) {
+        state.askedWords = assistantWordsSincePerson(conversation).length;
         if (works) {
           await planChecks.waitWithRequest(context, state, planWaiting({ kind: "question", message: NEEDS_ANSWER }));
           return;
         }
         // Ended, its AI's question is the person's to answer: the session needs them (sessionWaitsForPerson).
-        Object.assign(state, { status: "complete", awaitingAnswer: true });
+        Object.assign(moveRequest(state, "ask"), { awaitingAnswer: true });
         await records.save(context, state);
         return;
       }
-      if (state.checkAfterAnswer === true && works) {
-        checking = await checkAfterAnswer({ planChecks, records }, context, state, run, paused);
+      // The answer before the plan's final check: its turn's end runs the check, once that turn completed.
+      if (state.checkAfterAnswer === true && works && !state.stopped) {
+        if (run.state === "completed") checking = await checkAfterAnswer({ planChecks, records }, context, state, paused);
         return;
       }
-      let outcome = state.outcome;
-      // A turn whose report the person's steer made stale, or the person's own turn (takePersonsTurn), ended without one.
-      const goesOn = works && !state.stopped && run.state === "completed" && !outcome && state.reportSteered === state.turnId;
-      // The AI's turn that ran the plan's final check, without a host runner: its report is the check's result. One that
-      // goes on (goesOn) runs the check again, unless the person paused the plan: then it ended without a result.
+      // What the AI reported for this turn, once the turn completed: its one word on where the request got.
+      const reported = !state.stopped && run.state === "completed" && state.outcome?.turnId === state.turnId ? state.outcome : null;
+      // The AI's turn that ran the plan's final check, without a host runner: its report is the check's result.
       if (assistantRunsWholeChecks(state) && works) {
-        const reported = !state.stopped && run.state === "completed" && outcome?.turnId === state.turnId ? outcome : null;
-        delete state.reportSteered; delete state.steeredOutcome;
-        if (goesOn && !paused) checking = await planChecks.beginPlanCheck(context, state);
-        else completed = await planChecks.checkTurnEnded(context, state, reported);
-        return;
-      }
-      // A direct chat's implementation turn that ends without reporting is an ordinary reply: nothing follows it.
-      if (state.mode !== "auto" && state.stage === "implementation" && !state.stopped && run.state === "completed" &&
-          outcome?.turnId !== state.turnId && !works) {
-        state.status = "complete";
-        await records.save(context, state);
+        completed = await planChecks.checkTurnEnded(context, state, reported);
         return;
       }
       const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
@@ -699,32 +782,13 @@ function createAssistantRoutingOutcomes({
         else checking = await planChecks.beginPlanCheck(context, state);
         return;
       }
-      // Its step goes on with a turn that reads the steer, the step as prepared (a refused step's next stage included).
-      if (goesOn) outcome = steeredContinue(state, plan);
-      outcome ||= keptSteeredReport(state, run, works);
-      delete state.reportSteered; delete state.steeredOutcome;
-      if (state.stopped || run.state !== "completed" || !outcome || outcome.turnId !== state.turnId ||
-          (plan?.revision || null) !== outcome.planRevision || (plan?.progressRevision || null) !== outcome.progressRevision) {
-        // A turn of the plan that ended without finishing leaves the plan waiting for the person, saying which way: their
-        // next message carries it on. The person's Stop already did (assistantRoutingCancellation.js, its one owner).
-        // Any other request ends with why: the person's next message goes on.
-        const ended = state.stopped ? null : endedWithoutReport(state, run, outcome, plan);
-        if (works) {
-          if (ended) await planChecks.waitWithRequest(context, state, planWaiting({ kind: "ended", why: ended.summary, message: ended.message }));
-          else await endPlanRequest(records, context, state);
-          return;
-        }
-        state.status = "complete";
-        if (ended) state.error = `${ended.message} Send a message to go on.`;
-        else delete state.error;
-        await records.save(context, state);
-        return;
-      }
+      const outcome = await outcomeToActOn(records, context, state, { run, reported, plan, works });
+      if (!outcome) return;
       // A report beside a plan that waits outside the chat is the AI's latest word on that wait (outsideWaitAfter).
       if (!works) await records.replaceOutsideWait(context, outsideWaitAfter(outcome));
       if (outcome.decision === "complete") {
         if (!await finalReplyConfirmed(context.runtime.store, sessionId, state)) {
-          state.status = "complete";
+          moveRequest(state, "finish");
           state.error = "The work finished, but its final explanation was not confirmed.";
           await records.save(context, state);
           return;
@@ -736,7 +800,7 @@ function createAssistantRoutingOutcomes({
         const archives = plan?.status === "completed";
         if (archives && !await planFinish.archiveCompletedPlan(context, state, plan)) return;
         if (archives) endWithPlan(state);
-        state.status = "complete";
+        moveRequest(state, "finish");
         await records.save(context, state);
         // A finished review is saved last; an answer or work that changed no files is not. A plan archived here is
         // finished as finishPlan finishes one, whatever the stage: saved, and followed by the plan queue.
@@ -754,13 +818,12 @@ function createAssistantRoutingOutcomes({
       // waits for a Continue that would only bring the same answer (whs2, 10 Dec 2026: "Waits for you: changing the
       // plan", Continue, the same reply, again).
       if (outcome.decision === "wait") {
-        state.status = "complete";
+        moveRequest(state, "finish");
         await records.save(context, state);
         await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
         return;
       }
-      // A turn that reported nothing after the person's message (goesOn) moves no count: their message never stops a plan.
-      if (!goesOn) state.stalledTurns = outcome.progress ? 0 : (state.stalledTurns || 0) + 1;
+      state.stalledTurns = outcome.progress ? 0 : (state.stalledTurns || 0) + 1;
       const stalled = state.stalledTurns >= 2 ? "Two turns reported no progress. Send a message to go on." : "";
       if (stalled && works) {
         await planChecks.waitWithRequest(context, state, planWaiting({ kind: "stalled", message: `Two turns reported no progress: ${outcome.explanation}` }));
@@ -777,7 +840,7 @@ function createAssistantRoutingOutcomes({
         return;
       }
       if (stalled) {
-        state.status = "complete";
+        moveRequest(state, "finish");
         state.error = stalled;
         await records.save(context, state);
         return;
@@ -800,7 +863,7 @@ function createAssistantRoutingOutcomes({
         // Any other handoff reports the request finished, a review's as an implementation's (16 Dec 2026: a fix request
         // Router read as a review was fixed and reported, then bounced to "Returning to Junior for rework" and a second
         // turn), saved when Automatically save changes is on.
-        state.status = "complete";
+        moveRequest(state, "finish");
         await records.save(context, state);
         await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
         completed = saveAfter(context, state);
@@ -808,8 +871,7 @@ function createAssistantRoutingOutcomes({
       }
       await records.prepareFollowup(context, state, nextStage);
       if (nextStage === "implementation") delete state.resumeImplementation;
-      state.status = "working";
-      await records.save(context, state);
+      await records.save(context, moveRequest(state, "nextStep"));
       await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
       try {
         await delivery.deliver(sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
@@ -847,7 +909,7 @@ function createAssistantRoutingOutcomes({
           await records.cleanupHelper(context, state);
           state.helper = null;
         } catch (error) {
-          state.status = "complete";
+          moveRequest(state, "refuse");
           state.error = error.message;
           await records.save(context, state);
           return;
@@ -858,7 +920,7 @@ function createAssistantRoutingOutcomes({
       // restart (a planned stop or an update) keeps the plan's state, so its check runs again from the start; after a
       // crash the plan waits for the person, and nothing runs until their next message (a check that crashed the editor
       // must never rerun itself in a loop).
-      if (state.status === "working" && state.planVerification?.status === "running" && !assistantRunsWholeChecks(state) && !state.stopped) {
+      if (state.status === REQUEST_OPEN && state.planVerification?.status === "running" && !assistantRunsWholeChecks(state) && !state.stopped) {
         if (records.checkRunning(context) || (state.serverRunId || "") === serverRun.id) return;
         const ended = await serverRun.endOf(state.serverRunId || "");
         if (!ended || restartResumes(ended.cause)) {
@@ -896,7 +958,7 @@ function createAssistantRoutingOutcomes({
       if (["sending", "uncertain"].includes(state.delivery) && state.attemptedMessageId &&
           await context.runtime.store.conversationMessageIdExists(sessionId, state.attemptedMessageId)) {
         state.delivery = "accepted";
-        state.status = state.stopped ? "complete" : "working";
+        moveRequest(state, state.stopped ? "stop" : "continue");
         if (!state.stopped) delete state.error;
         await records.save(context, state);
       }
@@ -904,21 +966,21 @@ function createAssistantRoutingOutcomes({
       // that ended (a resume that couldn't be sent stopped its plan, say) keeps the delivery its send left, yet has
       // nothing left to send: what ended it decided it, once, and no second path marks its message failed or sends it
       // again (10 Dec 2026).
-      const leftSending = state.status !== "complete" && ["routing", "sending"].includes(state.delivery);
+      const leftSending = state.status !== REQUEST_ENDED && ["routing", "sending"].includes(state.delivery);
       if (leftSending) {
         state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
-        state.status = "complete";
+        moveRequest(state, "refuse");
         state.error = state.attemptedMessageId
           ? "Delivery was interrupted. Check delivery before sending it again."
           : "Preparation was interrupted. Send a message to go on.";
         await records.save(context, state);
       }
-      const savedToSend = state.status === "working" && state.delivery === "pending" && state.followup && !state.attemptedMessageId;
+      const savedToSend = state.status === REQUEST_OPEN && state.delivery === "pending" && state.followup && !state.attemptedMessageId;
       if ((leftSending || savedToSend) && !state.stopped && (state.serverRunId || "") !== serverRun.id &&
           await resumeUnsent(sessionId, context, state)) {
         return;
       }
-      if (state.status === "working" && state.delivery === "accepted") {
+      if (state.status === REQUEST_OPEN && state.delivery === "accepted") {
         const run = state.turnId && context.session.agentRuns?.find(row => (row.providerTurnId || row.turnId) === state.turnId);
         if (run && !["starting", "active", "finalizing"].includes(run.state)) {
           outcome = run;
@@ -935,8 +997,9 @@ function createAssistantRoutingOutcomes({
         } else if (state.turnId && (state.serverRunId || "") !== serverRun.id) {
           // A turn an earlier run sent that nothing runs now ended with that run, without reporting its end.
           outcome = { active: false, state: "interrupted", providerTurnId: state.turnId };
-        } else {
-          state.status = "complete";
+        } else if (!requestReports(state, await worksPlan(context, state))) {
+          // A reply nothing runs for ended; a request that reports stays open, for Continue (requestView).
+          moveRequest(state, "reply");
           state.error = "The assistant stopped before this request finished. Send it again if it is unfinished.";
           await records.save(context, state);
         }

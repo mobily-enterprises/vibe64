@@ -12,6 +12,7 @@ import {
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { ASSISTANT_FINISHING_DEFAULTS } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
+import { REQUEST_OPEN, decidedStep, moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { readPlanState } from "./assistantWorkPlan.js";
 
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
@@ -31,7 +32,7 @@ const activeMessage = state => state.followup || state.input;
 /**
  * A delivery refused because a turn is already starting or running in the conversation: JSKIT's refusal while a
  * message is admitted, and routing's while its turn runs (assistantRoutingDelivery.js). The person's message makes it
- * (10 and 12 Dec 2026), and then it stops nothing of a plan (assistantRoutingInterruptions.js, takePersonsTurn).
+ * (10 and 12 Dec 2026), and then it stops nothing of a plan (assistantRoutingInterruptions.js, stepWaitsForIdle).
  */
 const CONVERSATION_BUSY = Object.freeze(["conversation_busy", "vibe64_assistant_routing_turn_active"]);
 /**
@@ -53,28 +54,19 @@ const receiptTurnId = result => result?.turnId || result?.turn?.id || result?.co
 const steeringLine = (steering) => `Accepted steering: ${JSON.stringify((steering || []).map(({ messageId, text }) => ({ messageId, text })))}`;
 
 /**
- * Whether the request's turn decided its step before it ended: it reported its outcome, handed the request on to the
- * turn that may do it (a plan change to Senior, an action to an implementation turn), or queued a plan that became
- * current at once, whose first turn starts as it ends (queuedStart).
- * @param {object} request the saved routing request
- */
-const decidedStep = (request) => [request.outcome, request.planHandoff, request.actHandoff, request.queuedStart]
-  .some((decided) => Boolean(decided) && decided.turnId === request.turnId);
-
-/**
- * A steer the AI received joins the request it was sent under, whose reported outcome it makes stale. A steer its
- * engine started as a turn of its own, because the request's turn it was sent into ended as it went (the engine
- * stopped that turn to change the signed-in account, say), is the request's turn from then on: the request takes its
- * id and works on, as if its own turn had taken the steer, so its agent can report the step's outcome and the step is
- * decided when that turn ends. The end of the turn it replaced then matches no request. The turn names the run that
- * sent the steer, as a delivered turn names its run, so its end is read against this run, never against a restart that
- * ended the turn it replaced. A request the person stopped, one that finished, and one whose next step is being sent or
- * has been sent stay as they are.
+ * A steer the AI received joins the request it was sent under; the AI's report stands until it reports again, and the
+ * turn's end acts on it as long as the plan is as the report found it (assistantRoutingOutcomes.js). A steer its engine
+ * started as a turn of its own, because the request's turn it was sent into ended as it went (the engine stopped that
+ * turn to change the signed-in account, say), is the request's turn from then on: the request takes its id and goes on
+ * (REQUEST_MOVES.steer), so its agent can report the step's outcome and the step is decided when that turn ends. The
+ * turn names the run that sent the steer, as a delivered turn names its run, so its end is read against this run, never
+ * against a restart that ended the turn it replaced. Only a request that is open, or ended asking the person or with a
+ * refused step, takes it: one the person stopped stays stopped, and one whose turn already decided its step keeps that
+ * step, which the replaced turn's end goes on with (12 Dec 2026, a Claude chat: Senior had reported its change to the
+ * building plan, the person's message 9 s later started its own turn, and Junior's implementation, refused beside it,
+ * stopped the plan; that refused step waits for the person's turn instead, stepWaitsForIdle).
  * The person's own steer that started a turn of its own (never another session's message) names that turn in its
- * entry. Where the request's turn had decided its step as it ended (decidedStep), the steer never reached that turn:
- * the step stands, the turn's end goes on with it, and a step refused because the person's turn runs waits for that
- * turn's end (takePersonsTurn; 12 Dec 2026, a Claude chat: Senior had reported its change to the building plan, the
- * person's message 9 s later started its own turn, and Junior's implementation, refused beside it, stopped the plan).
+ * entry.
  * @param {object} request the saved routing request, changed in place
  * @param {{ messageId: string, message: string, displayMessage?: string, turnMetadata?: object }} input the steer
  * @param {string} steeredTurnId the running turn the steer was sent into
@@ -86,49 +78,41 @@ function joinSteering(request, input, steeredTurnId, result, serverRunId) {
   const ownTurn = result?.deliveryMode === "new_turn" && Boolean(turnId) && turnId !== request.turnId;
   const persons = ownTurn && !fromAnotherSession(input);
   request.steering.push({ messageId: input.messageId, text: input.displayMessage || input.message, ...(persons ? { turnId } : {}) });
-  const undecided = request.status === "working" && request.delivery === "accepted";
-  if (persons && undecided && decidedStep(request)) return;
-  // A report the steer made stale: a turn that then ends without another goes on with its step (afterTurn, item 31).
-  if (request.outcome) Object.assign(request, { reportSteered: request.outcome.turnId, steeredOutcome: request.outcome });
-  delete request.outcome;
   // Its turn ended unfinished (why in its error, or asking the person) as the steer started its own turn: a resume a
   // restart refused because this message was starting (assistantRoutingInterruptions.js), a refused step.
-  const unfinished = request.status === "complete" && ["accepted", "pending"].includes(request.delivery) &&
+  const unfinished = request.status !== REQUEST_OPEN && ["accepted", "pending"].includes(request.delivery) &&
     Boolean(request.error || request.awaitingAnswer);
   if (!ownTurn || !steeredTurnId || request.turnId !== steeredTurnId || request.stopped || request.cancelled ||
-      !(undecided || unfinished)) return;
-  Object.assign(request, { turnId, status: "working", delivery: "accepted", serverRunId });
+      decidedStep(request) || !(request.status === REQUEST_OPEN && request.delivery === "accepted" || unfinished)) return;
+  Object.assign(moveRequest(request, "steer"), { turnId, delivery: "accepted", serverRunId });
   // What the replaced turn's end prepared for Continue belongs to that turn.
   for (const field of ["error", "followup", "awaitingAnswer"]) delete request[field];
 }
 
 /**
- * A plan's step its delivery refused (CONVERSATION_BUSY), never sent, while a turn of the person's own runs in this
- * chat: a steer of theirs that its engine started as a turn of its own (joinSteering), or the plan's own turn, which
- * its engine resumed by itself after it ended (Claude Code answering a background task's notice). That turn carries the
- * plan, as a steer the plan's own turn took does (item 31; the owner: "A plan continues when a person speaks"): the request takes
- * it as its turn, and that turn's end without a report goes on with the step (reportSteered), as prepared, its stage
- * included. Nothing else starts, and the plan keeps its state. Any other refusal or running turn (a goal's, another
- * session's message's), or a request that works no plan, is left as it is, for its caller to settle as before.
- * Called under the session's lock.
- * @param {{ agent: { sessionState: Function }, records: { save: Function }, serverRun: { id: string } }} owners
+ * A plan's step its delivery refused (CONVERSATION_BUSY), never sent, because another turn runs in this chat, as its
+ * engine says: a steer of the person's that its engine started as a turn of its own (its steering entry names that
+ * turn), or the plan's own turn its engine started again by itself (Claude Code answering a background task's notice).
+ * The step is Vibe64's act on the AI's report, so it stands: it stays prepared (delivery pending), the plan as it is,
+ * and goes once the engine is idle again, when that turn ends (assistantRoutingOutcomes.js), prepared afresh from the
+ * conversation as it is then (item 31; the owner: "A plan continues when a person speaks"). Any other refusal or running
+ * turn (a goal's, another session's message's), or a request that works no plan, is left to its caller to settle as
+ * before: the plan waits for the person. Called under the session's lock.
+ * @param {{ agent: { sessionState: Function }, records: { save: Function } }} owners
  * @param {object} context the routing context
  * @param {object} request the saved routing request whose step was refused, changed and saved in place
  * @param {{ code?: string }} error the refusal
- * @returns {Promise<boolean>} whether the request took the person's turn
+ * @returns {Promise<boolean>} whether the step waits for the engine
  */
-async function takePersonsTurn({ agent, records, serverRun }, context, request, error) {
+async function stepWaitsForIdle({ agent, records }, context, request, error) {
   if (!CONVERSATION_BUSY.includes(error?.code) || request.stopped || request.attemptedMessageId || !await worksPlan(context, request)) {
     return false;
   }
   const turn = (await agent.sessionState(context.session.sessionId, context).catch(() => null))?.turn;
   const turnId = turn?.active === true ? String(turn.id || "") : "";
-  // The person's own turn, or the plan's own turn its engine resumed by itself after it ended (a background task's
-  // notice in Claude Code, 19 Dec 2026), never another's.
-  if (!turnId || (turnId !== request.turnId && !(request.steering || []).some((entry) => entry.turnId === turnId))) return false;
-  Object.assign(request, { turnId, status: "working", delivery: "accepted", serverRunId: serverRun.id, reportSteered: turnId });
-  // What the refused step prepared is sent afresh when the person's turn ends, from the conversation as it is then.
-  for (const field of ["followup", "outcome", "error"]) delete request[field];
+  if (!turnId || turnId !== request.turnId && !(request.steering || []).some((entry) => entry.turnId === turnId)) return false;
+  request.delivery = "pending";
+  delete request.error;
   await records.save(context, request);
   return true;
 }
@@ -142,7 +126,7 @@ async function takePersonsTurn({ agent, records, serverRun }, context, request, 
  * @param {object | null} request the saved routing request
  */
 function assistantPlanRole(request) {
-  if (assistantTaskPurpose(request?.task) || request?.status !== "working" || request.delivery !== "accepted") return "";
+  if (assistantTaskPurpose(request?.task) || request?.status !== REQUEST_OPEN || request.delivery !== "accepted") return "";
   return assistantRunsPlanReview(request) ? "review" : assistantWorkflowRole(request);
 }
 // The plan roles that may change the plan in some way; any other may only read it.
@@ -155,7 +139,7 @@ const PLAN_CHANGING_ROLES = Object.freeze(["senior", "review", "junior"]);
  */
 function assistantPlanHandsOff(request) {
   return request?.mode === "auto" && !request.stopped && Boolean(request.turnId) && !assistantTaskPurpose(request.task) &&
-    request.status === "working" && request.delivery === "accepted" &&
+    request.status === REQUEST_OPEN && request.delivery === "accepted" &&
     (request.reason === "conversation" || !["senior", "review"].includes(assistantPlanRole(request)));
 }
 /**
@@ -166,7 +150,7 @@ function assistantPlanHandsOff(request) {
  */
 function assistantActHandsOn(request) {
   return Boolean(request) && !request.stopped && Boolean(request.turnId) && !assistantTaskPurpose(request.task) &&
-    request.status === "working" && request.delivery === "accepted" &&
+    request.status === REQUEST_OPEN && request.delivery === "accepted" &&
     (request.reason === "conversation" && !request.stage || request.mode === "auto" && request.stage === "planning");
 }
 const usesWorkPlan = state => state.planInvolved === true;
@@ -220,7 +204,7 @@ const noticeKey = (request) => request.turnId || request.messageId;
  * @param {object} request the saved routing request
  */
 function endWithPlan(request) {
-  request.status = "complete";
+  moveRequest(request, "planEnd");
   for (const field of [...STEP_FIELDS, "resumeImplementation"]) delete request[field];
 }
 function failure(message, code) {
@@ -304,7 +288,7 @@ function routingOutcomeInstructions(request, metadata) {
  * @param {Record<string, string>} metadata the chat's metadata
  */
 function compactionOutcomeInstructions(request, metadata) {
-  return request?.status === "working" && request.delivery === "accepted" && !request.stopped
+  return request?.status === REQUEST_OPEN && request.delivery === "accepted" && !request.stopped
     ? routingOutcomeInstructions(request, metadata) : "";
 }
 function parseRequest(value) {
@@ -353,10 +337,9 @@ function prepareCopiedAssistantRouting(metadata = {}) {
   if (metadata.assistant_goal_intent) patch.assistant_goal_intent = "null";
   const request = parseRequest(metadata[STATE_KEY]);
   if (request) {
-    if (request.status !== "complete") {
-      Object.assign(request, {
+    if (request.status === REQUEST_OPEN) {
+      Object.assign(moveRequest(request, "stop"), {
         stopped: true,
-        status: "complete",
         error: "Copied workflow is stopped. Check delivery before sending its message again."
       });
     }
@@ -438,7 +421,7 @@ export {
   noticeKey,
   followupConversation,
   joinSteering,
-  takePersonsTurn,
+  stepWaitsForIdle,
   steeringLine,
   wasPlanStep,
   worksPlan,

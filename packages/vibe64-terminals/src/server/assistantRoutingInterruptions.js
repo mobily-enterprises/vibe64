@@ -4,6 +4,7 @@ import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { trimSentenceEnd as trimEnd } from "../shared/turnInterruptionText.js";
 import { CONVERSATION_BUSY, read, activeMessage, endWithPlan, worksPlan } from "./assistantRoutingRequests.js";
 import { planWaiting } from "../shared/planState.js";
+import { REQUEST_ENDED, moveRequest, requestReports } from "@local/vibe64-runtime/shared/assistantRequestState";
 import {
   INTERRUPTION_CAUSE,
   interruptionNotice,
@@ -26,8 +27,10 @@ const notResumed = (error) => `Vibe64 could not resume this turn after the resta
  * chat's history, and then one of two things. After an orderly restart or an update, which keeps the state, the turn is
  * resumed once in the same conversation, with Vibe64's note leading its message; a resume that can't be sent stops it.
  * Every other end (a crash, the AI engine, a lost connection, an overloaded service, a sign-out, a usage limit, the
- * AI's error) ends it with that reason and one plain message, a plan's waiting for the person, whose next message
- * carries it on: nothing waits to resume it, and nothing starts it by itself (7 Dec 2026). A request an earlier server
+ * AI's error) is the engine's, not an act of the request's: a request that reports where it got (requestReports: Auto's
+ * workflow, a plan's turn) stays open, its plan as it is, and reads that the AI stopped without saying where it got, with
+ * Continue; one that asks only for a reply ends with that reason in one plain message. Either way the red entry says
+ * what ended it, nothing waits to resume it, and nothing starts it by itself (7 Dec 2026). A request an earlier server
  * left before its message reached the AI follows the same rule.
  * @param {object} dependencies
  * @param {AssistantRoutingRecords} dependencies.records
@@ -41,10 +44,10 @@ const notResumed = (error) => `Vibe64 could not resume this turn after the resta
  */
 function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger }) {
   /**
-   * The plan side of a turn that can't go on: a request that works the plan (worksPlan) leaves the plan waiting for the
-   * person, still on (records.waitForPerson, shared/planState.js: "the AI's turn was interrupted", or what interrupted
-   * it), and ends, with nothing prepared, in the phase it was in. Returns whether it did; a request not on a running plan
-   * ends as a chat request.
+   * The plan side of a turn Vibe64 could not resume (its resume refused, or recovery unable to settle it): a request that
+   * works the plan (worksPlan) leaves the plan waiting for the person, still on (records.waitForPerson,
+   * shared/planState.js), and ends, with nothing prepared, in the phase it was in. Returns whether it did; a request not
+   * on a running plan ends as a chat request.
    * @param {{ summary: string, message: string }} ended the wait's short words (its `why`) and its message
    */
   async function planWaits(context, state, { summary, message }) {
@@ -92,15 +95,15 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
   }
 
   /**
-   * Ends the request's interrupted turn with its reason: its red entry says what ended it and that it was not resumed,
-   * and its error says the same in one plain message; the person's next message goes on. A request that works the plan
-   * leaves the plan waiting for that message instead (planWaits). Nothing is scheduled.
+   * The request's interrupted turn, not resumed: its red entry says what ended it and that it was not resumed. A request
+   * that reports stays open for Continue, its plan as it is; any other ends, its error saying the same in one plain
+   * message, and the person's next message goes on. Nothing is scheduled.
    */
   async function stopTurn(sessionId, context, state, interruption) {
-    const { outcome, error, summary } = interruptionStop(interruption);
+    const { outcome, error } = interruptionStop(interruption);
     state.interruptions = recordInterruption(state.interruptions, interruption, false).history;
-    if (!await planWaits(context, state, { summary, message: error })) {
-      state.status = "complete";
+    if (!requestReports(state, await worksPlan(context, state))) {
+      moveRequest(state, "reply");
       state.error = error;
     }
     await records.save(context, state);
@@ -123,7 +126,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
       const restarted = await plannedRestart().resumeNote({ sessionId });
       await records.prepareFollowup(context, state, state.stage ?? null, { resumeNote: restarted ? `[${restarted}]` : resumeNoteForAi(interruption) });
     }
-    state.status = "working";
+    moveRequest(state, "resume");
     delete state.error;
     await records.save(context, state);
     await records.writeNotice(context, state, interruptionNotice(interruption, "resumed"));
@@ -137,7 +140,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
       if (entry) entry.resumedAt = null;
       const summary = "the turn could not be resumed after the restart";
       if (CONVERSATION_BUSY.includes(error.code) || !await planWaits(context, state, { summary, message: notResumed(error.message) })) {
-        state.status = "complete";
+        moveRequest(state, "refuse");
         state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
         state.error = notResumed(error.message);
       }
@@ -223,7 +226,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
     let stopped = false;
     await exclusiveAfterWrites(sessionId, options, async context => {
       const state = await read(context.runtime.store, sessionId);
-      if (!state || state.messageId !== messageId || state.status === "complete") return;
+      if (!state || state.messageId !== messageId || state.status === REQUEST_ENDED) return;
       if (!context.routingConversationId &&
           assistantGoalIsActive((await records.currentGoal(sessionId, context).catch(() => null))?.goal)) return;
       await stopRequest(sessionId, context, state, error);
@@ -248,7 +251,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
       if (["routing", "sending"].includes(state.delivery)) {
         state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
       }
-      state.status = "complete";
+      moveRequest(state, "refuse");
       state.error = notResumed(error);
     }
     state.recoveryStopped = state.serverRunId || "";

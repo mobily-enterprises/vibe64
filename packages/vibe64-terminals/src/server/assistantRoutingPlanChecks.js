@@ -13,6 +13,7 @@
 // gets one report turn (reportFailure) whose reply explains it. A chat whose "Run full test suite after plan" is off
 // skips Checking: the plan is Done without its suite. Replaced 7 Dec 2026: per-item reruns and attribution after a
 // failed run, and the automatic hand-back, which the owner found too complicated.
+import { moveRequest, requestInFlight, requestIsOpen } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import {
   assistantGoalIsActive, assistantRoutingOutcomeNotice, assistantRoutingStatusIsPending
@@ -23,7 +24,7 @@ import { manageWorkPlan, readPlanState, readWorkPlan } from "./assistantWorkPlan
 import { fixRequest } from "./assistantRoutingAdmission.js";
 import { recordFullTestSuitePass } from "./fullTestSuiteRecord.js";
 import { treeIdentity } from "./planItemChecks.js";
-import { endWithPlan, noticeKey, read, runsFullTestSuite, takePersonsTurn } from "./assistantRoutingRequests.js";
+import { endWithPlan, noticeKey, read, runsFullTestSuite, stepWaitsForIdle } from "./assistantRoutingRequests.js";
 
 /** A part of a run, as the plan keeps it. */
 const partFacts = ({ label, command, exit, runId }) => ({ label: label || "", command: command || "", exit: exit ?? null, runId: runId || "" });
@@ -147,8 +148,8 @@ function reportWords(waiting, fixed) {
  * @param {import("./types.js").CheckRunner | null} dependencies.checkRunner the host's, or null: an AI turn runs it
  * @param {(context: object, state: object, error: Error) => Promise<void>} dependencies.settleRefusedStep a refused
  *   step whose message may have left: it waits for Check delivery
- * @param {import("./types.js").SessionAgentManager} dependencies.agent the chat's AI, whose running turn a refused step
- *   may wait for (takePersonsTurn)
+ * @param {import("./types.js").SessionAgentManager} dependencies.agent the chat's AI, whose engine says whether a turn
+ *   of the person's request still runs (ownTurnWhen)
  * @param {import("./types.js").ServerRun} dependencies.serverRun this editor process's run, which a final check on the
  *   host's runner names, so the next run tells an orderly restart from a crash (outcomes' reconcile)
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger where a full test suite pass that
@@ -161,8 +162,8 @@ function reportWords(waiting, fixed) {
 function createAssistantRoutingPlanChecks({
   records, delivery, planFinish, exclusiveAtTurnEnd, checkRunner, settleRefusedStep, agent, serverRun, reviewFirst, logger, routingState
 }) {
-  // A refused step the person's own running turn carries on once it ends.
-  const personsTurnCarries = (context, state, error) => takePersonsTurn({ agent, records, serverRun }, context, state, error);
+  // A refused step that waits for the engine to be idle again: the end of the turn beside it sends it.
+  const waitsForIdle = (context, state, error) => stepWaitsForIdle({ agent, records }, context, state, error);
   /**
    * Leaves the plan waiting for the person (records.waitForPerson), still on, and ends the request that worked it:
    * nothing is left to continue, and the person's next message carries the plan on (15 Dec 2026: no Stopped state).
@@ -179,13 +180,13 @@ function createAssistantRoutingPlanChecks({
 
   /**
    * A plan's next turn the delivery refused: one whose message may have left waits for Check delivery
-   * (settleRefusedStep), as it may be running; one refused because the person's own turn runs waits for that turn's end,
-   * which carries the plan on (takePersonsTurn); any other that never left leaves the plan waiting for the person, saying
-   * why.
+   * (settleRefusedStep), as it may be running; one refused because another turn runs (the person's own, say) waits for
+   * the engine to be idle again, when that turn's end sends it (stepWaitsForIdle); any other that never left leaves the
+   * plan waiting for the person, saying why.
    */
   async function refusedStep(context, state, error) {
     if (state.attemptedMessageId) return settleRefusedStep(context, state, error);
-    if (await personsTurnCarries(context, state, error)) return;
+    if (await waitsForIdle(context, state, error)) return;
     await waitWithRequest(context, state, planWaiting({
       kind: "ended",
       why: "the plan's next turn couldn't start",
@@ -259,7 +260,7 @@ function createAssistantRoutingPlanChecks({
     }
     await records.recordPhase(context, "checking");
     state.planVerification = { status: "running", startedAt: new Date().toISOString() };
-    state.status = "working";
+    moveRequest(state, "nextStep");
     if (checkRunner) {
       // The host runs it, not an AI turn: nothing is left to deliver for this request, and this run runs it.
       state.delivery = "accepted";
@@ -282,7 +283,7 @@ function createAssistantRoutingPlanChecks({
     } catch (error) {
       if (state.attemptedMessageId) {
         await settleRefusedStep(context, state, error);
-      } else if (!await personsTurnCarries(context, state, error)) {
+      } else if (!await waitsForIdle(context, state, error)) {
         await waitWithRequest(context, state, planWaiting({
           kind: "check-not-run", message: `The plan's final check couldn't start: ${error.message}`
         }));
@@ -447,8 +448,9 @@ function createAssistantRoutingPlanChecks({
   /**
    * When Vibe64 may start a turn of its own once a final check left the plan waiting (its automatic fix or its report
    * turn): "now"; "after-answer" while a request of the person's is unresolved (a message the check ran beside, E81,
-   * whose answer runs, is being sent, or asked them something): Vibe64 starts nothing beside it, and the end of its turn
-   * starts it (owedAtTurnEnd); or "never", in a chat that takes no automatic turns or with a goal running.
+   * whose answer runs, as its engine says now, is being sent, or asked them something): Vibe64 starts nothing beside it,
+   * and the end of its turn starts it (owedAtTurnEnd); or "never", in a chat that takes no automatic turns or with a goal
+   * running.
    * @param {object} context under the session's lock
    * @param {object | null} state the check's request, or null at a turn's end
    * @returns {Promise<"now" | "after-answer" | "never">}
@@ -457,8 +459,10 @@ function createAssistantRoutingPlanChecks({
     const sessionId = context.session.sessionId;
     if (!routingState?.allowAuto || assistantGoalIsActive((await records.currentGoal(sessionId, context)).goal)) return "never";
     const current = await read(context.runtime.store, sessionId);
-    const persons = current && current.messageId !== state?.messageId &&
-      (current.status === "working" || current.awaitingAnswer === true || assistantRoutingStatusIsPending(current));
+    const runs = async () => requestIsOpen(current) &&
+      (await agent.sessionState(sessionId, context).catch(() => null))?.turn?.active === true;
+    const persons = current && current.messageId !== state?.messageId && (requestInFlight(current) ||
+      current.awaitingAnswer === true || assistantRoutingStatusIsPending(current) || await runs());
     return persons ? "after-answer" : "now";
   }
 
@@ -498,8 +502,7 @@ function createAssistantRoutingPlanChecks({
     await records.prepareFollowup(context, state, "implementation");
     const { message, displayMessage } = fixRequest(failed, state.mode, plan, runsFullTestSuite(context.session.metadata));
     state.followup = { ...state.followup, message, displayMessage };
-    state.status = "working";
-    await records.save(context, state);
+    await records.save(context, moveRequest(state, "nextStep"));
     try {
       await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
     } catch (error) {
@@ -637,8 +640,7 @@ function createAssistantRoutingPlanChecks({
     delete state.wholeChecks;
     await records.prepareFollowup(context, state, null);
     state.followup = { ...state.followup, ...reportWords(waiting, fixed) };
-    state.status = "working";
-    await records.save(context, state);
+    await records.save(context, moveRequest(state, "nextStep"));
     try {
       await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
     } catch (error) {

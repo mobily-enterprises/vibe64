@@ -767,7 +767,8 @@ test("a session whose plan waits for the person is waiting for them, with its wa
   failed.planWaiting = { kind: "check-failed", why: CHECK_FAILED_AFTER_FIX };
   const stalled = chat("waiting-stalled", "waiting");
   stalled.planWaiting = { kind: "stalled", why: PLAN_WAITING_WHY.stalled };
-  // An AI turn answering the person's message runs beside the waiting plan: the session is working.
+  // An AI turn answering the person's message runs beside the waiting plan: the session is working, not the person's to
+  // answer until that turn ends (21 Dec 2026), as its engine says (one truth, 22 Dec 2026).
   const answering = chat("waiting-answering", "waiting");
   answering.planWaiting = stalled.planWaiting;
   answering.active = true;
@@ -783,7 +784,7 @@ test("a session whose plan waits for the person is waiting for them, with its wa
     ["waiting-not-run", "waiting-for-person", true, "Waiting for you: the final check couldn't run"],
     ["waiting-failed", "waiting-for-person", true, "Waiting for you: the final check still fails after one fix"],
     ["waiting-stalled", "waiting-for-person", true, "Waiting for you: 2 turns without progress"],
-    ["waiting-answering", "working", true, "Waiting for you: 2 turns without progress"],
+    ["waiting-answering", "working", undefined, undefined],
     ["waiting-done", "finished", undefined, undefined]
   ]);
   const read = (await call(client, "read_chat", { projectSlug: "waiting", sessionId: "waiting-not-run" })).value;

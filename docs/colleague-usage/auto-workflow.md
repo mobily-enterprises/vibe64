@@ -204,10 +204,16 @@ waits a few seconds for it to end, and if it is still ending after that, the
 message is left unsent for you to send again.
 A late successful result cannot undo Stop. Stop leaves a plan on, waiting for
 you (**Waiting for you: you stopped the AI's turn**): your next message starts
-a fresh turn at its stage; other work goes on with your next message too. A failed or interrupted turn, or one ending without a confirmed outcome,
-ends with a concrete reason that names how it ended (**the AI's turn
-interrupted**, **the AI ended its turn without reporting**, **the AI's report
-named another turn**, **the plan changed after the AI's report**).
+a fresh turn at its stage; other work goes on with your next message too.
+A turn that ends without saying where it got (no report, a failed or
+interrupted turn, a report that named another turn or a plan that changed
+since) moves nothing: the AI may still be at it (Claude Code starts the same
+turn again to read a background task's result), and then the chat reads as
+working again. Once nothing runs, the card reads **The AI stopped without
+saying where it got**, with one **Continue**, which sends its step again; your
+next message goes on too. Nothing retries it by itself, and the chat never
+says **Waiting for you** for it. A failed or interrupted turn's red entry in
+the chat says what ended it.
 
 Nothing that stops a step starts it again by itself. A step its AI account
 refuses before anything is sent (the account is signed out in **AI Accounts**,

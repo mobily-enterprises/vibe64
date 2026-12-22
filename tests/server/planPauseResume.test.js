@@ -196,10 +196,12 @@ test("Resume with nothing running starts the plan's implementation; Resume while
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await implementOpen(f);
   await control(f, "pause");
-  // While the plan's turn still runs, Resume only turns the plan on, and that turn's end goes on.
+  // While the plan's turn still runs (as its engine says), Resume only turns the plan on, and that turn's end goes on.
+  f.turnRuns();
   const resumed = await control(f, "resume");
   assert.deepEqual([resumed.ok, resumed.planAction, f.sends.length], [true, "resume", 1]);
   assert.deepEqual(await record(f), { on: true, phase: "building" });
+  f.turnIdle();
   await finish(f, "continue");
   assert.equal(f.sends.length, 2, "the plan's next turn starts");
   // Paused again, its turn ends; Resume with nothing running starts the implementation, as the person's own request.

@@ -1,5 +1,6 @@
 import { vibe64AgentRunStateIsActive } from "@local/vibe64-runtime/server/sessionStore";
 import { assistantRoutingRequestFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
+import { requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
 
 function agentRunIsActive(run = {}) {
   // Codex acknowledges Resume before its scheduler starts the next turn.
@@ -22,16 +23,14 @@ function sessionHasActiveAgentRun(session = {}) {
 }
 
 /**
- * Whether the session's main-chat AI is at work, as its chat shows: a turn runs, or a working request it has not
- * stopped is being routed or sent, or is a workflow, such as Auto's review, between its turns. A delivery still being
- * checked, a stopped request's helper still being cleaned up, or a plain reply whose turn has ended is not the AI at
- * work.
+ * Whether the session's main-chat AI is at work, as its chat shows: a turn runs (its engine's record), or Vibe64 is at
+ * work on its request (assistantRequestState.js requestInFlight: being routed or sent, or a reported step, such as
+ * Auto's review, about to start). A delivery still being checked, a stopped request's helper still being cleaned up, a
+ * plain reply whose turn has ended, or a turn that ended without saying where it got is not the AI at work.
  * @param {{ agentRuns?: object[], metadata?: Record<string, string> }} session
  */
 function sessionAssistantWorking(session = {}) {
-  const request = assistantRoutingRequestFromMetadata(session.metadata);
-  return sessionHasActiveAgentRun(session) || request?.status === "working" && request.stopped !== true &&
-    (Boolean(request.workflow) || ["routing", "pending", "sending"].includes(request.delivery));
+  return sessionHasActiveAgentRun(session) || requestInFlight(assistantRoutingRequestFromMetadata(session.metadata));
 }
 
 function sessionRecordId(session) {

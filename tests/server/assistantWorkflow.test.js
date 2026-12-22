@@ -6,6 +6,7 @@ import { coverItems } from "../fixtures/planItemCoverage.js";
 import { manageWorkPlan, readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { planRunState } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { parseRoutingDecision, assistantWorkflowInstructions, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
+import { requestView } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { assistantWorkflowUpgradeChanges } from "@local/vibe64-runtime/shared/assistantWorkflowUpgrade";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
@@ -172,10 +173,13 @@ for (const stage of ["implementation", "review"]) test(`wait at ${stage} leaves 
   assert.match(f.sends.at(-1).input.message, /The resource is available now\./u);
 });
 
-for (const state of ["completed", "failed", "interrupted"]) test(`native ${state} without an outcome cannot complete or advance review: the plan waits for the person`, async t => {
+// A turn's end is no act (the owner, 22 Dec 2026): without a report nothing moves, and the person reads that the AI stopped
+// without saying where it got, with Continue; nothing retries it.
+for (const state of ["completed", "failed", "interrupted"]) test(`native ${state} without an outcome cannot complete or advance review: nothing moves, and it reads as stopped for Continue`, async t => {
   const f = await fixture(t); await review(f); const before = f.state();
   await f.service.afterTurn("session-1", end(before, state), f.context);
-  assert.equal(await runState(f), "waiting"); assert.equal(f.sends.length, 2);
+  assert.equal(await runState(f), "working"); assert.equal(f.sends.length, 2);
+  assert.equal(requestView(f.state()), "unreported");
   assert.equal((await readWorkPlan(f.context)).status, "active");
 });
 
@@ -190,11 +194,12 @@ test("Stop during review suppresses a late outcome and the person's next message
   assert.equal(f.sends[2].selection.modelId, f.assignments.senior.modelId);
 });
 
-test("accepted steering invalidates an earlier outcome and remains with Senior", async t => {
+// The AI's report stands until it reports again (one truth, 22 Dec 2026): a steer joins the request and voids nothing.
+test("accepted steering keeps the AI's earlier report and remains with Senior", async t => {
   const f = await fixture(t); await review(f); await report(f, "handoff");
   f.agent.sessionState = async () => ({ turn: { active: true } });
   await f.service.send("session-1", { messageId: "steer-1", message: "Include this clarification", submissionKind: "steer" }, f.context);
-  assert.equal(f.state().outcome, undefined); assert.equal(f.state().steering.at(-1).text, "Include this clarification");
+  assert.equal(f.state().outcome?.decision, "handoff"); assert.equal(f.state().steering.at(-1).text, "Include this clarification");
   assert.equal(f.helperCalls(), 1);
 });
 
@@ -216,7 +221,9 @@ test("a changed plan after the outcome cannot advance the workflow", async t => 
   const plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "write", text: plan.text + "\n- [ ] Another agreed condition\n", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "senior");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(await waitingKind(f), "ended"); assert.equal(f.sends.length, 1);
+  // The stale report is void and nothing else moves: the person reads that the AI stopped, with Continue.
+  assert.equal(await waitingKind(f), undefined); assert.equal(f.sends.length, 1);
+  assert.deepEqual([f.state().outcome, requestView(f.state())], [undefined, "unreported"]);
 });
 
 test("completed work found after a restart goes on with the plan's next step once, never replayed", async t => {

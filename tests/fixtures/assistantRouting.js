@@ -311,6 +311,12 @@ async function fixture(t, preferences = { mode: "auto" }, {
     // The next dispatch's receipt gains `fields`: a steer its engine started as a turn of its own says
     // `deliveryMode: "new_turn"`, as every engine's does.
     deliverNextAs: fields => { nextDelivery = fields; },
+    // The AI's engine as Vibe64 reads it: a turn running (the request's, unless named), or idle. Whether the AI works is
+    // the engine's, never the request's state (assistantRequestState.js), so a test whose turn runs says so.
+    turnRuns: (turnId = JSON.parse(metadata.assistant_routing_request || "null")?.turnId) => {
+      agent.sessionState = async () => ({ turn: { active: true, id: turnId } });
+    },
+    turnIdle: () => { agent.sessionState = async () => ({ turn: { active: false } }); },
     failAdmission: (value = true) => { failAdmission = value; }, state: () => JSON.parse(metadata.assistant_routing_request || "null") };
 }
 export { fixture, planDocument, publishPlanFixture };

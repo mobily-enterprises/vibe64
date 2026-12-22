@@ -6,6 +6,7 @@ import process from "node:process";
 import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
+import { requestView } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { fixture, planCommands, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import { end, implement, noticeTexts, planWith } from "../fixtures/assistantPlanFlow.js";
@@ -38,8 +39,9 @@ function assertEnded(request, label) {
 }
 
 /**
- * The person steers a question into the running turn, which answers it and ends without reporting: the plan, still on,
- * waits for the person (shared/planState.js) and its request ends, nothing left to continue.
+ * The person steers a question into the running turn, which answers it and ends without reporting: nothing moves (the
+ * owner, 22 Dec 2026: a turn's end is no act). The plan builds on, waiting for no one, and its request stays open, read as
+ * the AI having stopped without saying where it got (requestView), until the person's next act.
  */
 async function steeredAndEnded(f) {
   const { turnId } = f.state();
@@ -51,8 +53,8 @@ async function steeredAndEnded(f) {
   }
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   const record = await readPlanState(f.context);
-  assert.deepEqual([record.on, record.waiting?.kind], [true, "ended"]);
-  assertEnded(f.state(), "the turn that ended without reporting");
+  assert.deepEqual([record.on, record.waiting?.kind], [true, undefined]);
+  assert.deepEqual([f.state().status, requestView(f.state())], ["working", "unreported"]);
 }
 
 /**
@@ -68,10 +70,11 @@ async function stopped(f) {
     ["complete", true, true, "ended", "you stopped the AI's turn"]);
 }
 
-/** The plan is archived by the person, under the request that ended at its step. */
+/** The plan is archived by the person, under the request at its step, which ends with it as the archive ends it. */
 async function archivedUnderTheRequest(f) {
   const plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "archive", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "user");
+  await f.service.planEnded(f.context);
   assert.equal(await readWorkPlan(f.context), null);
 }
 
