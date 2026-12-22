@@ -23,6 +23,7 @@ import { QUEUED_START_INSTRUCTIONS } from "./assistantWorkPlanInstructions.js";
 import { ACCOUNT_REFUSALS } from "./turnInterruptions.js";
 import { planReviewRequests } from "./planPasses.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { planRunState } from "../shared/planState.js";
 import { conversationActorMetadata } from "./conversationActor.js";
 import { endedMasterPass } from "./masterPassRecord.js";
 
@@ -281,18 +282,26 @@ function createAssistantRoutingRecords({
    * The request's next automatic turn: the plan's Review and Deslop sends Genesis's requests for Review and Deslop over
    * the plan's changes as the message's last paragraphs (planReviewMessage); the Senior turn that starts the next
    * queued plan compares it with the code first (QUEUED_START_INSTRUCTIONS), with no earlier outcome to tell until it
-   * reports one; every other stage continues the request's own work.
+   * reports one; every other stage continues the request's own work. A plan that is not Building (ready, or paused) is
+   * not the request's to build, whatever its turn reported: its next turn goes on with the request as the person asked it
+   * (23 Dec 2026: a Senior chat asked only to add an item reported continue, was told "Continue implementation.", ticked
+   * an item built, and the plan was Building with no Implement plan).
    */
   async function prepareFollowup(context, state, stage, { resumeNote = "" } = {}) {
     state.stage = stage;
     const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
     const planReview = assistantRunsPlanReview(state);
-    let displayMessage = "Continue implementation.";
+    const queued = stage === QUEUED_START_STAGE;
+    const notBuilding = stage !== "review" && !queued && (plan || await readWorkPlan(context).catch(() => null))?.status === "active" &&
+      !["working", "waiting", "checking"].includes(planRunState(await readPlanState(context).catch(() => null)));
+    let displayMessage = notBuilding ? "Continue the request." : "Continue implementation.";
     if (stage === "review") {
       displayMessage = planReview ? "Senior reviews and deslops the plan's changes." : `Continue ${assistantModeLabel(state.resolvedMode)} review.`;
     }
-    let lead = "Continue the authorised work from its current state; preserve completed work and do not reduce scope.";
-    const queued = stage === QUEUED_START_STAGE;
+    let lead = notBuilding
+      ? "Continue the person's request from its current state, as they asked it; preserve completed work and do not reduce scope. " +
+        "The plan is not being built: build none of its items unless they asked for that, and then run vibe64-helper plan start before any work on it."
+      : "Continue the authorised work from its current state; preserve completed work and do not reduce scope.";
     if (queued) {
       displayMessage = "Senior compares the queued plan with the code.";
       lead = QUEUED_START_INSTRUCTIONS;

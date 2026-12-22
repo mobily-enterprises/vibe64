@@ -31,8 +31,9 @@ async function resumeReview(f) {
 // real process killed mid-turn) is turnResumeAfterKill.integration.test.js.
 
 const request = { messageId: "request-1", message: "Yes, implement it.", submissionKind: "send" };
-// After the per-turn role instructions every routed message carries, the note leads the request itself.
-const NOTE = /\n\n\[Vibe64 note: your previous turn was interrupted\. [^\n]*\]\n\nContinue the authorised work/u;
+// After the per-turn role instructions every routed message carries, the note leads the request itself: the person's,
+// since nothing started the chat's ready plan (a plan not Building is no request's to build, 23 Dec 2026).
+const NOTE = /\n\n\[Vibe64 note: your previous turn was interrupted\. [^\n]*\]\n\nContinue the person's request from its current state/u;
 
 /**
  * A chat whose first turn is running under one server run, in its own system root; `next()` is the server after it.

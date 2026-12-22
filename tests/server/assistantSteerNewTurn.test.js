@@ -32,7 +32,11 @@ async function implementing(t) {
   return f;
 }
 
-/** The steered turn reports continue and ends: the plan's next implementation turn starts by itself, once. */
+/**
+ * The steered turn reports continue and ends: the request's next turn starts by itself, once. Nothing started the
+ * chat's ready plan, so that turn goes on with the person's request (23 Dec 2026: a plan not Building is no request's
+ * to build).
+ */
 async function assertPlanGoesOn(f) {
   assert.deepEqual([f.state().status, f.state().delivery, f.state().turnId], ["working", "accepted", "turn-2"],
     f.state().error);
@@ -43,7 +47,7 @@ async function assertPlanGoesOn(f) {
   f.agent.sessionState = idle;
   await f.service.afterTurn("session-1", end("turn-2"), f.context);
   assert.equal(f.sends.length, 3, "the plan's next turn");
-  assert.equal(f.sends[2].input.displayMessage, "Continue implementation.");
+  assert.equal(f.sends[2].input.displayMessage, "Continue the request.");
   assert.ok(!f.sends.some(({ input }) => input.displayMessage === RESUME), "no resume on top of the steer's turn");
   assert.deepEqual([f.state().status, f.state().turnId], ["working", "turn-3"]);
   // The stopped turn's end, and the steered turn's, published again: nothing continues twice.
@@ -103,7 +107,7 @@ test("a steer beside the turn of a request that already ended ends that turn and
   await reportOutcome(f, "continue", { involved: true });
   f.agent.sessionState = idle;
   await f.service.afterTurn("session-1", end("turn-2"), f.context);
-  assert.deepEqual([f.sends.length, f.sends[2].input.displayMessage], [3, "Continue implementation."], "the plan's next turn");
+  assert.deepEqual([f.sends.length, f.sends[2].input.displayMessage], [3, "Continue the request."], "the request's next turn");
 });
 
 test("a request the person stopped while the steer was sent stays stopped when the steer starts its own turn", async (t) => {

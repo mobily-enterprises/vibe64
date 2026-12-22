@@ -129,6 +129,35 @@ test("a Senior chat's turn that makes a plan and waits for approval leaves it re
   assert.match(await barLine(f, false), /^Plan ready: approve it to start /u);
 });
 
+// 23 Dec 2026, the live proof's case 7c: the person asked a Senior chat only to add an item to a ready plan; the turn
+// reported continue, its next turn was told "Continue implementation." and "Continue the authorised work", ticked an item
+// built, and the plan was Building with no Implement plan. A plan that is not Building is not a request's to build: the
+// turn after continue goes on with the request as the person asked it, and its words never send it to build the plan.
+test("a turn that reports continue on a ready plan it only amended goes on with the person's request, never the plan's build", async t => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
+  await publishPlanFixture(f.context, notBuilt);
+  await f.service.send("session-1", { messageId: "request-1", submissionKind: "send",
+    message: "Add an item to the plan: a blank surname is refused." }, f.context);
+  const { plan, revisions } = await planCommands(f);
+  const read = await plan({ operation: "read" });
+  await plan({ operation: "write", ...await revisions(),
+    text: read.text.replace("  Depends on: none", "  Depends on: none\n- [ ] Blank-surname validation\n  Depends on: none") });
+  await reportOutcome(f, "continue", { involved: true, explanation: "Added the item; the plan still needs checking." });
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  const next = f.sends.at(-1).input;
+  assert.equal(f.sends.length, 2, "the request's next turn");
+  assert.equal(next.displayMessage, "Continue the request.");
+  assert.doesNotMatch(next.message, /Continue the authorised work|Continue implementation/u);
+  assert.match(next.message, /Continue the person's request from its current state, as they asked it; preserve completed work and do not reduce scope\. The plan is not being built: build none of its items unless they asked for that, and then run vibe64-helper plan start before any work on it\./u);
+  assert.equal(await readPlanState(f.context), null, "the plan is still ready");
+  // A plan that is Building goes on with its build.
+  await writePlanState(f.context, { on: true, phase: "building" });
+  await reportOutcome(f, "continue", { involved: true, explanation: "Checked the new item." });
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(f.sends.at(-1).input.displayMessage, "Continue implementation.");
+  assert.match(f.sends.at(-1).input.message, /Continue the authorised work from its current state/u);
+});
+
 test("an implementing turn that ticks an item built without plan start starts the plan: its work on the plan starts it", async t => {
   const f = await fixture(t, { mode: "auto" });
   await publishPlanFixture(f.context, notBuilt);

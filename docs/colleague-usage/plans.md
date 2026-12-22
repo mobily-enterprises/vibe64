@@ -565,7 +565,10 @@ and confirms your choice unless you already authorized replacement. To implement
 an active plan, explicitly request it in chat or select **Implement plan** on the
 card above the message box, which offers it whenever a saved plan waits for
 approval, in an Auto, Senior or Junior chat (that chat's role implements it). The
-viewer itself has no Implement button.
+viewer itself has no Implement button. Asking only to change a plan (add an item,
+say) never starts building it: while the plan isn't being built, every step
+Vibe64 sends by itself goes on with your request as you asked it
+(**Continue the request**), never with the plan's items.
 
 ## Loading, errors and Colleague assistance
 

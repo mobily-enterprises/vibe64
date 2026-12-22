@@ -142,7 +142,8 @@ again), and other work ends (your next message goes on); no limit counts
 automatic steps. This does not
 grant permission to change the product scope.
 
-The steps Vibe64 sends by itself (the next **Continue implementation**, a
+The steps Vibe64 sends by itself (the next **Continue implementation**, or
+**Continue the request** while the chat's plan isn't being built, a
 plan's Review and Deslop, or a turn resumed after a server restart) run as you, the person
 who sent the request, with your current access. Claude in Main chat can use the
 application's actions in them as in your own messages, for example to pause or
