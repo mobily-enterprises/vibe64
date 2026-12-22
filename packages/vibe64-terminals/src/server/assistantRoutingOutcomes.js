@@ -517,6 +517,12 @@ function createAssistantRoutingOutcomes({
       refuseQueuedStartComplete(state, input);
       const held = await refuseHeldReport(context, state, input);
       const involvesPlan = !held && (input.expectedRevision !== undefined || state.planInvolved);
+      // The plan's rules for its turns hold only once the plan has started (Implement plan, Resume or plan start made its
+      // record, which a pause keeps): on a plan nothing started, a report is the request's own, a change of the plan or
+      // work beside it, checked for a plan it read but never as the plan's build (23 Dec 2026, live proof 7c: a Senior chat
+      // asked only to add an item reported complete, was refused as an unfinished plan, and the continue it could still
+      // report was sent on as "Continue implementation.", which built the plan).
+      const building = involvesPlan && Boolean(await readPlanState(context).catch(() => null));
       // The AI's turn that runs the plan's final check, without a host runner: complete is its pass, any other its failure.
       const checks = assistantRunsWholeChecks(state);
       if (input.decision === "wait" && await fixTurn(context, state, checks)) throw failure(FIX_RECHECKS, "vibe64_assistant_workflow_fix_rechecks");
@@ -531,15 +537,15 @@ function createAssistantRoutingOutcomes({
       // active plan is that report, as handoff is, and starts the plan's Review and Deslop, which alone completes it.
       // Any turn reports any outcome, Senior's or Junior's alike (the owner, 22 Dec 2026: a level is only a choice of
       // model); only the plan's Review and Deslop completes the plan itself (vibe64_work_plan_review_completes).
-      const finishReport = !checks && involvesPlan && reportsPlanFinished(state) && plan?.status === "active" &&
+      const finishReport = !checks && building && reportsPlanFinished(state) && plan?.status === "active" &&
         ["handoff", "complete"].includes(input.decision);
       const decision = finishReport ? "handoff" : input.decision;
       // The server, not the marks alone, decides that a plan is finished: every item proven, on the code as it is now.
       const open = finishReport ? workPlanStep(plan) : null;
       if (open?.step === "implementation") throw unfinishedPlanRefusal(open);
       if (finishReport) await refuseStaleChecks(context, context.session, plan);
-      await refuseUnmovedPlan(context, state, { involvesPlan, planReview, decision, plan });
-      await refuseWholeSuiteRun(context, state, { involvesPlan, planReview, plan }, { turnShellRuns, records });
+      await refuseUnmovedPlan(context, state, { involvesPlan: building, planReview, decision, plan });
+      await refuseWholeSuiteRun(context, state, { involvesPlan: building, planReview, plan }, { turnShellRuns, records });
       // The plan's Review and Deslop is Done once the plan is completed: every item proven, then completed with the plan
       // helper, the plan agreed as the turn found it. A change of its wording or items in the same turn is a plan change
       // the turn reports first (continue, or handoff for rework), so the next turn reviews the plan as it then stands. A

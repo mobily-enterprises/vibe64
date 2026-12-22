@@ -87,6 +87,8 @@ test("a finish report while an item is still - [ ] is refused in every mode, and
     const f = await fixture(t, { mode }, { readyPlan: false });
     await publishPlanFixture(f.context, openPlan);
     await f.service.send("session-1", request, f.context);
+    // Asked to build it, the turn starts the plan (plan start): a finish report is the plan's once it has started.
+    await startPlan(f);
     await assert.rejects(reportOutcome(f, "handoff", { involved: true }), (error) => {
       assert.equal(error.code, "vibe64_assistant_workflow_plan_items_open", mode);
       assert.match(error.message, /1 of 3 built, 0 proven\. Still - \[ \]: item 2, “Replies join”, and item 3, “Old messages”\. Built, not yet proven: item 1, “Store threads”\./u);

@@ -213,7 +213,7 @@ for (const changes of [{ messageId: "foreign" }, { turnId: "old" }, { stage: "pl
 // The owner, 22 Dec 2026: a level is only a choice of model, so Junior's complete on its plan is the finish report, as
 // Senior's is.
 test("Junior's complete is the plan's finish report and Senior native success cannot substitute for explicit plan completion", async t => {
-  const f = await fixture(t); await f.service.send("session-1", request, f.context);
+  const f = await fixture(t); await execute(f);
   assert.equal((await report(f, "complete")).outcome.decision, "handoff", "Junior's complete counts as the finish report");
   await finish(f, "handoff");
   await assert.rejects(report(f, "complete"), /complete the plan with the plan helper/);
@@ -461,9 +461,10 @@ test("an explicitly chosen Junior reviewer runs on Junior and reports complete a
   f.router.respond = async () => ({ ok: true, text: '{"mode":"junior"}' });
   await f.service.send("session-1", { ...request, message: "Junior, review this work" }, f.context);
   assert.equal(f.sends[0].selection.modelId, "deepseek-flash");
-  // Auto's request is its level's own (the owner, 22 Dec 2026): no review stage of its own, so its complete on the
-  // active, proven plan is the plan's finish report, as a Senior chat's is.
-  assert.equal((await report(f, "complete")).outcome.decision, "handoff");
+  // Auto's request is its level's own (the owner, 22 Dec 2026): no review stage of its own. Nothing started the active,
+  // proven plan, so its complete is the request's own report, as a Senior chat's is (23 Dec 2026: only a plan that has
+  // started takes a finish report).
+  assert.equal((await report(f, "complete")).outcome.decision, "complete");
   assert.equal(f.state().stage, "implementation");
 });
 
@@ -582,7 +583,7 @@ async function checking(t) {
 test("a Senior chat executing a plan reports it finished and its Review and Deslop completes it: nothing runs per step or per turn, and Save runs once, last", async t => {
   const f = await savingFixture(t, { mode: "senior" });
   await publishPlanFixture(f.context, checkedPlan);
-  await f.service.send("session-1", request, f.context);
+  await execute(f);
   await finish(f, "continue");
   assert.equal(f.state().stage, "implementation", "a plan step is not the end of the work");
   assert.deepEqual(started(f), [], "nothing starts per step or per turn");

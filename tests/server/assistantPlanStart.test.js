@@ -158,6 +158,29 @@ test("a turn that reports continue on a ready plan it only amended goes on with 
   assert.match(f.sends.at(-1).input.message, /Continue the authorised work from its current state/u);
 });
 
+// 23 Dec 2026, the live proof's case 7c on Claude Code 2.1.308: asked only to add an item to a ready plan, Sonnet
+// reported complete, which was refused as an unfinished plan ("The plan stays in Implementation until every item is
+// proven"); the continue it could still report was sent on as the plan's build, and the plan was built, reviewed and
+// archived with no Implement plan. On a plan nothing started, complete is the request's own report.
+test("asked only to add an item to a ready plan, the turn's complete is accepted: the request ends, and the plan stays ready with nothing built", async t => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
+  await publishPlanFixture(f.context, notBuilt);
+  await f.service.send("session-1", { messageId: "request-1", submissionKind: "send",
+    message: "Add an item to the plan: a blank surname is refused." }, f.context);
+  const { plan, revisions } = await planCommands(f);
+  const read = await plan({ operation: "read" });
+  await plan({ operation: "write", ...await revisions(),
+    text: read.text.replace("  Depends on: none", "  Depends on: none\n- [ ] Blank-surname validation\n  Depends on: none") });
+  const reported = await reportOutcome(f, "complete", { involved: true, explanation: "Added the blank-surname item to the plan." });
+  assert.equal(reported.outcome.decision, "complete");
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual([f.state().status, f.sends.length], ["complete", 1], "the request ends; nothing more is sent");
+  assert.equal(await readPlanState(f.context), null, "the plan is still ready");
+  const step = workPlanStep(await readWorkPlan(f.context));
+  assert.deepEqual([step.step, step.items, step.built], ["implementation", 2, 0], "the item is added and nothing is built");
+  assert.match(await barLine(f, false), /^Plan ready: /u);
+});
+
 test("an implementing turn that ticks an item built without plan start starts the plan: its work on the plan starts it", async t => {
   const f = await fixture(t, { mode: "auto" });
   await publishPlanFixture(f.context, notBuilt);
