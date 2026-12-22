@@ -399,7 +399,10 @@ function commandParts(tokens) {
   return parts.filter((part) => part.length);
 }
 
-const NUMBERED = /^ *(\d+)\t(.*)$/u;
+// A numbered print's line: its number, a tab and the line, whatever the line holds (dotAll: a CR with no LF after it,
+// U+2028 or U+2029 is part of its line; without it `.` stopped there, the match failed, and holdsLines threw, failing the
+// whole plan read: whs2, 23 Dec 2026, PR-GJQMGED7).
+const NUMBERED = /^ *(\d+)\t(.*)$/su;
 
 // Whether output lines `got` hold a file's `rows` as consecutive lines: as printed, or for numbered rows, each line
 // after a number one more than the last.

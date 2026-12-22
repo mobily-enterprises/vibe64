@@ -236,6 +236,30 @@ test("shell reads count when their output is exactly the files: cat -n globs, fo
   await f.tick(2);
 });
 
+// whs2's Master pass, 23 Dec 2026 (PR-GJQMGED7, PR-DKB2GSMM): every plan read failed from 15:32 UTC, thrown while a
+// shell read of a CRLF import template was matched line by line, its lines' CRs breaking the numbered-line match. A
+// line ends at LF or CRLF (ff78e0eb8, 8e38d34b5): such reads count, and the plan read goes on.
+test("a CRLF file printed by cat -n and sed -n inside longer commands counts, and the plan read goes on", async (t) => {
+  const crlf = "id,name\r\n1,Ada\r\n2,Bob\r\n";
+  const f = await fixture(t, { files: { ...FILES, "src/server/import-a.csv": crlf, "src/server/import-b.csv": crlf } });
+  for (const name of ["README.md", "src/server/orders.js", "src/server/users.js"]) await f.read(name);
+  await f.bash("cat -n src/server/import-a.csv; echo done", "     1\tid,name\r\n     2\t1,Ada\r\n     3\t2,Bob\r\ndone\n");
+  await f.bash("sed -n '1,3p' src/server/import-b.csv && echo ok", `${crlf}ok\n`);
+  const [server] = (await f.status()).parts;
+  assert.deepEqual([server.files, server.readInFull, server.missing], [5, 5, 0]);
+});
+
+// No line a file holds stops a plan read: a CR with no LF after it, or a Unicode line or paragraph separator, is part of
+// its line, and a numbered print of it is matched whole (until this, `.` stopped at it and the match threw).
+test("a line holding a lone CR, U+2028 or U+2029, printed by cat -n inside a longer command, counts and the plan read goes on", async (t) => {
+  const odd = "a\rb\nline\u2028sep\nend\u2029x\n";
+  const f = await fixture(t, { files: { ...FILES, "src/server/odd.txt": odd } });
+  for (const name of ["README.md", "src/server/orders.js", "src/server/users.js"]) await f.read(name);
+  await f.bash("cat -n src/server/odd.txt; echo done", "     1\ta\rb\n     2\tline\u2028sep\n     3\tend\u2029x\ndone\n");
+  const [server] = (await f.status()).parts;
+  assert.deepEqual([server.files, server.readInFull, server.missing], [4, 4, 0]);
+});
+
 test("an output too large for the conversation counts only once its saved file is Read to its end", async (t) => {
   const f = await fixture(t);
   const saved = path.join(f.root, "claude", "main", "tool-results", "b1.txt");
