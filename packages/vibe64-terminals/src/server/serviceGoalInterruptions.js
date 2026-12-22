@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { NO_SERVER_RUN, interruptionNotice, nextTurnInterruptions } from "./turnInterruptions.js";
 
 /** @typedef {import("./types.js").PublishAgentSessionChanged} PublishAgentSessionChanged */
@@ -86,6 +87,7 @@ function createServiceGoalInterruptions({
       throw Object.assign(new Error(result.error || "Goal continuation failed."), result);
     }
     await counted(true);
+    plannedRestart().noteResumed({ sessionId });
     return { sessionId, resumed: true, cause: interruption.cause };
   }
 

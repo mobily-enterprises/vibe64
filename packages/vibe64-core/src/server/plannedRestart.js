@@ -91,6 +91,8 @@ function createPlannedRestart({
   let record = null;
   let fileSeen = false;
   let restarted = null;
+  // The sessions whose AI this process resumed after the planned restart it started after: the banner's "picked up".
+  const resumedSessions = new Set();
   let polling = null;
   let pollTimer = null;
   let expiryTimer = null;
@@ -481,8 +483,19 @@ function createPlannedRestart({
   }
 
   /**
+   * Records a session whose AI this process resumed after the planned restart: only these are the banner's sessions
+   * that picked up where they left off, never the chats only told of the notice (a turn the restart did not cut, or
+   * one Vibe64 did not resume, is told and not resumed).
+   * @param {{ sessionId: string }} chat
+   */
+  function noteResumed({ sessionId }) {
+    if (restarted && sessionId) resumedSessions.add(String(sessionId));
+  }
+
+  /**
    * What the editor's banner shows: the notice in force, and for a while after the restart (or the sleep) its kind,
-   * when the workspace stopped (`restartedAt`) and when this editor started again (`backAt`), and what it stopped.
+   * when the workspace stopped (`restartedAt`) and when this editor started again (`backAt`), the sessions whose AI
+   * picked up (`sessions`) and what it stopped.
    */
   function status() {
     const active = current();
@@ -497,7 +510,7 @@ function createPlannedRestart({
         restartedAt: restarted.stoppedAt || restarted.restartAt,
         backAt: restarted.restartedAt,
         reason: restarted.reason,
-        sessions: [...new Set(restarted.chats.map(chat => chat.sessionId))].length,
+        sessions: resumedSessions.size,
         stopped: [
           ...at.operations.map(entry => ({ label: entry.label, sessionName: names.get(entry.sessionId) || "" })),
           // A page still running an earlier client shows only the label.
@@ -522,6 +535,7 @@ function createPlannedRestart({
     beginCrucial,
     crucialRunning,
     current,
+    noteResumed,
     noteTold,
     onChange,
     poll,

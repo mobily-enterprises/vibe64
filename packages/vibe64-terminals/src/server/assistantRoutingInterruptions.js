@@ -129,6 +129,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
     await records.writeNotice(context, state, interruptionNotice(interruption, "resumed"));
     try {
       await delivery.deliver(sessionId, { ...context, vibe64User: state.submittedBy }, state, Boolean(state.followup));
+      plannedRestart().noteResumed({ sessionId });
       logOutcome(sessionId, context, interruption, "resumed");
       await countCrashTurn(interruption, true);
     } catch (error) {

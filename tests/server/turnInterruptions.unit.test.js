@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -63,6 +64,21 @@ test("a server run tells how the run before it ended: an orderly stop, an update
   await now.countCrashTurn(id, true);
   const [record] = (await readVibe64CrashRecords({ systemRoot: root })).records;
   assert.equal(record.resumed, 2);
+});
+
+// 22 Dec 2026: a planned restart's stop overran its deadline and the editor exited 1 s in, before the stop's mark was
+// written, so the next run read the four turns it cut as a crash and resumed none.
+test("an orderly stop is on its run's record as it begins, before a stop past its deadline can exit", async t => {
+  const root = await systemRoot(t);
+  const run = createServerRun({ systemRoot: root });
+  await run.started;
+  const stopping = run.recordPlannedStop("server-shutdown");
+  const record = JSON.parse(readFileSync(path.join(root, "server-runs", `${run.id}.json`), "utf8"));
+  assert.equal(record.stopReason, "server-shutdown");
+  assert.ok(record.stoppedAt, "the stop is on record at once");
+  await stopping;
+  const next = createServerRun({ systemRoot: root });
+  assert.equal((await next.endOf(run.id)).cause, "restart");
 });
 
 test("a server run keeps the last runs' records and never the oldest beyond them", async t => {

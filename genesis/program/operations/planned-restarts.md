@@ -109,7 +109,10 @@ whose turn ended before the restart was not stopped by it, and a chat the person
 stopped stays stopped. `recovery_finished` names each skipped session and why.
 `GET /api/studio/health/planned-restart` reports the restart for 30 minutes
 (`restarted: { id, kind, restartedAt, backAt, reason, sessions, stopped }`, with `active`, which names its `kind`; a
-stopped command is `{ label: "the command", command, sessionName }`).
+stopped command is `{ label: "the command", command, sessionName }`). `sessions` counts the sessions whose AI this
+editor did resume after the restart (`noteResumed`, from the Main chat's and the goal's resume), never the chats only
+told: a turn read as a crash's, or one that could not be resumed, is told and not counted, so the green message never
+says an AI picked up that did not.
 Otherwise the restart did not happen (cancelled, or the notice ran out first):
 every told chat hears "Vibe64: the planned restart didn't happen; carry on.", a
 running turn through its steer and Main chat otherwise with its next message

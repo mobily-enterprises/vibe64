@@ -85,7 +85,10 @@ Once the workspace is back, every page shows a green message, once:
 > command in “Logs”.
 
 It names each session once and counts its stopped commands; the AI's note in
-that session's chat names the commands themselves.
+that session's chat names the commands themselves. "The AI in 2 sessions picked
+up" counts only the sessions whose AI Vibe64 actually resumed, so the sentence
+appears (or grows) within about 20 seconds as the resumes go out, and is left
+out when none was resumed.
 
 The restart keeps where the work was. The AI in each session whose turn was
 running resumes by itself, once, as the person who sent the request, told what

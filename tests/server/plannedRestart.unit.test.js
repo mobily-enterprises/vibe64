@@ -504,6 +504,11 @@ test("after the restart, the session that was working resumes with what the rest
     assert.equal(await after.resumeNote({ sessionId: "s-quiet" }),
       "Vibe64: Restarted at 07:39 UTC. This was stopped: your turn. Continue from your notes.");
     assert.equal(after.refusal({ operation: "save" }), null);
+    // The banner counts the sessions whose AI did pick up, never those only told (22 Dec 2026: it said four picked up
+    // while none was resumed).
+    assert.equal(after.status().restarted.sessions, 0, "told is not resumed");
+    after.noteResumed({ sessionId: "s-working" });
+    after.noteResumed({ sessionId: "s-working" });
     const shown = after.status().restarted;
     assert.equal(shown.id, NOTICE.id);
     assert.equal(shown.sessions, 1);

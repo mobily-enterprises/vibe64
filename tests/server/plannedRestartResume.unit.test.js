@@ -95,6 +95,7 @@ test("a turn the notice steered that ended before the restart is not resumed aft
     assert.deepEqual(recovery.results.map(({ chat, reason }) => ({ chat, reason })), [{ chat: undefined, reason: "nothing-working" }],
       JSON.stringify(recovery));
     assert.deepEqual(await resumes(h), [], "nothing is resumed");
+    assert.equal(plannedRestart().status().restarted?.sessions, 0, "the banner says no AI picked up: the chat was only told");
     assert.equal(await h.turnActive(), false);
     assert.deepEqual([(await request(h)).status, (await request(h)).messageId], [ended.status, ended.messageId], "the request is as its turn left it");
   });
@@ -137,6 +138,7 @@ test("a turn the notice led that was still running at the restart is resumed onc
     const [resumed] = await resumes(h);
     assert.match(resumed, /Vibe64: Restarted at \d\d:\d\d UTC\. This was stopped: your turn\. Continue from your notes\./u);
     assert.equal((await request(h)).submittedBy?.username, h.actor.username, "as the person it ran for");
+    assert.equal(plannedRestart().status().restarted?.sessions, 1, "the banner counts the session that picked up");
     // The recovery runs once per server: asked again, it does nothing more.
     await h.service.recoverInterruptedTurns();
     assert.equal((await resumes(h)).length, 1, "the turn is resumed once");

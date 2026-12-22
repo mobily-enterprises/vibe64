@@ -6895,7 +6895,9 @@ Every editor process has a run record, `<systemRoot>/server-runs/<id>.json`
 [turnInterruptions.js](../../../packages/vibe64-terminals/src/server/turnInterruptions.js)):
 its pid and that process's start time, when it started, its version, and the
 planned stop shutdown records before anything stops
-([serviceShutdown.js](../../../packages/vibe64-terminals/src/server/serviceShutdown.js)).
+([serviceShutdown.js](../../../packages/vibe64-terminals/src/server/serviceShutdown.js)),
+written synchronously as the stop begins: a stop past its deadline exits at once (`server.js`), before an
+asynchronous write could land, and its turns would then read as a crash's.
 The last 20 are kept, never the run before this one. Each routed delivery saves
 its run's id on its request (`serverRunId`); a goal intent's `daemonId` is its
 run's id. A later run reads how an earlier one ended: a planned stop of the same

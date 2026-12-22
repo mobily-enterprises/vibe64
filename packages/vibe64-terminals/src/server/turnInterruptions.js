@@ -12,7 +12,7 @@
 import { randomUUID } from "node:crypto";
 import { readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import { writeFileAtomic, writeFileAtomicSync } from "@local/vibe64-core/server/atomicFile";
 import { crashForInterruptedTurn, recordVibe64CrashResumedTurns } from "@local/vibe64-core/server/crashRecords";
 import { crashMessage } from "@local/vibe64-core/shared/crashText";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
@@ -111,6 +111,7 @@ function createServerRun({ systemRoot = "", now = Date.now, logger = null } = {}
 
   // The run that started last before this one, which a task left without its sender's run was left by.
   let previousRunId = "";
+  let startDone = false;
   // Writes this run's record, finds the one before it and removes the oldest beyond those kept. Never throws.
   const started = (async () => {
     record.version = await readAppVersion();
@@ -128,16 +129,25 @@ function createServerRun({ systemRoot = "", now = Date.now, logger = null } = {}
     } catch (error) {
       warn(error, "This server run's record could not be written; the turns it leaves are reported without their cause.");
     }
-  })();
+  })().finally(() => {
+    startDone = true;
+  });
 
-  /** Records that this run is shutting down in order. Never throws. @param {string} reason */
+  /**
+   * Records that this run is shutting down in order. Once this run's record is written, as it is long before any stop,
+   * the stop is written synchronously as it begins: a stop past its deadline exits at once (server.js), and an
+   * asynchronous write then never lands, so the next run read the turns it cut as a crash's and resumed none (22 Dec
+   * 2026, 1 s into a planned restart's stop). Never throws.
+   * @param {string} reason
+   */
   async function recordPlannedStop(reason = "server-shutdown") {
-    await started;
+    if (!startDone) await started;
     if (record.stoppedAt) return;
     record.stoppedAt = new Date(now()).toISOString();
     record.stopReason = String(reason || "server-shutdown");
+    if (!folder) return;
     try {
-      await write();
+      writeFileAtomicSync(fileOf(id), `${JSON.stringify(record)}\n`, { directoryMode: 0o770, fileMode: 0o660 });
     } catch (error) {
       warn(error, "This server run's planned stop could not be recorded; its interrupted turns will read as an unexpected stop.");
     }
