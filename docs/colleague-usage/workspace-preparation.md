@@ -85,10 +85,10 @@ repository's files too, where the session keeps its copy beside the source, for
 example ``from `../connected/library/package.json` `../connected/library/package-lock.json` ``:
 it installs that copy's dependencies again only when they changed. A changed file it names, a
 changed command, new or recreated databases, or a failure of that step the last
-time runs it again. A step that fails while the files it names change under it
-(the AI running its own install in the same folder, say) adds
-`[Install dependencies] What it reads changed while it ran, so it runs again.`
-and runs again on the files as they are now; a failure on unchanged files stays. A step without `from` runs every time, as before. Genesis's
+time runs it again. Preparation and the AI's own commands never run at once in
+the session's folder: a command the AI starts while preparation runs (its own
+`npm install`, say) waits until the preparation ends, then runs, so neither
+install reads files the other is rewriting. A step without `from` runs every time, as before. Genesis's
 Stack technologies propose `from` for their install and database steps; a
 project's existing `genesis/stack.md` keeps its steps as written until the
 project's coding assistant or the person adds it. To run every step anyway,

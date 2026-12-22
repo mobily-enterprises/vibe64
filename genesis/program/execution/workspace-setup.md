@@ -235,11 +235,12 @@ inputs are read the same way in the session's copy of it; a copy it lacks
 records nothing. A matching step adds
 `[label] Skipped: what it reads and runs is unchanged since it last succeeded.`
 and runs nothing; a step without `from` runs whenever preparation runs. A step
-that fails while what it reads changes under it (another install in the same
-tree, such as the AI's own `npm run jskit:update`: 22 Dec 2026, `npm ci` failed
-EUSAGE "not in sync" with TAR_ENTRY_ERROR) adds `[label] What it reads changed
-while it ran, so it runs again.` and runs again on what those files hold now, at
-most three more times; a failure on inputs nothing changed stands. A failed
+never runs beside the AI's own commands in the same tree, and is never run again
+for one: an agent shell command (`agentSessionCommand.js` `run`, every command
+the session's AI runs) that starts while the session's preparation runs waits
+for it (`waitForWorkspaceSetup`), failed or not, and its cancel refuses it unrun
+(22 Dec 2026: `npm ci` failed EUSAGE "not in sync" while the AI's `npm run
+jskit:update` rewrote the lockfile). A failed
 or cancelled step drops its record and every later step's; records of steps no
 longer in the recipe are dropped. An explicit retry, the first run after a
 Genesis migration and resources that were not preserved (`preserved !== true`)

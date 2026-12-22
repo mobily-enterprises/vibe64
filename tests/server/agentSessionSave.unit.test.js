@@ -56,7 +56,7 @@ async function scriptedSave(t, {
     await writePlanState({ ...planContext, routingConversationId: conversationId }, chatPlan);
   }
   const calls = [];
-  const commandService = createAgentSessionCommandService({
+  const commandService = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null,
     logger: silentLogger,
     project: sessionCommandProject(session, {
       listSessionConversations: async () => conversations,

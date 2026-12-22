@@ -198,6 +198,7 @@ function createServiceCommandServices({
   const agentSessionCommand = createAgentSessionCommandService({
     deepRunHomes,
     passRunPages,
+    waitForWorkspaceSetup: sessionId => workspacePreparation.waitForWorkspaceSetup(sessionId),
     retryWorkspaceSetup: sessionId => workspacePreparation.prepareWorkspaceSetup(sessionId, {
       publish: true,
       retry: true

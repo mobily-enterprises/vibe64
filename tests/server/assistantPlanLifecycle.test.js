@@ -337,7 +337,7 @@ test("the installed plan command uses the admitted role, emits live changes and 
     readSessionSourceDescriptor: async () => ({ sessionId: f.context.session.sessionId, metadata: sourceMetadata }),
     // The session with all its metadata, as the real store reads it (the review's complete reads it: refuseStaleCompletion).
     readSession: async () => ({ sessionId: f.context.session.sessionId, metadata: { ...sourceMetadata, ...Object.fromEntries(metadata) } }) };
-  const service = createAgentSessionCommandService({ logger: silentLogger, project: {
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger, project: {
     createSessionStore: async () => store, readCurrentProject: async () => ({ slug: "project", projectRoot: f.root }),
     runInProjectContext: async (_slug, callback) => callback()
   }, publishSessionChanged: async (_id, event) => events.push(event), startPlan: async () => ({ ok: true, state: "building", started: true }) });

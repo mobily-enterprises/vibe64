@@ -121,7 +121,7 @@ test("the installed helper sends through its bound socket and supplies server-ow
   const root = await mkdtemp(path.join(os.tmpdir(), "project-message-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const calls = [];
-  const service = createAgentSessionCommandService({ logger: silentLogger,
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
     project: {
       readCurrentProject: async () => ({ slug: "online", projectRoot: root }),
       runInProjectContext: async (slug, operation) => { assert.equal(slug, "online"); return operation(); },
@@ -229,7 +229,7 @@ test("project-preview returns the other project's current Preview URL through th
   const root = await mkdtemp(path.join(os.tmpdir(), "project-preview-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const calls = [];
-  const service = createAgentSessionCommandService({ logger: silentLogger,
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
     project: {
       readCurrentProject: async () => ({ slug: "inspector", projectRoot: root }),
       runInProjectContext: async (slug, operation) => { assert.equal(slug, "inspector"); return operation(); },
@@ -367,7 +367,7 @@ async function compasProject(t, extraSessions = []) {
 
 test("an assistant finds the other session by listing, or by its name, without anyone giving an ID", async (t) => {
   const compas = await compasProject(t);
-  const service = createAgentSessionCommandService({ logger: silentLogger,
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
     project: {
       readCurrentProject: async () => ({ slug: "compas", projectRoot: compas.root }),
       runInProjectContext: async (slug, operation) => { assert.equal(slug, "compas"); return operation(); },

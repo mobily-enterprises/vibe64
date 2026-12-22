@@ -78,7 +78,7 @@ test("the real chat helper renames only its bound session and cannot use the she
   const f = await fixture(t);
   const wrapperHostDir = path.join(f.root, "wrappers");
   const project = { slug: "test", projectRoot: f.root };
-  const service = createAgentSessionCommandService({ logger: silentLogger,
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
     project: {
       readCurrentProject: async () => project,
       createSessionStore: async () => f.store,

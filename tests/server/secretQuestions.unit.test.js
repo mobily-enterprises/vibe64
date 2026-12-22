@@ -108,7 +108,7 @@ function helper(wrapperHostDir, env, args, input = "") {
 async function sessionHelper(t, f) {
   await f.store.writeMetadataValue(SESSION, "assistant_routing_request", JSON.stringify({ submittedBy: ADA, status: "working", turnId: "turn-1" }));
   const wrapperHostDir = path.join(f.root, "wrappers");
-  const commands = createAgentSessionCommandService({ logger: silentLogger,
+  const commands = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
     project: {
       readCurrentProject: async () => ({ slug: SLUG, projectRoot: f.root }),
       createSessionStore: async () => f.store,

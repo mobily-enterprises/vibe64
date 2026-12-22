@@ -105,7 +105,7 @@ async function fixture(t) {
     writeSessionLabel: called("writeSessionLabel", "Reporting"),
     readSessionSourceDescriptor: async () => ({ sessionId,
       metadata: { source_kind: "session_clone", source_path: source, source_path_authority: "managed_session_source" } }) };
-  const service = createAgentSessionCommandService({ logger: silentLogger, project: {
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger, project: {
     createSessionStore: async () => store, readCurrentProject: async () => ({ slug: "project", projectRoot: root }),
     runInProjectContext: async (_slug, callback) => callback()
   }, publishSessionChanged: called("publishSessionChanged"),

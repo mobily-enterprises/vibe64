@@ -110,7 +110,7 @@ async function fixture(t, groups) {
     sessionId
   };
   const state = { projectSlug: "shop", routing: { status: "working", turnId: "turn-7", submittedBy: { id: "person-1" } } };
-  const service = createAgentSessionCommandService({
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null,
     logger: silentLogger,
     project: {
       async createSessionStore() {

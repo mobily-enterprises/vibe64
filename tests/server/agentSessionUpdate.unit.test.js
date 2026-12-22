@@ -49,7 +49,7 @@ async function scriptedUpdate(t, { previewRunning = false, results = [], setupSt
   };
   const calls = [];
   const previewChecks = [];
-  const commandService = createAgentSessionCommandService({
+  const commandService = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null,
     logger: silentLogger,
     previewStartedBefore: (sessionId, time) => {
       previewChecks.push({ sessionId, time });

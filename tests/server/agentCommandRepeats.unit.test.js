@@ -186,7 +186,7 @@ async function sessionCommands(t, { routing, minutes, runCommand, noteAgent }) {
   const systemRows = [];
   const published = [];
   const commandRepeats = createAgentCommandRepeats();
-  const service = createAgentSessionCommandService({
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null,
     logger: silentLogger,
     now: () => clock,
     commandRepeats,

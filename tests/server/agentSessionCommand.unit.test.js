@@ -81,7 +81,15 @@ test("agent shell commands run as session-owned managed executions and drain on 
   };
   await writeFile(path.join(temporaryRoot, ".keep"), "");
   const setupRetries = [];
+  // The session's running workspace preparation, as the preparation service answers it: none until a test holds one.
+  let preparing = null;
+  let preparationReads = 0;
   const service = createAgentSessionCommandService({ logger: silentLogger,
+    waitForWorkspaceSetup: (id) => {
+      assert.equal(id, sessionId);
+      preparationReads += 1;
+      return preparing;
+    },
     async retryWorkspaceSetup(id) {
       setupRetries.push(id);
       return { state: { status: "running", currentLabel: "Install dependencies" } };
@@ -201,6 +209,24 @@ test("agent shell commands run as session-owned managed executions and drain on 
     const inTemp = await service.run({ commandBase64: Buffer.from("pwd").toString("base64url"), cwd: tempRoot, sessionId });
     assert.equal(inTemp.ok, true);
     assert.equal(runCalls.at(-1).cwd, tempRoot);
+    // 22 Dec 2026: the workspace's preparation and the AI's own command never run at once in its tree. A command waits
+    // for the running preparation, failed or not, and then runs; its cancel while it waits refuses it unrun.
+    const preparation = Promise.withResolvers();
+    preparing = preparation.promise;
+    const [ran, read] = [runCalls.length, preparationReads];
+    const waiting = service.run({ commandBase64: Buffer.from("npm run jskit:update").toString("base64url"), cwd: sourceRoot, sessionId });
+    await eventually(() => preparationReads > read, "the command reads whether a preparation runs");
+    assert.equal(runCalls.length, ran, "nothing runs beside the preparation");
+    preparation.reject(new Error("npm ci failed"));
+    assert.equal((await waiting).ok, true);
+    assert.equal(runCalls.length, ran + 1, "it runs once the preparation ended");
+    preparing = Promise.withResolvers().promise;
+    const stop = new AbortController();
+    const cancelled = service.run({ commandBase64: Buffer.from("npm ci").toString("base64url"), cwd: sourceRoot, sessionId, signal: stop.signal });
+    stop.abort();
+    assert.equal((await cancelled).code, "vibe64_agent_session_command_cancelled");
+    assert.equal(runCalls.length, ran + 1, "a command cancelled while it waited never runs");
+    preparing = null;
     const beside = await service.run({ commandBase64: Buffer.from("pwd").toString("base64url"), cwd: path.dirname(sourceRoot), sessionId });
     assert.equal(beside.code, "vibe64_agent_session_command_cwd_invalid");
     assert.match(beside.error || beside.stderr || "", /inside the active session source or its temporary folder/u);
@@ -349,7 +375,7 @@ test("session status gives the assistant the stored reason a repository needs he
   const saved = "a".repeat(40);
   const incoming = { commit: "b".repeat(40), message: "Upgrade to JSKIT 0.3.0\n\nAll packages." };
   let updateCheck = { ahead: 1, behind: 1, canonicalCommit: saved, checkedAt: "2026-10-25T14:49:00.000Z", incomingVersions: [incoming] };
-  const service = createAgentSessionCommandService({ logger: silentLogger,
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
     project: {
       async createSessionStore() {
         return { async readSessionSourceDescriptor() { return descriptor; },
@@ -420,7 +446,7 @@ test("session status lists this session's connected copies with whether each is 
   };
   const descriptor = { metadata: { source_kind: "session_clone", source_path: sourceRoot,
     source_path_authority: "managed_session_source" }, sessionId: "session-1" };
-  const service = createAgentSessionCommandService({ logger: silentLogger,
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
     project: {
       async createSessionStore() {
         return { async readSessionSourceDescriptor() { return descriptor; },
@@ -492,7 +518,7 @@ test("session status names each connections-lock pin Save would move, a change n
     source_path_authority: "managed_session_source" }, sessionId: "session-1" };
   let lockPins = pinned;
   const planned = [];
-  const service = createAgentSessionCommandService({ logger: silentLogger,
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
     project: {
       async createSessionStore() {
         return { async readSessionSourceDescriptor() { return descriptor; },
@@ -552,7 +578,7 @@ test("project contract decisions are one shared predicate and keep agent status 
   const descriptor = { metadata: { source_kind: "session_clone", source_path: sourceRoot,
     source_path_authority: "managed_session_source" }, sessionId: "session-1" };
   let failure;
-  const service = createAgentSessionCommandService({ logger: silentLogger,
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
     project: {
       async createSessionStore() {
         return { async readSessionSourceDescriptor() { return descriptor; },

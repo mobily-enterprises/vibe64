@@ -335,7 +335,7 @@ async function planCommands(f, {
     readCurrentProject: async () => ({ slug: "fixture", projectRoot: f.context.runtime.stateRoot }),
     createSessionStore: async () => f.context.runtime.store,
     runInProjectContext: async (_slug, operation) => operation()
-  }, reportWorkflowOutcome: (id, input) => f.service.recordOutcome(id, input, f.context),
+  }, waitForWorkspaceSetup: () => null, reportWorkflowOutcome: (id, input) => f.service.recordOutcome(id, input, f.context),
   handPlanToSenior: (id, input) => { handoffs.push(input); return f.service.handPlanToSenior(id, input, f.context); },
   handActionOn: (id, input) => f.service.handActionOn(id, input, f.context),
   startPlan: (id, input) => f.service.startPlan(id, input, f.context),

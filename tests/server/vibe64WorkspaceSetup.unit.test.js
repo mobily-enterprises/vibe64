@@ -670,8 +670,6 @@ async function declaredInputsSession(targetRoot) {
     },
     async runCommand(request) {
       f.ran.push(request.execution.label);
-      const answered = await f.onRun?.(request.execution.label);
-      if (answered) return answered;
       return request.execution.label === f.failing
         ? { exitCode: 1, ok: false, output: `${f.failing} failed` }
         : { exitCode: 0, ok: true, output: "" };
@@ -696,33 +694,6 @@ async function declaredInputsSession(targetRoot) {
   };
   return f;
 }
-
-// 22 Dec 2026: the session's AI ran `npm run jskit:update` in the folder whose `npm ci` preparation ran beside it; the
-// install failed EUSAGE ("not in sync") with TAR_ENTRY_ERROR as the lock was rewritten under it, and the session stayed
-// failed. A step that fails while what it reads changes runs again on what it holds now; a failure on settled inputs
-// stands, after one run.
-test("an install whose inputs another install rewrote while it ran runs again; a failure on unchanged inputs stands", async () => {
-  await withTemporaryRoot(async (targetRoot) => {
-    const f = await declaredInputsSession(targetRoot);
-    let cut = true;
-    f.onRun = async (label) => {
-      if (label !== "Install dependencies" || !cut) return null;
-      cut = false;
-      await f.write("package-lock.json", "{\"lockfileVersion\":3,\"packages\":{}}\n");
-      return { exitCode: 1, ok: false, output: "npm error code EUSAGE" };
-    };
-    const raced = await f.prepare();
-    assert.equal(raced.status, "succeeded", raced.attempt);
-    assert.deepEqual(raced.ran, ["Install dependencies", "Install dependencies", "Migrate database", "Build assets"]);
-    assert.match(raced.attempt, /\[Install dependencies\] What it reads changed while it ran, so it runs again\./u);
-    f.onRun = null;
-    f.failing = "Install dependencies";
-    await f.write("package.json", "{\"name\":\"app\",\"version\":\"2.0.0\"}\n");
-    const settled = await f.prepare();
-    assert.equal(settled.status, "failed");
-    assert.deepEqual(settled.ran, ["Install dependencies"], "a failure on what nothing changed runs once");
-  });
-});
 
 test("a docs-only Update after a full preparation runs no install step, and says it skipped it", async () => {
   await withTemporaryRoot(async (targetRoot) => {

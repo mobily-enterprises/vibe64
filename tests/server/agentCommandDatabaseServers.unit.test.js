@@ -195,7 +195,7 @@ async function realRunnerService(t, { commandTimeoutMs } = {}) {
   const notes = [];
   const stops = [];
   let executions = 0;
-  const service = createAgentSessionCommandService({
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null,
     logger: silentLogger,
     project: {
       async createSessionStore() {

@@ -213,6 +213,42 @@ async function followDeepRunPlan({ passRunPages, notePassRunPage, logger }, sess
   }
 }
 
+/** An agent command's end in the operational log. */
+function logCommandFinished(logger, sessionId, result, startedAtMs) {
+  logOperationalEvent(logger, result?.ok === false ? "warn" : "info", {
+    code: toText(result?.code),
+    component: "vibe64.agent_session_command",
+    durationMs: Date.now() - startedAtMs,
+    event: "vibe64.agent_session_command.finished",
+    executionId: toText(result?.execution?.id),
+    exitCode: Number(result?.exitCode ?? (result?.ok === false ? 1 : 0)),
+    ok: result?.ok !== false,
+    sessionId
+  }, "Vibe64 agent session command finished.");
+}
+
+/**
+ * Waits for the session's running workspace preparation, if one runs: its outcome is its own to report. The workspace's
+ * preparation and the AI's own commands never run at once in the session's tree (22 Dec 2026: `npm ci` failed "not in
+ * sync" while the AI's `npm run jskit:update` rewrote the lockfile under it): a command waits for it to end, then runs
+ * on what it left. The command's cancel (its turn's Stop, the session's close) ends the wait, the command refused unrun.
+ * @param {Promise<unknown> | null} running
+ * @param {AbortSignal} signal
+ */
+async function untilPreparationEnds(running, signal) {
+  if (!running) return;
+  const cancelled = Promise.withResolvers();
+  const refusal = "The command was cancelled while the workspace was being prepared.";
+  const cancel = () => cancelled.reject(vibe64Error(refusal, "vibe64_agent_session_command_cancelled"));
+  if (signal.aborted) cancel();
+  else signal.addEventListener("abort", cancel, { once: true });
+  try {
+    await Promise.race([running.then(() => null, () => null), cancelled.promise]);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 /** Without routing's plan queue (a host's command service made without one), plan queue is refused. */
 async function queueNoPlan() {
   throw vibe64Error("This session keeps no plan queue: nothing changed.", "vibe64_assistant_plan_queue_unavailable");
@@ -297,6 +333,8 @@ const deepRunPlanChange = (input) => ["new", "write"].includes(input.operation) 
  *   runsBrowserChecks() (planItemChecks.js); tests give a shorter one
  * @param {import("./agentCommandRepeats.js").NoteAgent} dependencies.noteAgent Vibe64's note to the running Main turn
  * @param {ReturnType<typeof createAgentCommandRepeats>} [dependencies.commandRepeats] each Main turn's repeated commands
+ * @param {(sessionId: string) => Promise<unknown> | null} dependencies.waitForWorkspaceSetup the session's running
+ *   workspace preparation, which an agent command waits for before it starts
  * @param {() => number} [dependencies.now] the clock a command's duration for its repeats is read from
  * @param {object} [dependencies.databaseServerScan] tests' own /proc, cgroup root and interval for the database server watch
  * @param {number} [dependencies.commandTimeoutMs] an agent command's limit; tests give a shorter one
@@ -341,7 +379,8 @@ function createAgentSessionCommandService({
   commandTimeoutMs = AGENT_SESSION_COMMAND_TIMEOUT_MS,
   deepRunHomes = { claudeConfigRoot: () => "", codexHome: "" },
   passRunPages = NO_PASS_RUN_PAGES,
-  notePassRunPage
+  notePassRunPage,
+  waitForWorkspaceSetup
 }) {
   const projectBinding = createAgentCommandProjectBinding(project, {
     sessionRequired: ["Vibe64 session command binding is incomplete.", "vibe64_agent_session_command_binding_required"],
@@ -813,6 +852,7 @@ function createAgentSessionCommandService({
           "vibe64_agent_session_command_session_required"
         );
       }
+      await untilPreparationEnds(waitForWorkspaceSetup(sessionId), tracked.signal);
       result = await runInSessionProject(
         sessionId,
         (context) => execute({ ...input, signal: tracked.signal }, context)
@@ -826,16 +866,7 @@ function createAgentSessionCommandService({
     } finally {
       tracked.end();
     }
-    logOperationalEvent(logger, result?.ok === false ? "warn" : "info", {
-      code: toText(result?.code),
-      component: "vibe64.agent_session_command",
-      durationMs: Date.now() - startedAtMs,
-      event: "vibe64.agent_session_command.finished",
-      executionId: toText(result?.execution?.id),
-      exitCode: Number(result?.exitCode ?? (result?.ok === false ? 1 : 0)),
-      ok: result?.ok !== false,
-      sessionId
-    }, "Vibe64 agent session command finished.");
+    logCommandFinished(logger, sessionId, result, startedAtMs);
     // A command that ran counts toward its turn's repeats, once it has answered; one refused before it started does not.
     if (result?.execution?.id) counted();
     return result;

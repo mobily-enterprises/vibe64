@@ -79,7 +79,7 @@ async function fixture(t, { host = recordingHost(), hosted = true } = {}) {
   });
   const problemReports = createProblemReportService({ sessions, host, reporter, consents, logger: silentLogger });
   const wrapperHostDir = path.join(root, "wrappers");
-  const commands = createAgentSessionCommandService({ logger: silentLogger,
+  const commands = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
     project: {
       readCurrentProject: async () => ({ slug: SLUG, projectRoot: root }),
       createSessionStore: async () => store,
@@ -193,7 +193,7 @@ test("a host's refusal reaches the AI as its words; without the problem reports 
   const refused = await f.helper(["raise-problem", TITLE, DETAILS]);
   assert.deepEqual([refused.code, refused.stderr], [1, "This workspace sends no problems while it moves.\n"]);
 
-  const commands = createAgentSessionCommandService({ logger: silentLogger,
+  const commands = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
     project: {
       readCurrentProject: async () => ({ slug: SLUG, projectRoot: f.root }),
       createSessionStore: async () => f.store,
