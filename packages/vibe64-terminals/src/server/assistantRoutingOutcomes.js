@@ -569,7 +569,7 @@ function createAssistantRoutingOutcomes({
       }
       // A report never starts the plan: a turn that only made it reports on it too (11 Dec 2026, daniela: a Senior chat's
       // new plan, waiting for approval, was taken for Building and stopped as its turn ended). The person's Implement
-      // plan or Resume starts it, or the turn they asked in chat: plan start, or its first built tick.
+      // plan or Resume starts it, or the turn they asked in chat: plan start, whose absence refuses its first built tick.
       state.planInvolved = involvesPlan;
       state.workPlan = involvesPlan ? plan : null;
       state.outcome = {

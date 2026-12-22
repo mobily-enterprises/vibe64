@@ -181,15 +181,39 @@ test("asked only to add an item to a ready plan, the turn's complete is accepted
   assert.match(await barLine(f, false), /^Plan ready: /u);
 });
 
-test("an implementing turn that ticks an item built without plan start starts the plan: its work on the plan starts it", async t => {
+// Only an explicit start builds a plan (23 Dec 2026): a tick that marks an item built on a plan nothing started is
+// refused before it is saved, naming plan start; the turn the person asked in chat to build it (whs2, 11 Dec 2026, which
+// built Plan B without starting it) starts it, and its plan is Building from that first tick, as the backstop had it.
+test("a turn's tick that marks an item built on a plan nothing started is refused, naming plan start; once started it saves", async t => {
   const f = await fixture(t, { mode: "auto" });
   await publishPlanFixture(f.context, notBuilt);
   routed(f, { mode: "junior" });
   await f.service.send("session-1", asked, f.context);
   const { plan, revisions } = await planCommands(f);
+  await assert.rejects(tick(plan, revisions), error => error.code === "vibe64_work_plan_not_started" &&
+    /then run vibe64-helper plan start before any work on it and tick again/u.test(error.message));
+  assert.equal(await readPlanState(f.context), null, "nothing started");
+  assert.match((await readWorkPlan(f.context)).text, /- \[ \] Required-name validation/u, "nothing saved");
+  assert.equal((await plan({ operation: "start" })).ok, true);
   await tick(plan, revisions);
   assert.equal(await runState(f), "working");
   assert.equal(await barLine(f), "Plan: working · 1 of 1 built, 0 proven");
+});
+
+// 23 Dec 2026, the live proof's case 7c: asked only to add an item, a turn ticked another built; the plan stays ready.
+test("a turn asked only to change a ready plan can change it, but its tick that marks an item built is refused", async t => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
+  await publishPlanFixture(f.context, notBuilt);
+  await f.service.send("session-1", { messageId: "request-1", submissionKind: "send",
+    message: "Add an item to the plan: a blank surname is refused." }, f.context);
+  const { plan, revisions } = await planCommands(f);
+  const read = await plan({ operation: "read" });
+  const amended = read.text.replace("  Depends on: none", "  Depends on: none\n- [ ] Blank-surname validation\n  Depends on: none");
+  await plan({ operation: "write", ...await revisions(), text: amended });
+  await assert.rejects(plan({ operation: "write", ...await revisions(), text: amended.replace("- [ ] Required-name", "- [~] Required-name") }),
+    error => error.code === "vibe64_work_plan_not_started");
+  assert.equal(await readPlanState(f.context), null);
+  assert.match(await barLine(f, false), /^Plan ready: /u);
 });
 
 test("a tick on a paused plan leaves it paused: only the person's Resume turns it back on", async t => {

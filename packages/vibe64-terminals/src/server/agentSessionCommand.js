@@ -5,7 +5,7 @@ import {
 } from "@local/vibe64-core/server/projectRequestContext";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { PLAN_STATE_CHANGED, dropsPlanState, manageWorkPlan, readDeepRunStatus, readWorkPlan } from "./assistantWorkPlan.js";
+import { PLAN_STATE_CHANGED, dropsPlanState, manageWorkPlan, readDeepRunStatus, readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { workPlanStep } from "../shared/assistantWorkPlan.js";
 import { deepRunSources } from "./deepRunSources.js";
 import { coverageCommandSource, createAgentCoverageCommand } from "./readCoverage/agentCoverageCommand.js";
@@ -179,6 +179,24 @@ const commandServers = createSessionCommandServers({
 function builtItems(plan) {
   const step = plan?.status === "active" ? workPlanStep(plan) : null;
   return !step ? 0 : step.step === "implementation" ? step.built : step.items;
+}
+
+/**
+ * A write that marks more of an active plan's items built than it has, on a plan nothing started (no record: Plan ready),
+ * refused before anything is saved. A plan the person paused keeps its ticks, and stays paused.
+ * @param {object} context
+ * @param {{ text?: string }} input the write
+ */
+async function refuseUnstartedBuild(context, input) {
+  const plan = await readWorkPlan(context).catch(() => null);
+  if (plan?.status !== "active" || typeof input.text !== "string" || await readPlanState(context).catch(() => null)) return;
+  if (builtItems({ ...plan, text: input.text }) <= builtItems(plan)) return;
+  throw vibe64Error(
+    "This plan is not being built, so a tick that marks an item built was not saved: nothing changed. Build a plan only " +
+      "when the person asked for it (Implement plan, or their words in chat), then run vibe64-helper plan start before " +
+      "any work on it and tick again. Asked only to change the plan, change it and tick nothing built.",
+    "vibe64_work_plan_not_started"
+  );
 }
 
 /**
@@ -615,7 +633,6 @@ function createAgentSessionCommandService({
         refuseUnreadFields(fields, OUTCOME_FIELDS);
         return reportWorkflowOutcome(sessionId, input, { vibe64User: request?.submittedBy || null });
       }
-      const turn = { messageId: request?.messageId, turnId: request?.turnId };
       if (["start", "queue"].includes(operation)) {
         return runningTurnPlan({ startPlan, queuePlan, queuePlanInSession }, sessionId, binding, request, input);
       }
@@ -648,10 +665,13 @@ function createAgentSessionCommandService({
         store.paths(sessionId).sessionRoot,
         request
       );
-      // A turn that ticks an item built is building the plan, so a plan not running is Building from that tick, as plan
-      // start makes it: the backstop for a turn the person asked in chat that did not start it (whs2, 11 Dec 2026: "Plan
-      // ready: 1 of 18 built" while its turn built Plan B).
-      const builtBefore = operation === "write" ? builtItems(await readWorkPlan(context).catch(() => null)) : null;
+      // Only an explicit start builds a plan: Implement plan, Resume, or plan start, which a turn runs when the person
+      // asked in chat to build it. A Senior or Junior turn's tick that marks an item built on a plan nothing started is
+      // refused, naming plan start (23 Dec 2026: a Senior chat asked only to add an item ticked one built, and a
+      // backstop that started the plan from that tick had it Building with no Implement plan). The backstop was for
+      // whs2's turn on 11 Dec ("Plan ready: 1 of 18 built" while it built Plan B the person had approved in chat): such
+      // a turn now hears to run plan start at its first tick, so its plan is Building from then, as the backstop had it.
+      if (operation === "write" && ["senior", "junior"].includes(role)) await refuseUnstartedBuild(context, input);
       if (operation === "complete" && role === "review") await refuseStaleCompletion(context, store, descriptor, sessionId);
       let result;
       try {
@@ -666,13 +686,6 @@ function createAgentSessionCommandService({
       // A new plan's changes start at the session's HEAD now, whatever an earlier plan recorded (E71, 8 Dec 2026: a base
       // from 29 Nov stayed a new plan's after 258 saved commits came in by Update, and its Review read them all); a plan
       // reopened goes on from the base recorded for it, or HEAD where none is.
-      if (builtBefore !== null && builtItems(await readWorkPlan(context).catch(() => null)) > builtBefore) {
-        // A turn that may not start it (a pass) or a plan the person paused leaves it as it is: only their Resume turns a
-        // paused plan back on.
-        await startPlan(sessionId, turn, { vibe64User: request?.submittedBy || null }).catch(error => {
-          if (!String(error?.code || "").startsWith("vibe64_assistant_plan_start_")) throw error;
-        });
-      }
       const runSession = deepRunPlanChange(input) && { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId };
       if (runSession) void followDeepRunPlan({ passRunPages, notePassRunPage, logger }, sessionId, sessionSourcePath(runSession), request);
       if (input.operation === "new") await rememberAfterPlanBase(store, { ...descriptor, sessionId });

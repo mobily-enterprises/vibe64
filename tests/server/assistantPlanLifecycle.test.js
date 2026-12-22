@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 import { promisify } from "node:util";
-import { __testables as assistantWorkPlanTestables, manageWorkPlan, readWorkPlan, readWorkPlanPage, planProgressUpgradeChanges } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { __testables as assistantWorkPlanTestables, manageWorkPlan, readWorkPlan, readWorkPlanPage, planProgressUpgradeChanges, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { parseWorkPlanLines, workPlanScope } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
@@ -352,6 +352,8 @@ test("the installed plan command uses the admitted role, emits live changes and 
   assert.equal(metadata.get("after_plan_base"), startHead, "a new plan records where its changes start, the session's HEAD, which its Review and Deslop reads");
   assert.equal(first.status, "active");
   request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "junior" };
+  // The person's Implement plan started it: only then does Junior's tick mark its items built.
+  await writePlanState(f.context, { on: true, phase: "building" });
   // A forged role is never read: the command refuses the field, and takes the role from the admitted turn.
   await assert.rejects(command("complete", { role: "senior", expectedRevision: first.revision }), /plan complete does not read role: nothing changed/);
   // A whole-document write carries the readThrough of what it was built from: here each answer, which fits one page.

@@ -3660,8 +3660,8 @@ else).
 Whether the chat's request works its plan is the plan's own state's to say
 (`worksPlan`, 11 Dec 2026), never the request's fields: Building, the chat's one
 request is the plan's, however the plan started (Implement plan, Resume, the
-person's message that carried it on, the AI's `plan start` or first built
-tick); Checking, the request that runs the
+person's message that carried it on, or the AI's `plan start`); Checking, the
+request that runs the
 check is (an AI check turn's, or the one the host's check started under), and a
 message beside the host's check is a request of its own. That one reading decides
 whether a message joins the plan, whether Stop, an interruption or a turn's
@@ -3748,15 +3748,23 @@ Building and on, one already running stays as it is, and a paused plan is
 refused (`vibe64_assistant_plan_start_paused`, `PLAN_PAUSED_REFUSAL`: "The
 person paused this plan: only their Resume turns it back on."). Building, the
 chat's request works the plan (`worksPlan`), so Stop, a turn that ends
-unfinished and Pause act on it however it started. The AI's first tick of an
-item as built (a plan write that builds more items than the plan had) starts a
-plan with no record the same way, for a turn that did not run `plan start`; a
-turn that may not start it, or a paused plan, keeps the tick and leaves the
-plan as it is. A report never starts a plan: a turn that only made the plan
-reports on it too (11 Dec 2026, daniela: a Senior chat's new plan, waiting for
-approval, went Building on the report and stopped as the turn ended). So a plan
-runs only once someone starts it: the person's Implement plan, `plan start`, or
-the AI's work on it.
+unfinished and Pause act on it however it started. Only an explicit start
+builds a plan (23 Dec 2026): a Senior or Junior turn's plan write that marks
+more items built than the plan had, on an active plan with no record, is
+refused before anything is saved (`refuseUnstartedBuild` in
+`agentSessionCommand.js`, `vibe64_work_plan_not_started`). The refusal tells
+the AI to build only when the person asked, to run `plan start` and tick
+again, and, asked only to change the plan, to tick nothing built, so the plan
+stays ready (23 Dec 2026: a Senior chat asked only to add an item ticked one
+built, and the backstop that then started the plan from that tick had it
+Building, reviewed and archived with no Implement plan). A turn the person
+asked in chat that forgot `plan start` (whs2's) hears so at its first built
+tick, so its plan is Building from then. A paused plan keeps its ticks and
+stays paused; a pass, a Custom or repair chat tick as before. A report never
+starts a plan: a turn that only made the plan reports on it too (11 Dec 2026,
+daniela: a Senior chat's new plan, waiting for approval, went Building on the
+report and stopped as the turn ended). So a plan runs only once someone starts
+it: the person's Implement plan or Resume, or the AI's `plan start`.
 
 Two decision points read the flag (the gates named after them read it too). (1) A person's
 message arrives (`route()` in `assistantRoutingAdmission.js`): while the plan is

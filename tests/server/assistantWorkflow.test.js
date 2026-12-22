@@ -1026,6 +1026,8 @@ for (const [routed, message] of [[{ mode: "junior" }, "OK make the plan!"], [{ m
 test("in Auto, Junior's Plan content change is saved as Senior's is, and the plan goes on to its Review and Deslop", async t => {
   const f = await fixture(t);
   await f.service.send("session-1", request, f.context);
+  // Asked in chat to execute the plan, the turn starts it (plan start), as its instructions say.
+  assert.equal((await startPlan(f)).ok, true);
   const { plan, revisions } = await planCommands(f);
   const current = await readWorkPlan(f.context);
   const added = "- [x] A requirement the person agreed\n  Checked: by hand — shown on screen only: checked it there\n";

@@ -568,7 +568,11 @@ approval, in an Auto, Senior or Junior chat (that chat's role implements it). Th
 viewer itself has no Implement button. Asking only to change a plan (add an item,
 say) never starts building it: while the plan isn't being built, every step
 Vibe64 sends by itself goes on with your request as you asked it
-(**Continue the request**), never with the plan's items.
+(**Continue the request**), never with the plan's items. Only **Implement plan**,
+**Resume** or the AI's own start, when you asked it in chat to build the plan,
+builds it: Vibe64 refuses the AI's tick that marks an item built on a plan
+nothing started, and tells it to start the plan first, so the plan stays
+**Plan ready** until someone starts it.
 
 ## Loading, errors and Colleague assistance
 

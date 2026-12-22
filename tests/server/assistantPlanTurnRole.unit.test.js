@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { createAgentSessionCommandService } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
-import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { manageWorkPlan, readWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { GENESIS_MASTER_PASS, GENESIS_PASSES } from "../fixtures/genesisPasses.js";
 import { coverItems } from "../fixtures/planItemCoverage.js";
 
@@ -59,7 +59,9 @@ async function planCommand(t, { connected = [], listPasses } = {}) {
     context, plan, write, source,
     // The chat's running request: its turn is working, delivered and accepted unless the fields say otherwise.
     turn: (fields) => { request = { schemaVersion: 8, messageId: "request-1", turnId: "turn-1", status: "working", delivery: "accepted", ...fields }; },
-    planText: async () => (await readWorkPlan(context)).text
+    planText: async () => (await readWorkPlan(context)).text,
+    // The plan Building, as Implement plan or plan start makes it: only then does a tick mark an item built.
+    building: () => writePlanState(context, { on: true, phase: "building" })
   };
 }
 
@@ -69,6 +71,7 @@ test("a conversation turn works on the plan with its chat's role: Senior's in a 
   const f = await planCommand(t);
   // Live: a person in a Senior chat asked "Are you going to do it?"; that turn's ticks were refused as scope changes.
   f.turn({ mode: "senior", resolvedMode: "senior", reason: "conversation", stage: null });
+  await f.building();
   await f.write("write", TICKED);
   assert.match(await f.planText(), /- \[x\] Save the supervisor\n {2}Checked: by hand — [^\n]+\n- \[~\] Prove access restrictions/u, "Senior ticks the plan in a conversation turn");
   await f.write("progress-write", "# Progress\n\nThe supervisor is saved.\n");
@@ -85,6 +88,7 @@ test("a conversation turn works on the plan with its chat's role: Senior's in a 
   f.turn({ mode: "auto", resolvedMode: "junior", reason: "conversation", stage: null });
   await f.write("new", PLAN);
   assert.equal(await f.planText(), `Status: active\n${PLAN}`, "Auto's Junior makes a plan");
+  await f.building();
   await f.write("write", TICKED);
   assert.match(await f.planText(), /- \[x\] Save the supervisor/u);
   // There is no plan handoff to Senior any more.
@@ -94,6 +98,7 @@ test("a conversation turn works on the plan with its chat's role: Senior's in a 
 test("only the plan's Review and Deslop completes a plan through the plan command: Senior's turns and Auto's Senior check of a review Junior did are refused", async t => {
   const f = await planCommand(t);
   f.turn({ mode: "senior", resolvedMode: "senior", reason: "implementation", stage: "implementation", workflow: true });
+  await f.building();
   await f.write("write", PLAN.replace(/- \[ \] (.+)/gu, "- [x] $1\n  Checked: by hand — shown on screen only: checked it there"));
   const complete = async () => {
     const read = await f.plan({ operation: "read" });
