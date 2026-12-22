@@ -5,6 +5,7 @@
     "tests/server/agentPlaywrightCommand.unit.test.js": 90000,
     "tests/server/agentPreviewCommand.unit.test.js": 110000,
     "tests/server/agentSessionSave.integration.test.js": 90000,
+    "tests/server/agentSessionSaveMessage.integration.test.js": { "ms": 90000, "reason": "Split on 23 Dec 2026 from agentSessionSave.integration.test.js, whose bound it keeps: its five tests are real Saves over real Git, each starting about a dozen session work child processes." },
     "tests/server/agentSessionUpdate.integration.test.js": 45000,
     "tests/server/aiTaskRunner.unit.test.js": 85000,
     "tests/server/assistantChangeover.unit.test.js": 20000,

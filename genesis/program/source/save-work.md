@@ -732,7 +732,7 @@ Without either message, each commit is named by the Quick helper as before. The
 main chat's context tells the AI to record one covering all the work since the
 last Save, with `Symptom:`, `Cause:`, `Class:` and `Guard:` for a fix
 (`promptContext.js`). Sources: `tests/server/sessionSaveCommitMessage.unit.test.js`,
-`tests/server/agentSessionSave.integration.test.js` and
+`tests/server/agentSessionSaveMessage.integration.test.js` and
 `tests/server/vibe64ConnectedCopies.unit.test.js`.
 Members can Save when the main chat's current connection is personal-only.
 Repository Save and manual pull-request creation do not require AI access;
