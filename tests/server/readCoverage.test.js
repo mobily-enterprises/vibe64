@@ -111,13 +111,18 @@ test("a full read of a file with CRLF or mixed line ends counts as one with LF d
   const f = await fixture(t);
   await writeFile(path.join(f.source, "gradlew.bat"), "@echo off\r\nset A=1\r\n\r\nexit /b 0\r\n");
   await writeFile(path.join(f.source, "mixed.txt"), "one\r\ntwo\nthree\r\n");
-  await writeFile(path.join(f.source, "shell.bat"), "rem a\r\nrem b\r\n");
+  for (const name of ["cat.bat", "sed.bat", "numbered.bat", "part.bat"]) await writeFile(path.join(f.source, name), "rem a\r\nrem b\r\n");
   await f.read("gradlew.bat");
   await f.read("mixed.txt");
-  await f.bash("cat shell.bat", "rem a\r\nrem b\r\n");
-  const files = byPath(await f.coverage.read({ files: ["gradlew.bat", "mixed.txt", "shell.bat"] }));
-  assert.deepEqual(["gradlew.bat", "mixed.txt", "shell.bat"].map((name) => [files[name].status, files[name].lines, files[name].linesReceived]),
-    [["full", 4, 4], ["full", 3, 3], ["full", 2, 2]]);
+  // The shell prints the CRs.
+  await f.bash("cat cat.bat", "rem a\r\nrem b\r\n");
+  await f.bash("sed -n '1,2p' sed.bat", "rem a\r\nrem b\r\n");
+  await f.bash("cat -n numbered.bat", "     1\trem a\r\n     2\trem b\r\n");
+  await f.bash("cat -n part.bat; echo done", "     1\trem a\r\n     2\trem b\r\ndone\n");
+  const names = ["gradlew.bat", "mixed.txt", "cat.bat", "sed.bat", "numbered.bat", "part.bat"];
+  const files = byPath(await f.coverage.read({ files: names }));
+  assert.deepEqual(names.map((name) => [files[name].status, files[name].lines, files[name].linesReceived]),
+    [["full", 4, 4], ["full", 3, 3], ["full", 2, 2], ["full", 2, 2], ["full", 2, 2], ["full", 2, 2]]);
 });
 
 // A deep run since a commit names changed ranges (`path:start-end`), and a range counts once every line of it was read:

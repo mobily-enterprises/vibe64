@@ -331,7 +331,8 @@ async function provenShellRanges(command, cwd, output) {
   if (!path.isAbsolute(cwd)) return [];
   const read = parseShellRead(command, cwd);
   const rows = read ? await expectedOutput(read) : null;
-  if (!rows || trimEnd(rows.map((row) => row.text).join("\n")) !== trimEnd(output)) return partReads(command, cwd, output);
+  // A printed line ends at LF or CRLF, as a file's does (fileLines): `cat` prints a CRLF file's CRs.
+  if (!rows || trimEnd(rows.map((row) => row.text).join("\n")) !== trimEnd(output.replace(/\r\n/gu, "\n"))) return partReads(command, cwd, output);
   const ranges = rangesOf(rows);
   // An empty file printed whole: nothing to show, everything shown.
   if (!read.loop) {
@@ -357,7 +358,7 @@ async function provenShellRanges(command, cwd, output) {
 async function partReads(command, cwd, output) {
   const tokens = shellTokens(withoutHeredocs(String(command || "")));
   if (!tokens) return [];
-  const got = trimEnd(output).split("\n").map((line) => {
+  const got = trimEnd(output).split(/\r?\n/u).map((line) => {
     const numbered = NUMBERED.exec(line);
     return { text: trimEnd(line), number: numbered ? Number(numbered[1]) : null, line: numbered ? trimEnd(numbered[2]) : null };
   });

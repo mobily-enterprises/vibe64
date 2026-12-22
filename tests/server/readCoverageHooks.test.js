@@ -93,13 +93,16 @@ test("Claude Code: a full Read or cat of a file with CRLF or mixed line ends cou
   });
   assert.equal(await read("gradlew.bat", "@echo off\nset A=1\n\nexit /b 0\n", 5), 1);
   assert.equal(await read("mixed.txt", "one\ntwo\nthree\n", 4), 1);
-  await writeFile(path.join(f.source, "shell.bat"), "rem a\r\nrem b\r\n");
-  assert.equal(await f.record("claude", {
+  const bash = (command, stdout) => f.record("claude", {
     hook_event_name: "PostToolUse", tool_name: "Bash", transcript_path: f.main, cwd: f.source,
-    tool_input: { command: "cat shell.bat" }, tool_response: { stdout: "rem a\r\nrem b\r\n", stderr: "", interrupted: false }
-  }), 1);
-  assert.deepEqual(await f.status({ files: ["gradlew.bat", "mixed.txt", "shell.bat"] }),
-    { "gradlew.bat": "full", "mixed.txt": "full", "shell.bat": "full" });
+    tool_input: { command }, tool_response: { stdout, stderr: "", interrupted: false }
+  });
+  await writeFile(path.join(f.source, "shell.bat"), "rem a\r\nrem b\r\n");
+  await writeFile(path.join(f.source, "numbered.bat"), "rem a\r\nrem b\r\n");
+  assert.equal(await bash("cat shell.bat", "rem a\r\nrem b\r\n"), 1);
+  assert.equal(await bash("cat -n numbered.bat", "     1\trem a\r\n     2\trem b\r\n"), 1);
+  assert.deepEqual(await f.status({ files: ["gradlew.bat", "mixed.txt", "shell.bat", "numbered.bat"] }),
+    { "gradlew.bat": "full", "mixed.txt": "full", "shell.bat": "full", "numbered.bat": "full" });
 });
 
 test("output an engine did not show the model whole, and lines that are not the file's, record nothing", async (t) => {
