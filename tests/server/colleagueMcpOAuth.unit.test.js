@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
@@ -174,4 +174,31 @@ test("access tokens and codes expire", async () => {
   clock += 31 * 24 * 60 * 60 * 1000;
   assert.equal(await store.refresh({ refreshToken: renewed.refreshToken, clientId: client.clientId }), null);
   await store.close();
+});
+
+// 22 Dec 2026: the editor's stop rewrote this unchanged file, flushed, as it closed; on a busy workspace the write took
+// longer than the whole stop's deadline (the Colleague MCP provider still "stopping" at 775 ms of 850, its temporary
+// file left unrenamed). Closing writes only the last use a request deferred.
+test("closing writes the store only when a last use waits to be written", async () => {
+  let clock = Date.parse("2026-12-05T10:00:00Z");
+  const systemRoot = path.join(root, "closing");
+  const opened = createMcpAccessStore({ systemRoot, now: () => clock });
+  const { token } = await opened.createToken(ada, "Laptop");
+  assert.ok(await opened.authenticate(token), "the first use is written at once");
+  await opened.close();
+  const { ino } = await stat(opened.file);
+
+  const unchanged = createMcpAccessStore({ systemRoot, now: () => clock });
+  assert.equal((await unchanged.listFor(ada)).tokens.length, 1);
+  await unchanged.close();
+  assert.equal((await stat(unchanged.file)).ino, ino, "nothing changed, so nothing is written (a write replaces the file)");
+
+  const used = createMcpAccessStore({ systemRoot, now: () => clock });
+  clock += 1000;
+  assert.ok(await used.authenticate(token));
+  clock += 1000;
+  assert.ok(await used.authenticate(token), "a use within the minute waits to be written");
+  await used.close();
+  const saved = JSON.parse(await readFile(used.file, "utf8"));
+  assert.equal(saved.tokens[0].lastUsedAt, new Date(clock).toISOString(), "closing writes the last use that waited");
 });

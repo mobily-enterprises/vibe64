@@ -335,10 +335,16 @@ function createMcpAccessStore({ systemRoot, now = Date.now }) {
       : current.tokens.some(entry => entry.tokenId === access.id);
   }
 
+  /**
+   * Writes only the last use a request deferred (noteUse): every other change was written as it was made. The stop
+   * once rewrote the unchanged file, flushed, and on a busy workspace that outlasted the editor's whole stop (22 Dec
+   * 2026: still stopping at 775 ms of its 850).
+   */
   async function close() {
+    const deferred = Boolean(lastUseTimer);
     clearTimeout(lastUseTimer);
     lastUseTimer = null;
-    if (state) await save();
+    if (deferred) await save();
   }
 
   return Object.freeze({

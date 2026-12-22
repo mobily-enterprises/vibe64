@@ -94,7 +94,9 @@ or the standalone editor's loopback browser), approves or declines through brows
 Colleague turn can run. Codes live a minute, access tokens an hour, refresh tokens thirty days. Clients, grants and
 personal access tokens are kept in `editor-private/connected-agents/access.json` (0600 in a 0700 folder), every token
 only as its SHA-256; each person lists and revokes only their own, and a revocation closes the grant's connections
-at once. A host lets `MCP_PUBLIC_PATHS` through its sign-in gate: those paths carry their own authority.
+at once. Each change is written as it is made; a use is written at once, or within the minute for later uses, and the
+editor's stop writes the file only when such a use still waits (`close` in `mcpAccessStore.js`), never rewriting it
+unchanged inside the stop's deadline. A host lets `MCP_PUBLIC_PATHS` through its sign-in gate: those paths carry their own authority.
 Without a valid token the endpoint answers 401 with `WWW-Authenticate` naming the protected resource metadata, and a
 JSON error; a browser's visit (a GET accepting `text/html`, with no token) gets the same 401 and header with a short
 page instead, saying the address is for AI agents, giving the `claude mcp add` command for this address and linking
