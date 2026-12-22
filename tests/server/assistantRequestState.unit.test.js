@@ -240,10 +240,14 @@ test("a message beside an ended request's turn ends that turn and goes as a new 
   // The person makes the chat Senior; the closed request's turn runs again, until it is interrupted.
   f.metadata.assistant_routing = JSON.stringify({ ...JSON.parse(f.metadata.assistant_routing), mode: "senior" });
   const orphan = f.state().turnId;
-  f.agent.sessionState = async () => (f.interrupts.length ? { turn: { active: false } } : { turn: { active: true, id: orphan } });
+  // Its reply written, it waits on a Monitor it armed again (live, 23 Dec 2026), which would hold any turn open.
+  const monitor = { id: "monitor-2", label: "Monitor: tail -f /dev/null", status: "running" };
+  f.agent.sessionState = async () => (f.interrupts.length ? { turn: { active: false } }
+    : { turn: { active: true, id: orphan, phase: "background", backgroundItems: [monitor] } });
   // The composer sends it as a steer, as it does while the AI works.
   await f.service.send("session-1", { messageId: "m-2", message: "Add items 11 to 13 to the plan.", submissionKind: "steer" }, f.context);
-  assert.equal(f.interrupts.length, 1, "the turn no request owns is ended");
+  assert.equal(f.interrupts.length, 1, "the ended request's turn is ended");
+  assert.deepEqual(f.agent.stoppedBackgroundItems, ["monitor-2"], "with the background task it left, which would hold the new turn open");
   assert.deepEqual([f.state().messageId, f.state().status, f.state().steering?.length || 0], ["m-2", REQUEST_OPEN, 0]);
   assert.deepEqual([f.sends.length, f.sends.at(-1).input.messageId], [2, "m-2"], "a turn of its own");
   assert.equal(f.sends.at(-1).selection.modelId, f.assignments.senior.modelId, "the level shown is the level used");

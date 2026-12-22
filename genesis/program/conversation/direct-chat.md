@@ -6569,7 +6569,9 @@ plan no longer waiting for the answer. After a restart a request whose turn the 
 (`resume`); one whose turn had ended moves nothing. A message is an act that makes a
 request of its own: beside an ended request's turn, its engine woken again by
 a background task's notice (`orphanTurn` in assistantRoutingAdmission.js), it
-never joins that turn as steering of the ended request. It interrupts the turn, waits for it to end (refused, unsent, if
+never joins that turn as steering of the ended request. It stops the background tasks that turn left running (the
+engine keeps a turn open while any runs: live on 23 Dec 2026, a Monitor the turn had armed again held the new
+request's own turn open after its reply), interrupts the turn, waits for it to end (refused, unsent, if
 it outlasts ten seconds) and goes as the chat's new request, at the chat's mode,
 answered in a turn of its own (22 Dec 2026, big mesh: the person's messages
 joined such a turn, its plan writes were judged on the ended request's Junior

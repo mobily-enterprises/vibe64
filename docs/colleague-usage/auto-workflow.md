@@ -227,8 +227,9 @@ check couldn't run**.
 A message you send is always a request of its own, at the chat's mode. If the
 AI is still working in a turn that belongs to no request any more (an earlier
 request ended, and the AI went on to read a background job's result), your
-message stops that turn and starts its own, answered on its own: it never
-joins the earlier, finished request.
+message stops that turn, and any background task it left running (a Monitor
+watching a log, say), and starts its own, answered on its own: it never joins
+the earlier, finished request.
 
 Nothing that stops a step starts it again by itself. A step its AI account
 refuses before anything is sent (the account is signed out in **AI Accounts**,

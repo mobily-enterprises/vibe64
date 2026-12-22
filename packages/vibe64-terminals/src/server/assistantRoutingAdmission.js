@@ -45,6 +45,7 @@ import { personName } from "./assistantRoutingPlanQueue.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { MAIN_CHAT_NOTE_TURN_METADATA_KEY } from "./mainChatNote.js";
+import { stopFinishedTurnBackground } from "./backgroundItemStop.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -394,9 +395,9 @@ function logInterruptFailure(logger, sessionId, error) {
  * again by a background task's notice (22 Dec 2026, big mesh: the person's messages joined such a turn as steering of
  * a request Vibe64 had closed, the AI's plan writes there were judged on that request's Junior role while the chat
  * said Senior, and its replies were refused). A stopped request's turn is Stop's (isStoppedTurn); a turn with no saved
- * request, or an open one's, takes the steer as before. A message never joins such a turn: it ends it, and goes as a
- * new request of its own. Vibe64's own (generated work, `purpose`, and its notes to the chat's AI, which never start a
- * turn) are left as they were.
+ * request, or an open one's, takes the steer as before. A message never joins such a turn: it ends it, with the
+ * background tasks it left running, and goes as a new request of its own. Vibe64's own (generated work, `purpose`,
+ * and its notes to the chat's AI, which never start a turn) are left as they were.
  * @param {{ records: AssistantRoutingRecords, routingState: AssistantRoutingState }} routing
  * @param {{ message: { turnMetadata?: object }, options: { purpose?: string } }} sent the message and its options
  */
@@ -752,6 +753,9 @@ function createAssistantRoutingAdmission({
       const afterStop = orphan || isStoppedRequest(state) && (!native?.turn?.active || isStoppedTurn(state, native));
       if (isStoppedTurn(state, native)) native = await afterStoppedTurn(agent, sessionId, context, state, native);
       if (orphan) {
+        // Its background tasks go with it: the engine keeps a turn open while any runs, so one it left (live, 23 Dec
+        // 2026: a re-armed Monitor) would hold the new request's own turn open long after its reply.
+        await stopFinishedTurnBackground(agent, sessionId, native.turn, context);
         await interrupt(sessionId, context).catch((error) => logInterruptFailure(logger, sessionId, error));
         native = await afterStoppedTurn(agent, sessionId, context, state, native, ORPHAN_TURN_ENDING);
       }
