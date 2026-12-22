@@ -6566,7 +6566,15 @@ a short closing line in the same reply still leaves the question open), and a
 later word of the AI's in that turn its engine started again, none of which
 asks again, or its report there, moves the request on (`pastQuestion`), its plan
 no longer waiting for the answer. After a restart a request whose turn the restart cut goes on once
-(`resume`); one whose turn had ended moves nothing. `assistantRequestState.unit.test.js`
+(`resume`); one whose turn had ended moves nothing. A message is an act that makes a
+request of its own: beside an ended request's turn, its engine woken again by
+a background task's notice (`orphanTurn` in assistantRoutingAdmission.js), it
+never joins that turn as steering of the ended request. It interrupts the turn, waits for it to end (refused, unsent, if
+it outlasts ten seconds) and goes as the chat's new request, at the chat's mode,
+answered in a turn of its own (22 Dec 2026, big mesh: the person's messages
+joined such a turn, its plan writes were judged on the ended request's Junior
+role while the chat said Senior, and its replies were refused). Vibe64's own
+notes and generated work steer it as before. `assistantRequestState.unit.test.js`
 walks every row through the real routing and fails when routing code writes a
 state outside the table.
 

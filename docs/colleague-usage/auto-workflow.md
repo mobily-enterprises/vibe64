@@ -215,6 +215,12 @@ next message goes on too. Nothing retries it by itself, and the chat never
 says **Waiting for you** for it. A failed or interrupted turn's red entry in
 the chat says what ended it.
 
+A message you send is always a request of its own, at the chat's mode. If the
+AI is still working in a turn that belongs to no request any more (an earlier
+request ended, and the AI went on to read a background job's result), your
+message stops that turn and starts its own, answered on its own: it never
+joins the earlier, finished request.
+
 Nothing that stops a step starts it again by itself. A step its AI account
 refuses before anything is sent (the account is signed out in **AI Accounts**,
 say), a step another turn or message came before, or a turn an interruption

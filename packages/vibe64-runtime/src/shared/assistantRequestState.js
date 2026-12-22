@@ -18,7 +18,12 @@ const REQUEST_STATES = Object.freeze([REQUEST_OPEN, REQUEST_ENDED]);
 
 /** Every move of a request's state: who makes it, the state it leaves, and when. */
 const REQUEST_MOVES = Object.freeze({
-  admit: { by: "person", to: REQUEST_OPEN, when: "a message is admitted as a new request (Implement plan, Resume and a queued plan's start too)" },
+  admit: {
+    by: "person",
+    to: REQUEST_OPEN,
+    when: "a message is admitted as a new request (Implement plan, Resume and a queued plan's start too); beside an ended " +
+      "request's turn the engine woke again, the message ends that turn first and never steers it"
+  },
   send: { by: "vibe64", to: REQUEST_OPEN, when: "its message is on its way to the AI, or the AI accepted it" },
   nextStep: { by: "vibe64", to: REQUEST_OPEN, when: "the AI's reported outcome, or its plan handoff, starts the request's next turn" },
   continue: { by: "person", to: REQUEST_OPEN, when: "Continue sends the request's step again, or Check delivery finds it arrived" },

@@ -86,17 +86,24 @@ test("a steer sent while a Save holds the lock, which the engine started as its 
   await assertPlanGoesOn(f);
 });
 
-test("a request its replaced turn's end already settled takes the steer's own turn as well", async (t) => {
+// A message is a request of its own (22 Dec 2026, case 7): beside a turn no open request owns, it ends that turn and
+// goes as the chat's new request, never as steering of a request that ended (until then, the ended request took the
+// steer's turn as its own).
+test("a steer beside the turn of a request that already ended ends that turn and goes as a new request, which carries the plan on", async (t) => {
   const f = await implementing(t);
-  // turn-1's end, interrupted with nothing to say, is decided between the steer's admission, which saw turn-1
-  // running, and its dispatch.
   await f.service.afterTurn("session-1", end("turn-1", "interrupted"), f.context);
   assert.deepEqual([f.state().status, f.state().delivery, f.state().error],
     ["complete", "accepted", "The implementation turn interrupted. Send a message to go on."]);
-  f.deliverNextAs({ deliveryMode: "new_turn" });
+  // The engine still reports turn-1 running until it is interrupted.
+  f.agent.sessionState = async () => (f.interrupts.length ? { turn: { active: false } } : { turn: { active: true, id: "turn-1" } });
   await f.service.send("session-1", steer, f.context);
-  f.agent.sessionState = running("turn-2");
-  await assertPlanGoesOn(f);
+  assert.equal(f.interrupts.length, 1);
+  assert.deepEqual([f.state().messageId, f.state().status, f.state().delivery, f.state().turnId, f.state().error],
+    [steer.messageId, "working", "accepted", "turn-2", undefined]);
+  await reportOutcome(f, "continue", { involved: true });
+  f.agent.sessionState = idle;
+  await f.service.afterTurn("session-1", end("turn-2"), f.context);
+  assert.deepEqual([f.sends.length, f.sends[2].input.displayMessage], [3, "Continue implementation."], "the plan's next turn");
 });
 
 test("a request the person stopped while the steer was sent stays stopped when the steer starts its own turn", async (t) => {

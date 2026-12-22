@@ -223,6 +223,47 @@ test("a restart after the request's turn ended resumes nothing; only the turn it
   assert.equal(f.sends.length, 1, "nothing is resumed");
 });
 
+// 22 Dec 2026, big mesh, a Senior chat: a request Vibe64 had closed kept its engine's turn alive (a background job's
+// notice woke it again), and every message the person sent joined that turn as steering of the closed request: the AI's
+// plan writes were judged on its Junior role while the chat said Senior, and its replies were refused. A message is an
+// act that makes a request of its own, at the chat's mode: a turn no open request owns is ended first.
+test("a message beside a turn no open request owns ends that turn and goes as a new request of its own, at the chat's mode", async (t) => {
+  const f = await fixture(t, { mode: "junior" }, { readyPlan: false });
+  await f.service.send("session-1", { messageId: "request-1", message: "What does the form check?", submissionKind: "send" }, f.context);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(f.state().status, REQUEST_ENDED);
+  // The person makes the chat Senior; the closed request's turn runs again, until it is interrupted.
+  f.metadata.assistant_routing = JSON.stringify({ ...JSON.parse(f.metadata.assistant_routing), mode: "senior" });
+  const orphan = f.state().turnId;
+  f.agent.sessionState = async () => (f.interrupts.length ? { turn: { active: false } } : { turn: { active: true, id: orphan } });
+  // The composer sends it as a steer, as it does while the AI works.
+  await f.service.send("session-1", { messageId: "m-2", message: "Add items 11 to 13 to the plan.", submissionKind: "steer" }, f.context);
+  assert.equal(f.interrupts.length, 1, "the turn no request owns is ended");
+  assert.deepEqual([f.state().messageId, f.state().status, f.state().steering?.length || 0], ["m-2", REQUEST_OPEN, 0]);
+  assert.deepEqual([f.sends.length, f.sends.at(-1).input.messageId], [2, "m-2"], "a turn of its own");
+  assert.equal(f.sends.at(-1).selection.modelId, f.assignments.senior.modelId, "the level shown is the level used");
+  assert.equal(assistantPlanRole(f.state()), "senior", "its plan acts are judged as Senior");
+  // Its turn's own end: an ordinary reply, nothing left pending.
+  f.agent.sessionState = idle;
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual([f.state().status, f.state().delivery], [REQUEST_ENDED, "accepted"]);
+});
+
+test("a turn its open request owns still takes the person's steer, and Vibe64's own note never ends a turn", async (t) => {
+  const f = await building(t);
+  f.agent.sessionState = turnRuns("turn-1");
+  await f.service.send("session-1", { messageId: "steer-1", message: "Also the surname.", submissionKind: "steer" }, f.context);
+  assert.deepEqual([f.interrupts.length, f.state().messageId, f.state().steering.map(({ messageId }) => messageId)], [0, "request-1", ["steer-1"]]);
+  // Ended, its turn woken again: a note from Vibe64 (generated work) still steers it, ending nothing.
+  const g = await fixture(t, { mode: "senior" }, { readyPlan: false });
+  await g.service.send("session-1", { messageId: "request-1", message: "What does the form check?", submissionKind: "send" }, g.context);
+  await g.service.afterTurn("session-1", end(g.state()), g.context);
+  g.agent.sessionState = turnRuns(g.state().turnId);
+  await g.service.send("session-1", { messageId: "note-1", message: "Vibe64 updated the source.", submissionKind: "steer",
+    turnMetadata: { vibe64Note: true } }, { ...g.context, purpose: "junior" });
+  assert.equal(g.interrupts.length, 0);
+});
+
 // The guard: the request's state is written only by moveRequest, by a row of the table.
 const GUARDED = [
   "packages/vibe64-runtime/src/shared/assistantRouting.js",

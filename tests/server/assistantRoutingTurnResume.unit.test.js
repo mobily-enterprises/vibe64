@@ -413,15 +413,15 @@ async function steeredAfterRestart(t) {
   assert.equal(f.sends.length, 1, "nothing is sent");
   assert.equal(await runState(f), "working", "the plan does not stop");
   assert.deepEqual([f.state().status, f.state().delivery], ["complete", "pending"], f.state().error);
-  // The message's own admission: it steered the turn it saw running, and the engine started it as a turn of its own.
+  // The message's own admission, steered: the request it would join had ended, so the turn running is no open
+  // request's (22 Dec 2026, case 7). It ends that turn and goes as the chat's new request, which carries the plan on.
   f.rejectAdmission(null);
-  f.agent.sessionState = turnRunning("turn-1");
-  f.deliverNextAs({ deliveryMode: "new_turn" });
+  f.agent.sessionState = async () => (f.interrupts.length ? { turn: { active: false } } : { turn: { active: true, id: "turn-1" } });
   await routing.send("session-1", { messageId: "steer-1", message: "How far did it get?", submissionKind: "steer" }, f.context);
   const state = f.state();
-  assert.deepEqual([state.status, state.delivery, state.turnId, state.error, state.followup],
-    ["working", "accepted", "turn-2", undefined, undefined], "the message's turn is the plan's turn now");
-  assert.deepEqual(state.steering.map(({ messageId }) => messageId), ["steer-1"]);
+  assert.equal(f.interrupts.length, 1);
+  assert.deepEqual([state.messageId, state.status, state.delivery, state.turnId, state.error],
+    ["steer-1", "working", "accepted", "turn-2", undefined], "the message's turn is the plan's turn now");
   f.agent.sessionState = turnRunning("turn-2");
   return { f, run, routing };
 }

@@ -44,6 +44,7 @@ import { continuable, createAssistantRoutingContinue } from "./assistantRoutingC
 import { personName } from "./assistantRoutingPlanQueue.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
+import { MAIN_CHAT_NOTE_TURN_METADATA_KEY } from "./mainChatNote.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -378,20 +379,56 @@ async function answerJoined({ exclusive, records, agent, send, logger, isClosing
 const joinsRequest = async (context, request, input) => request?.workflow === true ||
   !fromAnotherSession(input) && (await readPlanState(context).catch(() => null))?.on === true && await worksPlan(context, request);
 
+function logInterruptFailure(logger, sessionId, error) {
+  logOperationalEvent(logger, "warn", {
+    component: "vibe64.assistant_routing",
+    event: "vibe64.assistant_routing.interrupt_failed",
+    sessionId: sessionId,
+    code: error?.code,
+    error: error?.message
+  }, "Stopping a cancelled message's turn failed; the cancel stays recorded.");
+}
+
+/**
+ * Whether the engine runs a turn for a request that has ended, in Main chat with no goal holding it: its engine woken
+ * again by a background task's notice (22 Dec 2026, big mesh: the person's messages joined such a turn as steering of
+ * a request Vibe64 had closed, the AI's plan writes there were judged on that request's Junior role while the chat
+ * said Senior, and its replies were refused). A stopped request's turn is Stop's (isStoppedTurn); a turn with no saved
+ * request, or an open one's, takes the steer as before. A message never joins such a turn: it ends it, and goes as a
+ * new request of its own. Vibe64's own (generated work, `purpose`, and its notes to the chat's AI, which never start a
+ * turn) are left as they were.
+ * @param {{ records: AssistantRoutingRecords, routingState: AssistantRoutingState }} routing
+ * @param {{ message: { turnMetadata?: object }, options: { purpose?: string } }} sent the message and its options
+ */
+async function orphanTurn({ records, routingState }, sessionId, context, state, native, { message, options }) {
+  if (!routingState.allowAuto || native?.turn?.active !== true || !state || requestIsOpen(state) ||
+      isStoppedTurn(state, native) || options?.purpose || message?.turnMetadata?.[MAIN_CHAT_NOTE_TURN_METADATA_KEY]) return false;
+  return !assistantGoalIsActive((await records.currentGoal(sessionId, context)).goal);
+}
+
+// The wait for an ended request's turn to end, once the message interrupted it (orphanTurn).
+const ORPHAN_TURN_ENDING = Object.freeze({
+  ending: (_state, native) => Boolean(native?.turn?.active),
+  words: "The AI's earlier turn is still ending. Send your message again once it has stopped."
+});
+
+// The wait for a turn the person stopped to end (afterStoppedTurn's default).
+const STOPPED_TURN_ENDING = Object.freeze({
+  ending: isStoppedTurn,
+  words: "The turn you stopped is still ending. Send your message again once it has stopped."
+});
+
 /**
  * Stop ends the turn: the next message is a new request, which Router routes afresh. Sent while the stopped turn is
  * still ending, it waits for that turn to end rather than join it, and is refused, unsent, if it outlasts the wait.
  * @param {SessionAgentManager} agent
  */
-async function afterStoppedTurn(agent, sessionId, context, state, native) {
+async function afterStoppedTurn(agent, sessionId, context, state, native, { ending, words } = STOPPED_TURN_ENDING) {
   const deadline = Date.now() + STOPPED_TURN_WAIT_MS;
   let current = native;
-  while (isStoppedTurn(state, current)) {
+  while (ending(state, current)) {
     if (Date.now() >= deadline) {
-      throw Object.assign(failure(
-        "The turn you stopped is still ending. Send your message again once it has stopped.",
-        "vibe64_assistant_routing_stopped_turn_ending"
-      ), { delivery: "not-sent" });
+      throw Object.assign(failure(words, "vibe64_assistant_routing_stopped_turn_ending"), { delivery: "not-sent" });
     }
     await new Promise(resolve => setTimeout(resolve, STOPPED_TURN_POLL_MS));
     current = await agent.sessionState(sessionId, context);
@@ -552,11 +589,13 @@ function createAssistantRoutingAdmission({
       throw notSent("Routing cancelled. Your message was not sent.", "vibe64_assistant_routing_cancelled");
     }
     const steered = await read(store, sessionId);
-    // A turn the person stopped takes no steering; the ordinary admission routes the message once it ends.
+    const sent = { message: input, options };
+    // A turn the person stopped, or an ended request's, takes no steering; the ordinary admission routes it.
     if (isStoppedTurn(steered, native)) return null;
+    if (await orphanTurn({ records, routingState }, sessionId, context, steered, native, sent)) return null;
     const result = await dispatch(sessionId, input, context);
     if (result?.delivered === true && records.isCancelling(sessionId, context, input.messageId)) {
-      await interrupt(sessionId, context).catch((error) => logInterruptFailure(sessionId, error));
+      await interrupt(sessionId, context).catch((error) => logInterruptFailure(logger, sessionId, error));
     }
     let persisted = null;
     if (result?.delivered === true && await joinsRequest(context, steered, input)) {
@@ -571,16 +610,6 @@ function createAssistantRoutingAdmission({
     }
     if (persisted) await records.announce(context, persisted);
     return result;
-  }
-
-  function logInterruptFailure(sessionId, error) {
-    logOperationalEvent(logger, "warn", {
-      component: "vibe64.assistant_routing",
-      event: "vibe64.assistant_routing.interrupt_failed",
-      sessionId: sessionId,
-      code: error?.code,
-      error: error?.message
-    }, "Stopping a cancelled message's turn failed; the cancel stays recorded.");
   }
 
   async function send(sessionId, input, options) {
@@ -718,9 +747,14 @@ function createAssistantRoutingAdmission({
       let native = await agent.sessionState(sessionId, context);
       records.mark(input.messageId, "native-state");
       // Stop ends the turn: the next message is a new request, also when the composer sent it as a steer of the
-      // stopped turn, which it never joins.
-      const afterStop = isStoppedRequest(state) && (!native?.turn?.active || isStoppedTurn(state, native));
+      // stopped turn, which it never joins. An ended request's turn the message ends the same way (orphanTurn).
+      const orphan = await orphanTurn({ records, routingState }, sessionId, context, state, native, { message: input, options });
+      const afterStop = orphan || isStoppedRequest(state) && (!native?.turn?.active || isStoppedTurn(state, native));
       if (isStoppedTurn(state, native)) native = await afterStoppedTurn(agent, sessionId, context, state, native);
+      if (orphan) {
+        await interrupt(sessionId, context).catch((error) => logInterruptFailure(logger, sessionId, error));
+        native = await afterStoppedTurn(agent, sessionId, context, state, native, ORPHAN_TURN_ENDING);
+      }
       // Steering keeps the running model and its instructions. It never goes
       // through the classifier, including while a review turn is running.
       if (native?.turn?.active) {
@@ -999,7 +1033,7 @@ function createAssistantRoutingAdmission({
         records.mark(input.messageId, "dispatched");
         // A Cancel that arrived during dispatch stops the turn this message started.
         if (result?.delivered === true && records.isCancelling(sessionId, current, input.messageId)) {
-          await interrupt(sessionId, current).catch((error) => logInterruptFailure(sessionId, error));
+          await interrupt(sessionId, current).catch((error) => logInterruptFailure(logger, sessionId, error));
         }
         if (result?.delivered === true && task.steeringRequestId) {
           const persisted = await read(current.runtime.store, sessionId);
