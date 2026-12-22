@@ -92,10 +92,9 @@ test("a finish report while an item is still - [ ] is refused in every mode, and
       assert.match(error.message, /1 of 3 built, 0 proven\. Still - \[ \]: item 2, “Replies join”, and item 3, “Old messages”\. Built, not yet proven: item 1, “Store threads”\./u);
       return true;
     });
-    // complete is the finish report only from a Senior implementing its plan; Auto's Junior and a Junior chat never complete.
-    const completeCode = { senior: "vibe64_assistant_workflow_plan_items_open", auto: "vibe64_assistant_workflow_completion_senior_only",
-      junior: "vibe64_assistant_workflow_plan_handoff_required" }[mode];
-    await assert.rejects(reportOutcome(f, "complete", { involved: true }), { code: completeCode }, `${mode} complete`);
+    // complete is the finish report from any turn implementing its plan, at any level (the owner, 22 Dec 2026), and is
+    // refused the same way while an item is open.
+    await assert.rejects(reportOutcome(f, "complete", { involved: true }), { code: "vibe64_assistant_workflow_plan_items_open" }, `${mode} complete`);
     await f.service.afterTurn("session-1", end(f.state()), f.context);
     assert.equal(f.sends.length, 1, `${mode}: nothing starts after a refused report`);
   }
@@ -105,7 +104,7 @@ test("a Junior chat's finished plan goes to the Review and Deslop on Senior, and
   const f = await fixture(t, { mode: "junior" }, { readyPlan: false });
   await publishPlanFixture(f.context, planWith());
   await f.service.send("session-1", request, f.context);
-  await assert.rejects(completePlan(f, "junior"), /Only Senior/u);
+  await assert.rejects(completePlan(f, "junior"), { code: "vibe64_work_plan_review_completes" });
   await assert.rejects(completePlan(f, "senior"), { code: "vibe64_work_plan_review_completes" });
   await finish(f, "handoff");
   assert.deepEqual([f.state().stage, f.state().planReview, f.sends.length], ["review", true, 2]);

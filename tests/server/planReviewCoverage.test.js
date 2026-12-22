@@ -110,10 +110,8 @@ test("the plan's Review and Deslop is told to write the Item coverage line for e
 });
 
 test("plan-writing guidance asks for one checkable behaviour per item and tests of stored data shaped as earlier releases stored it", () => {
-  for (const role of ["senior", "junior", "review"]) {
-    const guidance = workPlanInstructions(role);
-    assert.ok(guidance.includes("Give each item one behaviour a test can check whole; split an item whose parts need different tests."), role);
-    assert.ok(guidance.includes("A test of code that reads stored records or definitions includes ones shaped as earlier releases stored them " +
-      "(older labels, missing newer fields)."), role);
-  }
+  const guidance = workPlanInstructions();
+  assert.ok(guidance.includes("Give each item one behaviour a test can check whole; split an item whose parts need different tests."));
+  assert.ok(guidance.includes("A test of code that reads stored records or definitions includes ones shaped as earlier releases stored them " +
+    "(older labels, missing newer fields)."));
 });

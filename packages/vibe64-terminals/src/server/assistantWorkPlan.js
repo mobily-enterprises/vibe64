@@ -754,19 +754,27 @@ function refuseUnreadInput(input) {
   }
 }
 
+// The roles that make, change, reopen and archive a plan: a Main chat turn at either level, the plan's Review and Deslop,
+// and Vibe64's start of a queued plan.
+const PLAN_WRITERS = Object.freeze(["senior", "junior", "review", "queue"]);
+const READ_ONLY_PLAN = "This turn can update checklist ticks, State and Checked lines and Progress, but can't make, reopen or " +
+  "archive a plan or change its scope.";
+
 /**
- * The helper derives role from the admitted turn, never from command payloads. Junior may change the ticks and
- * Progress; Senior may change the plan's scope, create, reopen and archive it; only the plan's Review and Deslop
- * ("review") completes it. With `sourceState`, the AI's change records the session's source as it is now as the plan's
- * mark (MARKING_OPERATIONS); a plan replaced or archived drops it. With `agent` (the agent's plan command), a change
- * must prove what refuseUnprovenAgentWrite checks. With `deepRun` (the session's source and transcripts), a deep run's
- * plan passes its gate (gateDeepRunChange): its parts cover its inventory, and a part is ticked only once read in full.
+ * The helper derives role from the admitted turn, never from command payloads. A Main chat turn, Senior's or Junior's
+ * alike (the owner, 22 Dec 2026: a level is only a choice of model), makes, changes, reopens and archives the plan; only
+ * the plan's Review and Deslop ("review") completes it. Any other turn (a pass, a Custom or repair chat, one with no
+ * running request) changes only ticks, State and Checked lines and Progress. With `sourceState`, the AI's change
+ * records the session's source as it is now as the plan's mark (MARKING_OPERATIONS); a plan replaced or archived drops
+ * it. With `agent` (the agent's plan command), a change must prove what refuseUnprovenAgentWrite checks. With
+ * `deepRun` (the session's source and transcripts), a deep run's plan passes its gate (gateDeepRunChange): its parts
+ * cover its inventory, and a part is ticked only once read in full.
  * Vibe64's start of the next queued plan ("queue", assistantRoutingPlanQueue.js) only makes that plan current with new,
  * while no plan is active, its Progress starting with `queuedProgress` (who queued it, when, and from where), and, for
  * a plan another session queued, `queuedOrigin` kept beside it (queuedOriginPath).
  * @param {object} context
  * @param {object} input
- * @param {string} role senior, review, junior, user or queue
+ * @param {string} role a writer (PLAN_WRITERS), user (the person's archive and reopen), or another turn's (ticks and Progress)
  * @param {{ sourceState?: () => Promise<object | null>, agent?: boolean,
  *   deepRun?: () => Promise<import("./deepRunCoverage.js").DeepRunSources>, queuedProgress?: string,
  *   queuedOrigin?: { id: string, title: string, from: import("./workPlanQueue.js").QueueOrigin } | null }} [options]
@@ -802,16 +810,10 @@ async function manageWorkPlan(context, input, role, {
       throw planError("Unknown plan operation.", "vibe64_work_plan_operation_unknown");
     }
     // Every turn of the AI updates ticks, State lines and Progress (the owner, 25 Nov 2026: no turn is ever refused a
-    // tick); only Senior changes the scope below, or makes, reopens or archives a plan.
-    const canEdit = ["senior", "review", "queue"].includes(role) ||
-      ((agent || role === "junior") && ["write", "progress-write"].includes(operation)) ||
+    // tick); only a writer (PLAN_WRITERS) changes the scope below, or makes, reopens or archives a plan.
+    const canEdit = PLAN_WRITERS.includes(role) || (agent && ["write", "progress-write"].includes(operation)) ||
       (role === "user" && (operation === "archive" || (operation === "reopen" && Boolean(archiveId))));
-    if (!canEdit) {
-      throw planError(
-        "Only Senior can change the scope, create, reopen or archive a plan. Junior can update checklist ticks and Progress.",
-        "vibe64_work_plan_senior_required"
-      );
-    }
+    if (!canEdit) throw planError(READ_ONLY_PLAN, "vibe64_work_plan_read_only");
     refuseUnreadInput(input);
     if (operation === "complete" && role !== "review") {
       throw planError(
@@ -837,7 +839,7 @@ async function manageWorkPlan(context, input, role, {
     if (!current && expectedRevision) throw planError("There is no current plan at that revision.", "vibe64_work_plan_revision_missing");
     if (["write", "progress-write", "complete", "archive"].includes(operation) && !current) throw planError("There is no current plan.", "vibe64_work_plan_missing");
     if (["write", "progress-write"].includes(operation) && current.status !== "active") {
-      throw planError("The plan is completed. Senior must explicitly reopen it before changes.", "vibe64_work_plan_completed");
+      throw planError("The plan is completed: explicitly reopen it before changes.", "vibe64_work_plan_completed");
     }
     let next;
     let progressText = operation === "new" ? (role === "queue" && queuedProgress) || "# Progress\n\n" : current?.progressText ?? null;
@@ -853,14 +855,8 @@ async function manageWorkPlan(context, input, role, {
           const deepRunParts = parts.request ? parts.parts.map((part) => part.item + 1) : [];
           refuseUnprovenTicks(operation === "write" ? current.text : "", next, passed, deepRunParts);
         }
-        if (!["senior", "review", "queue"].includes(role)) {
-          const scopes = [current.text, next].map((text) => workPlanScope(text));
-          if (scopes[0] !== scopes[1]) {
-            throw planError(
-              "Only Senior can change Plan content. Junior may change existing checklist ticks (- [ ], - [~] or - [x]) and items' State and Checked lines only; record evidence in Progress.",
-              "vibe64_work_plan_content_senior_only"
-            );
-          }
+        if (!PLAN_WRITERS.includes(role) && workPlanScope(current.text) !== workPlanScope(next)) {
+          throw planError(READ_ONLY_PLAN, "vibe64_work_plan_read_only");
         }
         break;
       }
@@ -870,7 +866,7 @@ async function manageWorkPlan(context, input, role, {
         if (Buffer.byteLength(progressText) > PLAN_LIMIT) throw planError("Progress is too large.", "vibe64_work_plan_progress_too_large");
         break;
       case "complete": {
-        if (!current.total) throw planError("A plan needs acceptance requirements before Senior can complete it.", "vibe64_work_plan_requirements_missing");
+        if (!current.total) throw planError("A plan needs acceptance requirements before it can be completed.", "vibe64_work_plan_requirements_missing");
         const unproven = parseWorkPlanLines(current.text).filter((item) => item.checked === false);
         if (unproven.length) throw unprovenItemsError(unproven);
         refuseUncoveredItems(current);

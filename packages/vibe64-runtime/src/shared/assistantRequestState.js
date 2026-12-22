@@ -25,7 +25,7 @@ const REQUEST_MOVES = Object.freeze({
       "request's turn the engine woke again, the message ends that turn first and never steers it"
   },
   send: { by: "vibe64", to: REQUEST_OPEN, when: "its message is on its way to the AI, or the AI accepted it" },
-  nextStep: { by: "vibe64", to: REQUEST_OPEN, when: "the AI's reported outcome, or its plan handoff, starts the request's next turn" },
+  nextStep: { by: "vibe64", to: REQUEST_OPEN, when: "the AI's reported outcome, or its act handoff, starts the request's next turn" },
   continue: { by: "person", to: REQUEST_OPEN, when: "Continue sends the request's step again, or Check delivery finds it arrived" },
   resume: { by: "vibe64", to: REQUEST_OPEN, when: "a restart that keeps the state cut the request's turn: it goes on once" },
   steer: { by: "person", to: REQUEST_OPEN, when: "a steer its engine started as a turn of its own carries the request on" },
@@ -66,11 +66,11 @@ const requestIsOpen = (request) => request?.status === REQUEST_OPEN && request.s
 
 /**
  * Whether the request's turn decided its step before it ended: it reported its outcome, handed the request on to the
- * turn that may do it (a plan change to Senior, an action to an implementation turn), or queued a plan that became
- * current at once, whose first turn starts as it ends (queuedStart).
+ * turn that may do it (an action to an implementation turn), or queued a plan that became current at once, whose first
+ * turn starts as it ends (queuedStart).
  * @param {object | null | undefined} request the saved routing request
  */
-const decidedStep = (request) => Boolean(request) && [request.outcome, request.planHandoff, request.actHandoff, request.queuedStart]
+const decidedStep = (request) => Boolean(request) && [request.outcome, request.actHandoff, request.queuedStart]
   .some((decided) => Boolean(decided) && decided.turnId === request.turnId);
 
 /**

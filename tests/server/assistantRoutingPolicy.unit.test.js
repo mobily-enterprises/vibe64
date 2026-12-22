@@ -351,12 +351,12 @@ test("a turn that may only answer or plan never refuses an action it was asked f
   for (const mode of ["junior", "senior"]) {
     const conversation = assistantModePrompt(mode, text, { intent: "conversation" });
     // It still changes nothing itself.
-    assert.match(conversation, /Do not change a plan's status, edit application files, run state-changing operations, or delegate implementation yourself\./u);
+    assert.match(conversation, /Do not edit application files, run state-changing operations, or delegate implementation yourself\./u);
     assert.match(conversation, /If the request in fact asks you to act \(it accepts your own offer or recommendation to act, such as yes, go ahead, do it or a numbered answer choosing it, or it authorises or asks for an action this turn may not take, such as changing files, opening an issue, pushing, sending or saving\), do nothing yourself: run vibe64-helper plan act and end your turn with one short line saying the work starts now\./u);
     assert.match(conversation, /Vibe64 then continues this request in a turn that may act, without the person asking again; never refuse it, and never tell the person to do it themselves or to ask again\./u);
     assert.match(conversation, /A question, or a reply that does not clearly accept an offer, is answered here\./u);
-    // The plan handoff stays as it was.
-    assert.match(conversation, /in fact asks to make, change, extend, reopen or archive a plan, write nothing: run vibe64-helper plan handoff/u);
+    // A plan change it was asked for is its own to make (the owner, 22 Dec 2026: there is no plan handoff to Senior).
+    assert.match(conversation, /in fact asks to make, change, extend, reopen or archive a plan, make that change yourself through vibe64-helper plan/u);
     assert.ok(conversation.endsWith(text));
   }
   const planning = assistantModePrompt("senior", text, { intent: "planning", planInstructions: "Auto planning instructions" });
@@ -475,11 +475,10 @@ test("task intent sets permissions independently of the selected role", () => {
   assert.match(assistantModePrompt("senior", text, { intent: "planning", planInstructions: "Auto planning instructions" }), /Do not change application files/);
   assert.match(assistantModePrompt("senior", text), /You may edit application files when requested/);
   const conversation = assistantModePrompt("senior", text, { intent: "conversation" });
-  assert.match(conversation, /Do not change a plan's status, edit application files/);
+  assert.match(conversation, /Do not edit application files/);
   assert.match(conversation, /run vibe64-helper plan act and end your turn/u, "a request to act is handed on, never refused");
-  // Router may misread a plan request as an answer: the turn writes nothing and hands it to Senior's planning turn.
-  assert.match(conversation, /in fact asks to make, change, extend, reopen or archive a plan, write nothing: run vibe64-helper plan handoff and end your turn/);
-  assert.match(conversation, /Senior's planning turn, which writes the plan from the request and the conversation; never ask the person to switch modes/);
+  // Router may misread a plan request as an answer: the turn makes the plan change itself, at either level.
+  assert.match(conversation, /in fact asks to make, change, extend, reopen or archive a plan, make that change yourself through vibe64-helper plan; never ask the person to switch modes/);
   assert.doesNotMatch(conversation, /draft/u);
   assert.match(conversation, /vibe64-helper plan read or history/);
   assert.doesNotMatch(conversation, /Auto's planning stage|You may edit application files|Do not read or update/);
@@ -1160,8 +1159,8 @@ test("the AI's plan texts promise the final check only while the chat runs the f
   const builders = {
     implementation: (options) => assistantWorkflowInstructions({ mode: "auto", stage: "implementation", workflow: true }, { autoSave: true, ...options }),
     review: (options) => assistantPlanReviewMessage({ review: "Review the changes.", deslop: "Deslop the changes.", ...options }),
-    junior: (options) => workPlanInstructions("junior", { auto: true, ...options }),
-    senior: (options) => workPlanInstructions("senior", { autoOutcome: true, auto: true, ...options })
+    junior: (options) => workPlanInstructions(options),
+    senior: (options) => workPlanInstructions({ autoOutcome: true, ...options })
   };
   for (const [name, build] of Object.entries(builders)) {
     const on = build({ fullTestSuite: true });
@@ -1215,11 +1214,9 @@ test("the plan's Review and Deslop verifies every item, deslops the plan's chang
 });
 
 test("no plan instruction or tool description says the final check stops at its first failing part: every part runs until 20 tests have failed", () => {
-  for (const role of ["senior", "junior"]) {
-    const text = workPlanInstructions(role, { autoOutcome: true, auto: true });
-    assert.doesNotMatch(text, /first (?:failing )?part/u);
-    assert.match(text, /every part, stopping early only once 20 tests have failed/u);
-  }
+  const text = workPlanInstructions({ autoOutcome: true });
+  assert.doesNotMatch(text, /first (?:failing )?part/u);
+  assert.match(text, /every part, stopping early only once 20 tests have failed/u);
   const contracts = readFileSync(new URL("../../packages/vibe64-sessions/src/server/assistantContracts.js", import.meta.url), "utf8");
   assert.doesNotMatch(contracts, /stopping at the first failing part/u);
   assert.match(contracts, /every part, stopping early only once 20 tests have failed/u);

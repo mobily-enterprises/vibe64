@@ -1,8 +1,7 @@
 // The act handoff: a turn that may only answer (a turn Router took for conversation) or only plan (Auto's planning),
 // asked to act, never refuses the action and never tells the person to do it themselves. It runs
 // `vibe64-helper plan act`, doing nothing itself, and once the turn ends the same request continues as an
-// implementation turn that may act, without the person asking again, as the plan handoff (assistantPlanHandoff.js)
-// continues a plan request as Senior's planning turn.
+// implementation turn that may act, without the person asking again.
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { assistantModeLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantActHandsOn } from "./assistantRoutingRequests.js";

@@ -145,17 +145,19 @@ test("plans a hand archive left queued wait for Resume queue: queueing another s
   assert.equal(f.sends.length, 1);
 });
 
-for (const [name, decision, code, words] of [
-  ["Junior's turn", { mode: "junior", reason: "implementation" }, "vibe64_assistant_plan_queue_senior_only",
-    "Only Senior queues a plan: nothing changed. Write nothing: run vibe64-helper plan handoff, and Senior queues it in its own turn right after yours."],
-  ["a turn that may only answer", { mode: "senior", reason: "conversation" }, "vibe64_assistant_plan_queue_answer_only",
-    "This turn may only answer, so it queues no plan: nothing changed. Write nothing: run vibe64-helper plan handoff, and Senior queues it in its own turn right after yours."]
+// The owner, 22 Dec 2026: a level is only a choice of model, so Junior's turn queues a plan as Senior's does, also one
+// that only answers.
+for (const [name, decision] of [
+  ["Junior's turn", { mode: "junior", reason: "implementation" }],
+  ["a turn that only answers", { mode: "senior", reason: "conversation" }]
 ]) {
-  test(`${name} queues no plan, and is told why and what to do instead`, async (t) => {
+  test(`${name} queues a plan as Senior's does`, async (t) => {
     const { f, queue } = await runningTurn(t, { decision, planState: BUILDING });
-    await assert.rejects(queue("Registers, part 2"), { code, message: words });
-    assert.deepEqual((await queueList(f.context)).entries, []);
-    assert.ok(!noticeTexts(f).some((text) => text.startsWith("Queued")));
+    assertQueued(f, await queue("Registers, part 2"), {
+      position: 2, ahead: "Required-field validation", startsNow: false, paused: false, reason: "",
+      line: "Queued 2nd, after Required-field validation."
+    });
+    assert.deepEqual((await queueList(f.context)).entries.map((entry) => entry.title), ["Registers, part 2"]);
   });
 }
 

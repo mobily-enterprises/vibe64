@@ -12,7 +12,6 @@ import test from "node:test";
 
 import { vibe64Driver } from "../../packages/vibe64-genesis/src/server/promptContext.js";
 import { planCommandSource } from "../../packages/vibe64-terminals/src/server/agentPlanCommand.js";
-import { ASSISTANT_PLAN_CHANGE_MESSAGE, ASSISTANT_PLAN_HANDOFF_MESSAGE } from "../../packages/vibe64-terminals/src/server/assistantPlanHandoff.js";
 import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { QUEUED_START_INSTRUCTIONS, workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
 
@@ -22,48 +21,22 @@ const QUEUE_ACROSS = "To give a plan to another session, use plan queue with ses
   "message-project or a Project Dropzone file.";
 const QUEUED_LINE_ONLY = "Answer about a queued plan only with the line Vibe64 returns.";
 
-test("every role hears that the conversation has one current plan and a queue of plans waiting after it", () => {
-  for (const role of ["senior", "junior", "review"]) {
-    assert.ok(workPlanInstructions(role).includes("The conversation has one current plan, active or completed, a queue of " +
-      "plans waiting after it, and preserved archived snapshots outside the project repository."), role);
+test("every main-chat turn hears that the conversation has one current plan and a queue of plans waiting after it", () => {
+  assert.ok(workPlanInstructions().includes("The conversation has one current plan, active or completed, a queue of " +
+    "plans waiting after it, and preserved archived snapshots outside the project repository."));
+});
+
+// The owner, 22 Dec 2026: a level is only a choice of model, so Senior's and Junior's turns hear the same plan guidance
+// and queue a plan alike.
+test("every main-chat turn queues a plan asked for while another is building, never sends one by message or Dropzone, and repeats only Vibe64's line", () => {
+  for (const options of [{}, { autoOutcome: true }]) {
+    const guidance = workPlanInstructions(options);
+    assert.ok(guidance.includes(`${QUEUE_INSTEAD} ${QUEUE_ACROSS} ${QUEUED_LINE_ONLY}`), JSON.stringify(options));
+    // Asking whether to replace the current plan stays for a plan that is not building.
+    assert.ok(guidance.indexOf("ask whether to update it or archive it and start a new plan") < guidance.indexOf(QUEUE_INSTEAD));
+    assert.ok(guidance.includes("If a current plan exists that is not building, checking or waiting and the user has not " +
+      "clearly chosen, ask whether to update it or archive it and start a new plan"));
   }
-});
-
-test("Senior and review queue a plan asked for while another is building, never send one by message or Dropzone, and repeat only Vibe64's line", () => {
-  for (const role of ["senior", "review"]) {
-    for (const options of [{}, { auto: true, autoOutcome: true }]) {
-      const guidance = workPlanInstructions(role, options);
-      assert.ok(guidance.includes(`${QUEUE_INSTEAD} ${QUEUE_ACROSS} ${QUEUED_LINE_ONLY}`), role);
-      // Asking whether to replace the current plan stays for a plan that is not building.
-      assert.ok(guidance.indexOf("ask whether to update it or archive it and start a new plan") < guidance.indexOf(QUEUE_INSTEAD), role);
-      assert.ok(guidance.includes("If a current plan exists that is not building, checking or waiting and the user has not " +
-        "clearly chosen, ask whether to update it or archive it and start a new plan"), role);
-    }
-  }
-});
-
-test("Junior, who may not queue a plan, is not told to write one with plan queue", () => {
-  for (const options of [{}, { auto: true }]) {
-    assert.doesNotMatch(workPlanInstructions("junior", options), /vibe64-helper plan queue/u);
-  }
-});
-
-// R18: what Senior hears when Auto's Junior hands a request over (the path whs2's sessions took while a plan was
-// building) named only changing or replacing the current plan, never queueing another one.
-test("Senior, handed a request while a plan is being implemented, queues another plan and changes the current one only for a change to it", () => {
-  assert.match(ASSISTANT_PLAN_CHANGE_MESSAGE, /make the change in the current plan through vibe64-helper plan, from my request/u);
-  assert.ok(ASSISTANT_PLAN_CHANGE_MESSAGE.includes("If my request asks for another plan rather than a change to this one, " +
-    "write that plan with vibe64-helper plan queue instead and leave the current plan as it is: never archive or replace " +
-    "the plan being implemented for it."));
-  assert.ok(ASSISTANT_PLAN_CHANGE_MESSAGE.indexOf("vibe64-helper plan queue") <
-    ASSISTANT_PLAN_CHANGE_MESSAGE.indexOf("This turn changes the plan only"));
-});
-
-test("Senior, handed a request to make a plan, queues it while the current plan is building, checking or waiting instead of asking to replace it", () => {
-  assert.match(ASSISTANT_PLAN_HANDOFF_MESSAGE, /^Make the plan: my request asks to make or change a plan/u);
-  assert.match(ASSISTANT_PLAN_HANDOFF_MESSAGE, /if a current plan exists and I have not said whether to update it or archive and replace it, ask me\./u);
-  assert.ok(ASSISTANT_PLAN_HANDOFF_MESSAGE.includes("If the current plan is building, checking or waiting and my request " +
-    "asks for another plan, write it with vibe64-helper plan queue instead of asking: never archive or replace that plan for it."));
 });
 
 test("plan new over a current plan names plan queue for another plan while that one is building, checking or waiting", async (t) => {
@@ -103,13 +76,11 @@ test("the queued-start turn compares every item with the code as it is now, with
 
 // A pass counts only on the code it ran on, so rerunning it waits for any change to the session's code, not only to the
 // code its tests cover: the two sentences said different things.
-test("every role reruns a passed check once the session's code changed, never only when the code it covers did", () => {
-  for (const role of ["senior", "junior", "review"]) {
-    for (const options of [{}, { fullTestSuite: false }]) {
-      const guidance = workPlanInstructions(role, options);
-      assert.doesNotMatch(guidance, /unless the code it covers changed/u, role);
-      assert.ok(guidance.includes("Never rerun a check that passed unless the session's code changed since it passed."), role);
-    }
+test("every main-chat turn reruns a passed check once the session's code changed, never only when the code it covers did", () => {
+  for (const options of [{}, { fullTestSuite: false }]) {
+    const guidance = workPlanInstructions(options);
+    assert.doesNotMatch(guidance, /unless the code it covers changed/u);
+    assert.ok(guidance.includes("Never rerun a check that passed unless the session's code changed since it passed."));
   }
 });
 

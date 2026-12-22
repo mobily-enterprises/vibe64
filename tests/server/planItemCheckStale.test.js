@@ -262,7 +262,5 @@ test("a connected copy that starts from another commit runs red again: its earli
 });
 
 test("the plan guidance says a pass counts only on the code it ran on, and to check each proven item again after a change", () => {
-  for (const role of ["junior", "senior", "review"]) {
-    assert.match(workPlanInstructions(role), /A pass counts only on the code it ran on: after any later change, run vibe64-helper plan check --item N again for each item it proved before reporting the plan finished or completing it; its earlier run before the change \(red\) is reused while its inputs are unchanged\./u);
-  }
+  assert.match(workPlanInstructions(), /A pass counts only on the code it ran on: after any later change, run vibe64-helper plan check --item N again for each item it proved before reporting the plan finished or completing it; its earlier run before the change \(red\) is reused while its inputs are unchanged\./u);
 });

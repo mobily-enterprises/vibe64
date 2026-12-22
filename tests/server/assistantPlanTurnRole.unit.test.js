@@ -16,7 +16,6 @@ const PLAN = "# Reporting tree\n\n- [ ] Save the supervisor\n- [ ] Prove access 
 const TICKED = PLAN.replace("- [ ] Save the supervisor", "- [x] Save the supervisor\n  Checked: by hand — shown on a manager's screen only: saved one there")
   .replace("- [ ] Prove", "- [~] Prove");
 const OTHER_PLAN = "# Contact threads\n\n- [ ] One thread per contact\n";
-const SCOPE_REFUSAL = /Only Senior can change the scope/u;
 
 async function planCommand(t, { connected = [], listPasses } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-turn-"));
@@ -28,7 +27,6 @@ async function planCommand(t, { connected = [], listPasses } = {}) {
   const paths = () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") });
   const context = { session: { sessionId }, runtime: { store: { paths } } };
   let request = null;
-  const handoffs = [];
   const commit = "a".repeat(40);
   const copies = connected.length ? JSON.stringify(Object.fromEntries(connected.map((name) => [name, {
     repository: `example/${name}`, branch: "main", path: path.join(path.dirname(source), "connected", name), baseCommit: commit, canonicalCommit: commit
@@ -42,7 +40,7 @@ async function planCommand(t, { connected = [], listPasses } = {}) {
   const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger, project: {
     createSessionStore: async () => store, readCurrentProject: async () => ({ slug: "project", projectRoot: root }),
     runInProjectContext: async (_slug, callback) => callback()
-  }, publishSessionChanged: async () => {}, handPlanToSenior: async (_id, input) => { handoffs.push(input); return { ok: true }; },
+  }, publishSessionChanged: async () => {},
   startPlan: async () => ({ ok: true, state: "building", started: true }),
   ...(listPasses ? { listPasses } : {}) });
   t.after(() => service.closeAllForSession(sessionId));
@@ -58,14 +56,16 @@ async function planCommand(t, { connected = [], listPasses } = {}) {
       ...(operation === "new" ? { archiveCurrent: true } : {}) });
   };
   return {
-    context, plan, write, handoffs, source,
+    context, plan, write, source,
     // The chat's running request: its turn is working, delivered and accepted unless the fields say otherwise.
     turn: (fields) => { request = { schemaVersion: 8, messageId: "request-1", turnId: "turn-1", status: "working", delivery: "accepted", ...fields }; },
     planText: async () => (await readWorkPlan(context)).text
   };
 }
 
-test("a conversation turn works on the plan with its chat's role: Senior's in a Senior chat, Junior's in a Junior chat, and in Auto its routed role with Senior's changes handed over", async t => {
+// The owner, 22 Dec 2026: a level is only a choice of model. Senior and Junior make, change, reopen and archive a plan
+// alike, in a Senior, Junior or Auto chat, also in a turn that only answers; nothing is handed to Senior.
+test("a conversation turn works on the plan with its chat's role: Senior's in a Senior chat, Junior's in a Junior chat, and in Auto its routed role, each making and changing plans alike", async t => {
   const f = await planCommand(t);
   // Live: a person in a Senior chat asked "Are you going to do it?"; that turn's ticks were refused as scope changes.
   f.turn({ mode: "senior", resolvedMode: "senior", reason: "conversation", stage: null });
@@ -73,27 +73,22 @@ test("a conversation turn works on the plan with its chat's role: Senior's in a 
   assert.match(await f.planText(), /- \[x\] Save the supervisor\n {2}Checked: by hand — [^\n]+\n- \[~\] Prove access restrictions/u, "Senior ticks the plan in a conversation turn");
   await f.write("progress-write", "# Progress\n\nThe supervisor is saved.\n");
   assert.equal((await readWorkPlan(f.context)).progressText, "# Progress\n\nThe supervisor is saved.\n");
-  // A Junior chat's conversation turn keeps Junior's ticks and Progress, and its own refusal of the rest.
+  // A Junior chat's conversation turn ticks, changes the scope and makes a plan, as Senior's does.
   f.turn({ mode: "junior", resolvedMode: "junior", reason: "conversation", stage: null });
   await f.write("write", PLAN);
   assert.equal(await f.planText(), `Status: active\n${PLAN}`);
-  await assert.rejects(f.write("new", OTHER_PLAN), (error) => {
-    assert.equal(error.code, "vibe64_work_plan_senior_required");
-    assert.match(error.message, /^This is a Junior chat: it can update a plan's checklist marks and Progress, but only Senior creates a plan/u);
-    return true;
-  });
-  // In Auto, a conversation turn ticks with the role Router gave it; a plan Junior's turn makes goes to Senior's
-  // planning turn, and Senior's conversation turn still hands a plan request over, as before.
+  await f.write("write", `${PLAN}- [ ] A new item\n`);
+  assert.equal(await f.planText(), `Status: active\n${PLAN}- [ ] A new item\n`, "Junior changes the plan's scope");
+  await f.write("new", OTHER_PLAN);
+  assert.equal(await f.planText(), `Status: active\n${OTHER_PLAN}`, "Junior makes a plan");
+  // In Auto, the turn's role is the one Router gave it, and Junior's makes a plan as Senior's does.
   f.turn({ mode: "auto", resolvedMode: "junior", reason: "conversation", stage: null });
+  await f.write("new", PLAN);
+  assert.equal(await f.planText(), `Status: active\n${PLAN}`, "Auto's Junior makes a plan");
   await f.write("write", TICKED);
   assert.match(await f.planText(), /- \[x\] Save the supervisor/u);
-  await assert.rejects(f.write("new", OTHER_PLAN), { code: "vibe64_work_plan_handed_to_senior" });
-  assert.deepEqual(f.handoffs.map(({ operation }) => operation), ["new"]);
-  f.turn({ mode: "auto", resolvedMode: "senior", reason: "conversation", stage: null });
-  await f.write("write", PLAN);
-  assert.equal(await f.planText(), `Status: active\n${PLAN}`);
-  assert.equal((await f.plan({ operation: "handoff" })).handedTo, "senior");
-  assert.deepEqual(f.handoffs.map(({ operation }) => operation), ["new", "handoff"]);
+  // There is no plan handoff to Senior any more.
+  await assert.rejects(f.plan({ operation: "handoff" }), { code: "vibe64_work_plan_operation_unknown" });
 });
 
 test("only the plan's Review and Deslop completes a plan through the plan command: Senior's turns and Auto's Senior check of a review Junior did are refused", async t => {
@@ -136,8 +131,8 @@ test("the plan command reads no pass list from Genesis: a plan has no Passes sec
 
 // The owner, 25 Nov 2026 ("THIS IS DRIVING ME BANANAS!!"): no turn is ever refused a tick. Every turn of the AI updates
 // ticks, State lines and Progress, a pass the person started on its own, a Custom or repair chat and a turn whose
-// request has ended included; only making, reopening or archiving a plan, and its scope, stay Senior's.
-test("every turn saves ticks and Progress; a turn without plan rights is refused only a new plan, saying which turn it is, and a scope change as Junior is", async t => {
+// request has ended included; only making, reopening or archiving a plan, and its scope, stay a Senior or Junior turn's.
+test("every turn saves ticks and Progress; a turn without plan rights is refused a new plan and a scope change, saying which turn it is", async t => {
   const f = await planCommand(t);
   const cases = [
     [{ mode: "senior", resolvedMode: "senior", task: "deslop", reason: "review", stage: null },
@@ -156,15 +151,15 @@ test("every turn saves ticks and Progress; a turn without plan rights is refused
     await f.write("progress-write", "# Progress\n\nTicked.\n");
     assert.equal((await readWorkPlan(f.context)).progressText, "# Progress\n\nTicked.\n", JSON.stringify(fields));
     await f.write("write", PLAN);
-    await assert.rejects(f.write("write", `${PLAN}- [ ] A new item\n`), { code: "vibe64_work_plan_content_senior_only" }, JSON.stringify(fields));
-    await assert.rejects(f.write("new", OTHER_PLAN), (error) => {
-      assert.equal(error.code, "vibe64_work_plan_read_only", error.message);
-      assert.match(error.message, words);
-      assert.match(error.message, /, so it can update ticks, State lines and Progress but can't make, reopen or archive a plan: that was not saved\./u);
-      assert.match(error.message, /Do not repeat the plan command\.$/u);
-      assert.doesNotMatch(error.message, SCOPE_REFUSAL);
-      return true;
-    }, JSON.stringify(fields));
+    for (const [operation, text] of [["write", `${PLAN}- [ ] A new item\n`], ["new", OTHER_PLAN]]) {
+      await assert.rejects(f.write(operation, text), (error) => {
+        assert.equal(error.code, "vibe64_work_plan_read_only", error.message);
+        assert.match(error.message, words);
+        assert.match(error.message, /, so it can update ticks, State lines and Progress but can't make, reopen or archive a plan or change its scope: that was not saved\./u);
+        assert.match(error.message, /Do not repeat the plan command\.$/u);
+        return true;
+      }, `${operation} ${JSON.stringify(fields)}`);
+    }
     assert.equal(await f.planText(), `Status: active\n${PLAN}`, "the new plan was not made");
   }
 });

@@ -469,17 +469,16 @@ function assistantModePrompt(mode, message, options = {}) {
       // Auto's conversation turns (Router's reason) get this intent.
       // A turn that may only answer never refuses an action it is asked for: it hands the request on (plan act).
       instruction = "Answer or investigate the user's question. You may use vibe64-helper plan read or history to inspect a referenced plan. " +
-        "Do not change a plan's status, edit application files, run state-changing operations, or delegate implementation yourself. " +
+        "Do not edit application files, run state-changing operations, or delegate implementation yourself. " +
         "Explain missing or completed plans without reopening them. " +
-        "If the request in fact asks to make, change, extend, reopen or archive a plan, write nothing: run vibe64-helper plan handoff and end your turn with one short line saying Senior is making the plan. " +
-        "Vibe64 then continues this request as Senior's planning turn, which writes the plan from the request and the conversation; never ask the person to switch modes or to ask Senior. " +
+        "If the request in fact asks to make, change, extend, reopen or archive a plan, make that change yourself through vibe64-helper plan; never ask the person to switch modes. " +
         "If the request in fact asks you to act (it accepts your own offer or recommendation to act, such as yes, go ahead, do it or a numbered answer choosing it, or it authorises or asks for an action this turn may not take, such as changing files, opening an issue, pushing, sending or saving), do nothing yourself: run vibe64-helper plan act and end your turn with one short line saying the work starts now. " +
         "Vibe64 then continues this request in a turn that may act, without the person asking again; never refuse it, and never tell the person to do it themselves or to ask again. " +
         "A question, or a reply that does not clearly accept an offer, is answered here.";
       break;
     case "planning":
       instruction = "Discuss and manage the plan as requested through vibe64-helper plan. Do not change application files in a planning-only request. " +
-        "Clarify ambiguous references before changing a plan. Junior may update paired Progress and existing checklist ticks as work is built (- [~]) and proven (- [x]); agreed Plan scope and lifecycle changes require Senior. " +
+        "Clarify ambiguous references before changing a plan. " +
         "If the latest message also asks you to act beyond the plan (it accepts your own offer or recommendation to act, or it authorises or asks for an action, implementing the plan included), save the plan change it asks for first, then run vibe64-helper plan act instead of reporting an outcome, and end your turn with one short line saying the work starts now: Vibe64 continues this request in a turn that may act, without the person asking again. " +
         "Agreeing to make or change a plan never asks you to act.";
       break;
@@ -490,8 +489,8 @@ function assistantModePrompt(mode, message, options = {}) {
       break;
     case "implementation":
       instruction = direct +
-        " Implement the requested work, including any explicitly requested planning changes within your role's authority. " +
-        "For a plan's explicitly authorised removal or deferral, record the exact deferred requirement and its agreed timing in a Deferred work section of paired Progress before removing it from Plan's current acceptance scope. Preserve completed implementation evidence and do not perform deferred work. Reassess the remaining requirements against that evidence; if none remain to implement, hand off for review rather than treating the scope edit as planning-only. Junior still cannot edit Plan scope. " +
+        " Implement the requested work, including any explicitly requested plan changes. " +
+        "For a plan's explicitly authorised removal or deferral, record the exact deferred requirement and its agreed timing in a Deferred work section of paired Progress before removing it from Plan's current acceptance scope. Preserve completed implementation evidence and do not perform deferred work. Reassess the remaining requirements against that evidence; if none remain to implement, hand off for review rather than treating the scope edit as planning-only. " +
         "Continue until the authorised scope is implemented and checked. Task size, context compaction, or finishing one useful slice is not a reason to end the task. " +
         "Stop for an unresolved architectural or product decision outside the agreed scope only where it blocks the remaining work; continue independent authorised work. " +
         "The latest execution request supersedes earlier planning-only wording, while explicit remaining approval boundaries still apply. " +
@@ -502,7 +501,7 @@ function assistantModePrompt(mode, message, options = {}) {
   }
   if ((PASS_TURNS.includes(intent || mode) || runsPass) && connected.length) instruction += ` ${connectedPassScope(connected)}`;
   if (!planInstructions && intent !== "conversation") {
-    planInstructions = "This direct request is independent of the current Auto plan unless the user explicitly refers to it. Senior may use vibe64-helper plan to manage it; Junior may update Progress and existing checklist ticks after reading both documents, never change scope or mark the plan completed.";
+    planInstructions = "This direct request is independent of the current Auto plan unless the user explicitly refers to it. Read both documents before you change it with vibe64-helper plan, and never mark it completed.";
   }
   // Reviews, passes and the whole-project checks are Senior's own turns, and conversation, planning and a queued plan's
   // start implement nothing.
@@ -564,14 +563,11 @@ function assistantWorkflowInstructions(state, { autoSave = false, fullTestSuite 
     "Before your final response, report one outcome through vibe64-helper plan outcome with JSON on stdin: {messageId, turnId, stage, decision, explanation, progress, expectedRevision, expectedProgressRevision}. Use the exact workflow identity from the read. decision is continue, handoff, wait, or complete; explanation names concrete evidence or the exact blocker; progress is true only for actual new work or verification. Supply paired revisions only for the plan involved in this task; leave unrelated plans unchanged. The outcome only informs Vibe64: the person sees your final response, never your reasoning or tool calls, so put your complete reply, including any question, in your final response.",
     "continue keeps this stage and agent when authorised work remains. handoff from implementation reports the requested work finished: for an involved plan it reports the plan finished, which Vibe64 accepts only once every item is proven (- [x]), and then runs the plan's Review and Deslop, one Senior turn that completes the plan; otherwise the work ends there. During the plan's Review and Deslop, handoff returns substantial necessary rework to Junior; any other review's handoff reports the requested work finished, as implementation's does. Senior must save the technical plan and evidence for rework before handoff, preserving the agreed outcome and completed work. A changed product requirement needs the person's decision.",
     "wait is only for something outside the person: another session's commit, a deploy finishing, a test machine, a release, or a pause the person asked for. It retains this stage and gives waitsFor, one line in your own words naming what it waits for, which the person reads as \"Waiting for: <waitsFor>\"; a plan that waits stays on, and the person's next message carries it on. Anything you need from the person (an answer, an OK, a choice) must be a numbered question in your final reply, which always waits for their answer, whatever outcome you report. A finished planning-only request waits for authorisation to execute, which its plan card asks for (Implement plan): report wait; it must not start implementation itself. A clarification or status question is not a stop: incorporate it and continue. An explicit Stop remains respected.",
-    "complete is Senior-only. Only the plan's Review and Deslop completes a plan: it verifies every item, each proven (- [x]), completes the plan with the plan helper, then reports complete with the returned revisions; Vibe64 archives it. An implementation turn that finished a plan reports handoff (complete counts as the same report). Without a plan, complete finishes a review or work that changed no files; finished implementation that changed files reports handoff. Never archive the plan yourself.",
+    "Only the plan's Review and Deslop completes a plan: it verifies every item, each proven (- [x]), completes the plan with the plan helper, then reports complete with the returned revisions; Vibe64 archives it. An implementation turn that finished a plan reports handoff (complete counts as the same report). Without a plan, complete finishes a review or work that changed no files; finished implementation that changed files reports handoff. Never archive the plan yourself.",
     "For incomplete implementation use continue, not handoff. Browser and visual checks assigned to Senior are an expected handoff. During Senior's check, unfinished checks use continue; necessary implementation rework uses handoff; genuine blockers use wait. Do not ask the person to request the next authorised stage. Never start a pass on your own: Vibe64 runs only the plan's Review and Deslop, and other passes run when the person starts them.",
     ...(state.stage === "implementation" ? [
       PLAN_ITEMS_TOGETHER + " The plan stays in Implementation until every item is proven (- [x]): report handoff only then, and Vibe64 refuses it before. " +
         planNoWholeChecks(fullTestSuite) + " Run each item's own focused checks instead."
-    ] : []),
-    ...(state.stage === "planning" && state.resumeImplementation ? [
-      "The plan is being implemented: once your change to it is saved, report handoff with the returned revisions, and Vibe64 continues the implementation in a new turn without the person asking. Ask the person anything they must answer first as numbered questions; report wait only when the request replaces the plan with a new one, which waits for the person's go-ahead (Implement plan)."
     ] : [])
   ].join("\n") + ending;
 }
@@ -606,8 +602,6 @@ function assistantRoutingOutcomeNotice(request) {
   let handoff = auto ? "Returning to Junior for rework." : "Returning to implementation for rework.";
   if (request.status === REQUEST_ENDED) {
     handoff = "Work finished.";
-  } else if (request.outcome.stage === "planning") {
-    handoff = "Plan changed. Implementation continues.";
   } else if (request.outcome.stage === "queued-start") {
     handoff = "The queued plan is checked against the code. Building starts.";
   } else if (request.stage === "review") {

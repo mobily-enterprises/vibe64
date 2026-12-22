@@ -82,9 +82,8 @@ import {
   wrapperHostPath
 } from "./agentSessionCommandRun.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
-import { assistantPlanRole } from "./assistantRoutingRequests.js";
+import { assistantPlanRole, readOnlyPlanRefusal } from "./assistantRoutingRequests.js";
 import { sessionSourceState } from "./planSourceChanges.js";
-import { handPlanOver, refusedPlanChange } from "./assistantPlanHandoff.js";
 import { handActionOver } from "./assistantActHandoff.js";
 import { commandLineFailure } from "./commandFailure.js";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
@@ -294,8 +293,6 @@ const deepRunPlanChange = (input) => ["new", "write"].includes(input.operation) 
  * @param {(request: object) => Promise<object>} dependencies.sendProjectMessage
  * @param {(request: object) => Promise<object>} dependencies.readProjectPreview
  * @param {(sessionId: string, input: object, options: object) => Promise<object>} dependencies.reportWorkflowOutcome
- * @param {(sessionId: string, input: object, options: object) => Promise<object>} dependencies.handPlanToSenior Records,
- *   for Auto's running turn, a plan change only Senior may make, which routing hands to Senior once the turn ends
  * @param {(sessionId: string, input: object, options: object) => Promise<object>} dependencies.handActionOn Records an
  *   action a turn that may only answer or plan was asked for, which routing hands on to a turn that may act
  * @param {(sessionId: string, input: object, options: object) => Promise<object>} dependencies.startPlan Starts the plan
@@ -348,7 +345,6 @@ function createAgentSessionCommandService({
   sendProjectMessage,
   readProjectPreview,
   reportWorkflowOutcome,
-  handPlanToSenior,
   handActionOn,
   startPlan,
   queuePlan = queueNoPlan,
@@ -623,10 +619,9 @@ function createAgentSessionCommandService({
         refuseUnreadFields(fields, OUTCOME_FIELDS);
         return reportWorkflowOutcome(sessionId, input, { vibe64User: request?.submittedBy || null });
       }
-      if (["handoff", "act"].includes(operation)) {
-        refuseUnreadFields(fields, { operation: `plan ${operation}`, fields: [] });
-        const handed = await (operation === "act" ? handActionOver : handPlanOver)({ sessionId, request, handPlanToSenior, handActionOn });
-        return { ok: true, ...handed };
+      if (operation === "act") {
+        refuseUnreadFields(fields, { operation: "plan act", fields: [] });
+        return { ok: true, ...await handActionOver({ sessionId, request, handActionOn }) };
       }
       const turn = { messageId: request?.messageId, turnId: request?.turnId };
       if (["start", "queue"].includes(operation)) {
@@ -673,7 +668,8 @@ function createAgentSessionCommandService({
           sourceState: () => sessionSourceState(store, sessionId, descriptor), agent: true, deepRun
         });
       } catch (error) {
-        throw await refusedPlanChange({ sessionId, request, input, error, handPlanToSenior, logger });
+        // A turn whose role only ticks hears which turn it is and how the person gets the change.
+        throw error?.code === "vibe64_work_plan_read_only" ? readOnlyPlanRefusal(request) : error;
       }
       // A new plan's changes start at the session's HEAD now, whatever an earlier plan recorded (E71, 8 Dec 2026: a base
       // from 29 Nov stayed a new plan's after 258 saved commits came in by Update, and its Review read them all); a plan

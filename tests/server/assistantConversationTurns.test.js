@@ -96,11 +96,12 @@ for (const mode of ["senior", "junior", "custom"]) test(`a ${mode} chat's questi
   assert.match(assistantRoutingOutcomeNotice(f.state()).text, /^Finished\.\n\nNothing in the app was changed/u, "the client shows it under Workflow details");
 });
 
-test("an Auto request Router classed as implementation reports an outcome, and Junior cannot report complete", async t => {
+// The owner, 22 Dec 2026: a level is only a choice of model, so Auto's Junior reports any outcome, complete included.
+test("an Auto request Router classed as implementation reports an outcome, and Junior reports complete as Senior does", async t => {
   const f = await fixture(t, { mode: "auto", autoSave: true }, { readyPlan: false });
   await f.service.send("session-1", { messageId: "request-1", message: question, submissionKind: "send" }, f.context);
   assert.deepEqual(turnCost(f), { routerRequests: 1, turns: 1, outcomeCalls: 2 });
-  await assert.rejects(reportOutcome(f, "complete"), { code: "vibe64_assistant_workflow_completion_senior_only" });
+  assert.equal((await reportOutcome(f, "complete")).outcome.decision, "complete");
 });
 
 // Senior, Junior and Custom: a chat's own agent works without Router, and each
@@ -240,7 +241,7 @@ for (const mode of DIRECT_MODES) test(`a ${mode} chat's first turn lets an answe
   assert.equal(assistantRoutingOutcomeNotice(f.state()), null);
 });
 
-// Senior's plan guidance says unfinished review reports continue only in Auto's
+// The plan guidance says unfinished review reports continue only in Auto's
 // turns that report an outcome.
 for (const [label, setup, says] of [
   ["an Auto conversation turn for Senior", f => { f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"conversation"}' }); }, false],
@@ -252,7 +253,7 @@ for (const [label, setup, says] of [
   setup(f);
   await f.service.send("session-1", { messageId: "request-1", message: question, submissionKind: "send" }, f.context);
   assert.equal(f.sends[0].input.message.includes(AUTO_CONTINUE), says);
-  assert.match(f.sends[0].input.message, /You are Senior and own the plan's scope and lifecycle/u, "Senior's plan guidance is there");
+  assert.match(f.sends[0].input.message, /You own the plan's scope and lifecycle/u, "the plan guidance is there");
 });
 
 test("the plan's Review and Deslop says that an unfinished check reports continue through the workflow outcome command", async t => {

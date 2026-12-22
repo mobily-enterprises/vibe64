@@ -330,13 +330,11 @@ async function planCommands(f, {
 } = {}) {
   f.context.runtime.store.readSessionSourceDescriptor = async () => ({ sessionId: "session-1", metadata: f.source?.metadata ||
     { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: `${f.context.runtime.stateRoot}/sessions/active/session-1/source` } });
-  const handoffs = [];
   const commands = createAgentSessionCommandService({ logger: silentLogger, publishSessionChanged, project: {
     readCurrentProject: async () => ({ slug: "fixture", projectRoot: f.context.runtime.stateRoot }),
     createSessionStore: async () => f.context.runtime.store,
     runInProjectContext: async (_slug, operation) => operation()
   }, waitForWorkspaceSetup: () => null, reportWorkflowOutcome: (id, input) => f.service.recordOutcome(id, input, f.context),
-  handPlanToSenior: (id, input) => { handoffs.push(input); return f.service.handPlanToSenior(id, input, f.context); },
   handActionOn: (id, input) => f.service.handActionOn(id, input, f.context),
   startPlan: (id, input) => f.service.startPlan(id, input, f.context),
   queuePlan: (id, input) => f.service.queuePlan(id, input, f.context),
@@ -363,7 +361,7 @@ async function planCommands(f, {
     const current = await readWorkPlan(f.context);
     return { expectedRevision: current?.revision || "", expectedProgressRevision: current?.progressRevision || "" };
   };
-  return { plan, handoffs, revisions };
+  return { plan, revisions };
 }
 export { planCommands };
 

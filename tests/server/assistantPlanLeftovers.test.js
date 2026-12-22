@@ -73,7 +73,7 @@ test("every role and step is told to fix what the session can and to leave only 
     /The plan's one Leftovers list in Progress holds only what needs the person \(a choice, a real device, an account, a click\) or what this session can't reach/u,
     /a choice becomes a numbered question with a recommended answer\. Never offer to make a plan for what is left\./u];
   const review = assistantPlanReviewMessage();
-  for (const [name, text] of Object.entries({ junior: workPlanInstructions("junior"), senior: workPlanInstructions("senior"), review })) {
+  for (const [name, text] of Object.entries({ guidance: workPlanInstructions(), review })) {
     for (const expected of rule) assert.match(text, expected, name);
     assert.doesNotMatch(text, /Make a plan for these/u, name);
   }

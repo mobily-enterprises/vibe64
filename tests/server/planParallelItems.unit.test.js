@@ -93,7 +93,7 @@ test("the plan's Review and Deslop comes only at the end: never while an item is
   assert.deepEqual(workPlanStep(plan(["- [x] Console message", "  State: working", "- [x] Credit grants", "  Depends on: none"])), { step: "review", items: 2 });
 });
 
-test("Junior may change an item's State and Checked lines as it changes ticks; every other Plan line stays Senior's", () => {
+test("a turn that only ticks may change an item's State and Checked lines as it changes ticks; every other Plan line is scope", () => {
   const agreed = plan(["- [ ] Console message", "  Depends on: none", "- [ ] Credit grants", "  Depends on: none"]).text;
   const marked = plan(["- [~] Console message", "  Depends on: none", "  State: working", "  Checked: npm test -- tests/server/console.test.js, 4 pass",
     "- [ ] Credit grants", "  Depends on: none", "  State: blocked: the owner picks a price"]).text;

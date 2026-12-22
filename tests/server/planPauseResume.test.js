@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fixture, planCommands, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
+import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { readPlanState, readWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { completePlan, end, finish, planWith, request, startPlan, tickItems } from "../fixtures/assistantPlanFlow.js";
 
@@ -141,27 +141,6 @@ test("only Main chat with no goal holding it pauses or resumes its plan, as its 
     });
     assert.deepEqual([g.sends.length, await record(g)], [0, { on, phase: "building" }]);
   }
-});
-
-test("Pause during Senior's change to the building plan lets its report through, and no implementation starts after it", async (t) => {
-  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
-  await implementOpen(f);
-  const { plan, revisions } = await planCommands(f);
-  // Junior is asked for a change of scope while it builds: it hands the change to Senior, whose turn runs as Pause comes.
-  await plan({ operation: "handoff" });
-  await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.deepEqual([f.state().stage, f.state().resumeImplementation, f.sends.length], ["planning", true, 2]);
-  await control(f, "pause");
-  const read = await plan({ operation: "read" });
-  await plan({ operation: "write", ...await revisions(), text: read.text.replace("- [ ] Store threads in the database",
-    "- [ ] Store threads in the database\n- [ ] Index threads by contact") });
-  await reportOutcome(f, "handoff", { involved: true, explanation: "Added the index item." });
-  await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(f.sends.length, 2, "no implementation while paused");
-  assert.equal(f.state().status, "complete");
-  assert.deepEqual(await record(f), { on: false, phase: "building" });
-  await control(f, "resume");
-  assert.deepEqual([f.sends.length, f.state().stage, f.sends[2].selection.modelId], [3, "implementation", f.assignments.junior.modelId]);
 });
 
 test("paused during its final check, the plan refuses a second whole run beside it; Resume answers while the check runs", async (t) => {

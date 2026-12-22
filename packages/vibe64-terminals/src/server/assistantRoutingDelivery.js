@@ -304,7 +304,7 @@ function createAssistantRoutingDelivery({
     const fullTestSuite = runsFullTestSuite(context.session.metadata);
     const outcomeInstructions = routingOutcomeInstructions(state, context.session.metadata);
     const planInstructions = includePlanInstructions
-      ? workPlanInstructions(role, { autoOutcome, auto: state.mode === "auto", fullTestSuite }) : "";
+      ? workPlanInstructions({ autoOutcome, fullTestSuite }) : "";
     let message = assistantModePrompt(role, request, {
       intent,
       // Auto's Junior implementing a plan leaves browser checks to the plan's Review and Deslop.

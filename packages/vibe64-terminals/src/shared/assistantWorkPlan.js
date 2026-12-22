@@ -85,8 +85,8 @@ function itemStatus(entry, items, passed) {
  * (WORK_PLAN_ITEM_STATUS). An item without a Depends on line depends on every
  * earlier item, so a plan written before the line keeps its order; "Depends on: none" depends on nothing. A number
  * that names no other item holds nothing back. An item's own lines follow it, indented, until a line that is not (a
- * blank line ends nothing). `progressLines` are the indexes of the items' State and Checked lines, which Junior may
- * change as it changes marks (workPlanScope). An item's Tests line names the test files that prove it
+ * blank line ends nothing). `progressLines` are the indexes of the items' State and Checked lines, which a turn that only
+ * ticks may change as it changes marks (workPlanScope). An item's Tests line names the test files that prove it
  * (`Tests: \`file\`, \`file\``), or says it changes no behaviour (`Tests: refactor`): `tests` is null without one.
  * @param {string} text
  * @param {{ passed?: Iterable<number> }} [checks] the items whose recorded check passed (planItemChecks.js)

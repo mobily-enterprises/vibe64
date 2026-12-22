@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fixture, planCommands, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
+import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { manageWorkPlan, readWorkPlan, writeItemCheck } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { PLAN_ITEMS_TOGETHER, assistantPlanReviewMessage } from "@local/vibe64-runtime/shared/assistantFinishing";
 
@@ -34,41 +34,22 @@ async function implement(f) {
   assert.deepEqual([f.state().stage, f.state().planInvolved], ["implementation", true]);
 }
 
-test("Junior hands a plan change to Senior while implementing; once Senior saves it, Junior's implementation goes on in a new turn", async (t) => {
-  for (const ending of ["handoff", "wait"]) {
-    const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
-    await implement(f);
-    // Junior finds the first item wrong for this project and hands the change to Senior.
-    const { plan } = await planCommands(f);
-    await plan({ operation: "handoff" });
-    assert.equal(f.state().planHandoff.implementing, true);
-    await f.service.afterTurn("session-1", end(f.state()), f.context);
-    assert.equal(f.sends.length, 2);
-    const senior = f.sends[1];
-    assert.equal(senior.selection.modelId, f.assignments.senior.modelId);
-    assert.equal(senior.input.displayMessage, "Senior changes the plan.");
-    assert.match(senior.input.message, /Change the plan: the plan is being implemented/u);
-    assert.match(senior.input.message, /once your change to it is saved, report handoff with the returned revisions, and Vibe64 continues the implementation/u);
-    assert.ok(noticeTexts(f).includes("Senior is changing the plan. Implementation continues once the change is saved."), noticeTexts(f).join("\n"));
-    assert.deepEqual([f.state().stage, f.state().resumeImplementation], ["planning", true]);
-    await writePlan(f, (text) => text.replace("Store threads in Redis", "Store threads in the existing database"), "senior");
-    await finish(f, ending, ending === "wait" ? { explanation: "1. Keep the old threads? Recommended: yes." } : {});
-    if (ending === "wait") {
-      // A wait stops it: nothing starts until the next message carries it on.
-      assert.equal(f.sends.length, 2);
-      assert.deepEqual([f.state().status, f.state().stage], ["complete", "planning"]);
-      continue;
-    }
-    assert.equal(f.sends.length, 3, "the implementation goes on without the person asking");
-    const junior = f.sends[2];
-    assert.equal(junior.selection.modelId, f.assignments.junior.modelId);
-    assert.equal(junior.input.displayMessage, "Continue implementation.");
-    assert.match(junior.input.message, /Senior has changed it, so read it again and work its remaining items\. Split the plan finely: its items are small and name their real dependencies/u);
-    assert.match(junior.input.message, /Auto workflow stage: implementation\./u);
-    assert.deepEqual([f.state().stage, f.state().resolvedMode, f.state().workflow, f.state().planInvolved, f.state().resumeImplementation],
-      ["implementation", "junior", true, true, undefined]);
-    assert.ok(noticeTexts(f).some((text) => text.startsWith("Plan changed. Implementation continues.")), noticeTexts(f).join("\n"));
-  }
+// The owner, 22 Dec 2026: a level is only a choice of model. The implementing turn changes the plan itself, at any
+// level; nothing hands it to Senior, and the implementation goes on in its own next turn.
+test("Junior changes the plan while implementing in its own turn, and the implementation goes on with no Senior turn", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
+  await implement(f);
+  // Junior finds the first item wrong for this project and changes it.
+  await writePlan(f, (text) => text.replace("Store threads in Redis", "Store threads in the existing database"), "junior");
+  assert.match((await readWorkPlan(f.context)).text, /Store threads in the existing database/u);
+  await finish(f, "continue");
+  assert.equal(f.sends.length, 2, "the implementation goes on without the person asking");
+  const junior = f.sends[1];
+  assert.equal(junior.selection.modelId, f.assignments.junior.modelId);
+  assert.equal(junior.input.displayMessage, "Continue implementation.");
+  assert.deepEqual([f.state().stage, f.state().resolvedMode, f.state().workflow, f.state().planInvolved],
+    ["implementation", "junior", true, true]);
+  assert.ok(!noticeTexts(f).some((text) => /Senior is changing the plan|Plan changed\. Implementation continues\./u.test(text)), noticeTexts(f).join("\n"));
 });
 
 test("the person's message after Stop carries the implementation on from the plan as it now is, answered first", async (t) => {

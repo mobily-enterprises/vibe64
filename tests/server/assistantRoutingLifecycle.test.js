@@ -128,7 +128,8 @@ for (const mode of ["senior", "junior"]) {
       assert.match(prompt, /means save a Vibe64 checklist through vibe64-helper plan/);
       assert.match(prompt, /Writes require expectedRevision and expectedProgressRevision from the latest paired read/);
       assert.match(prompt, /Only report a plan created or updated after the helper succeeds/);
-      if (mode === "junior") assert.match(prompt, /You cannot create, archive, reopen or complete the plan/);
+      // The owner, 22 Dec 2026: every level hears the same plan guidance, with nothing it may not do.
+      assert.doesNotMatch(prompt, /You cannot create, archive, reopen or complete the plan/);
       await f.service.afterTurn("session-1", completion(), f.context);
       await f.restart().afterTurn("session-1", completion(), f.context, { recovered: true });
       assert.equal(f.sends.length, 1, "no automatic planning or review turn");

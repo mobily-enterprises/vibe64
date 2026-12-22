@@ -7,7 +7,8 @@ import {
   assistantWorkflowMessageIds,
   assistantRunsPlanReview,
   assistantWorkflowInstructions,
-  assistantWorkflowRole
+  assistantWorkflowRole,
+  assistantModeLabel
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { ASSISTANT_FINISHING_DEFAULTS } from "@local/vibe64-runtime/shared/assistantFinishing";
@@ -39,7 +40,7 @@ const CONVERSATION_BUSY = Object.freeze(["conversation_busy", "vibe64_assistant_
  * The turn an engine's receipt for a message names: the turn it started, or the running turn it joined. A request's
  * turn (`turnId`) is the turn the receipt of the latest message routing delivered under it names: its own message, a
  * follow-up or resume, or a steer its engine started as a turn of its own (`joinSteering`). Whether a turn is the
- * request's (its end, its reported outcome, its plan handoff and check, its interruption) is always a comparison with
+ * request's (its end, its reported outcome, its act handoff and check, its interruption) is always a comparison with
  * that one id, so a turn that replaced another is the request's from its receipt on, and the replaced turn's end is no
  * longer the request's to decide.
  * @param {{ turnId?: string, turn?: { id?: string }, codexAgentTurn?: { turnId?: string } } | null} result
@@ -120,27 +121,37 @@ async function stepWaitsForIdle({ agent, records }, context, request, error) {
 /**
  * The role the plan command acts as for the request's running turn: "" (read only) for a task or no working request;
  * "review" for the plan's Review and Deslop, the one turn that completes a plan; otherwise the turn's own role
- * (assistantWorkflowRole: Senior for Auto's check of a review Junior did, which completes no plan), so a Senior, Junior
- * or Custom chat's agent keeps its own, also in a turn that only answers (reason conversation): a person asking "Are
- * you going to do it?" gets their plan ticked.
+ * (assistantWorkflowRole), also in a turn that only answers: a person asking "Are you going to do it?" gets their plan
+ * ticked. Senior and Junior change a plan alike (the owner, 22 Dec 2026: a level is only a choice of model).
  * @param {object | null} request the saved routing request
  */
 function assistantPlanRole(request) {
   if (assistantTaskPurpose(request?.task) || request?.status !== REQUEST_OPEN || request.delivery !== "accepted") return "";
   return assistantRunsPlanReview(request) ? "review" : assistantWorkflowRole(request);
 }
-// The plan roles that may change the plan in some way; any other may only read it.
-const PLAN_CHANGING_ROLES = Object.freeze(["senior", "review", "junior"]);
 /**
- * Whether the request's running turn hands a plan change to Senior's planning turn: in Auto only, for a routed turn
- * whose role may not make it (Junior's) and for a turn Router took for conversation, whose plan request Senior's
- * planning turn makes, never for a task.
+ * What a turn whose role may only tick hears when it makes, reopens or archives a plan or changes its scope (its ticks,
+ * State lines and Progress are saved): which turn it is, and how the person gets the rest.
  * @param {object | null} request the saved routing request
  */
-function assistantPlanHandsOff(request) {
-  return request?.mode === "auto" && !request.stopped && Boolean(request.turnId) && !assistantTaskPurpose(request.task) &&
-    request.status === REQUEST_OPEN && request.delivery === "accepted" &&
-    (request.reason === "conversation" || !["senior", "review"].includes(assistantPlanRole(request)));
+function readOnlyPlanRefusal(request) {
+  const purpose = assistantTaskPurpose(request?.task);
+  const role = assistantPlanRole(request);
+  const only = ", so it can update ticks, State lines and Progress but can't make, reopen or archive a plan or change its " +
+    "scope: that was not saved.";
+  const task = { deslop: "Deslop", ui_pass: "the UI pass" }[purpose] || `the pass ${request?.task}`;
+  const next = purpose
+    ? `This turn runs ${task}, which the person started on its own, outside the plan${only} Say in your reply what the ` +
+      "plan should record; the person gets it on the plan by asking for it in a new message once this turn ends."
+    : role === "custom"
+      ? `This is a Custom chat${only} Tell the person that a Senior, Junior or Auto chat changes a plan, which they choose ` +
+        "in Chat mode, and to ask again there."
+      : role === "fix"
+        ? `This is a ${assistantModeLabel("fix")} chat${only} Tell the person to ask for the plan change in Main chat ` +
+          "once this repair is done."
+        : `This turn belongs to no running request of this chat${only} Tell the person what the plan should record; ` +
+          "they get it by asking for it in a new message in this chat.";
+  return failure(`${next} Do not repeat the plan command.`, "vibe64_work_plan_read_only");
 }
 /**
  * Whether the request's running turn hands an action it was asked for on to a turn that may act (`plan act`): a turn
@@ -161,8 +172,8 @@ const usesWorkPlan = state => state.planInvolved === true;
  * session's or Colleague's, the owner, 15 Dec 2026) is the plan's, however the plan started:
  * the person's message joins it, and a turn that ends unfinished, asks or waits leaves the plan waiting for the person,
  * whose next message carries it on. Paused (15 Dec 2026), only the request that was the plan's as the person paused it
- * (`planInvolved`, or Senior's change to the building plan, whose implementation then goes on: `resumeImplementation`)
- * still is, so its turn ends as the plan's and starts nothing: a message while paused is a request of its own. A plan
+ * (`planInvolved`) still is, so its turn ends as the plan's and starts nothing: a message while paused is a request of
+ * its own. A plan
  * waiting for the person has no request working it. Checking, the request that runs the check is (an AI
  * turn's, or the one the host's check started under); a message beside the host's check is a request of its own, and
  * Stop stops the check (records.checkRunning).
@@ -174,20 +185,17 @@ async function worksPlan(context, request) {
   const record = await readPlanState(context).catch(() => null);
   if (!record || record.waiting) return false;
   if (record.phase === "checking") return assistantRunsWholeChecks(request) || request.planVerification?.status === "running";
-  const plans = request.planInvolved === true || request.resumeImplementation === true;
   // A request that isn't the person's own (another session's, Colleague's) is its own, never the plan's by the flag.
-  return plans || record.on && !fromAnotherSession(request.input) && !fromColleague(request.input);
+  return request.planInvolved === true || record.on && !fromAnotherSession(request.input) && !fromColleague(request.input);
 }
 /**
- * Whether the request was a step of a plan: its Review and Deslop, Senior's review of it, an implementation from it,
- * Senior's start of it from the queue, or Senior's change to it while it is built. Read only once the plan is gone
- * (archived, by the person, a turn or Vibe64), when no plan state is left to say so: such a request ends with its plan
- * (endWithPlan). While a plan exists its state decides (worksPlan).
+ * Whether the request was a step of a plan: its Review and Deslop, an implementation from it, or Senior's start of it
+ * from the queue. Read only once the plan is gone (archived, by the person, a turn or Vibe64), when no plan state is
+ * left to say so: such a request ends with its plan (endWithPlan). While a plan exists its state decides (worksPlan).
  * @param {object | null} request the saved routing request
  */
-const wasPlanStep = (request) => Boolean(request) && (usesWorkPlan(request) &&
-  ["review", "implementation", QUEUED_START_STAGE].includes(request.stage) ||
-  request.resumeImplementation === true);
+const wasPlanStep = (request) => Boolean(request) && usesWorkPlan(request) &&
+  ["review", "implementation", QUEUED_START_STAGE].includes(request.stage);
 // What a request keeps only while its step can go on: what Continue would send, the reported outcome it would act on,
 // and what it waits for.
 const STEP_FIELDS = Object.freeze(["followup", "outcome", "error", "awaitingAnswer"]);
@@ -205,7 +213,7 @@ const noticeKey = (request) => request.turnId || request.messageId;
  */
 function endWithPlan(request) {
   moveRequest(request, "planEnd");
-  for (const field of [...STEP_FIELDS, "resumeImplementation"]) delete request[field];
+  for (const field of STEP_FIELDS) delete request[field];
 }
 function failure(message, code) {
   return new AppError(409, message, { code });
@@ -403,12 +411,10 @@ export {
   CANCELLED_KEY,
   CONVERSATION_BUSY,
   MAX_CANCELLED_MESSAGES,
-  PLAN_CHANGING_ROLES,
   QUEUED_START_STAGE,
   STATE_KEY,
   activeMessage,
   assistantCancelledMessageIds,
-  assistantPlanHandsOff,
   assistantActHandsOn,
   assistantAutoOutcome,
   assistantPlanRole,
@@ -419,6 +425,7 @@ export {
   fromAnotherSession,
   fromColleague,
   noticeKey,
+  readOnlyPlanRefusal,
   followupConversation,
   joinSteering,
   stepWaitsForIdle,

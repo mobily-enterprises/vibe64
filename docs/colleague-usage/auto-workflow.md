@@ -37,27 +37,19 @@ Router chooses a role and one of conversation, planning, implementation or revie
 only for a new Auto request. It does not decide what happens after each turn.
 A conversation request only gets an answer: its agent reports no outcome, Vibe64
 records the reply as finished when the turn ends, and no Status message appears.
-Its turn still works on the plan with the role Router gave it: Senior's or
-Junior's ticks and Progress are saved.
+Its turn still works on the plan with the role Router gave it: Senior's and
+Junior's plan changes are saved alike.
 
-A request that needs a plan always gets one, and you never have to ask for
-Senior. Router decides from your latest message: an earlier "don't change
-anything yet", or a question answered before, never makes a later "make the
-plan" a conversation, and planning always goes to Senior, whatever role Router
-names. If a plan request still reaches Junior (or a turn Router took for a
-conversation), it writes nothing, not even a draft: it hands the request over
-and ends its turn with one short line. A **Senior is making the plan.** notice
-appears, the chat shows the automatic **Senior makes the plan.** message, and as
-soon as the first turn ends Senior writes the plan from your request and the
-conversation in a Planning turn of its own, asking first when a current plan exists and you
-haven't said whether to update it or archive and replace it. Planning then waits
-for your go-ahead as usual. While the current plan is building, checking or
-waiting, Senior asks nothing: a request for another plan goes in the queue after
-it, and only a change to the current plan changes it. A plan Junior writes anyway is refused and handed
-over the same way, without its text. **Stop** during the first turn hands
-nothing on. This happens only in Auto: in a Junior chat, which you chose, Junior
-writes nothing and tells you that plans need **Senior** or **Auto**, which you
-choose in **Chat mode**.
+A request that needs a plan always gets one. Router decides from your latest
+message: an earlier "don't change anything yet", or a question answered before,
+never makes a later "make the plan" a conversation. Senior and Junior make,
+change, reopen and archive plans alike: a level is only a choice of model, never
+of what the AI may do. Whichever turn your request reaches writes the plan,
+asking first when a current plan exists and you haven't said whether to update it
+or archive and replace it, and the plan then waits for your go-ahead as usual.
+While the current plan is building, checking or waiting, a request for another
+plan goes in the queue after it, and only a change to the current plan changes
+it. The same holds in a Senior or Junior chat.
 
 You never have to ask twice for an action either. If a request to act still
 reaches a turn that may only answer (a turn Router took for conversation) or only
@@ -101,9 +93,11 @@ outcomes:
   leaves the plan waiting for you: your reply carries it on. A
   status question or clarification is incorporated into the ongoing work; it
   does not abandon review.
-- **Complete** is available only to Senior. The plan's Review and Deslop is
-  done once every item is proven and it has completed the plan; Vibe64 then
-  archives the plan and saves the work. No pass runs after it.
+- **Complete** is available to every turn, Senior's or Junior's alike; from an
+  implementation turn on the active plan it reports the plan finished, as
+  **Handoff** does. The plan's Review and Deslop is done once every item is
+  proven and it has completed the plan; Vibe64 then archives the plan and saves
+  the work. No pass runs after it.
 
 Once you approve a plan, it runs to the end. Junior works every ready item at
 the same time, each split again into subagents, and works items one after
@@ -112,17 +106,13 @@ or a Preview. It runs each item's own focused checks, never
 the full test suite: once every item is proven, Vibe64 runs it once itself,
 before the plan's Review and Deslop (see [The plan's
 Verification](full-test-suite.md)).
-When the plan changes during Implementation, because Junior hands an item to
-Senior to correct or you ask for a change while the plan is built, the chat
-says **Senior is changing the plan. Implementation continues once
-the change is saved.** and shows **Senior changes the plan.**; Senior changes
-the plan in a turn of its own, and once the change is saved Vibe64 continues the
-implementation in a new turn without you asking (**Plan changed. Implementation
-continues.**). If your request replaces the plan with a new one instead, the
-new plan waits for your go-ahead. Your messages never stop or pause the plan:
+When the plan changes during Implementation, because the building turn finds an
+item to correct or you ask for a change while the plan is built, that turn
+changes the plan itself and goes on building it. If your request replaces the
+plan with a new one instead, the new plan waits for your go-ahead. Your messages never stop or pause the plan:
 they join the running turn, or the plan's next one. A question for you, or the
-AI saying it waits for something, leaves the plan waiting for you, Senior's
-while it changes the plan included: your reply carries it on. **Stop** ends the
+AI saying it waits for something, leaves the plan waiting for you: your reply
+carries it on. **Stop** ends the
 AI's turn and the plan waits for you; **Pause**, above the message box, holds
 the plan once the running turn ends, and **Resume** carries it on from the plan
 as it now is, including items ticked or changed meanwhile (a plan that was
@@ -175,11 +165,9 @@ action it tries is refused.
 If implementation is blocked on a requirement you want to defer, say so explicitly
 in **Auto**: for example, “Exclude actual email delivery from this implementation.
 Keep email setup and real delivery testing as future work before release, and
-finish the remaining plan.” Without an explicitly requested role, Router sends
-this scope change to **Senior**, who can edit the saved Plan. Junior can update
-Progress but cannot remove agreed requirements.
+finish the remaining plan.” Whichever role Router picks edits the saved Plan.
 
-Senior records the deferred requirement and its agreed timing under **Deferred
+The AI records the deferred requirement and its agreed timing under **Deferred
 work** in Progress before removing it from the current acceptance scope, keeping
 the completed implementation evidence. When every remaining item is checked and
 supported by evidence, the plan's Review and Deslop completes the revised plan.
@@ -324,14 +312,14 @@ through its existing chat action; an explanation alone starts no work.
 Senior, Junior and Custom report the same outcomes, except that a message their
 agent only answers, changing nothing, reports none (see [Choose what happens
 once work is finished](chat-settings.md#when-work-is-finished)); their work ends
-with their own agent's last turn, with no Router. Junior and Custom cannot mark
-a plan completed.
+with their own agent's last turn, with no Router. Only the plan's Review and
+Deslop marks a plan completed.
 
 Executing the current plan requires it to be Active. A missing or Completed plan
 is explained without reviving an old task. Independent work does not need a plan.
-Junior updates Progress and existing checklist marks as work goes: a half tick once an item is built, a full tick once
-it is proven (see [Checklist marks](plans.md#checklist-marks-and-item-statuses)). Only Senior can manage the plan’s
-lifecycle, and only the plan's Review and Deslop marks it Completed, after verifying the evidence, once every item is proven.
+The implementing turn updates Progress and checklist marks as work goes: a half tick once an item is built, a full tick once
+it is proven (see [Checklist marks](plans.md#checklist-marks-and-item-statuses)). Senior and Junior manage the plan’s
+lifecycle alike, and only the plan's Review and Deslop marks it Completed, after verifying the evidence, once every item is proven.
 
 
 If an automatic handoff failed before its message was sent, you can type a new

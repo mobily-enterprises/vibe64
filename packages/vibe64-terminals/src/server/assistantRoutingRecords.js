@@ -9,10 +9,7 @@ import {
   assistantRunsPlanReview,
   assistantWorkflowMessageIds
 } from "@local/vibe64-runtime/shared/assistantRouting";
-import {
-  PLAN_ITEMS_TOGETHER,
-  assistantPlanReviewMessage
-} from "@local/vibe64-runtime/shared/assistantFinishing";
+import { assistantPlanReviewMessage } from "@local/vibe64-runtime/shared/assistantFinishing";
 import {
   QUEUED_START_STAGE,
   STATE_KEY,
@@ -25,7 +22,6 @@ import {
 import { QUEUED_START_INSTRUCTIONS } from "./assistantWorkPlanInstructions.js";
 import { ACCOUNT_REFUSALS } from "./turnInterruptions.js";
 import { planReviewRequests } from "./planPasses.js";
-import { ASSISTANT_PLAN_CHANGE_MESSAGE, ASSISTANT_PLAN_HANDOFF_MESSAGE } from "./assistantPlanHandoff.js";
 import { ASSISTANT_ACT_HANDOFF_MESSAGE } from "./assistantActHandoff.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { conversationActorMetadata } from "./conversationActor.js";
@@ -284,29 +280,21 @@ function createAssistantRoutingRecords({
 
   /**
    * The request's next automatic turn: the plan's Review and Deslop sends Genesis's requests for Review and Deslop over
-   * the plan's changes as the message's last paragraphs (planReviewMessage); Senior's planning turn after a plan
-   * handoff writes the plan from the request and the conversation; the acting turn after an act handoff does what the
-   * person asked, from the request and the conversation; the Senior turn that starts the next queued plan compares it
+   * the plan's changes as the message's last paragraphs (planReviewMessage); the acting turn after an act handoff does
+   * what the person asked, from the request and the conversation; the Senior turn that starts the next queued plan compares it
    * with the code first (QUEUED_START_INSTRUCTIONS), with no earlier outcome to tell until it reports one; every other
    * stage continues the request's own work.
    */
   async function prepareFollowup(context, state, stage, { resumeNote = "" } = {}) {
     state.stage = stage;
     const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
-    const handoff = stage === "planning" ? state.planHandoff : null;
     const acting = stage === "implementation" ? state.actHandoff : null;
     const reviewer = state.mode === "auto" ? "Senior" : assistantModeLabel(state.resolvedMode);
     const planReview = assistantRunsPlanReview(state);
     let displayMessage = stage === "planning" ? "Continue planning." : "Continue implementation.";
-    if (handoff) displayMessage = handoff.implementing ? "Senior changes the plan." : "Senior makes the plan.";
     if (acting) displayMessage = `${assistantModeLabel(state.resolvedMode)} does what you asked.`;
     if (stage === "review") displayMessage = planReview ? "Senior reviews and deslops the plan's changes." : `Continue ${reviewer} review.`;
     let lead = "Continue the authorised work from its current state; preserve completed work and do not reduce scope.";
-    // Senior changed the plan being implemented: the implementation goes on from the plan as it now is.
-    if (stage === "implementation" && state.resumeImplementation) {
-      lead = `Continue implementing the current plan: Senior has changed it, so read it again and work its remaining items. ${PLAN_ITEMS_TOGETHER} Preserve completed work and do not reduce scope.`;
-    }
-    if (handoff) lead = handoff.implementing ? ASSISTANT_PLAN_CHANGE_MESSAGE : ASSISTANT_PLAN_HANDOFF_MESSAGE;
     if (acting) lead = ASSISTANT_ACT_HANDOFF_MESSAGE;
     const queued = stage === QUEUED_START_STAGE;
     if (queued) {
@@ -314,7 +302,6 @@ function createAssistantRoutingRecords({
       lead = QUEUED_START_INSTRUCTIONS;
     }
     let previous = `Previous outcome: ${state.outcome?.explanation || "The previous turn was interrupted or ended without a valid outcome."}`;
-    if (handoff) previous = `The previous turn (${assistantModeLabel(handoff.role)}) handed this request to Senior and wrote no plan.`;
     if (acting) {
       previous = `The previous turn (${assistantModeLabel(acting.role)}) could only ${acting.reason === "planning" ? "plan" : "answer"} ` +
         "and handed this request on without acting.";

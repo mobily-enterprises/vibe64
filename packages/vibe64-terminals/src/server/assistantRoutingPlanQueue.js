@@ -36,7 +36,6 @@ import {
   fromColleague,
   read
 } from "./assistantRoutingRequests.js";
-import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -764,9 +763,9 @@ function ordinal(place) {
 }
 
 /**
- * Refuses plan queue to a turn that may not queue a plan, saying why and what to do instead: only the person's own
- * request queues one (never another session's message or Colleague's), on Senior or in a planning turn, as plan new.
- * In Auto, a turn that may not hands the request to Senior (plan handoff), whose own turn queues it.
+ * Refuses plan queue to a turn that may not queue a plan, saying why: only the person's own request queues one (never
+ * another session's message or Colleague's), in a Senior or Junior turn alike (the owner, 22 Dec 2026: a level is only
+ * a choice of model), never a pass started on its own, a Custom or repair chat or the plan's Review and Deslop.
  * @param {object} state the running request
  */
 function refuseQueueing(state) {
@@ -778,16 +777,9 @@ function refuseQueueing(state) {
     throw failure("This turn runs Colleague's message: only the person's own request queues a plan, so nothing changed. Say " +
       "the plan was not queued.", "vibe64_assistant_plan_queue_colleague");
   }
-  if (assistantTaskPurpose(state.task)) {
-    throw failure("A pass started on its own, a Custom or repair chat queues no plan: nothing changed.", "vibe64_assistant_plan_queue_task");
-  }
-  const handOn = state.mode === "auto" ? " Write nothing: run vibe64-helper plan handoff, and Senior queues it in its own turn right after yours."
-    : " Tell the person that plans need Senior or Auto, which they choose in Chat mode.";
-  if (state.stage !== "planning" && state.reason === "conversation") {
-    throw failure(`This turn may only answer, so it queues no plan: nothing changed.${handOn}`, "vibe64_assistant_plan_queue_answer_only");
-  }
-  if (state.stage !== "planning" && assistantPlanRole(state) !== "senior") {
-    throw failure(`Only Senior queues a plan: nothing changed.${handOn}`, "vibe64_assistant_plan_queue_senior_only");
+  if (!["senior", "junior"].includes(assistantPlanRole(state))) {
+    throw failure("A pass started on its own, a Custom or repair chat and the plan's Review and Deslop queue no plan: nothing " +
+      "changed.", "vibe64_assistant_plan_queue_task");
   }
 }
 

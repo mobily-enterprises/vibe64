@@ -32,9 +32,8 @@ list of passes, and no pass runs after it: run passes from
     nothing up. No turn runs the full test suite, and a turn that runs it in the
     shell has its report refused, naming the command. Each turn the AI ends
     with **continue** starts its next turn, for as long as the turns make
-    progress. When the implementer hands an item to Senior to correct, the chat
-    says **Senior is changing the plan. Implementation continues once the
-    change is saved.**, and the implementation goes on once Senior saves it.
+    progress. When the implementer finds an item to correct, it changes the
+    plan itself, at either level, and goes on building.
   - The Review and Deslop, Building's last step: once the implementing turn
     reports every item proven (Vibe64 refuses that report while an item is not
     built or only built, naming each one), one turn on Senior (a **Custom** chat runs it on
@@ -216,16 +215,15 @@ turn (where that turn's delivery is unconfirmed, it checks it, so the turn goes
 on once). If the plan ends, waits for you, is paused or starts its final check
 before a turn received it, the AI answers it as a request of your own, shown
 as **Answer my message above.** Sent just as the AI's turn ends, your message
-may get an answer of its own (the AI's reply to it is a turn of its own, after
-Senior's change to the plan, say). That answer carries the plan: the card stays
+may get an answer of its own (the AI's reply to it is a turn of its own). That
+answer carries the plan: the card stays
 **Plan: working · …**, nothing starts beside it, and once it ends the plan's
-next step starts by itself, your message among what it reads: the
-implementation after Senior's change, the next turn, the Review and Deslop,
-Senior's change, or the final check where an AI turn runs it. Neither your
+next step starts by itself, your message among what it reads: the next turn,
+the Review and Deslop, or the final check where an AI turn runs it. Neither your
 answer, nor a turn your message reached after it had said how far it got,
 counts as one of the 2 turns without progress. Asking to change the plan
-mid-build hands the turn over to Senior, who changes the plan, and the build
-carries on by itself. Between the plan's turns a message with attachments, or a
+mid-build reaches the building turn, which changes the plan itself, Senior's or
+Junior's alike, and the build carries on. Between the plan's turns a message with attachments, or a
 named pass, is refused unsent and says when to send it. A message during the
 final check on the host goes to the AI as a request of its own, and the check
 runs on to its end; while an AI turn runs the check, a message sent between its

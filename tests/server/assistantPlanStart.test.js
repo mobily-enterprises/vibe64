@@ -153,26 +153,25 @@ test("a tick on a paused plan leaves it paused: only the person's Resume turns i
   assert.equal(await runState(f), "paused", "the plan stays paused");
 });
 
-// The owner, 11 Dec 2026: an amendment while the plan runs hands the work from Junior to Senior and back; the plan's state
-// is not whose turn it is, so it stays Building through every handoff, and the bar counts the amended plan's items.
-test("an amendment while the plan is Building goes Junior, Senior, Junior, and the plan stays Building throughout", async t => {
+// The owner, 11 Dec 2026: the plan's state is not whose turn it is, so it stays Building through an amendment, and the
+// bar counts the amended plan's items. Since the owner's 22 Dec 2026 decision that a level is only a choice of model,
+// the building turn makes the amendment itself, with no handoff to Senior.
+test("an amendment while the plan is Building is the building turn's own, and the plan stays Building throughout", async t => {
   const f = await fixture(t, { mode: "auto" });
   await publishPlanFixture(f.context, notBuilt);
   const current = await readWorkPlan(f.context);
   await f.service.send("session-1", { messageId: "implement-1", message: "Implement the plan.", submissionKind: "send", planRevision: current.revision }, f.context);
   assert.equal(await runState(f), "working", "Implement plan starts it");
   const { plan, revisions } = await planCommands(f);
-  // Junior is asked for a change of scope while it builds: it hands the change to Senior.
-  await plan({ operation: "handoff" });
-  await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.deepEqual([f.state().stage, f.state().resolvedMode, f.state().resumeImplementation], ["planning", "senior", true]);
-  assert.equal(await runState(f), "working", "Senior's amendment keeps it Building");
+  // Junior is asked for a change of scope while it builds: it makes the change itself.
   const read = await plan({ operation: "read" });
   await plan({ operation: "write", ...await revisions(), text: read.text.replace("- [ ] Required-name validation\n  Depends on: none",
     "- [ ] Required-name validation\n  Depends on: none\n- [ ] Trim the name before checking it\n  Depends on: none") });
-  await reportOutcome(f, "handoff", { involved: true, explanation: "Added the trim item." });
+  assert.equal(await runState(f), "working", "the amendment keeps it Building");
+  await reportOutcome(f, "continue", { involved: true, explanation: "Added the trim item." });
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.deepEqual([f.state().stage, f.state().resolvedMode, f.state().status], ["implementation", "junior", "working"]);
+  assert.equal(f.sends.length, 2, "Junior's next turn, no Senior turn");
   assert.equal(await runState(f), "working");
   assert.equal(await barLine(f), "Plan: working · 0 of 2 built");
   await tick(plan, revisions);

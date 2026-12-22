@@ -48,14 +48,12 @@ function planTexts() {
     for (const stage of ["planning", "implementation", "review"]) {
       for (const fullTestSuite of [true, false]) {
         texts[`outcome contract (${mode}, ${stage}, full suite ${fullTestSuite})`] =
-          assistantWorkflowInstructions({ mode, stage, workflow: true, resumeImplementation: true, reviewsPlan: true }, { fullTestSuite });
+          assistantWorkflowInstructions({ mode, stage, workflow: true, reviewsPlan: true }, { fullTestSuite });
       }
     }
   }
-  for (const role of ["senior", "junior"]) {
-    for (const fullTestSuite of [true, false]) {
-      texts[`work-plan instructions (${role}, full suite ${fullTestSuite})`] = workPlanInstructions(role, { autoOutcome: true, auto: true, fullTestSuite });
-    }
+  for (const fullTestSuite of [true, false]) {
+    texts[`work-plan instructions (full suite ${fullTestSuite})`] = workPlanInstructions({ autoOutcome: true, fullTestSuite });
   }
   Object.assign(texts, {
     "wait notice": assistantRoutingOutcomeNotice({
@@ -116,10 +114,8 @@ test("both copies of the outcome contract keep wait's waitsFor and say the perso
 test("every note on a waiting plan says the person's next message carries it on, and a paused plan only their Resume", () => {
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION,
     /A failure gets one automatic fix and this check once more; failing again, the plan waits for the person, whose next message carries it on\./u);
-  for (const role of ["senior", "junior"]) {
-    assert.match(workPlanInstructions(role, { fullTestSuite: true }),
-      /when it fails Vibe64 sends one fix by itself and runs the check again; failing again, or unable to run, the plan stays on and waits for the person with what failed, and the person's next message carries it on \(one more fix and check\)\./u, role);
-  }
+  assert.match(workPlanInstructions({ fullTestSuite: true }),
+    /when it fails Vibe64 sends one fix by itself and runs the check again; failing again, or unable to run, the plan stays on and waits for the person with what failed, and the person's next message carries it on \(one more fix and check\)\./u);
   assert.match(PLAN_WAITING_NOTE, /only their own next message carries it on/u);
   assert.match(waitingReport({ why: PLAN_WAITING_WHY.ended }), /only their own next message carries it on/u);
   // A code change during the final check leaves it to the person's next message, never Resume (which only a paused

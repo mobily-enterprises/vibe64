@@ -3276,18 +3276,20 @@ Run it as the OS user that owns the session state, with Vibe64 and every
 session process stopped. Focused evidence: `planStateV2Upgrade.unit.test.js`
 and `stateUpgrades.unit.test.js`.
 
-## Auto plan handoff (no upgrade)
+## Auto plan handoff (no upgrade; no longer written or read since 22 Dec 2026)
 
-The saved Auto request (`assistant_routing_request`, schema version 8) may hold
-an optional `planHandoff`: `{turnId, role, reason, operation}`. Only the plan
-command writes it: when Junior in Auto runs `vibe64-helper plan handoff`, or
-when it refuses a running Auto turn a plan change only Senior may make. It
-carries no draft: Senior's planning turn writes the plan from the request and
-the conversation. Only the turn it names uses it, and only when that turn
-completes unstopped: its end removes the field and makes the request Senior's
-planning turn. A stopped turn leaves it unused, the next turn of the same
-request drops it, and a new request replaces the whole record. Focused
-evidence: `assistantWorkflow.test.js`.
+The saved Auto request (`assistant_routing_request`, schema version 8) could hold
+an optional `planHandoff`: `{turnId, role, reason, operation}`, written when
+Junior in Auto ran `vibe64-helper plan handoff` or was refused a plan change only
+Senior could make, and `resumeImplementation`, set on Senior's planning turn
+after a handoff while the plan was built. The owner decided on 22 Dec 2026 that a
+level is only a choice of model, so every turn makes its own plan changes and
+nothing writes either field. A record an earlier release saved with one keeps it
+unread: the turn it names ends as any other turn of its request (a planning
+turn's report is acted on as planning's own), and the next request replaces the
+whole record. No upgrade is needed: the fields lived only for one running turn,
+and nothing treats them as required. Focused evidence:
+`assistantWorkflow.test.js`, `assistantPlanTurnRole.unit.test.js`.
 
 ## Auto act handoff (no upgrade)
 
@@ -3298,8 +3300,7 @@ only plan (Auto's planning stage) runs `vibe64-helper plan act`. Only the turn i
 names uses it, and only when that turn completes unstopped: its end removes the
 field and makes the same request an implementation turn (Junior's after Auto's
 planning, the turn's own role otherwise). A stopped or failed turn leaves it
-unused and its end removes it, a plan handoff of the same turn removes it, and a
-new request replaces the whole record. Records written before it have none, which
+unused and its end removes it, and a new request replaces the whole record. Records written before it have none, which
 means no handoff. Focused evidence: `assistantActHandoff.test.js`.
 
 ## Owed automatic steps (no upgrade; no longer read since 7 Dec 2026)

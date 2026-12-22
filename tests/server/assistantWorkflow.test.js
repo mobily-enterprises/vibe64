@@ -210,9 +210,12 @@ for (const changes of [{ messageId: "foreign" }, { turnId: "old" }, { stage: "pl
   });
 }
 
-test("Junior cannot complete and Senior native success cannot substitute for explicit plan completion", async t => {
+// The owner, 22 Dec 2026: a level is only a choice of model, so Junior's complete on its plan is the finish report, as
+// Senior's is.
+test("Junior's complete is the plan's finish report and Senior native success cannot substitute for explicit plan completion", async t => {
   const f = await fixture(t); await f.service.send("session-1", request, f.context);
-  await assert.rejects(report(f, "complete"), /Only Senior/); await finish(f, "handoff");
+  assert.equal((await report(f, "complete")).outcome.decision, "handoff", "Junior's complete counts as the finish report");
+  await finish(f, "handoff");
   await assert.rejects(report(f, "complete"), /complete the plan with the plan helper/);
 });
 
@@ -459,12 +462,12 @@ test("a live planning completion observed before its native event continues plan
 
 // Its handoff reports the review finished, as any review's outside the plan's Review and Deslop (16 Dec 2026: it no
 // longer hands verification to Senior; "a junior review without a plan that reports handoff is finished in one turn").
-test("an explicitly chosen Junior reviewer runs on Junior and leaves completing to Senior", async t => {
+test("an explicitly chosen Junior reviewer runs on Junior and reports complete as Senior would", async t => {
   const f = await fixture(t);
   f.router.respond = async () => ({ ok: true, text: '{"mode":"junior","reason":"review"}' });
   await f.service.send("session-1", { ...request, message: "Junior, review this work" }, f.context);
   assert.equal(f.sends[0].selection.modelId, "deepseek-flash");
-  await assert.rejects(report(f, "complete"), /Only Senior/);
+  assert.equal((await report(f, "complete")).outcome.decision, "complete");
 });
 
 test("Stop during the first implementation ends the request, and Implement plan starts implementation again with a fresh message", async t => {
@@ -976,7 +979,7 @@ test("turns that run nothing after them never say the work continues", async t =
 });
 
 // The owner's messages in Auto chats with what Router decided for each (another project's chats, 2026-11-12; mobilynet,
-// 2026-11-23, after a question Junior answered), and a plan as Junior drafted it; "…" stands for text the record elides.
+// 2026-11-23, after a question Junior answered), and a plan as Junior writes it; "…" stands for text the record elides.
 const PLAN_REQUESTS_ROUTED_TO_JUNIOR = [
   ["conversation", "[1] Yes, make a plan from it [2] … IN THE SAME PLAN: …"],
   ["conversation", "ok make the plan!"],
@@ -985,79 +988,26 @@ const PLAN_REQUESTS_ROUTED_TO_JUNIOR = [
 const JUNIOR_DRAFT = "# Contact threads\n\n- [ ] One thread per contact\n- [ ] Replies join their contact's thread\n\n" +
   "## Technical details\nGroup messages by contact id.\n";
 
-/** Senior's planning turn after a handoff: the person's request, no draft, and the notice that Senior is making the plan. */
-function assertSeniorMakesThePlan(f, message, send) {
-  assert.equal(send.selection.modelId, f.assignments.senior.modelId);
-  assert.equal(send.input.displayMessage, "Senior makes the plan.");
-  assert.match(send.input.message, /^\[Vibe64 role: Senior\./u);
-  assert.match(send.input.message, /Make the plan: my request asks to make or change a plan, and only Senior creates a plan/);
-  assert.match(send.input.message, /Write it now through vibe64-helper plan from my request, the conversation and accepted steering/);
-  assert.ok(send.input.message.includes(`Original request: ${message}`), "Senior gets the person's request");
-  assert.match(send.input.message, /handed this request to Senior and wrote no plan/);
-  assert.doesNotMatch(send.input.message, /turn's draft|draft is below|draft continues/iu, "and no draft to anchor on");
-  assert.ok(!send.input.message.includes("One thread per contact"));
-  assert.match(send.input.message, /Auto workflow stage: planning\./);
-  assert.deepEqual([f.state().resolvedMode, f.state().reason, f.state().stage, f.state().status, f.state().workflow],
-    ["senior", "planning", "planning", "working", false]);
-  assert.equal(f.state().planHandoff, undefined);
-  assert.ok(noticeTexts(f).includes("Senior is making the plan."), noticeTexts(f).join("\n"));
-}
-
+// The owner, 22 Dec 2026: a level is only a choice of model. Junior makes the plan it is asked for in its own turn, as
+// Senior does, and nothing hands the request to Senior.
 for (const [reason, message] of PLAN_REQUESTS_ROUTED_TO_JUNIOR) {
-  test(`in Auto, Junior hands a plan request to Senior with plan handoff and writes nothing (Router said Junior, ${reason}: ${message})`, async t => {
+  test(`in Auto, Junior makes the plan it is asked for in its own turn, and nothing goes to Senior (Router said Junior, ${reason}: ${message})`, async t => {
     const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
     await publishPlanFixture(f.context, planDocument("completed"));
     f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "junior", reason }) });
     await f.service.send("session-1", { ...request, message }, f.context);
-    // Router read the owner's message under the rule that makes it planning; this stand-in still answered Junior.
-    const routed = f.router.classifyInputs[0].message;
-    assert.ok(routed.includes(JSON.stringify(message)), routed);
-    assert.match(routed, /Decide the reason from the latest message first/);
     assert.equal(f.sends[0].selection.modelId, f.assignments.junior.modelId);
-    // Junior's Auto guidance hands the request on, writing nothing, and never sends the person to another mode.
-    assert.match(f.sends[0].input.message, /write nothing.*run vibe64-helper plan handoff and end your turn with one short line saying Senior is making the plan/su);
-    assert.doesNotMatch(f.sends[0].input.message, /your draft|plan new with the complete plan|switch(ing)? Chat mode/);
-    const { plan, handoffs, revisions } = await planCommands(f);
-    const handed = await plan({ operation: "handoff" });
-    assert.equal(handed.handedTo, "senior");
-    assert.match(handed.message, /End your turn now with one short line saying Senior is making the plan/);
-    assert.deepEqual(handoffs.map(({ operation }) => operation), ["handoff"]);
-    assert.deepEqual(Object.keys(f.state().planHandoff).sort(), ["operation", "reason", "role", "turnId"], "a handoff carries no draft");
-    assert.equal((await readWorkPlan(f.context)).status, "completed", "nothing is saved in Junior's turn");
+    assert.doesNotMatch(f.sends[0].input.message, /plan handoff|Senior is making the plan|plans need Senior|switch(ing)? Chat mode/u);
+    const { plan, revisions } = await planCommands(f);
+    await assert.rejects(plan({ operation: "handoff" }), { code: "vibe64_work_plan_operation_unknown" });
+    await plan({ operation: "new", text: JUNIOR_DRAFT, archiveCurrent: true, ...await revisions() });
+    assert.equal((await readWorkPlan(f.context)).title, "Contact threads", "Junior's turn saves the plan");
     await f.service.afterTurn("session-1", end(f.state()), f.context);
-    assert.equal(f.sends.length, 2, "Senior's turn follows without the person asking");
-    assert.equal(f.helperCalls(), 1, "the handoff needs no second routing");
-    assertSeniorMakesThePlan(f, message, f.sends[1]);
-    assert.equal(f.sends[1].input.turnMetadata.assistantRouting.reason, "planning");
-    // Senior saves it, as its planning turn may, and planning then waits as it always does.
-    const reopened = await plan({ operation: "reopen", ...await revisions() });
-    assert.equal(reopened.status, "active");
-    await finish(f, "wait", { explanation: "The plan is saved; implementing it waits for your go-ahead." });
-    assert.equal(f.sends.length, 2); assert.equal(f.state().status, "complete"); assert.equal(f.state().stage, "planning");
+    assert.equal(f.sends.length, 1, "no Senior turn follows");
+    assert.equal(f.helperCalls(), 1);
+    assert.equal(f.state().resolvedMode, "junior");
   });
 }
-
-test("in Auto, a plan Junior writes anyway is refused and handed to Senior without its text", async t => {
-  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
-  await publishPlanFixture(f.context, planDocument("completed"));
-  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "junior", reason: "implementation" }) });
-  const message = "OK make the plan!";
-  await f.service.send("session-1", { ...request, message }, f.context);
-  const { plan, handoffs, revisions } = await planCommands(f);
-  await assert.rejects(plan({ operation: "new", text: JUNIOR_DRAFT, archiveCurrent: true, ...await revisions() }), (error) => {
-    assert.equal(error.code, "vibe64_work_plan_handed_to_senior");
-    assert.match(error.message, /Vibe64 hands this request to Senior's planning turn as soon as your turn ends, and Senior writes the plan from the request and the conversation/);
-    assert.match(error.message, /Next time, run vibe64-helper plan handoff instead of writing a plan/);
-    assert.match(error.message, /do not ask the person to switch modes or to ask Senior/);
-    return true;
-  });
-  assert.equal(handoffs.length, 1);
-  assert.equal(Object.hasOwn(f.state().planHandoff, "draft"), false, "the refused text is not kept");
-  assert.equal((await readWorkPlan(f.context)).status, "completed", "nothing is saved in Junior's turn");
-  await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(f.sends.length, 2);
-  assertSeniorMakesThePlan(f, message, f.sends[1]);
-});
 
 for (const [routed, message] of [[{ mode: "junior", reason: "planning" }, "OK make the plan!"], [{ mode: "junior", reason: "planning" }, "Junior: make the plan"]]) {
   test(`planning in Auto is always Senior's, whatever role Router or the message names (${message})`, async t => {
@@ -1071,60 +1021,31 @@ for (const [routed, message] of [[{ mode: "junior", reason: "planning" }, "OK ma
   });
 }
 
-test("in Auto, Junior's refused Plan content write goes to no one: it hears how to retry and how a scope change reaches Senior", async t => {
+test("in Auto, Junior's Plan content change is saved as Senior's is, and the plan goes on to its Review and Deslop", async t => {
   const f = await fixture(t);
   await f.service.send("session-1", request, f.context);
-  const { plan, handoffs, revisions } = await planCommands(f);
+  const { plan, revisions } = await planCommands(f);
   const current = await readWorkPlan(f.context);
-  await assert.rejects(plan({ operation: "write", text: `${current.text}\n- [ ] A requirement nobody agreed\n`, ...await revisions() }), (error) => {
-    assert.equal(error.code, "vibe64_work_plan_content_senior_only");
-    assert.match(error.message, /^Only Senior can change Plan content\. Junior may change existing checklist ticks \(- \[ \], - \[~\] or - \[x\]\) and items' State and Checked lines only/);
-    assert.match(error.message, /run vibe64-helper plan handoff instead and end your turn: in Auto, Senior makes the change in its own turn right after yours/);
-    return true;
-  });
-  assert.deepEqual(handoffs, [], "a slip while ticking marks derails nothing");
+  const added = "- [x] A requirement the person agreed\n  Checked: by hand — shown on screen only: checked it there\n";
+  await plan({ operation: "write", text: `${current.text}\n${added}`, ...await revisions() });
+  assert.ok((await readWorkPlan(f.context)).text.includes(added), "Junior changes the plan's scope");
   await finish(f, "handoff");
-  assert.equal(f.state().stage, "review", "Junior's implementation goes on to Senior's check as before");
+  assert.equal(f.state().stage, "review", "Junior's implementation goes on to the plan's Review and Deslop as before");
   assert.equal(f.sends.length, 2); assert.equal(f.sends[1].input.displayMessage, "Senior reviews and deslops the plan's changes.");
 });
 
-test("a stopped turn hands its refused plan to no one", async t => {
-  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
-  f.router.respond = async () => ({ ok: true, text: '{"mode":"junior","reason":"conversation"}' });
-  await f.service.send("session-1", { ...request, message: "OK make the plan!" }, f.context);
-  const { plan } = await planCommands(f);
-  await assert.rejects(plan({ operation: "new", text: JUNIOR_DRAFT }), { code: "vibe64_work_plan_handed_to_senior" });
-  assert.equal(await f.service.cancel("session-1", f.context), false);
-  await f.service.afterTurn("session-1", end(f.state(), "interrupted"), f.context);
-  assert.equal(f.sends.length, 1, "Stop means stop: no Senior turn");
-  assert.equal(f.state().stopped, true); assert.equal(f.state().stage, null);
-});
-
-test("a Junior chat writes no plan: it says plans need Senior or Auto, and keeps the refusal of one it writes anyway", async t => {
+test("a Junior chat makes the plan it is asked for, and nothing tells the person plans need Senior", async t => {
   const f = await fixture(t, { mode: "junior" }, { readyPlan: false });
   await f.service.send("session-1", { ...request, message: "Make a plan for contact threads" }, f.context);
-  assert.match(f.sends[0].input.message, /In a Junior chat, if asked for those operations, write nothing, not even a chat-only outline, and tell the person that plans need Senior or Auto/);
-  const { plan, handoffs } = await planCommands(f);
-  // There is no Senior in this chat to hand the plan to.
-  await assert.rejects(plan({ operation: "handoff" }), (error) => {
-    assert.equal(error.code, "vibe64_work_plan_handoff_unavailable");
-    assert.match(error.message, /^This is a Junior chat, with no Senior to hand the plan to: write nothing, and tell the person that plans need Senior or Auto/);
-    return true;
-  });
-  await assert.rejects(plan({ operation: "new", text: JUNIOR_DRAFT }), (error) => {
-    assert.equal(error.code, "vibe64_work_plan_senior_required");
-    assert.match(error.message, /^This is a Junior chat: it can update a plan's checklist marks and Progress, but only Senior creates a plan/);
-    assert.match(error.message, /Tell the person to switch Chat mode to Senior or Auto and ask again; write no plan/);
-    return true;
-  });
-  assert.deepEqual(handoffs, [], "nothing goes to Senior");
-  assert.equal(await readWorkPlan(f.context), null);
+  assert.doesNotMatch(f.sends[0].input.message, /plans need Senior|write nothing, not even a chat-only outline/u);
+  const { plan } = await planCommands(f);
+  await assert.rejects(plan({ operation: "handoff" }), { code: "vibe64_work_plan_operation_unknown" });
+  await plan({ operation: "new", text: JUNIOR_DRAFT });
+  assert.equal((await readWorkPlan(f.context)).title, "Contact threads");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.equal(f.sends.length, 1); assert.equal(f.state().status, "complete");
 });
 
-// Stop ends the turn; the next message is a new request whichever way the composer sends it (a steer while it still
-// shows the turn running), and the turn still ending takes none of it.
 for (const ending of [0, 2]) for (const submissionKind of ["send", "steer"]) {
   test(`after a Stop, the next Auto message is routed afresh, never steered into the stopped turn (${submissionKind}, ${ending ? "while the stopped turn is still ending" : "once it has ended"})`, async t => {
     const f = await fixture(t);

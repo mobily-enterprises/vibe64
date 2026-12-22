@@ -267,7 +267,7 @@ function createAssistantRouting({
   }
 
   /**
-   * What a turn that hands its request on (plan handoff, plan act) leaves running is stopped: the handoff is acted on once
+   * What a turn that hands its request on (plan act) leaves running is stopped: the handoff is acted on once
    * the turn ends, and an engine keeps a turn open while any background task it started runs (21 Dec 2026,
    * a project's background `sleep 1700` held Junior's handoff to Senior, and every later message was folded into that turn).
    * The answer carries what was stopped, and what wasn't, for the turn to stop itself (backgroundItemStop.js). A reported
@@ -297,7 +297,6 @@ function createAssistantRouting({
     isCancelled: cancellation.isCancelled,
     inspectDelivery: cancellation.inspectDelivery,
     recordOutcome: outcomes.recordOutcome,
-    handPlanToSenior: handingOn(outcomes.handPlanToSenior),
     handActionOn: handingOn(outcomes.handActionOn),
     startPlan: outcomes.startPlan,
     afterTurn: outcomes.afterTurn,

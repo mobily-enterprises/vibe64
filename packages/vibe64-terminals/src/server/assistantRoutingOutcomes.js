@@ -5,8 +5,7 @@ import { turnChangedFiles } from "./planSourceChanges.js";
 import {
   assistantGoalIsActive,
   assistantRoutingOutcomeNotice,
-  assistantRunsPlanReview,
-  assistantWorkflowRole
+  assistantRunsPlanReview
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantReplyAsksPerson, latestAssistantQuestionsAwaitingUserReply } from "@local/vibe64-runtime/shared/conversationQuestions";
 import {
@@ -241,11 +240,11 @@ async function checkingBefore(context, since) {
  * that ran as the person paused it still reports (worksPlan).
  * @returns {Promise<boolean>} whether the request is not the plan's now, so its report involves no plan
  */
-async function refuseHeldReport(context, state, input, resumes) {
+async function refuseHeldReport(context, state, input) {
   const planState = await readPlanState(context).catch(() => null);
   const planNow = planRunState(planState);
   const held = planNow === "waiting" || planNow === "paused" && !await worksPlan(context, state);
-  if (held && input.expectedRevision !== undefined && !resumes) {
+  if (held && input.expectedRevision !== undefined) {
     if (planNow === "paused") throw failure(PAUSED_REPORT, "vibe64_assistant_workflow_plan_paused");
     throw failure(waitingReport(planState.waiting, planState.at), "vibe64_assistant_workflow_plan_waiting");
   }
@@ -528,11 +527,9 @@ function createAssistantRoutingOutcomes({
       if (input.decision === "wait" ? !waitsFor || waitsFor.length > WAITS_FOR_MAX || /[\r\n]/u.test(waitsFor) : input.waitsFor !== undefined) {
         throw failure(WAIT_UNNAMED, "vibe64_assistant_workflow_wait_unnamed");
       }
-      // A plan change made while the plan is being implemented hands the implementation back once it is saved.
-      const resumes = state.stage === "planning" && state.resumeImplementation === true && input.decision === "handoff";
-      if (!resumes) refusePlanningOutcome(state, input);
-      const held = await refuseHeldReport(context, state, input, resumes);
-      const involvesPlan = !held && (resumes || input.expectedRevision !== undefined || state.planInvolved);
+      refusePlanningOutcome(state, input);
+      const held = await refuseHeldReport(context, state, input);
+      const involvesPlan = !held && (input.expectedRevision !== undefined || state.planInvolved);
       // The AI's turn that runs the plan's final check, without a host runner: complete is its pass, any other its failure.
       const checks = assistantRunsWholeChecks(state);
       if (input.decision === "wait" && await fixTurn(context, state, checks)) throw failure(FIX_RECHECKS, "vibe64_assistant_workflow_fix_rechecks");
@@ -545,18 +542,11 @@ function createAssistantRoutingOutcomes({
       }
       // A plan is finished only when its implementing turn says so: complete from an implementation turn on the
       // active plan is that report, as handoff is, and starts the plan's Review and Deslop, which alone completes it.
-      // Only Senior's own complete counts so: Auto's Junior never completes (refused below).
+      // Any turn reports any outcome, Senior's or Junior's alike (the owner, 22 Dec 2026: a level is only a choice of
+      // model); only the plan's Review and Deslop completes the plan itself (vibe64_work_plan_review_completes).
       const finishReport = !checks && involvesPlan && reportsPlanFinished(state) && plan?.status === "active" &&
-        (input.decision === "handoff" || input.decision === "complete" && assistantWorkflowRole(state) === "senior");
+        ["handoff", "complete"].includes(input.decision);
       const decision = finishReport ? "handoff" : input.decision;
-      // Only Senior completes work in Auto; a direct chat's agent completes only work that changed no files and
-      // involves no plan, and Senior's review of a plan completes it.
-      if (decision === "complete" && assistantWorkflowRole(state) !== "senior" && !checks) {
-        if (state.mode === "auto") throw failure("Only Senior can complete the work.", "vibe64_assistant_workflow_completion_senior_only");
-        if (involvesPlan && !planReview) {
-          throw failure("Only the plan's Review and Deslop completes a plan: leave it active and report handoff once its work is finished.", "vibe64_assistant_workflow_plan_handoff_required");
-        }
-      }
       // The server, not the marks alone, decides that a plan is finished: every item proven, on the code as it is now.
       const open = finishReport ? workPlanStep(plan) : null;
       if (open?.step === "implementation") throw unfinishedPlanRefusal(open);
@@ -704,8 +694,8 @@ function createAssistantRoutingOutcomes({
         return;
       }
       if (state.turnId !== (run.providerTurnId || run.turnId)) return;
-      // A turn that handed its request on (a plan change only Senior may make, or an action a turn that may only answer
-      // or plan was asked for) makes it that handoff's next turn, unless the person stopped it or the turn did not complete.
+      // A turn that handed its request on (an action a turn that may only answer or plan was asked for) makes it that
+      // handoff's next turn, unless the person stopped it or the turn did not complete.
       if (await handoffs.continueHandedOn(context, state, run)) return;
       // A step of a plan this turn ended (it archived the plan, as the person asked, say) ends with it: nothing resumes it.
       if (await planFinish.endedWithPlan(context, state)) return;
@@ -825,11 +815,7 @@ function createAssistantRoutingOutcomes({
         return;
       }
       let nextStage = state.stage;
-      if (outcome.decision === "handoff" && state.stage === "planning") {
-        // Senior saved a change to the plan being implemented: the implementation goes on, Junior's in Auto.
-        nextStage = "implementation";
-        Object.assign(state, { resolvedMode: "junior", reason: "implementation", workflow: true, review: true, planInvolved: true });
-      } else if (outcome.decision === "handoff" && state.stage === QUEUED_START_STAGE) {
+      if (outcome.decision === "handoff" && state.stage === QUEUED_START_STAGE) {
         // The queued plan's first turn compared it with the code: it is built as Implement plan builds a plan.
         nextStage = "implementation";
         Object.assign(state, queuedPlanBuilds(state));
@@ -849,7 +835,6 @@ function createAssistantRoutingOutcomes({
         return;
       }
       await records.prepareFollowup(context, state, nextStage);
-      if (nextStage === "implementation") delete state.resumeImplementation;
       await records.save(context, moveRequest(state, "nextStep"));
       await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
       try {
@@ -999,7 +984,6 @@ function createAssistantRoutingOutcomes({
 
   return Object.freeze({
     recordOutcome,
-    handPlanToSenior: handoffs.handPlanToSenior,
     handActionOn: handoffs.handActionOn,
     startPlan: handoffs.startPlan,
     afterTurn,

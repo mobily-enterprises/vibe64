@@ -4,7 +4,7 @@ import { assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assist
 import { readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { planRunState } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
-import { completePlan, planWith, tickItems, writePlan } from "../fixtures/assistantPlanFlow.js";
+import { completePlan, planWith, tickItems } from "../fixtures/assistantPlanFlow.js";
 
 // A live Senior chat's case (28 Nov): the person steered the plan's implementation turn, and while the steer was
 // being sent the engine stopped that turn because the signed-in account had changed ("claude-interrupted", 1 s
@@ -259,43 +259,6 @@ async function carriedBy(f, own, sends, stage) {
   assert.deepEqual([f.state().status, f.state().delivery, f.state().stage, f.state().error], ["working", "pending", stage, undefined]);
 }
 
-/**
- * Junior hands the building plan's change to Senior, whose planning turn, turn-2, changes the plan and reports handoff,
- * with no progress (the count of turns without progress is one); turn-2 still runs.
- */
-async function seniorChanged(t) {
-  const f = await building(t);
-  f.agent.sessionState = running("turn-1");
-  await f.service.handPlanToSenior("session-1", { messageId: "plan-1", turnId: "turn-1", operation: "write" }, f.context);
-  f.agent.sessionState = idle;
-  await f.service.afterTurn("session-1", end("turn-1"), f.context);
-  assert.deepEqual([f.state().stage, f.state().resumeImplementation, f.state().turnId], ["planning", true, "turn-2"]);
-  await writePlan(f, (text) => text.replace("- [ ] Required-name validation", "- [ ] Required-name validation\n- [ ] Blank surname"), "senior");
-  await reportOutcome(f, "handoff", { involved: true, progress: false });
-  return f;
-}
-
-test("the person's message that starts a turn of its own as Senior's change to a building plan ends stops nothing: Junior's implementation starts when that turn ends", async (t) => {
-  const f = await seniorChanged(t);
-  const own = await personSpeaks(f, "turn-2");
-  await f.service.afterTurn("session-1", end("turn-2"), f.context);
-  await carriedBy(f, own, 3, "implementation");
-  // The person's turn answers and ends: Junior's implementation starts by itself, with the message as accepted steering,
-  // and the person's turn counts as no turn without progress.
-  f.agent.sessionState = idle;
-  await f.service.afterTurn("session-1", end(own), f.context);
-  assert.equal(f.sends.length, 4, await stopMessage(f));
-  assert.equal(f.sends[3].input.displayMessage, "Continue implementation.");
-  assert.equal(f.sends[3].selection.modelId, f.assignments.junior.modelId);
-  assert.ok(steered(f.sends[3].input.message), "the step names the person's message");
-  assert.deepEqual([f.state().stage, f.state().resolvedMode, f.state().turnId, f.state().stalledTurns], ["implementation", "junior", "turn-4", 1]);
-  assert.equal(await planState(f), "working");
-  // The same ends published again decide nothing twice.
-  await f.service.afterTurn("session-1", end("turn-2"), f.context);
-  await f.service.afterTurn("session-1", end(own), f.context);
-  assert.equal(f.sends.length, 4);
-});
-
 test("the person's message that starts a turn of its own as a building plan's turn ends stops nothing: the plan's next turn, or its Review and Deslop, starts when it ends", async (t) => {
   for (const [decision, proven, next] of [["continue", false, "Continue implementation."], ["handoff", true, "Senior reviews and deslops the plan's changes."]]) {
     const f = await building(t, { proven });
@@ -310,23 +273,6 @@ test("the person's message that starts a turn of its own as a building plan's tu
     assert.ok(steered(f.sends[2].input.message), decision);
     assert.equal(await planState(f), "working", decision);
   }
-});
-
-test("the person's message that starts a turn of its own as a turn hands the plan to Senior stops nothing: Senior's change starts when that turn ends", async (t) => {
-  const f = await building(t);
-  f.agent.sessionState = running("turn-1");
-  await f.service.handPlanToSenior("session-1", { messageId: "plan-1", turnId: "turn-1", operation: "write" }, f.context);
-  const own = await personSpeaks(f, "turn-1");
-  await f.service.afterTurn("session-1", end("turn-1"), f.context);
-  await carriedBy(f, own, 2, "planning");
-  f.agent.sessionState = idle;
-  await f.service.afterTurn("session-1", end(own), f.context);
-  assert.equal(f.sends.length, 3, await stopMessage(f));
-  assert.equal(f.sends[2].selection.modelId, f.assignments.senior.modelId);
-  assert.ok(steered(f.sends[2].input.message));
-  // Senior's change, once saved and reported, resumes the implementation as it always does.
-  assert.deepEqual([f.state().stage, f.state().resumeImplementation], ["planning", true]);
-  assert.equal(await planState(f), "working");
 });
 
 test("the plan's final check an AI turn runs waits for the person's own turn the same way, then starts", async (t) => {
@@ -363,13 +309,14 @@ test("a plan's next step refused because a turn that is not the person's runs le
   assert.equal(await stopMessage(f), BUSY);
   assert.deepEqual([await planState(f), (await readPlanState(f.context)).waiting.why], ["waiting", "the plan's next turn couldn't start"]);
   assert.equal(f.state().status, "complete");
-  // Another session's message steered into Senior's turn as it ends, which the engine starts as a turn of its own: not
+  // Another session's message steered into the plan's turn as it ends, which the engine starts as a turn of its own: not
   // the person's either.
-  const g = await seniorChanged(t);
-  await personSpeaks(g, "turn-2", { messageId: "project-1", message: "From project online (session other)\n\nHello",
+  const g = await building(t);
+  await reportOutcome(g, "continue", { involved: true });
+  await personSpeaks(g, "turn-1", { messageId: "project-1", message: "From project online (session other)\n\nHello",
     displayMessage: "Hello", turnMetadata: { projectMessage: { sourceProject: "online", sourceSession: "other", messageId: "project-1",
       body: "Hello", direction: "received" } } });
-  await g.service.afterTurn("session-1", end("turn-2"), g.context);
+  await g.service.afterTurn("session-1", end("turn-1"), g.context);
   assert.equal(await stopMessage(g), BUSY);
 });
 

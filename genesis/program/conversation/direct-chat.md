@@ -141,7 +141,7 @@ for no running turn, a cancelled or repeated one, and new requests still wait.
 A request's turn is the turn the receipt of the latest message routing
 delivered under it names (`receiptTurnId`): its own message, a follow-up or
 resume, or a steer, and every check of whether a turn is the request's (its
-end, its outcome, its plan handoff and check, its interruption) compares with
+end, its outcome, its act handoff and check, its interruption) compares with
 that one id. Either way the steer joins through `joinSteering`: one its engine
 started as a turn of its own (`deliveryMode: "new_turn"`) because the request's
 turn it was sent into ended as it went (the engine stopped that turn to change
@@ -1935,7 +1935,6 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/assistantRoutingCancellation.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingOutcomes.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingInterruptions.js`
-- `packages/vibe64-terminals/src/server/assistantPlanHandoff.js`
 - `packages/vibe64-terminals/src/server/assistantActHandoff.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingHandoffs.js`
 - `packages/vibe64-terminals/src/server/planSourceChanges.js`
@@ -3092,27 +3091,31 @@ Senior reads the current plan and clarifies update versus archive-and-replace
 when the user has not chosen. Creation/update claims require a successful helper
 response confirming the saved current checklist. Merely dispatching or completing
 a planning turn does not create a plan. Unrelated direct requests do not read or
-attach the current plan; Junior's lifecycle permissions remain unchanged.
+attach the current plan.
 
 The model uses vibe64-helper plan read/history/new/write/complete/archive/reopen,
 through the existing bound session command socket. Its outcome reads the
 workflow identity a read returns under the same names (`status`, when given,
-must match the request's) and refuses any other field. The server derives Senior,
-Junior or review authority from the admitted turn, never a caller's claimed role.
-Junior can write paired Progress and move existing checklist items among their
-three marks: `[ ]` not done yet, `[~]` built (implemented, and its own focused
-checks pass) and `[x]` proven by the plan's Review and Deslop. Junior Plan writes mask
-only that mark using the fence-aware parser (`workPlanScope`) and reject every
-other content change, including edits to fenced examples. Paired revision checks still
-apply. Senior owns agreed scope changes and lifecycle
-commands. Replacing the current plan requires an archive acknowledgement after
+must match the request's) and refuses any other field. The server derives the
+turn's authority from the admitted turn, never a caller's claimed role
+(`PLAN_WRITERS` in `assistantWorkPlan.js`): a Senior or Junior turn alike (the
+owner, 22 Dec 2026: a level is only a choice of model), the plan's Review and
+Deslop and Vibe64's start of a queued plan make, change, reopen and archive the
+plan. Checklist items carry three marks: `[ ]` not done yet, `[~]` built
+(implemented, and its own focused checks pass) and `[x]` proven. Any other turn
+(a pass the person started on its own, a Custom or repair chat, a turn with no
+running request) writes paired Progress and moves only marks, State and Checked
+lines: its Plan writes mask only those using the fence-aware parser
+(`workPlanScope`) and refuse every other content change, including edits to
+fenced examples (`vibe64_work_plan_read_only`). Paired revision checks still
+apply. Replacing the current plan requires an archive acknowledgement after
 the user authorizes replacement and is told which plan will be retained. An
 explicit archive-and-replace request supplies that authorization. Archive moves the exact current
 record to History. Reopening an archive publishes its body as the active current
 plan, then removes the selected history entry; replacing another current plan
 archives that other plan first. Reopening the current plan creates no duplicate.
 Completion is an
-explicit admitted Senior/review operation at exact Plan and Progress revisions. A nonempty scope is required, and every checklist item must be proven (`[x]`): an item at `[ ]` or `[~]` refuses completion with `vibe64_work_plan_items_unproven`, whose message names up to eight such items with each one's mark. The marks gate completion but are not its proof: Senior must review actual evidence against every acceptance requirement. Completion also refuses
+explicit admitted review operation (the plan's Review and Deslop) at exact Plan and Progress revisions. A nonempty scope is required, and every checklist item must be proven (`[x]`): an item at `[ ]` or `[~]` refuses completion with `vibe64_work_plan_items_unproven`, whose message names up to eight such items with each one's mark. The marks gate completion but are not its proof: Senior must review actual evidence against every acceptance requirement. Completion also refuses
 while an item's recorded check doesn't prove it on the tree as it is now (`vibe64_work_plan_checks_stale`, or
 `vibe64_work_plan_checks_unreadable` when the tree can't be read, below), and while
 Progress has no `## Item coverage` section with a `- N:` line for every checklist item (lines in fenced code count
@@ -3346,13 +3349,13 @@ pending review. Neither control starts AI. Other lifecycle and execution
 requests use chat. Task instructions are maintained in `docs/colleague-usage/plans.md`, and a
 plan's steps and the next step above the message box in `docs/colleague-usage/plan-steps.md`.
 
-Discussion is read-only. Beginning a Senior turn never modifies or invalidates a
-plan. Junior preserves delivered work and records actual evidence in Progress
-without rewriting scope. Senior reads both documents and verifies the agreed
-requirements. In the plan's Review and Deslop, Auto continues unfinished review or saves substantial necessary
+Discussion alone changes no plan. Beginning a turn never modifies or invalidates a
+plan. The implementing turn preserves delivered work and records actual evidence
+in Progress. The plan's Review and Deslop reads both documents and verifies the
+agreed requirements. In the plan's Review and Deslop, Auto continues unfinished review or saves substantial necessary
 technical rework for Junior, within the agreed outcome, then reviews again.
-Changed product requirements need the person's decision. Only Senior explicitly
-completes a verified plan. Direct roles remain direct. Stop, native questions,
+Changed product requirements need the person's decision. Only the plan's Review
+and Deslop explicitly completes a verified plan. Direct roles remain direct. Stop, native questions,
 access, uncertain delivery and restart safeguards retain their existing owners.
 
 Deslop is a task with permission to clean up code, not a third role or selectable
@@ -3446,54 +3449,25 @@ conversation, work added to the current or a completed plan, the answer to a
 numbered question and a bare yes or OK to making one, with the failing
 phrasings seen live as examples; a plan is a change, never conversation, and
 agreeing to one authorises no implementation. Admission resolves reason
-`planning` to Senior whatever role Router or the message names. When such a
-request still reaches Junior, or a turn Router took for conversation, the turn
-writes nothing: Auto's Junior guidance (`workPlanInstructions` with `auto`) and
-Auto's conversation intent tell it to run `vibe64-helper plan handoff`, which
-reads no input (`handPlanOver` in `assistantPlanHandoff.js`), and end its turn
-with one short line. The plan command acts as the running turn's role
-(`assistantPlanRole`: the routed role, also for a turn that only answers, so a
-Senior chat's "Are you going to do it?" ticks the plan as Senior and a Junior
-chat's as Junior; `pass` for a plan's pass; none, read only, for a task or a
-turn with no working, accepted request). A role that may change nothing
-(`PLAN_CHANGING_ROLES` lacks it: none, Custom, Fix it with AI) hears
-`readOnlyPlanRefusal` (`vibe64_work_plan_read_only`) for any change, ticks and
-Progress included: which turn it is, that it can only read the plan, and how the
-person gets the change, never the scope refusal. When the command refuses
-`new`, `write`, `reopen` or `archive` with `vibe64_work_plan_senior_required` to
-an Auto turn that hands over (`assistantPlanHandsOff`: Junior's, or any
-conversation turn's, whose plan request is Senior's planning turn's),
-`refusedPlanChange` hands over the same way. Both call
-routing's `handPlanToSenior`, which checks the request and its active native turn
-under the routing lock and records `planHandoff` (that turn, its role and reason,
-the operation, and `implementing` when the turn was implementing the plan the
-request involves), never any plan text; a refused write hears
-`vibe64_work_plan_handed_to_senior`: end the turn, nothing was saved, never send
-the person to another mode. When that turn completes unstopped, `afterTurn` makes
-the same request Senior's planning turn before any other outcome
-(`continueWithSeniorPlan`: resolved mode Senior, reason and stage planning, no
-workflow or review, plan not involved), a step like any automatic follow-up, with
-the **Senior is making the plan.** notice (`assistantPlanHandoffNotice`) and a
-follow-up displayed as **Senior makes the plan.** whose message is
-`ASSISTANT_PLAN_HANDOFF_MESSAGE`, the original request and accepted steering, so
-Senior writes the plan from the request and the conversation; it then follows
-planning's own outcomes. A handoff while implementing says **Senior is changing
-the plan. Implementation continues once the change is saved.**, shows **Senior
-changes the plan.** with `ASSISTANT_PLAN_CHANGE_MESSAGE`, and sets
-`resumeImplementation`: that planning turn may report handoff once the change is
-saved (with the plan's revisions), and routing then continues the same request's
-implementation in a new turn, Junior's in Auto, with **Plan changed.
-Implementation continues.**. While the plan is Building its chat's request works
-it (`worksPlan`), Senior's change to it included: its question or wait, a
-refusal, stall, interruption, Stop or unreported end leaves the plan waiting for
-the person with why (`waitWithRequest`, `records.waitForPerson`), still on, and
-their next message carries it on, so a plan never reads Working with nothing to
-build it.
-A stopped or failed turn never uses the handoff. Junior's own `write` that
-changes Plan content (`vibe64_work_plan_content_senior_only`) is often a slip
-while ticking marks, so it hands nothing on: Junior hears the refusal with how to
-hand a real scope change over. A Junior chat refuses `plan handoff`, as it has no
-Senior, and its Junior writes nothing and says plans need Senior or Auto.
+`planning` to Senior whatever role Router or the message names. The plan command
+acts as the running turn's role (`assistantPlanRole`: the routed role, also for
+a turn that only answers, so a Senior chat's "Are you going to do it?" ticks the
+plan as Senior and a Junior chat's as Junior; review for the plan's Review and
+Deslop; none, read only, for a task or a turn with no working, accepted
+request). Senior and Junior make, change, reopen and archive a plan alike, in any
+chat mode and in a turn Router took for conversation (the owner, 22 Dec 2026: a
+level is only a choice of model). Until then a Junior or conversation turn in
+Auto handed a plan change to Senior's planning turn (`vibe64-helper plan
+handoff`, `planHandoff`, `resumeImplementation`), which is gone with the rule it
+served. A role outside `PLAN_WRITERS` (none, Custom, Fix it with AI) hears
+`readOnlyPlanRefusal` (`vibe64_work_plan_read_only`, in
+`assistantRoutingRequests.js`) for a new plan, a scope change, reopen or
+archive, while its ticks, State lines and Progress are saved: which turn it is
+and how the person gets the change. While the plan is Building its chat's
+request works it (`worksPlan`): its question or wait, a refusal, stall,
+interruption, Stop or unreported end leaves the plan waiting for the person with
+why (`waitWithRequest`, `records.waitForPerson`), still on, and their next
+message carries it on, so a plan never reads Working with nothing to build it.
 
 Router's prompt also names the person accepting the assistant's own offer or
 recommendation to act (a yes, go ahead or do it, or a numbered answer choosing
@@ -3512,7 +3486,7 @@ accepted turn whose reason is conversation, or Auto's planning stage, never a
 pass or a task; any other turn hears
 `vibe64_work_act_handoff_unavailable`: it may act itself. Routing's
 `handActionOn` checks the request and its active native turn under the routing
-lock and records `actHandoff` (that turn, its role and reason). Both handoffs'
+lock and records `actHandoff` (that turn, its role and reason). The handoff's
 routing side is `assistantRoutingHandoffs.js`: `afterTurn` asks its
 `continueHandedOn` first, before any other outcome. When that turn completes
 unstopped, the same request becomes an implementation turn (`continueActing`:
@@ -3524,13 +3498,11 @@ until its own outcome says so), a step like any automatic follow-up, with the
 you asked.** whose message is
 `ASSISTANT_ACT_HANDOFF_MESSAGE`, the original request, accepted steering and
 which turn could only answer or plan; it then follows implementation's own
-outcomes. A plan handoff of the same turn wins and drops the act handoff: the
-planning turn hands the action on itself once the plan is saved. A stopped or
-failed turn never uses it.
+outcomes. A stopped or failed turn never uses it.
 
-Each handoff is acted on once its turn ends, and an engine keeps a turn open
-while a background task it started runs. So the routing's `handPlanToSenior`
-and `handActionOn` (`handingOn` in `assistantRouting.js`) stop the turn's
+The handoff is acted on once its turn ends, and an engine keeps a turn open
+while a background task it started runs. So the routing's `handActionOn`
+(`handingOn` in `assistantRouting.js`) stops the turn's
 running background items as soon as they are recorded
 (`stopFinishedTurnBackground` in `backgroundItemStop.js`). The answer names
 what was stopped, and any item that couldn't be, for the turn to stop itself.
@@ -3541,16 +3513,19 @@ handoff to Senior for over ten minutes, and every later message was folded
 into that turn.
 
 A plan stays in Implementation until every item is built. Its implementing
-turn reports the plan finished: handoff, or Senior's own complete, from an
+turn reports the plan finished: handoff, or complete, at any level, from an
 implementation turn on the active involved plan in Auto or in a Main chat
 request that reviews its plan (`reviewsPlan`, set at admission for Senior, Junior
 and Custom chats outside a goal, a lesson, Fix it with AI and a temporary chat;
 `reportsPlanFinished` in `assistantRoutingOutcomes.js`). `recordOutcome` takes
 that complete as a handoff and refuses the report while `workPlanStep` finds an
-item still `- [ ]` (`vibe64_assistant_workflow_plan_items_open`, naming it);
-Auto's Junior never completes (`vibe64_assistant_workflow_completion_senior_only`),
-and a direct chat's complete of an involved plan outside its Review and Deslop
-is refused (`vibe64_assistant_workflow_plan_handoff_required`).
+item still `- [ ]` (`vibe64_assistant_workflow_plan_items_open`, naming it).
+Any turn reports any outcome, Senior's or Junior's alike (the owner, 22 Dec
+2026); until then Auto's Junior could not complete
+(`vibe64_assistant_workflow_completion_senior_only`) and a direct chat's
+complete of an involved plan outside its Review and Deslop was refused
+(`vibe64_assistant_workflow_plan_handoff_required`). Only the plan's Review and
+Deslop completes the plan itself (`vibe64_work_plan_review_completes`).
 Plan guidance and implementation turns carry `PLAN_ITEMS_TOGETHER`: items are
 small with their real dependencies, every ready item runs at the same time with
 its own helper or subagent and is split again into subagents, each helper's
@@ -4032,9 +4007,8 @@ message is never lost. Between turns, a message with attachments
 (`vibe64_assistant_routing_attachments_plan_between_turns`) or a named pass
 (`vibe64_assistant_routing_<code>_plan_building`) is refused unsent, since a
 follow-up turn carries neither. A message asking to change the plan reaches
-Junior's turn, which runs `vibe64-helper plan handoff`; Senior changes the plan
-and implementation resumes by itself (`continueHandedOn`,
-`resumeImplementation`), the plan Building throughout. While the host runs the
+the building turn, which changes the plan itself, Senior's or Junior's alike, the
+plan Building throughout. While the host runs the
 final check (`checkRunning`), a message ends the request working the plan and
 goes to the AI as a request of its own, and the check goes on to its end:
 `runPlanCheck` applies its result to the plan while it is Checking, with the
@@ -4300,12 +4274,12 @@ complete, a bounded concrete explanation and progress boolean. The outcome
 instruction, Auto's and a direct chat's alike, says the outcome only informs
 Vibe64: the person sees the final response, never reasoning or tool calls, so
 the complete reply, including any question, goes there. The owner checks
-captured actor/access, active native turn and both involved plan revisions. Planning
-can continue or wait; in Auto only Senior can complete. Only the plan's Review
-and Deslop completes an involved plan, and a direct chat's agent completes implementation that changed no files
-and involves no plan; the server still accepts that complete from a first turn
-that only answered, which then keeps its Status message. When Senior completes, an involved plan must first be
-explicitly completed through its existing lifecycle operation.
+captured actor/access, active native turn and both involved plan revisions. Any
+turn may report any outcome, complete included, at either level. Only the plan's
+Review and Deslop completes an involved plan; the server still accepts complete
+from a first turn that only answered, which then keeps its Status message. When
+the Review and Deslop completes, the involved plan must first be explicitly
+completed through its existing lifecycle operation.
 
 After the exact native turn succeeds, continue retains role/stage; handoff moves
 a plan reported finished to its Review and Deslop, that review's saved substantial in-scope rework back to
@@ -6630,7 +6604,7 @@ A follow-up's delivery refuses a step decided before something else reached the 
 (`vibe64_assistant_routing_turn_active`), a pending question or approval (`_question_pending`), or a conversation or
 plan changed since the step was prepared (`_continuation_changed`, which compares the five latest visible messages
 the follow-up recorded). That protection stays: a step is never delivered over something newer. Every automatic
-caller (the turn end's next step, the plan's Review and Deslop, Senior's plan handoff, the act handoff) hands its
+caller (the turn end's next step, the plan's Review and Deslop, the act handoff) hands its
 refusal to `settleRefusedStep` in
 [assistantRoutingOutcomes.js](../../../packages/vibe64-terminals/src/server/assistantRoutingOutcomes.js): the
 request ends (`complete`) with the refusal as its error, its delivery `uncertain` when the step's
@@ -7053,13 +7027,13 @@ promised was never built (22 Dec 2026).
 (`agentPlanCommand.js`; `runningTurnPlan` in `agentSessionCommand.js` refuses any
 other field). Only the running turn of the session's routing request may run it
 (`queueingRequest`, else `vibe64_assistant_plan_queue_turn_inactive`), and
-`refuseQueueing` refuses, saying why and what to do instead: a turn answering
-another session's message (`vibe64_assistant_plan_queue_project_message`) or
-Colleague's (`vibe64_assistant_plan_queue_colleague`); a pass started on its own,
-a Custom or repair chat (`vibe64_assistant_plan_queue_task`); a turn that may only
-answer (`vibe64_assistant_plan_queue_answer_only`); and any role but Senior or a
-planning turn (`vibe64_assistant_plan_queue_senior_only`). In Auto, the refused
-turn is told to run `plan handoff`, and Senior queues the plan in its own turn.
+`refuseQueueing` refuses, saying why: a turn answering another session's message
+(`vibe64_assistant_plan_queue_project_message`) or Colleague's
+(`vibe64_assistant_plan_queue_colleague`), and any turn but a Senior or Junior
+one: a pass started on its own, a Custom or repair chat or the plan's Review and
+Deslop (`vibe64_assistant_plan_queue_task`). A Senior or Junior turn queues a plan
+alike, also one that only answers (the owner, 22 Dec 2026: a level is only a
+choice of model).
 Anyone who may not start work in the target's main chat is refused, in their
 own session too (`refuseQueueingForOthers`: the workspace owner, local Studio,
 or a learner in their own practice project may; else

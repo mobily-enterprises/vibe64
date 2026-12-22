@@ -29,25 +29,22 @@ its rewrite of the whole Plan or Progress unless it read both to the last page,
 so a long Progress is never cut to the part one page returned. The agent writes
 each document under the name it reads it by (the Plan as `text`, Progress as
 `progressText`); a write under any other name is refused, saying the names the
-command takes, so a misnamed Progress is never saved empty or reported as saved. Junior updates Progress and the marks of existing checklist
+command takes, so a misnamed Progress is never saved empty or reported as saved. The implementing turn updates Progress and the marks of checklist
 items as the work goes: a half tick once an item is built, a full tick once
-it is proven (see [Checklist marks](#checklist-marks-and-item-statuses)); Senior
-owns agreed Plan scope changes. Creating,
-reopening, archiving and completing a plan still require Senior. In **Auto**, a
-plan request is always Senior's: one that reached Junior is handed over without
-Junior writing anything, the chat says **Senior is making the plan.**, and
-Senior writes the plan from your request and the conversation without you
-asking again (see [Auto](auto-workflow.md)). In a **Junior** chat, Junior writes
-nothing and tells you that plans need **Senior** or **Auto**. An unsuccessful
-save must be reported, and a chat outline alone is not a saved plan.
+it is proven (see [Checklist marks](#checklist-marks-and-item-statuses)).
+Senior and Junior create, change, reopen and archive a plan alike, in a Senior,
+Junior or Auto chat: a level is only a choice of model, never of what the AI may
+do. Only the plan's Review and Deslop completes a plan. An unsuccessful save
+must be reported, and a chat outline alone is not a saved plan.
 
 Every turn works on the plan with its role, also one that only answers a
-question such as **Are you going to do it?**: Senior's and Junior's ticks and
-Progress are saved. A pass you start from [Passes](passes.md), a **Custom**
-chat, and a turn the chat has no running request for can only read the plan.
-When such a turn tries a change, the AI hears which turn it is and tells you how
-to get the change: ask for it in a new message once the pass ends, or in a
-**Senior**, **Junior** or **Auto** chat.
+question such as **Are you going to do it?**: Senior's and Junior's changes
+are saved alike. A pass you start from [Passes](passes.md), a **Custom**
+chat, and a turn the chat has no running request for save ticks and Progress
+but cannot make, reopen or archive a plan or change its scope. When such a turn
+tries one, the AI hears which turn it is and tells you how to get the change:
+ask for it in a new message once the pass ends, or in a **Senior**, **Junior**
+or **Auto** chat.
 
 A plan has no **Passes** section: no pass runs after it. Its one step after
 the implementation is its **Review and Deslop** (see [Follow a plan's
@@ -362,12 +359,12 @@ from, with nothing changed, to measure the suite before its work.
 Checklist wording stays stable while the marks update during development. The AI
 never leaves a built item empty, and a partly done item stays empty. Review moves
 an item back to built or to not done yet when its evidence is missing or it
-regressed. Junior records supporting evidence and blockers in Progress. Senior
-checks the marks against that evidence and explicitly completes the artifact only
-after verifying every agreed acceptance requirement. Vibe64 refuses to complete
-a plan while any item is not done yet or only built, and the refusal names each
-such item and its mark, so Senior proves it or leaves the plan active with the gap in
-Progress. A finished turn or a fully ticked checklist alone does not complete a
+regressed. The implementing turn records supporting evidence and blockers in
+Progress. The plan's Review and Deslop checks the marks against that evidence and
+explicitly completes the artifact only after verifying every agreed acceptance
+requirement. Vibe64 refuses to complete a plan while any item is not done yet or
+only built, and the refusal names each such item and its mark, so the review
+proves it or leaves the plan active with the gap in Progress. A finished turn or a fully ticked checklist alone does not complete a
 plan. Updates appear while the viewer is open.
 
 The AI ticks each item the moment it is built and its own checks pass, not at
@@ -510,7 +507,7 @@ Nothing else runs by itself after a plan: no pass, and no review of work done
 without a plan. Ask for those from [Passes](passes.md) or by typing the request
 in chat; each runs as a request of its own.
 
-Senior can update checklist ticks and Progress while reviewing the plan without preventing
+The plan's Review and Deslop can update checklist ticks and Progress while reviewing the plan without preventing
 completion. The agreed plan wording must still match the checked scope, and
 completion uses the latest saved Plan and Progress together.
 

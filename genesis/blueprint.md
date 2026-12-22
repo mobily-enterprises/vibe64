@@ -471,17 +471,12 @@ the owner. In Auto, Router classifies new requests as conversation, planning, im
 or review and respects an explicit Senior or Junior choice. Senior handles planning
 and review; Junior implements unless the person explicitly chooses Senior. Any
 request to make, save or extend a plan is planning, decided from the latest
-message, and planning is always Senior's, whatever role Router names. A request
-that needs a plan always gets one without the person asking for Senior: when it
-still reaches Junior, or a turn Router took for conversation, that turn writes nothing,
-hands the request over (or has a plan it writes anyway refused and handed over
-the same way, without its text) and ends; Senior's planning turn then writes the
-plan from the request and the conversation, announced as "Senior is making the
-plan.". A Junior chat, which the person chose, writes nothing and says plans
-need Senior or Auto. Every turn works on the plan with its role, also one that
-only answers a question: Senior's and Junior's ticks and Progress go through. A
-turn that may only read the plan (a pass started outside the plan, a Custom
-chat) says so when it tries a change, and how the person gets it.
+message, and planning is always Senior's, whatever role Router names. A level
+is only a choice of model, never of what the AI may do (the owner, 22 Dec 2026):
+Senior and Junior make, change, reopen and archive a plan alike, in any chat mode
+and in a turn that only answers a question, and nothing hands a plan change to
+Senior. A turn that may only tick the plan (a pass started outside the plan, a
+Custom chat) says so when it tries a change, and how the person gets it.
 Routing progress appears with the message, without a duplicate banner above the
 composer.
 A plan's steps are Implementation, Review and Deslop, and Completed, and once
@@ -1920,8 +1915,8 @@ one behaviour a test can check whole, and a test of code that reads stored
 records includes records shaped as earlier releases stored them. Saved edits appear live
 in open viewers without resetting their scroll position.
 
-Only Senior explicitly marks a plan completed after checking its requirements
-and evidence. Successful turns and checked boxes never complete it automatically.
+Only the plan's Review and Deslop explicitly marks a plan completed after
+checking its requirements and evidence. Successful turns and checked boxes never complete it automatically.
 A piece of work ends once: with a plan, when the plan is completed; without one,
 when the working agent explicitly reports the work finished through the workflow
 outcome, which every main-chat mode reports. A message that only gets an answer
@@ -1944,17 +1939,16 @@ what changed, runs no whole-project checks, fixes what it finds within the plan,
 deslops the same changes and ends Done or Needs you, or saves substantial
 necessary rework for the implementation and reviews again once it is reported
 finished. Genesis's requests for Review and Deslop over the plan's changes end
-its message, but it never takes their PASS RECORD step. Junior and Custom chats
-never complete a plan themselves. The plan's Review and Deslop completes it, then
+its message, but it never takes their PASS RECORD step. No other turn completes
+a plan, at any level. The plan's Review and Deslop completes it, then
 the plan's final check (the full test suite, unless the chat turned it off)
 runs once, then the plan is archived and Save runs last; nothing asks about the
 whole-project checks. Waiting for the
 person, Stop, a request that changed no files, or a direct turn that ends without
 reporting saves nothing. The person's pause or cancellation takes precedence.
-Ordinary discussion and Stop never reopen, archive or complete a plan. Junior can
-update Progress and existing checklist ticks but cannot complete the plan.
+Ordinary discussion and Stop never reopen, archive or complete a plan.
 
-Senior can reconcile checklist ticks and record evidence during Auto review,
+The plan's Review and Deslop can reconcile checklist ticks and record evidence,
 then complete and archive the same agreed plan without those progress updates
 being mistaken for a change of scope.
 
