@@ -14,6 +14,10 @@
     "tests/server/chatTranscriptLog.unit.test.js": 55000,
     "tests/server/claudeGoalRestart.unit.test.js": 65000,
     "tests/server/claudeGoalUsageLimit.unit.test.js": 45000,
+    "tests/server/claudeRoutingStates.native.test.js": {
+      "ms": 1800000,
+      "reason": "eleven cases against a real Claude Code on Haiku (15 to 20 s background commands whose notices wake their turns, two 15 to 20 s foreground commands, a restart, a 30 s quiet window, an Auto request's Router turn, a turn woken after its request closed, three ways), each case bounded at 300 s; it runs only when VIBE64_LIVE_CLAUDE_PROOF=1 asks for it with Claude Code signed in, so it has no measured time yet"
+    },
     "tests/server/claudeStreamJson.unit.test.js": 280000,
     "tests/server/clientBuildId.integration.test.js": 85000,
     "tests/server/clonedDefaultBranchUpgrade.unit.test.js": 40000,
