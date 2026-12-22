@@ -126,11 +126,11 @@ test("a turn that hands its plan request to Senior and its action on too goes to
   assert.equal(f.state().actHandoff, undefined, "the planning turn hands the action on itself once the plan is saved");
 });
 
-// 21 Dec 2026, mercbot-online: Junior ran `plan handoff` three times and said "Senior is making the plan", but its turn
+// 21 Dec 2026, in a project's session, Junior ran `plan handoff` three times and said "Senior is making the plan", but its turn
 // held a background `sleep 1700` it had started, and a turn stays open while a background task runs, so the handoff
 // waited for an end that never came and every later message was folded into that turn. A turn that hands its request
 // on is done: Vibe64 stops its background tasks, so none can hold the handoff. A reported outcome stops nothing: a turn
-// may report while helpers it means to keep still run (mercbot-online's transcript, 21 Dec: outcomes at 13:46, 14:40
+// may report while helpers it means to keep still run (that session's transcript, 21 Dec: outcomes at 13:46, 14:40
 // and 14:49 with its background work running), and stopping them would cut the plan's work off mid-way.
 test("a turn's background tasks never hold its handoff to Senior or its act handoff: Vibe64 stops them, and an outcome stops none", async t => {
   const running = [{ id: "bsleep1", kind: "local_bash", label: "sleep 1700", startedAt: "", status: "running" },
