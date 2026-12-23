@@ -22,6 +22,7 @@ import {
 import { QUEUED_START_INSTRUCTIONS } from "./assistantWorkPlanInstructions.js";
 import { ACCOUNT_REFUSALS } from "./turnInterruptions.js";
 import { planReviewRequests } from "./planPasses.js";
+import { rememberPlanReviewCommit } from "./afterPlanBase.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { planRunState } from "../shared/planState.js";
 import { conversationActorMetadata } from "./conversationActor.js";
@@ -327,10 +328,12 @@ function createAssistantRoutingRecords({
    * The plan's Review and Deslop message: its instructions, then Genesis's requests for Review and Deslop over the
    * plan's changes as its last paragraphs. A pass Genesis can't run here is named, and the turn does that part itself;
    * a plan with no recorded starting commit gets neither request, never a whole-app run, and the turn says so.
-   * It promises the plan's final check only while the chat's "Run full test suite after plan" switch is on.
+   * It promises the plan's final check only while the chat's "Run full test suite after plan" switch is on. The
+   * session's HEAD is recorded as the commit it reviews the plan's changes through (rememberPlanReviewCommit).
    * @param {object} context
    */
   async function planReviewMessage(context) {
+    await rememberPlanReviewCommit(context.runtime.store, context.session);
     let requests;
     try {
       requests = await planReviewRequests(context.session, listPasses);

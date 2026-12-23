@@ -15,6 +15,7 @@ import {
 import { claudeTranscripts, codexTranscripts } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverageReads.js";
 import { deepRunLeavesOut } from "../../packages/vibe64-terminals/src/server/deepRunSources.js";
 import { answerMayAccept, partsAcceptedByAnswer } from "../../packages/vibe64-terminals/src/server/deepRunCoverage.js";
+import { planReviewedCommits, rememberAfterPlanBase, rememberPlanReviewCommit } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
 import { createServiceAgentConversations } from "../../packages/vibe64-terminals/src/server/serviceAgentConversations.js";
 
 // Live, 5 Dec 2026: in a "run all passes" deep run, helper agents only searched a part's 28 screen files (~4,400 lines),
@@ -602,4 +603,83 @@ test("a run Genesis 1.10.63 words without “deeply” is gated as a deep run, w
   assert.deepEqual((await since.status()).scope, { kind: "since", commit: SINCE });
   await since.read("src/client/app.js", { start: 1, limit: 12 });
   await assert.rejects(since.tick(1), /1 of 2 range\(s\) not read with every line: `src\/client\/app\.js:30-40`/u);
+});
+
+// 23 Dec 2026, Mercbot's Review pass: its fixer commits changed 677 files in 124 of its 149 parts after they were read, so
+// its plan completed only once the person had accepted each of those parts as it is. The owner: a file read in full whose
+// later changes all came from the session's own commits, which the plan's Review and Deslop reviewed, stays read; only a
+// change from outside, a commit after that review's, or an uncommitted edit needs a new read.
+const head = (f) => execFileSync("git", ["-C", f.source, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+const commitAll = (f, message) => {
+  execFileSync("git", ["-C", f.source, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", message]);
+  return head(f);
+};
+const ORDERS = (value) => `export function orders() {\n  return [${value}];\n}\n`;
+const readServer = async (f) => {
+  for (const name of ["src/server/orders.js", "src/server/users.js", "README.md"]) await f.read(name);
+};
+const serverMissing = async (f) => (await f.status()).parts[0].missingFiles.toSorted();
+
+test("a file read in full stays read after the session's own commits the plan's Review and Deslop reviewed", async (t) => {
+  const f = await fixture(t, { committed: true });
+  const canonical = head(f);
+  await readServer(f);
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
+  commitAll(f, "Fix orders");
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS("1, 2"));
+  commitAll(f, "Fix orders again");
+  // Before the plan's Review and Deslop, the run's own fixes are not reviewed yet: the file is read again.
+  assert.deepEqual(await serverMissing(f), ["src/server/orders.js"]);
+  // Vibe64 sends the Review and Deslop: it records the session's HEAD, which the next plan's base clears.
+  const session = { sessionId: "deep-run-session",
+    metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: f.source, canonical_commit: canonical } };
+  const written = {};
+  const store = { writeMetadataValue: async (id, name, value) => { written[name] = value; }, readMetadataValue: async (id, name) => written[name] || "" };
+  await rememberPlanReviewCommit(store, session);
+  f.sources.reviewed = planReviewedCommits({ metadata: { ...session.metadata, ...written } });
+  assert.deepEqual(f.sources.reviewed, { commit: head(f), canonical });
+  assert.deepEqual(await serverMissing(f), []);
+  await f.tick(1);
+  await rememberAfterPlanBase(store, session);
+  assert.deepEqual(planReviewedCommits({ metadata: { ...session.metadata, ...written } }), { commit: "", canonical: "" });
+});
+
+test("an own change after the reviewed commit, or not committed, still needs a new read", async (t) => {
+  const f = await fixture(t, { committed: true });
+  const canonical = head(f);
+  await readServer(f);
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
+  f.sources.reviewed = { commit: commitAll(f, "Fix orders"), canonical };
+  assert.deepEqual(await serverMissing(f), []);
+  // A commit after the one the Review and Deslop started at.
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(2));
+  commitAll(f, "A later fix");
+  assert.deepEqual(await serverMissing(f), ["src/server/orders.js"]);
+  await assert.rejects(f.tick(1), /1 of 3 file\(s\) not read in full: `src\/server\/orders\.js`/u);
+  // Reviewed through it, then an edit not committed.
+  f.sources.reviewed = { commit: head(f), canonical };
+  assert.deepEqual(await serverMissing(f), []);
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(3));
+  assert.deepEqual(await serverMissing(f), ["src/server/orders.js"]);
+});
+
+test("a change from outside, main's commit an Update brought in or a merged branch, still needs a new read", async (t) => {
+  const f = await fixture(t, { committed: true });
+  const start = head(f);
+  await readServer(f);
+  // Update: main's commit changed users.js, and the session's work now starts from it, the canonical history it last saw.
+  await writeFile(path.join(f.source, "src/server/users.js"), "export const users = [\"main\"];\n");
+  const canonical = commitAll(f, "Main's change");
+  // A branch brought in changes README.md, and the session's own fix changes it again.
+  execFileSync("git", ["-C", f.source, "branch", "side", start]);
+  execFileSync("git", ["-C", f.source, "worktree", "add", "-q", path.join(f.root, "side"), "side"]);
+  await writeFile(path.join(f.root, "side", "README.md"), "# Shop\n\nFrom another branch.\n");
+  execFileSync("git", ["-C", path.join(f.root, "side"), "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "Side"]);
+  execFileSync("git", ["-C", f.source, "-c", "user.name=Test", "-c", "user.email=test@example.com", "merge", "-q", "--no-ff", "-m", "Bring in side", "side"]);
+  await writeFile(path.join(f.source, "README.md"), "# Shop\n\nFrom another branch, fixed.\n");
+  commitAll(f, "Fix the readme");
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
+  f.sources.reviewed = { commit: commitAll(f, "Fix orders"), canonical };
+  // Only the session's own fix stays read.
+  assert.deepEqual(await serverMissing(f), ["README.md", "src/server/users.js"]);
 });

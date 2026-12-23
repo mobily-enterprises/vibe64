@@ -153,7 +153,13 @@ agents actually made, never from what they report: a file counts when what the
 AI was shown is every line of the file as it is now, whether it read it with
 Read or printed it with commands such as `cat`, `nl -ba` or `sed -n`. Searches
 (`grep`, `rg`), `head`, `tail` and output cut short never count, and a file
-changed after it was read must be read again. A helper agent's reads count
+changed after it was read must be read again, unless the change is the
+session's own committed fixes that the plan's **Review and Deslop** reviewed:
+those stay read, because Review and Deslop judges the pass's own fixes through
+their changes. So a pass that fixes what it finds no longer asks you to accept
+the parts it fixed. A change from outside (main's changes an **Update**
+brought in, or a branch brought in), a commit made after the Review and Deslop
+started, or an edit not yet committed still needs a new read. A helper agent's reads count
 when its brief names the run. A part too big to read is split into smaller
 parts, never searched. Vibe64 measures Claude Code and Codex; with OpenCode it
 can't measure reads, so it refuses the ticks and says so.

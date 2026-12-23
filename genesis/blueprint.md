@@ -1997,7 +1997,9 @@ files. A part is ticked only on Vibe64's proof that every one of its files was
 read in full, computed from the tool calls the session agent and the run's
 helper agents actually made, in Claude Code and Codex alike: what the agent was
 shown must be every line of the file as it is now. Searches, head and tail and
-output cut short never count, a file changed since its read is read again, and
+output cut short never count, a file changed since its read is read again
+unless every change since is the session's own commits that the plan's Review
+and Deslop reviewed (it judges the pass's own fixes through their diffs), and
 an engine Vibe64 cannot measure has its ticks refused. The plan shows each
 part's files, read in full and missing. Only the person can accept a part as it
 is, from the plan, with a reason the plan shows.

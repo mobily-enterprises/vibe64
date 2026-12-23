@@ -1,12 +1,13 @@
 // What a session's deep run is checked against (deepRunCoverage's DeepRunSources): its source and connected copies,
 // the session's read coverage, which says what its agents received, and what the person asked for in the running
-// request, and what a Review run leaves out.
+// request, what a Review run leaves out, and the session's own commits its plan's Review and Deslop reviewed.
 import path from "node:path";
 import { listGenesisPasses, listGenesisProjectChanges, listGenesisProjectTests } from "@local/vibe64-genesis/server";
 import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { sessionReadCoverage, sessionTranscripts } from "./readCoverage/sessionReadCoverage.js";
 import { listSessionPasses } from "./planPasses.js";
+import { planReviewedCommits } from "./afterPlanBase.js";
 
 /**
  * Whether `request` is one of the Review pass's deep runs, as Genesis words them: a run it offers (the whole app, or
@@ -88,6 +89,7 @@ function deepRunSources(session, homes, sessionRoot, request = null) {
     requestText: [request?.input?.displayMessage, request?.input?.message, ...(request?.steering || []).map((entry) => entry?.text)]
       .filter((text) => typeof text === "string").join("\n"),
     transcripts: () => sessionTranscripts(session, homes),
+    reviewed: planReviewedCommits(session),
     coverage: sessionReadCoverage({ session, sessionRoot, homes })
   };
 }

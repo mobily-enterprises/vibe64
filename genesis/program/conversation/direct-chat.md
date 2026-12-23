@@ -2901,7 +2901,21 @@ there; a record from 26 has no window and counts from its `startedAt`), and
 asks for each part's files since it, judged at the working tree, counting the
 session agent and the helpers whose brief carries the `Deep run:` request, so
 a file changed since its read is read again, and a file the run deleted needs
-no read. A part whose mark rises, and every part at complete, is refused
+no read. A pass's own reviewed fixes never un-read the parts they fix (the
+owner, 23 Dec 2026; `readBeforeReviewedOwnCommits`): a file not read in full as
+it is now stays read when it is now exactly as at `plan_review_commit` (the
+commit Vibe64 sent the plan's Review and Deslop at, which judges those fixes
+through their diffs; `planReviewedCommits` in `afterPlanBase.js`) and was read
+in full, in the run's window, as it was before one of the session's own commits
+on the first-parent line from that commit back to the session's canonical
+commit (its last Save or Update, else its base commit) changed it. Main's
+commits an Update brings in are in the canonical history, and a merge on the
+line brought another branch in, so a version before one never counts; a commit
+after the review's, an uncommitted edit, and every file before any Review and
+Deslop starts are judged as they are now. One `git log --first-parent
+--diff-merges=first-parent --raw` lists the line's changes, `git hash-object`
+compares each file now, and read coverage asks once per commit (`at`) where a
+file was as before such a change. A part whose mark rises, and every part at complete, is refused
 (vibe64_deep_run_unread) naming its files without a full read, saying a part
 too big to read is split, never searched; an engine Vibe64 cannot measure
 (OpenCode) is named. Only the person accepts a part as it is, by their own answer
@@ -3630,7 +3644,11 @@ base is the session's HEAD when a plan is made (`new`, whatever an earlier plan
 recorded: E71, 8 Dec 2026, a base from 29 Nov stayed a new plan's after 258 saved
 commits came in by Update, and its Review read them all), is recorded when a plan
 is reopened with none recorded (through the plan command or Vibe64's own restore),
-and when a plan finishes. A direct chat's routing reads the plan only when the request may
+and when a plan finishes. Each time Vibe64 sends the plan's Review and Deslop
+(`planReviewMessage`), it records the session's HEAD as the commit the review
+reviews the plan's changes through, `plan_review_commit`
+(`rememberPlanReviewCommit`), which recording a plan's base clears; a deep run's
+gate reads it (Deep run coverage, above). A direct chat's routing reads the plan only when the request may
 report it finished, so an unreadable plan counts as none there; Auto still
 refuses one. When that Save answers `vibe64_session_save_update_required`
 (newer saved work under the session or a connected copy), the handler

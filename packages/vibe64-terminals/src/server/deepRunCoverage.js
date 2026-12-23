@@ -3,7 +3,9 @@
 // then), and the parts the person accepted as they are. Which files were read in full is read coverage's to say
 // (readCoverage/readCoverage.js), from what the session's agents and the run's helper agents (those whose brief carries
 // its `Deep run:` line) actually received, judged against the working tree as it is now, so a file changed since its
-// read is read again. The gate keeps its own rules: a part is ticked (`[~]` or `[x]`) only while every one of its files
+// read is read again, unless the session's own commits that the plan's Review and Deslop reviewed made every change
+// since (the owner, 23 Dec 2026: a pass's own reviewed fixes never un-read the parts they fix; Review and Deslop judges
+// them through their diffs). The gate keeps its own rules: a part is ticked (`[~]` or `[x]`) only while every one of its files
 // is read in full, and only the person accepts a part as it is, with a reason the plan shows. A run since a commit keeps
 // its changed ranges where they were when it started, as its plan names them, and follows each to where the lines are
 // now through Git's diff from the commit it started at (`startCommit`), so the run's own fixes never move a range away.
@@ -206,16 +208,74 @@ async function lineMap(sourceRoot, git, commit, file) {
   };
 }
 
+const COMMIT_ID = /^[a-f0-9]{40,64}$/u;
+
+/**
+ * The files not read in full as they are now that stay read: each was read in full as it was before one of the
+ * session's own commits that the plan's Review and Deslop reviewed (`sources.reviewed`, planReviewedCommits), and is now
+ * as it was at the review's commit. The session's own commits are the first-parent line from that commit back to the
+ * canonical history the session last saw: an Update's commits from main are in that history, and a merge on the line
+ * brought another branch in, so a version before one never counts. An edit since the review's commit, committed or
+ * not, leaves the file to be read again.
+ * @param {object[]} files read coverage's files, as they are now
+ * @returns {Promise<Set<string>>} their paths
+ */
+async function readBeforeReviewedOwnCommits(files, record, coverage, sources) {
+  const { commit: reviewed = "", canonical = "" } = sources?.reviewed || {};
+  const unread = new Set(files.filter((file) => file.exists && file.status !== "full").map((file) => file.path));
+  if (!COMMIT_ID.test(reviewed) || !COMMIT_ID.test(canonical) || !unread.size) return new Set();
+  const git = sources.git || sourceGit;
+  // Each commit on the line, oldest first, with each unread file it changed against its first parent: Git's raw diff
+  // lines, `:<mode> <mode> <blob before> <blob after> <status>\t<path>`.
+  const log = await git(sources.sourceRoot, ["-c", "core.quotePath=false", "log", "--first-parent", "--diff-merges=first-parent",
+    "--raw", "--no-abbrev", "--no-renames", "--reverse", "--format=%x01%H %P", reviewed, `^${canonical}`, "--"]).catch(() => "");
+  const changes = new Map();
+  let commit = null;
+  for (const line of log.split("\n")) {
+    if (line.startsWith("\u0001")) {
+      const [, ...parents] = line.slice(1).trim().split(" ");
+      commit = { parent: parents[0] || "", merge: parents.length > 1 };
+    } else if (commit && line.startsWith(":") && line.includes("\t")) {
+      const name = line.slice(line.indexOf("\t") + 1);
+      const [, , before, after] = line.slice(1, line.indexOf("\t")).split(" ");
+      if (unread.has(name)) changes.set(name, [...changes.get(name) || [], { ...commit, before, after }]);
+    }
+  }
+  const changed = [...changes.keys()];
+  if (!changed.length) return new Set();
+  const now = (await git(sources.sourceRoot, ["hash-object", "--", ...changed]).catch(() => "")).trim().split("\n");
+  // The commits each file was as before an own change, after the line's last merge that changed it.
+  const versions = new Map();
+  changed.forEach((name, index) => {
+    const list = changes.get(name);
+    if (list.at(-1).after !== now[index]) return;
+    for (const change of list.slice(list.findLastIndex((entry) => entry.merge) + 1)) {
+      if (!change.parent || /^0+$/u.test(change.before)) continue;
+      versions.set(change.parent, [...versions.get(change.parent) || [], name]);
+    }
+  });
+  const kept = new Set();
+  for (const [at, names] of versions) {
+    const there = await coverage.read({ files: names, at, since: runWindow(record), agents: { briefIncludes: record.request } });
+    for (const file of there.files) if (file.status === "full") kept.add(file.path);
+  }
+  return kept;
+}
+
 /**
  * Each part's counts, as the plan shows them, and the read coverage they come from: a file counts once read in full,
  * as it is in the working tree, by the session's agent or a helper whose brief carries the run's request, since the
- * run started; a file no longer in the working tree (the run deleted it) needs no read.
+ * run started, or as it was before the session's own reviewed commits changed it (readBeforeReviewedOwnCommits); a
+ * file no longer in the working tree (the run deleted it) needs no read.
  */
 async function partCounts(plan, files, record, coverage, sources) {
   const all = [...new Set([...files.values()].flat())];
   const paths = [...new Set(all.map((entry) => parseRangeEntry(entry)?.path ?? entry))];
   const covered = await coverage.read({ files: paths, since: runWindow(record), agents: { briefIncludes: record.request } });
-  const byPath = new Map(covered.files.map((file) => [file.path, file]));
+  const kept = await readBeforeReviewedOwnCommits(covered.files, record, coverage, sources);
+  // A file kept read counts as read in full now: each of its lines, each of its ranges.
+  const byPath = new Map(covered.files.map((file) => [file.path,
+    kept.has(file.path) ? { ...file, status: "full", linesRead: [[1, file.lines]] } : file]));
   // The run's changed ranges, followed from where they were at its start to where they are now.
   const maps = new Map();
   if (record.startCommit && sources) {
@@ -286,8 +346,11 @@ function unreadRefusal(parts, covered) {
     `A deep run's part is ticked only once every one of its files, or every line of each of its changed ranges ` +
       "(`path:start-end`), is read, which Vibe64 checks from the agents' recorded tool calls. " +
       `${lines.join("; ")}.${unmeasuredReason(covered)} Read each file whole, and each range from its first line to its ` +
-      "last (Read, or cat, nl -ba or sed -n ranges that join up); grep, rg, head and searches never count, and a file " +
-      "changed since its read is read again. A part too big to read is split into smaller parts, never searched. Only " +
+      "last (Read, or cat, nl -ba or sed -n ranges that join up); grep, rg, head and searches never count. A file read " +
+      "in full stays read while every change since came from this session's own commits up to the commit the plan's " +
+      "Review and Deslop started at: Review and Deslop judges those fixes through their diffs, so never read a file " +
+      "again for them. Only a change from outside (main's commits an Update brought in, a merge), a commit after that, " +
+      "or an uncommitted edit needs a new read. A part too big to read is split into smaller parts, never searched. Only " +
       `the person can accept a part as it is: ask them in your reply, as a numbered question, ${ACCEPT_QUESTION_FORM}; ` +
       "their own answer decides, and Vibe64 records their yes as the part's acceptance. Nothing changed.",
     "vibe64_deep_run_unread",
@@ -306,6 +369,8 @@ function unreadRefusal(parts, covered) {
  *   inventory (deepRunSources' deepRunLeavesOut: a Review run's declared test files)
  * @property {(request: string, scope: object) => Promise<object>} [changes] a run since a commit's changed ranges, as
  *   Genesis lists them (deepRunSources' deepRunChanges)
+ * @property {{ commit: string, canonical: string }} [reviewed] the commit the plan's Review and Deslop reviews through,
+ *   and the canonical history the session last saw: the session's own commits run between them (planReviewedCommits)
  * @property {(root: string, args: string[]) => Promise<string>} [git]
  * @property {{ read: Function, mark: Function }} [coverage] the session's read coverage; without it, one kept beside the
  *   plan over `transcripts`

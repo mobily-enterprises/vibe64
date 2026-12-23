@@ -9,6 +9,9 @@ import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
 const AFTER_PLAN_BASE_METADATA = "after_plan_base";
 // Each connected copy's HEAD as the plan's base was recorded, by the copy's name (JSON).
 const AFTER_PLAN_CONNECTED_METADATA = "after_plan_connected_bases";
+// The commit the current plan's Review and Deslop reviews its changes through: the session source's HEAD when Vibe64
+// sent it. A deep run's file read before the session's own commits up to it changed it stays read (deepRunCoverage.js).
+const PLAN_REVIEW_METADATA = "plan_review_commit";
 // A full SHA-1 or SHA-256 commit id.
 const COMMIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const GIT_TIMEOUT_MS = 15_000;
@@ -77,6 +80,8 @@ async function rememberAfterPlanBase(store, session, { onlyWhenUnset = false } =
   const head = await commitNamed(sessionSourcePath(session), "HEAD");
   if (!head) return;
   await store.writeMetadataValue(session.sessionId, AFTER_PLAN_BASE_METADATA, head);
+  // The next plan has no Review and Deslop yet.
+  await store.writeMetadataValue(session.sessionId, PLAN_REVIEW_METADATA, "");
   // Each connected copy's HEAD with it: where the plan's changes start there (planStartCopies).
   const heads = {};
   for (const copy of readCopies(await store.readMetadataValue(session.sessionId, "connected_copies"))) {
@@ -84,6 +89,31 @@ async function rememberAfterPlanBase(store, session, { onlyWhenUnset = false } =
     if (commit) heads[copy.name] = commit;
   }
   await store.writeMetadataValue(session.sessionId, AFTER_PLAN_CONNECTED_METADATA, JSON.stringify(heads));
+}
+
+/**
+ * Records the session source's HEAD as the commit the plan's Review and Deslop reviews the plan's changes through, as
+ * Vibe64 sends it (assistantRoutingRecords.js planReviewMessage).
+ * @param {{ writeMetadataValue: Function }} store
+ * @param {{ sessionId: string, metadata?: Record<string, string> }} session
+ */
+async function rememberPlanReviewCommit(store, session) {
+  const head = await commitNamed(sessionSourcePath(session), "HEAD");
+  if (head) await store.writeMetadataValue(session.sessionId, PLAN_REVIEW_METADATA, head);
+}
+
+/**
+ * The session's own commits the current plan's Review and Deslop reviewed: through the commit it was sent at, back to
+ * the canonical history the session last saw (its last Save or Update; its start before either). Empty strings when
+ * there is no review.
+ * @param {{ metadata?: Record<string, string> }} session
+ * @returns {{ commit: string, canonical: string }}
+ */
+function planReviewedCommits(session) {
+  const metadata = session.metadata || {};
+  const commit = String(metadata[PLAN_REVIEW_METADATA] || "");
+  const canonical = String(metadata.canonical_commit || metadata.base_commit || "");
+  return COMMIT_ID.test(commit) && COMMIT_ID.test(canonical) ? { commit, canonical } : { commit: "", canonical: "" };
 }
 
 /** The session's connected copies from their record; none when it can't be read (Save and Update report that). */
@@ -137,7 +167,9 @@ export {
   afterPlanBase,
   commitNamed,
   planStartCommit,
+  planReviewedCommits,
   planStartCopies,
   rememberAfterPlanBase,
+  rememberPlanReviewCommit,
   sourceGit
 };
