@@ -1,4 +1,11 @@
 export const config = {
+  realtime: {
+    // Every WebSocket route of the editor's own (its terminals, the browser loan, the browser lifecycle) is under /api,
+    // served by @fastify/websocket's 'upgrade' listener. Realtime recognises that listener by its name and source, which
+    // the release's minified bundle renames: undeclared, it took it for an application listener with no path and the
+    // released server failed to start.
+    upgradePaths: ["/api"]
+  },
   securityHeaders: {
     // The editor's own hook (@local/vibe64-core/server/editorFraming) is the one writer of its framing headers: it
     // merges frame-ancestors into a route's own policy, adds X-Frame-Options and leaves the Pages viewer framed.

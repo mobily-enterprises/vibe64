@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+
+import { buildServerBundle } from "./server-build.mjs";
 
 const execute = promisify(execFile);
 
@@ -143,4 +146,81 @@ async function verifyRuntime(appRoot, { serverEntry = "server.bundle.mjs" } = {}
   }
 }
 
-export { verifyNativeTerminal, verifyRuntime };
+const SERVER_START_TIMEOUT_MS = 60_000;
+
+// The answer to an upgrade to a path nothing serves, read until the server closes the connection.
+async function upgradeAnswer(address, pathname) {
+  const { hostname, port } = new URL(address);
+  const socket = net.connect({ host: hostname, port: Number(port) });
+  try {
+    let answer = "";
+    socket.on("data", chunk => { answer += chunk; });
+    socket.write([`GET ${pathname} HTTP/1.1`, `Host: ${hostname}`, "Connection: Upgrade", "Upgrade: websocket",
+      "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "", ""].join("\r\n"));
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`No answer to an upgrade to ${pathname}: ${answer}`)), 10_000);
+      socket.once("close", () => { clearTimeout(timer); resolve(); });
+    });
+    return answer;
+  } finally {
+    socket.destroy();
+  }
+}
+
+/**
+ * The app's server bundle, built minified as a release builds it, started in a process of its own and listening: it
+ * answers /api/health, still refuses at once an upgrade nothing serves, and is still running after both. Preview and
+ * the tests run the source, where a library's function names survive; the released editor failed to start on 23 Dec
+ * 2026 because realtime recognised @fastify/websocket's 'upgrade' listener by names the minified bundle renamed.
+ * @param {string} appRoot the app to build (public's source, or a host's composed app); only read
+ * @param {{ env?: NodeJS.ProcessEnv }} [options] env: the server's environment, this process's unless a host gives its own
+ */
+async function verifyServerBundleStarts(appRoot, { env: serverEnv = process.env } = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-server-bundle-start-"));
+  const app = path.join(root, "app");
+  let child;
+  let childExit;
+  try {
+    await mkdir(app);
+    // The build writes its entry beside the app's own files: a folder of links to them keeps the app untouched.
+    for (const entry of ["app.json", "package.json", "server.js", "server", "config", "node_modules"]) {
+      await symlink(path.join(appRoot, entry), path.join(app, entry));
+    }
+    await mkdir(path.join(root, "project"));
+    const { outputPath } = await buildServerBundle({ appRoot: app });
+    const env = { VIBE64_RUNTIME_NAMESPACE: `server-bundle-start-${process.pid}`, ...serverEnv };
+    // The editor takes its app root from VIBE64_APP_ROOT before its own folder: a run inside an editor has the editor's.
+    delete env.VIBE64_APP_ROOT;
+    if (!String(env.APP_ENV || "").trim()) Object.assign(env, { APP_ENV: "production", NODE_ENV: "production" });
+    child = spawn(process.execPath, ["--input-type=module", "-e", `
+      const { createServer } = await import(${JSON.stringify(pathToFileURL(outputPath).href)});
+      const server = await createServer({ runtimeMode: "local", targetRoot: ${JSON.stringify(path.join(root, "project"))},
+        systemRoot: ${JSON.stringify(path.join(root, "state"))}, logLevel: "silent" });
+      console.log("listening at " + await server.listen({ host: "127.0.0.1", port: 0 }));
+    `], { cwd: app, env, stdio: ["ignore", "pipe", "pipe"] });
+    childExit = new Promise(resolve => child.once("close", resolve));
+    let output = "";
+    const address = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`The server bundle did not start: ${output}`)), SERVER_START_TIMEOUT_MS);
+      child.once("exit", code => { clearTimeout(timer); reject(new Error(`The server bundle exited ${code}: ${output}`)); });
+      for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => {
+        output = (output + chunk).slice(-16000);
+        const listening = /listening at (http:\/\/\S+)/u.exec(output)?.[1];
+        if (listening) { clearTimeout(timer); resolve(listening); }
+      });
+    });
+    assert.equal((await fetch(`${address}/api/health`)).status, 200);
+    assert.match(await upgradeAnswer(address, "/nobody-serves-this"), /^HTTP\/1\.1 404/u);
+    assert.equal(child.exitCode, null, `The server bundle ended after it started: ${output}`);
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGTERM");
+      const force = setTimeout(() => child.kill("SIGKILL"), 5000);
+      await childExit;
+      clearTimeout(force);
+    }
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+export { verifyNativeTerminal, verifyRuntime, verifyServerBundleStarts };

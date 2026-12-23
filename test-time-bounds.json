@@ -44,6 +44,7 @@
     "tests/server/previewRestartPrepare.integration.test.js": 60000,
     "tests/server/previewTestTarget.integration.test.js": 420000,
     "tests/server/projectRuntimeDormancySweep.unit.test.js": 25000,
+    "tests/server/releaseServerBoot.integration.test.js": { "ms": 45000, "reason": "Builds the editor's whole server bundle minified, as a release does (about 4 s), and starts it in a process of its own (about 8 s more): 15 s measured alone on 23 Dec 2026." },
     "tests/server/runtimePackage.unit.test.js": 120000,
     "tests/server/serverShutdown.unit.test.js": 40000,
     "tests/server/sessionRenewal.unit.test.js": 20000,
