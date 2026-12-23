@@ -720,8 +720,19 @@ function entryShellCommands(entry) {
  * @param {number} [offset]
  */
 async function transcriptShellCommands(file, offset = 0) {
+  return (await shellCommandsFrom(file, offset)).commands;
+}
+
+/**
+ * transcriptShellCommands, with where the read stopped (`end`: after its last whole line, the offset the next read
+ * goes on from) and the transcript's inode (null for one that is gone).
+ * @param {string} file
+ * @param {number} [offset]
+ * @returns {Promise<{ commands: { command: string, cwd: string }[], from: number, end: number, ino: number | null }>}
+ */
+async function shellCommandsFrom(file, offset = 0) {
   const info = await lstat(file).catch(() => null);
-  if (!info?.isFile()) return [];
+  if (!info?.isFile()) return { commands: [], from: 0, end: 0, ino: null };
   const from = offset >= 0 && offset <= info.size ? offset : 0;
   const bytes = Buffer.alloc(info.size - from);
   const handle = await open(file, "r");
@@ -740,7 +751,7 @@ async function transcriptShellCommands(file, offset = 0) {
       // A line that is not JSON records no command.
     }
   }
-  return commands;
+  return { commands, from, end: from + end + 1, ino: info.ino };
 }
 
 /** Where each transcript ends now. */
@@ -788,6 +799,6 @@ async function codexTranscripts({ codexHome, threadId }) {
 }
 
 export {
-  claudeTranscripts, codexTranscripts, fileLines, rangeHash, returnedRange, scanTranscript, shellReads, transcriptBrief, transcriptEnds,
-  transcriptShellCommands
+  claudeTranscripts, codexTranscripts, fileLines, rangeHash, returnedRange, scanTranscript, shellCommandsFrom, shellReads, transcriptBrief,
+  transcriptEnds, transcriptShellCommands
 };

@@ -5,8 +5,11 @@
 import { runsWholeSuite } from "@local/vibe64-genesis/server";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { sessionTranscripts } from "./readCoverage/sessionReadCoverage.js";
-import { transcriptEnds, transcriptShellCommands } from "./readCoverage/readCoverageReads.js";
+import { shellCommandsFrom, transcriptEnds } from "./readCoverage/readCoverageReads.js";
 import { readStackChecks } from "./planItemChecks.js";
+
+// How many transcripts' shell commands a session's turn shell runs keep, the oldest dropped first.
+const SCANNED_TRANSCRIPTS = 4096;
 
 // Words a command runs another command behind: `timeout 600 npm test`, `env CI=1 npm test`, `time npm test`.
 const RUNS_BEHIND = new Set(["env", "time", "nice", "nohup", "command", "exec"]);
@@ -82,11 +85,31 @@ function wholeSuiteShellRun(line, declared) {
  * What the turns of a session's Main chat ran in the shell: `start` records where its transcripts end as a turn starts,
  * `wholeSuiteRuns` the whole-suite runs since, each as its words read.
  * @param {{ claudeConfigRoot: () => string, codexHome: string }} homes where Claude Code and Codex keep conversations
- * @param {{ stack?: (sourceRoot: string) => Promise<{ verification: { argv: string[] }[], scripts: Record<string, string> }> }} [options]
+ * @param {{ stack?: (sourceRoot: string) => Promise<{ verification: { argv: string[] }[], scripts: Record<string, string> }>,
+ *   transcripts?: (session: object) => Promise<{ main: string[], helpers: string[] }> }} [options] transcripts: the
+ *   session's Main chat's and its helpers' (sessionTranscripts)
  */
-function createTurnShellRuns(homes, { stack = readStackChecks } = {}) {
+function createTurnShellRuns(homes, { stack = readStackChecks, transcripts = (session) => sessionTranscripts(session, homes) } = {}) {
+  // Each transcript's shell commands from a turn's start on, as far as they were read: a plan outcome reads only what
+  // was written since the last one (23 Dec 2026: every outcome of a Master pass's turn read its 150 helpers'
+  // transcripts whole again, tens of megabytes, as none was there when the turn started).
+  // readable-check: allow no-process-state - per-process: what this process read of files on disk, kept while each is as it read it
+  const scanned = new Map();
+  async function commandsSince(file, offset) {
+    const kept = scanned.get(file);
+    const goesOn = kept && kept.from === offset;
+    const read = await shellCommandsFrom(file, goesOn ? kept.end : offset);
+    scanned.delete(file);
+    // The transcript replaced or cut since: read again from the turn's start.
+    if (goesOn && (read.ino !== kept.ino || read.from !== kept.end)) return commandsSince(file, offset);
+    if (read.ino === null) return [];
+    const commands = goesOn ? [...kept.commands, ...read.commands] : read.commands;
+    scanned.set(file, { from: offset, end: read.end, ino: read.ino, commands });
+    while (scanned.size > SCANNED_TRANSCRIPTS) scanned.delete(scanned.keys().next().value);
+    return commands;
+  }
   async function files(session) {
-    const found = await sessionTranscripts(session, homes);
+    const found = await transcripts(session);
     return [...found.main, ...found.helpers];
   }
   /** Where the session's transcripts end as a turn starts. */
@@ -96,7 +119,7 @@ function createTurnShellRuns(homes, { stack = readStackChecks } = {}) {
   /** The whole-suite runs the transcripts record since `cursors`, each as its words read. */
   async function wholeSuiteRuns(context, cursors) {
     const commands = [];
-    for (const file of await files(context.session)) commands.push(...await transcriptShellCommands(file, cursors?.[file]?.offset ?? 0));
+    for (const file of await files(context.session)) commands.push(...await commandsSince(file, cursors?.[file]?.offset ?? 0));
     if (!commands.length) return [];
     const declared = await stack(sessionSourcePath(context.session));
     const known = { verification: declared.verification.map((entry) => entry.argv), scripts: declared.scripts };

@@ -220,3 +220,41 @@ test("a view that counted while a tick was written leaves the tick's counts in t
   assert.deepEqual([after.git, after.queries], [["status"], 0]);
   assert.deepEqual(after.status.parts.map((part) => [part.mark, part.readInFull]), [[0, 0], [1, 1]]);
 });
+
+// 23 Dec 2026, release 54209cb: a Master pass's tick gated its deep run (a coverage query over every helper's reads)
+// under the plan's lock; its caller gave up at 15 s, the gate went on, and every plan read of the session waited behind
+// it. The gate is worked out outside the lock: a plan read, and a plan view, answer while a tick is still being gated.
+test("a plan read and a plan view answer while a tick's deep-run gate is still counting", async (t) => {
+  const run = await deepRun(t, 50);
+  await run.read("README.md");
+  await run.view();
+  let release;
+  run.counted.hold = new Promise((resolve) => { release = resolve; });
+  const ticking = run.write(PLAN.replace("- [ ] Part 2: the readme", "- [~] Part 2: the readme"));
+  try {
+    // The tick is in its gate: its coverage query waits.
+    while (run.counted.queries < 1) await new Promise((resolve) => setImmediate(resolve));
+    let bound;
+    // jskit-test: fixed-wait - a failure bound only: a plan read that waits for the gate never answers before it
+    const waited = new Promise((resolve) => { bound = setTimeout(() => resolve("waited"), 5000); });
+    const answered = await Promise.race([
+      Promise.all([readWorkPlanPage(run.context), run.view()]).then(([page, viewed]) => ({ page, viewed })),
+      waited
+    ]);
+    clearTimeout(bound);
+    assert.notEqual(answered, "waited", "the plan read waited for the tick's gate");
+    // The view is the plan as it was: the tick is not published while it is gated.
+    assert.deepEqual(answered.viewed.status.parts.map((part) => part.mark), [0, 0]);
+    assert.equal(answered.viewed.queries, 0);
+  } finally {
+    release();
+  }
+  await ticking;
+  const after = await run.view();
+  assert.deepEqual(after.status.parts.map((part) => [part.mark, part.readInFull]), [[0, 0], [1, 1]]);
+  // A part's tick without its reads is still refused, gated outside the lock as it is.
+  await assert.rejects(
+    run.write(PLAN.replace("- [ ] Part 1: the source", "- [~] Part 1: the source").replace("- [ ] Part 2: the readme", "- [~] Part 2: the readme")),
+    (error) => error.code === "vibe64_deep_run_unread"
+  );
+});

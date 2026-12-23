@@ -9,7 +9,8 @@ import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { readThroughOf, refuseUnprovenAgentWrite } from "./assistantWorkPlanAgentWrites.js";
-import { acceptDeepRunParts, deepRunStatus, gateDeepRunChange, readRecord, removeRecord, titleList, writeRecord } from "./deepRunCoverage.js";
+import { DEEP_RUN_GATED, gatedPlanChange } from "./deepRunPlanGate.js";
+import { acceptDeepRunParts, deepRunStatus, readRecord, removeRecord, titleList, writeRecord } from "./deepRunCoverage.js";
 import { parseDeepRunPlan } from "./deepRunParts.js";
 import {
   PAGE_LIMIT, PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, readPlanFile, withPlanFileProblems, writePlan
@@ -794,165 +795,174 @@ const READ_ONLY_PLAN = "This turn can update checklist ticks, State and Checked 
  *   deepRun?: () => Promise<import("./deepRunCoverage.js").DeepRunSources>, queuedProgress?: string,
  *   queuedOrigin?: { id: string, title: string, from: import("./workPlanQueue.js").QueueOrigin } | null }} [options]
  */
-async function manageWorkPlan(context, input, role, {
-  sourceState, agent = false, deepRun = null, queuedProgress = "", queuedOrigin = null
-} = {}) {
+async function manageWorkPlan(context, input, role, options = {}) {
+  const { sourceState, deepRun = null } = options;
   // Read before taking the plan's lock: Git's status of the source takes longer than the plan's own reads.
   const marking = Boolean(sourceState) && MARKING_OPERATIONS.includes(input.operation);
   const source = marking ? await sourceState().catch(() => null) : null;
+  const prepare = () => prepareWorkPlanChange(context, input, role, options);
+  const publish = (prepared, deepRunRecord) =>
+    publishWorkPlanChange(context, input, role, options, { ...prepared, deepRunRecord, marking, source });
+  // A deep run's part is ticked only once Vibe64 proves its files were read in full, gated outside the plan's lock.
+  if (deepRun && DEEP_RUN_GATED.includes(input.operation)) {
+    const lock = (operation) => withWorkPlan(context, operation);
+    return gatedPlanChange({ operation: input.operation, directory: planDirectory(context), sources: deepRun, lock, prepare, publish });
+  }
   return withWorkPlan(context, async () => {
-    const {
-      operation,
-      expectedRevision = "",
-      expectedProgressRevision = "",
-      archiveId = "",
-      archiveCurrent: acknowledgeArchive = false
-    } = input;
-    // Vibe64's start of a queued plan only makes it current: it reads and changes nothing else.
-    if (role === "queue" && operation !== "new") {
-      throw planError("Starting a queued plan only makes it the current plan.", "vibe64_work_plan_queue_new_only");
-    }
-    if (["read", "history"].includes(operation)) refuseUnreadInput(input);
-    if (operation === "read") return readWorkPlanPageUnlocked(context, input);
-    if (operation === "history") {
-      const { history, problems } = await readWorkPlanHistoryUnlocked(context);
-      return withPlanFileProblems({ history }, problems);
-    }
-    if (operation === "checked") {
-      throw planError("plan checked was removed: Vibe64 no longer checks the plan at a turn's end, so nothing needs it.", "vibe64_work_plan_checked_removed");
-    }
-    if (!["new", "write", "progress-write", "complete", "archive", "reopen"].includes(operation)) {
-      throw planError("Unknown plan operation.", "vibe64_work_plan_operation_unknown");
-    }
-    // Every turn of the AI updates ticks, State lines and Progress (the owner, 25 Nov 2026: no turn is ever refused a
-    // tick); only a writer (PLAN_WRITERS) changes the scope below, or makes, reopens or archives a plan.
-    const canEdit = PLAN_WRITERS.includes(role) || (agent && ["write", "progress-write"].includes(operation)) ||
-      (role === "user" && (operation === "archive" || (operation === "reopen" && Boolean(archiveId))));
-    if (!canEdit) throw planError(READ_ONLY_PLAN, "vibe64_work_plan_read_only");
-    refuseUnreadInput(input);
-    if (operation === "complete" && role !== "review") {
-      throw planError(
-        "Only the plan's Review and Deslop completes a plan. Once every item is proven (- [x]), report handoff with the plan's revisions: Vibe64 then runs it.",
-        "vibe64_work_plan_review_completes"
-      );
-    }
-    const current = await readWorkPlanUnlocked(context);
-    if (current?.legacy) throw planError("This plan needs the stopped-service plan-progress upgrade before it can be changed.", "vibe64_work_plan_progress_upgrade_required");
-    if (role === "queue" && current?.status === "active") {
-      throw planError("A queued plan starts only once no plan is active.", "vibe64_work_plan_queue_current_active");
-    }
-    if (role === "user" && operation === "reopen" && current) {
-      throw planError("There is already a current plan. Archive it before making another plan current.", "vibe64_work_plan_current_exists");
-    }
-    if (current && expectedRevision !== current.revision) {
-      throw planError("The plan changed. Read the current plan before editing it.", "vibe64_work_plan_changed");
-    }
-    if (current && expectedProgressRevision !== (current.progressRevision || "")) {
-      throw planError("Progress changed. Read both documents before editing them.", "vibe64_work_plan_progress_changed");
-    }
-    if (agent) refuseUnprovenAgentWrite(operation, input, current);
-    if (!current && expectedRevision) throw planError("There is no current plan at that revision.", "vibe64_work_plan_revision_missing");
-    if (["write", "progress-write", "complete", "archive"].includes(operation) && !current) throw planError("There is no current plan.", "vibe64_work_plan_missing");
-    if (["write", "progress-write"].includes(operation) && current.status !== "active") {
-      throw planError("The plan is completed: explicitly reopen it before changes.", "vibe64_work_plan_completed");
-    }
-    let next;
-    let progressText = operation === "new" ? (role === "queue" && queuedProgress) || "# Progress\n\n" : current?.progressText ?? null;
-    switch (operation) {
-      case "new":
-      case "write": {
-        next = "Status: active\n" + planBody(input.text) + "\n";
-        if (agent && current) refuseClaimedChecks(current.text, next);
-        if (agent) {
-          // A new plan has no recorded checks yet: its earlier plan's records go with it.
-          const passed = operation === "write" ? passedItems(next, await readItemChecks(context)) : [];
-          const parts = parseDeepRunPlan(next);
-          const deepRunParts = parts.request ? parts.parts.map((part) => part.item + 1) : [];
-          refuseUnprovenTicks(operation === "write" ? current.text : "", next, passed, deepRunParts);
-        }
-        if (!PLAN_WRITERS.includes(role) && workPlanScope(current.text) !== workPlanScope(next)) {
-          throw planError(READ_ONLY_PLAN, "vibe64_work_plan_read_only");
-        }
-        break;
-      }
-      case "progress-write":
-        next = current.text;
-        progressText = input.progressText;
-        if (Buffer.byteLength(progressText) > PLAN_LIMIT) throw planError("Progress is too large.", "vibe64_work_plan_progress_too_large");
-        break;
-      case "complete": {
-        if (!current.total) throw planError("A plan needs acceptance requirements before it can be completed.", "vibe64_work_plan_requirements_missing");
-        const unproven = parseWorkPlanLines(current.text).filter((item) => item.checked === false);
-        if (unproven.length) throw unprovenItemsError(unproven);
-        refuseUncoveredItems(current);
-        next = current.text.replace(/^Status: active\r?$/mu, "Status: completed");
-        break;
-      }
-      case "reopen": {
-        const saved = archiveId ? await readArchived(context, archiveId) : current;
-        if (saved?.legacy) throw planError("This archive needs the stopped-service plan-progress upgrade before it can be reopened.", "vibe64_work_plan_archive_upgrade_required");
-        if (!saved) throw planError("The requested plan snapshot is unavailable.", "vibe64_work_plan_snapshot_unavailable");
-        progressText = saved.progressText;
-        next = saved.text.replace(/^Status: completed\r?$/mu, "Status: active");
-        break;
-      }
-    }
-    // An archive or a replacement (a new plan, or an archived one reopened) ends the current plan.
-    const ending = dropsPlanState(input);
-    const replacing = ending && operation !== "archive";
-    // A deep run's part is ticked only once Vibe64 proves its files were read in full.
-    const deepRunRecord = deepRun && ["new", "write", "complete"].includes(operation)
-      ? await gateDeepRunChange({
-        operation,
-        current: operation === "new" ? null : current,
-        nextText: next,
-        directory: planDirectory(context),
-        sources: deepRun
-      })
-      : null;
-    if (replacing && current && !acknowledgeArchive) {
-      throw planError(
-        `Ask the user whether to update “${current.title}” or archive it and replace it. Explain that the archive remains accessible. Once the user has authorized replacement, repeat with archiveCurrent: true. If that plan is building, checking or waiting and the person asked for another plan, write it with vibe64-helper plan queue instead; never archive or replace that plan for it.`,
-        "vibe64_work_plan_replacement_unconfirmed",
-        { title: current.title }
-      );
-    }
-    // Save the exact record before replacement. Content identity makes retry safe.
-    const archivedId = current && ending ? await archiveCurrent(context, current) : "";
-    // The mark and the plan's state belong to the plan they were made for. Its callers publish the state's change.
-    const endedOrigin = ending ? queuedOriginOf(await readPlanRecord(queuedOriginPath(context))) : null;
-    if (ending) {
-      await rm(markPath(context), { force: true });
-      await rm(itemChecksPath(context), { force: true });
-      await rm(planStatePath(context), { force: true });
-      await rm(queuedOriginPath(context), { force: true });
-      await removeRecord(planDirectory(context));
-    }
-    if (operation === "archive") await rm(pairPath(context));
-    else await publishPair(context, next, progressText);
-    const origin = role === "queue" ? queuedOriginOf({ schemaVersion: 1, ...queuedOrigin }) : null;
-    if (origin) await writePlan(queuedOriginPath(context), JSON.stringify({ schemaVersion: 1, ...origin }) + "\n");
-    if (deepRunRecord) await writeRecord(planDirectory(context), deepRunRecord);
-    if (marking) await writeMark(context, "updated", source);
-    // Keep the original safe until the reopened current document is written.
-    if (operation === "reopen" && archiveId) await rm(pairPath(context, archiveId));
-    const skipped = await retireUnreferencedDocuments(context);
-    const page = await readWorkPlanPageUnlocked(context);
-    const known = new Set((page.planFileProblems || []).map(problem => problem.path));
-    const result = withPlanFileProblems(page, [...(page.planFileProblems || []), ...skipped.filter(problem => !known.has(problem.path))]);
-    if (["write", "progress-write"].includes(operation)) result.readThrough = readThroughOf(result);
-    if (current && ending) {
-      result.notice = "Archived “" + current.title + "”. It remains available in Plan history.";
-    }
-    // An archived plan's own request, as its `Deep run:` line gives it, for its caller to have the pass it ran, if any,
-    // declared finished: only a completed plan's (serviceSessionWork.js's finishArchivedPlan).
-    if (operation === "archive" && current) {
-      const completed = current.status === "completed";
-      const request = completed ? parseDeepRunPlan(current.text).request || "" : "";
-      result.archivedPlan = { id: archivedId, completed, request, ...(endedOrigin ? { queuedOrigin: endedOrigin } : {}) };
-    }
-    return result;
+    const prepared = await prepare();
+    return prepared.answer || publish(prepared, null);
   });
+}
+
+/**
+ * Every check of a plan change, under the plan's lock, before anything is gated or written: a read's or history's
+ * answer, or the current plan, the plan as changed and its Progress.
+ * @returns {Promise<{ answer: object } | { current: object | null, next: string, progressText: string | null }>}
+ */
+async function prepareWorkPlanChange(context, input, role, { agent = false, queuedProgress = "" } = {}) {
+  const { operation, expectedRevision = "", expectedProgressRevision = "", archiveId = "" } = input;
+  // Vibe64's start of a queued plan only makes it current: it reads and changes nothing else.
+  if (role === "queue" && operation !== "new") {
+    throw planError("Starting a queued plan only makes it the current plan.", "vibe64_work_plan_queue_new_only");
+  }
+  if (["read", "history"].includes(operation)) refuseUnreadInput(input);
+  if (operation === "read") return { answer: await readWorkPlanPageUnlocked(context, input) };
+  if (operation === "history") {
+    const { history, problems } = await readWorkPlanHistoryUnlocked(context);
+    return { answer: withPlanFileProblems({ history }, problems) };
+  }
+  if (operation === "checked") {
+    throw planError("plan checked was removed: Vibe64 no longer checks the plan at a turn's end, so nothing needs it.", "vibe64_work_plan_checked_removed");
+  }
+  if (!["new", "write", "progress-write", "complete", "archive", "reopen"].includes(operation)) {
+    throw planError("Unknown plan operation.", "vibe64_work_plan_operation_unknown");
+  }
+  // Every turn of the AI updates ticks, State lines and Progress (the owner, 25 Nov 2026: no turn is ever refused a
+  // tick); only a writer (PLAN_WRITERS) changes the scope below, or makes, reopens or archives a plan.
+  const canEdit = PLAN_WRITERS.includes(role) || (agent && ["write", "progress-write"].includes(operation)) ||
+    (role === "user" && (operation === "archive" || (operation === "reopen" && Boolean(archiveId))));
+  if (!canEdit) throw planError(READ_ONLY_PLAN, "vibe64_work_plan_read_only");
+  refuseUnreadInput(input);
+  if (operation === "complete" && role !== "review") {
+    throw planError(
+      "Only the plan's Review and Deslop completes a plan. Once every item is proven (- [x]), report handoff with the plan's revisions: Vibe64 then runs it.",
+      "vibe64_work_plan_review_completes"
+    );
+  }
+  const current = await readWorkPlanUnlocked(context);
+  if (current?.legacy) throw planError("This plan needs the stopped-service plan-progress upgrade before it can be changed.", "vibe64_work_plan_progress_upgrade_required");
+  if (role === "queue" && current?.status === "active") {
+    throw planError("A queued plan starts only once no plan is active.", "vibe64_work_plan_queue_current_active");
+  }
+  if (role === "user" && operation === "reopen" && current) {
+    throw planError("There is already a current plan. Archive it before making another plan current.", "vibe64_work_plan_current_exists");
+  }
+  if (current && expectedRevision !== current.revision) {
+    throw planError("The plan changed. Read the current plan before editing it.", "vibe64_work_plan_changed");
+  }
+  if (current && expectedProgressRevision !== (current.progressRevision || "")) {
+    throw planError("Progress changed. Read both documents before editing them.", "vibe64_work_plan_progress_changed");
+  }
+  if (agent) refuseUnprovenAgentWrite(operation, input, current);
+  if (!current && expectedRevision) throw planError("There is no current plan at that revision.", "vibe64_work_plan_revision_missing");
+  if (["write", "progress-write", "complete", "archive"].includes(operation) && !current) throw planError("There is no current plan.", "vibe64_work_plan_missing");
+  if (["write", "progress-write"].includes(operation) && current.status !== "active") {
+    throw planError("The plan is completed: explicitly reopen it before changes.", "vibe64_work_plan_completed");
+  }
+  let next;
+  let progressText = operation === "new" ? (role === "queue" && queuedProgress) || "# Progress\n\n" : current?.progressText ?? null;
+  switch (operation) {
+    case "new":
+    case "write": {
+      next = "Status: active\n" + planBody(input.text) + "\n";
+      if (agent && current) refuseClaimedChecks(current.text, next);
+      if (agent) {
+        // A new plan has no recorded checks yet: its earlier plan's records go with it.
+        const passed = operation === "write" ? passedItems(next, await readItemChecks(context)) : [];
+        const parts = parseDeepRunPlan(next);
+        const deepRunParts = parts.request ? parts.parts.map((part) => part.item + 1) : [];
+        refuseUnprovenTicks(operation === "write" ? current.text : "", next, passed, deepRunParts);
+      }
+      if (!PLAN_WRITERS.includes(role) && workPlanScope(current.text) !== workPlanScope(next)) {
+        throw planError(READ_ONLY_PLAN, "vibe64_work_plan_read_only");
+      }
+      break;
+    }
+    case "progress-write":
+      next = current.text;
+      progressText = input.progressText;
+      if (Buffer.byteLength(progressText) > PLAN_LIMIT) throw planError("Progress is too large.", "vibe64_work_plan_progress_too_large");
+      break;
+    case "complete": {
+      if (!current.total) throw planError("A plan needs acceptance requirements before it can be completed.", "vibe64_work_plan_requirements_missing");
+      const unproven = parseWorkPlanLines(current.text).filter((item) => item.checked === false);
+      if (unproven.length) throw unprovenItemsError(unproven);
+      refuseUncoveredItems(current);
+      next = current.text.replace(/^Status: active\r?$/mu, "Status: completed");
+      break;
+    }
+    case "reopen": {
+      const saved = archiveId ? await readArchived(context, archiveId) : current;
+      if (saved?.legacy) throw planError("This archive needs the stopped-service plan-progress upgrade before it can be reopened.", "vibe64_work_plan_archive_upgrade_required");
+      if (!saved) throw planError("The requested plan snapshot is unavailable.", "vibe64_work_plan_snapshot_unavailable");
+      progressText = saved.progressText;
+      next = saved.text.replace(/^Status: completed\r?$/mu, "Status: active");
+      break;
+    }
+  }
+  return { current, next, progressText };
+}
+
+/** The change published, under the plan's lock, once every check and the deep run's gate let it through. */
+async function publishWorkPlanChange(context, input, role, { queuedOrigin = null } = {}, {
+  current, next, progressText, deepRunRecord, marking, source
+}) {
+  const { operation, archiveId = "", archiveCurrent: acknowledgeArchive = false } = input;
+  // An archive or a replacement (a new plan, or an archived one reopened) ends the current plan.
+  const ending = dropsPlanState(input);
+  const replacing = ending && operation !== "archive";
+  if (replacing && current && !acknowledgeArchive) {
+    throw planError(
+      `Ask the user whether to update “${current.title}” or archive it and replace it. Explain that the archive remains accessible. Once the user has authorized replacement, repeat with archiveCurrent: true. If that plan is building, checking or waiting and the person asked for another plan, write it with vibe64-helper plan queue instead; never archive or replace that plan for it.`,
+      "vibe64_work_plan_replacement_unconfirmed",
+      { title: current.title }
+    );
+  }
+  // Save the exact record before replacement. Content identity makes retry safe.
+  const archivedId = current && ending ? await archiveCurrent(context, current) : "";
+  // The mark and the plan's state belong to the plan they were made for. Its callers publish the state's change.
+  const endedOrigin = ending ? queuedOriginOf(await readPlanRecord(queuedOriginPath(context))) : null;
+  if (ending) {
+    await rm(markPath(context), { force: true });
+    await rm(itemChecksPath(context), { force: true });
+    await rm(planStatePath(context), { force: true });
+    await rm(queuedOriginPath(context), { force: true });
+    await removeRecord(planDirectory(context));
+  }
+  if (operation === "archive") await rm(pairPath(context));
+  else await publishPair(context, next, progressText);
+  const origin = role === "queue" ? queuedOriginOf({ schemaVersion: 1, ...queuedOrigin }) : null;
+  if (origin) await writePlan(queuedOriginPath(context), JSON.stringify({ schemaVersion: 1, ...origin }) + "\n");
+  if (deepRunRecord) await writeRecord(planDirectory(context), deepRunRecord);
+  if (marking) await writeMark(context, "updated", source);
+  // Keep the original safe until the reopened current document is written.
+  if (operation === "reopen" && archiveId) await rm(pairPath(context, archiveId));
+  const skipped = await retireUnreferencedDocuments(context);
+  const page = await readWorkPlanPageUnlocked(context);
+  const known = new Set((page.planFileProblems || []).map(problem => problem.path));
+  const result = withPlanFileProblems(page, [...(page.planFileProblems || []), ...skipped.filter(problem => !known.has(problem.path))]);
+  if (["write", "progress-write"].includes(operation)) result.readThrough = readThroughOf(result);
+  if (current && ending) {
+    result.notice = "Archived “" + current.title + "”. It remains available in Plan history.";
+  }
+  // An archived plan's own request, as its `Deep run:` line gives it, for its caller to have the pass it ran, if any,
+  // declared finished: only a completed plan's (serviceSessionWork.js's finishArchivedPlan).
+  if (operation === "archive" && current) {
+    const completed = current.status === "completed";
+    const request = completed ? parseDeepRunPlan(current.text).request || "" : "";
+    result.archivedPlan = { id: archivedId, completed, request, ...(endedOrigin ? { queuedOrigin: endedOrigin } : {}) };
+  }
+  return result;
 }
 
 /**

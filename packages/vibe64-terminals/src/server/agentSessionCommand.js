@@ -247,6 +247,32 @@ function logCommandFinished(logger, sessionId, result, startedAtMs) {
 }
 
 /**
+ * `vibe64-helper plan`'s end in the operational log: its operation, how long it took and how it ended (ok, or the
+ * refusal's code), one line per command, never the plan's text (23 Dec 2026: a Master pass's plan reads timed out for
+ * minutes, and the editor's log showed nothing of where they waited).
+ */
+async function loggedPlanCommand(logger, sessionId, input, run) {
+  const startedAtMs = Date.now();
+  let code = "";
+  try {
+    return await run(sessionId, input);
+  } catch (error) {
+    code = toText(error?.code) || "vibe64_agent_plan_command_failed";
+    throw error;
+  } finally {
+    logOperationalEvent(logger, "info", {
+      code,
+      component: "vibe64.agent_session_command",
+      durationMs: Date.now() - startedAtMs,
+      event: "vibe64.agent_session_command.plan",
+      ok: !code,
+      operation: toText(input?.operation),
+      sessionId
+    }, "Vibe64 agent plan command finished.");
+  }
+}
+
+/**
  * Waits for the session's running workspace preparation, if one runs: its outcome is its own to report. The workspace's
  * preparation and the AI's own commands never run at once in the session's tree (22 Dec 2026: `npm ci` failed "not in
  * sync" while the AI's `npm run jskit:update` rewrote the lockfile under it): a command waits for it to end, then runs
@@ -649,7 +675,9 @@ function createAgentSessionCommandService({
     }));
   }
 
-  async function managePlan(sessionId, input) {
+  const managePlan = (sessionId, input) => loggedPlanCommand(logger, sessionId, input, runPlanCommand);
+
+  async function runPlanCommand(sessionId, input) {
     return runInSessionProject(sessionId, async ({ binding, store, descriptor }) => {
       const request = JSON.parse(await store.readMetadataValue(sessionId, "assistant_routing_request") || "null");
       const { operation, ...fields } = input;

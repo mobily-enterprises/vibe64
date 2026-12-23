@@ -17,7 +17,7 @@ const TICKED = PLAN.replace("- [ ] Save the supervisor", "- [x] Save the supervi
   .replace("- [ ] Prove", "- [~] Prove");
 const OTHER_PLAN = "# Contact threads\n\n- [ ] One thread per contact\n";
 
-async function planCommand(t, { connected = [], listPasses } = {}) {
+async function planCommand(t, { connected = [], listPasses, logger = silentLogger } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-turn-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const sessionId = "test-session";
@@ -37,7 +37,7 @@ async function planCommand(t, { connected = [], listPasses } = {}) {
     writeMetadataValue: async () => {},
     readSessionSourceDescriptor: async () => ({ sessionId,
       metadata: { source_kind: "session_clone", source_path: source, source_path_authority: "managed_session_source" } }) };
-  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger, project: {
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger, project: {
     createSessionStore: async () => store, readCurrentProject: async () => ({ slug: "project", projectRoot: root }),
     runInProjectContext: async (_slug, callback) => callback()
   }, publishSessionChanged: async () => {},
@@ -206,4 +206,21 @@ test("every turn saves ticks and Progress; a turn without plan rights is refused
     }
     assert.equal(await f.planText(), `Status: active\n${PLAN}`, "the new plan was not made");
   }
+});
+
+// 23 Dec 2026: a Master pass's plan reads timed out for minutes, and the editor's log said nothing of them. Each plan
+// command logs one line as it ends, a refused one too: its operation, how long it took and its outcome, never the plan.
+test("each plan command logs one line as it ends: its operation, its time and its outcome, never the plan's text", async t => {
+  const lines = [];
+  const logger = { ...silentLogger, info: (fields, message) => lines.push({ fields, message }) };
+  const f = await planCommand(t, { logger });
+  f.turn({ mode: "senior", resolvedMode: "senior", reason: "implementation", stage: "implementation", workflow: true });
+  await f.plan({ operation: "read" });
+  await assert.rejects(f.plan({ operation: "write", text: OTHER_PLAN, expectedRevision: "stale", expectedProgressRevision: "" }),
+    { code: "vibe64_work_plan_changed" });
+  const planLines = lines.filter((line) => line.fields.event === "vibe64.agent_session_command.plan");
+  assert.deepEqual(planLines.map(({ fields }) => [fields.operation, fields.ok, fields.code]),
+    [["read", true, ""], ["write", false, "vibe64_work_plan_changed"]]);
+  for (const { fields } of planLines) assert.ok(Number.isFinite(fields.durationMs) && fields.durationMs >= 0);
+  assert.ok(!JSON.stringify(planLines).includes("Contact threads"), "the plan's text is never logged");
 });
