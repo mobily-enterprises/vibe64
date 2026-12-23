@@ -77,7 +77,7 @@ const nameOf = (sourceRoot, file) => path.relative(sourceRoot, file).split(path.
 
 /**
  * What a query judges against: the working tree, or the files of a commit of the session's source. Each gives the
- * files a glob matches and a file's lines there (null when it has none there).
+ * files a glob matches and a file's lines there (null when it has none there), after `load` read many at once.
  */
 async function queryTarget(sourceRoot, at, git) {
   if (at === undefined || at === null || at === "") {
@@ -91,6 +91,8 @@ async function queryTarget(sourceRoot, at, git) {
         return matches;
       },
       isFile: async (name) => Boolean((await lstat(path.join(sourceRoot, name)).catch(() => null))?.isFile()),
+      // A working tree's files are read as they are asked for.
+      load: async () => {},
       async lines(name) {
         const full = path.join(sourceRoot, name);
         return (await lstat(full).catch(() => null))?.isFile() ? fileLines(await readFile(full, "utf8")) : null;
@@ -102,13 +104,46 @@ async function queryTarget(sourceRoot, at, git) {
   const commit = (await git(sourceRoot, ["rev-parse", "--verify", "--quiet", `${at}^{commit}`]).catch(() => "")).trim();
   if (!/^[a-f0-9]{40,64}$/u.test(commit)) throw unknown();
   const tree = new Set((await git(sourceRoot, ["ls-tree", "-r", "-z", "--name-only", commit])).split("\0").filter(Boolean));
+  const loaded = new Map();
   return {
     at: { commit },
     matching: async (pattern) => [...tree].filter((name) => path.posix.matchesGlob(name, pattern)),
     has: (name) => tree.has(name),
     isFile: async (name) => tree.has(name),
-    lines: async (name) => tree.has(name) ? fileLines(await git(sourceRoot, ["cat-file", "blob", `${commit}:${name}`])) : null
+    // Many files' lines at once (commitBlobs): a query reads each file there once, never one Git call a file.
+    async load(names) {
+      const found = await commitBlobs(git, sourceRoot, commit, names.filter((name) => tree.has(name)));
+      for (const [name, lines] of found) loaded.set(name, lines);
+    },
+    lines: async (name) => loaded.get(name) ??
+      (tree.has(name) ? fileLines(await git(sourceRoot, ["cat-file", "blob", `${commit}:${name}`])) : null)
   };
+}
+
+/**
+ * Files' lines at a commit from one `git cat-file --batch`: each object's header (`<id> blob <size>`), its bytes and a
+ * newline. Git's output comes back as UTF-8 text, read again as bytes; when they don't line up (a file that is no UTF-8)
+ * none is kept, and each file is read on its own.
+ * @returns {Promise<Map<string, string[]>>}
+ */
+async function commitBlobs(git, sourceRoot, commit, names) {
+  const asked = names.filter((name) => !name.includes("\n"));
+  if (!asked.length) return new Map();
+  const output = await git(sourceRoot, ["cat-file", "--batch"], { input: asked.map((name) => `${commit}:${name}\n`).join("") })
+    .catch(() => "");
+  const bytes = Buffer.from(output, "utf8");
+  const found = new Map();
+  let offset = 0;
+  for (const name of asked) {
+    const end = bytes.indexOf(10, offset);
+    const header = end < 0 ? null : /^[a-f0-9]{40,64} blob (\d+)$/u.exec(bytes.subarray(offset, end).toString("utf8"));
+    const start = end + 1;
+    const size = header ? Number(header[1]) : -1;
+    if (!header || bytes[start + size] !== 10) return new Map();
+    found.set(name, fileLines(bytes.subarray(start, start + size).toString("utf8")));
+    offset = start + size + 1;
+  }
+  return offset === bytes.length ? found : new Map();
 }
 
 /**
@@ -254,9 +289,11 @@ function createReadCoverage({ sourceRoot, transcripts, stateDirectory, resolveTu
 
   /**
    * @param {{ files: string[], at?: string, since?: { marker: string } | { time: string } | { turn: string },
-   *   agents?: { briefIncludes?: string } }} query at: a commit of the session's source; the working tree without one
+   *   agents?: { briefIncludes?: string }, versions?: { at: string, files: string[] }[] }} query at: a commit of the
+   *   session's source; the working tree without one. versions: more files judged at more commits by the same reads,
+   *   returned as `versions`, each file read there once
    */
-  function read({ files, at, since = null, agents = {} }) {
+  function read({ files, at, since = null, agents = {}, versions = [] }) {
     return indexQueue.run(stateDirectory, async () => {
       if (!Array.isArray(files) || !files.length || files.some((file) => typeof file !== "string" || !file.trim())) {
         throw coverageError("Name the files to check: paths or globs from the source's root.", "vibe64_read_coverage_files_required");
@@ -280,7 +317,15 @@ function createReadCoverage({ sourceRoot, transcripts, stateDirectory, resolveTu
         byFile.get(name).push({ ...entry, agent: index.transcripts[entry.transcript]?.kind ?? entry.agent });
       }
       const names = await queryFiles(target, files);
+      await target.load(names.filter((name) => byFile.has(name)));
       const covered = await Promise.all(names.map((name) => fileCoverage(target, name, byFile.get(name) || [])));
+      const judged = [];
+      for (const version of versions) {
+        const there = await queryTarget(sourceRoot, version.at, git);
+        const asked = version.files.filter((name) => byFile.has(name));
+        await there.load(asked);
+        judged.push({ at: there.at, files: await Promise.all(asked.map((name) => fileCoverage(there, name, byFile.get(name)))) });
+      }
       const count = (status) => covered.filter((file) => file.status === status).length;
       return {
         at: target.at,
@@ -289,7 +334,8 @@ function createReadCoverage({ sourceRoot, transcripts, stateDirectory, resolveTu
         unmeasured: (listing.unmeasured || []).filter((name) => !index.hooks.engines.some((engine) => ENGINE_NAMES[engine] === name)),
         transcripts: { main: listing.main.length, helpers: listing.helpers.length },
         counts: { files: covered.length, full: count("full"), partial: count("partial"), none: count("none") },
-        files: covered
+        files: covered,
+        ...(versions.length ? { versions: judged } : {})
       };
     });
   }

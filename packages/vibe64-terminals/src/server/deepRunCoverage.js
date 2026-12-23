@@ -17,7 +17,7 @@
 // marker's cursors where release 26 reads its own (`reads`), with no reads of its own (`observations`), so release 26
 // reads it as a run starting at that marker; a later release drops them.
 import { parseNumberedQuestionPrompt } from "@jskit-ai/assistant-core/shared/conversation";
-import { readFile, rm } from "node:fs/promises";
+import { lstat, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
@@ -212,23 +212,25 @@ async function lineMap(sourceRoot, git, commit, file) {
 const COMMIT_ID = /^[a-f0-9]{40,64}$/u;
 
 /**
- * The files not read in full as they are now that stay read: each was read in full as it was before one of the
- * session's own changes that the plan's Review and Deslop reviewed (`sources.reviewed`, planReviewedCommits), and is
- * now as it is in that review's snapshot. The session's own changes are the first-parent line from the snapshot back to
- * the canonical history the session last saw: the snapshot's own change is what was uncommitted (a pass whose fixes
- * stay uncommitted), and the commits before it the session's own (a pass that commits them). An Update's commits from
- * main are in the canonical history, and a merge on the line brought another branch in, so a version before one never
- * counts. An edit since the snapshot, committed or not, leaves the file to be read again.
- * @param {object[]} files read coverage's files, as they are now
- * @returns {Promise<Set<string>>} their paths
+ * Where the files a run reads were before the session's own changes that the plan's Review and Deslop reviewed
+ * (`sources.reviewed`, planReviewedCommits), for each file that is now as it is in that review's snapshot: the commits
+ * to judge its reads at, as read coverage's `versions`. A file read in full at one of them, and not as it is now, stays
+ * read (partCounts). The session's own changes are the first-parent line from the snapshot back to the canonical
+ * history the session last saw: the snapshot's own change is what was uncommitted (a pass whose fixes stay
+ * uncommitted), and the commits before it the session's own (a pass that commits them). An Update's commits from main
+ * are in the canonical history, and a merge on the line brought another branch in, so a version before one never
+ * counts. An edit since the snapshot, committed or not, leaves the file to be read again. Three Git calls in all,
+ * whatever the number of files.
+ * @param {string[]} paths the run's files
+ * @returns {Promise<{ at: string, files: string[] }[]>}
  */
-async function readBeforeReviewedOwnCommits(files, record, coverage, sources) {
+async function ownChangeVersions(paths, sources) {
   const { commit: reviewed = "", canonical = "" } = sources?.reviewed || {};
-  const unread = new Set(files.filter((file) => file.exists && file.status !== "full").map((file) => file.path));
-  if (!COMMIT_ID.test(reviewed) || !COMMIT_ID.test(canonical) || !unread.size) return new Set();
+  if (!COMMIT_ID.test(reviewed) || !COMMIT_ID.test(canonical)) return [];
   const git = sources.git || sourceGit;
-  // Each commit on the line, oldest first, with each unread file it changed against its first parent: Git's raw diff
-  // lines, `:<mode> <mode> <blob before> <blob after> <status>\t<path>`.
+  const wanted = new Set(paths);
+  // Each commit on the line, oldest first, with each of the run's files it changed against its first parent: Git's raw
+  // diff lines, `:<mode> <mode> <blob before> <blob after> <status>\t<path>`.
   const log = await git(sources.sourceRoot, ["-c", "core.quotePath=false", "log", "--first-parent", "--diff-merges=first-parent",
     "--raw", "--no-abbrev", "--no-renames", "--reverse", "--format=%x01%H %P", reviewed, `^${canonical}`, "--"]).catch(() => "");
   const changes = new Map();
@@ -240,15 +242,20 @@ async function readBeforeReviewedOwnCommits(files, record, coverage, sources) {
     } else if (commit && line.startsWith(":") && line.includes("\t")) {
       const name = line.slice(line.indexOf("\t") + 1);
       const [, , before, after] = line.slice(1, line.indexOf("\t")).split(" ");
-      if (unread.has(name)) changes.set(name, [...changes.get(name) || [], { ...commit, before, after }]);
+      if (wanted.has(name)) changes.set(name, [...changes.get(name) || [], { ...commit, before, after }]);
     }
   }
-  const changed = [...changes.keys()];
-  if (!changed.length) return new Set();
-  const now = (await git(sources.sourceRoot, ["hash-object", "--", ...changed]).catch(() => "")).trim().split("\n");
+  // What each changed file is now, in one call: a file gone now (deleted) has nothing to read.
+  const present = [];
+  for (const name of changes.keys()) {
+    if (await lstat(path.join(sources.sourceRoot, name)).then((info) => info.isFile(), () => false)) present.push(name);
+  }
+  if (!present.length) return [];
+  const now = (await git(sources.sourceRoot, ["hash-object", "--stdin-paths"], { input: present.join("\n") + "\n" }).catch(() => ""))
+    .trim().split("\n");
   // The commits each file was as before an own change, after the line's last merge that changed it.
   const versions = new Map();
-  changed.forEach((name, index) => {
+  present.forEach((name, index) => {
     const list = changes.get(name);
     if (list.at(-1).after !== now[index]) return;
     for (const change of list.slice(list.findLastIndex((entry) => entry.merge) + 1)) {
@@ -256,25 +263,23 @@ async function readBeforeReviewedOwnCommits(files, record, coverage, sources) {
       versions.set(change.parent, [...versions.get(change.parent) || [], name]);
     }
   });
-  const kept = new Set();
-  for (const [at, names] of versions) {
-    const there = await coverage.read({ files: names, at, since: runWindow(record), agents: { briefIncludes: record.request } });
-    for (const file of there.files) if (file.status === "full") kept.add(file.path);
-  }
-  return kept;
+  return [...versions].map(([at, files]) => ({ at, files }));
 }
 
 /**
  * Each part's counts, as the plan shows them, and the read coverage they come from: a file counts once read in full,
  * as it is in the working tree, by the session's agent or a helper whose brief carries the run's request, since the
- * run started, or as it was before the session's own reviewed commits changed it (readBeforeReviewedOwnCommits); a
+ * run started, or as it was before the session's own reviewed changes changed it (ownChangeVersions); a
  * file no longer in the working tree (the run deleted it) needs no read.
  */
 async function partCounts(plan, files, record, coverage, sources) {
   const all = [...new Set([...files.values()].flat())];
   const paths = [...new Set(all.map((entry) => parseRangeEntry(entry)?.path ?? entry))];
-  const covered = await coverage.read({ files: paths, since: runWindow(record), agents: { briefIncludes: record.request } });
-  const kept = await readBeforeReviewedOwnCommits(covered.files, record, coverage, sources);
+  // One read coverage query: the files as they are now, and where the session's own reviewed changes left them before.
+  const versions = await ownChangeVersions(paths, sources);
+  const covered = await coverage.read({ files: paths, since: runWindow(record), agents: { briefIncludes: record.request }, versions });
+  const kept = new Set((covered.versions || []).flatMap((version) => version.files)
+    .filter((file) => file.status === "full").map((file) => file.path));
   // A file kept read counts as read in full now: each of its lines, each of its ranges.
   const byPath = new Map(covered.files.map((file) => [file.path,
     kept.has(file.path) ? { ...file, status: "full", linesRead: [[1, file.lines]] } : file]));

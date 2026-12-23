@@ -47,7 +47,7 @@ const PLAN = [
   ""
 ].join("\n");
 
-const git = async (root, args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+const git = async (root, args, { input } = {}) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", input });
 
 // leavesOut: the session's real choice of what a run leaves out, asked of Genesis (deepRunSources.js).
 // committed: the source's files are its first commit, as a session's are, before the run starts.
@@ -734,4 +734,27 @@ test("an Update's change in HEAD needs a new read, beside the session's uncommit
   await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
   await sendReview(f, canonical);
   assert.deepEqual(await serverMissing(f), ["README.md", "src/server/users.js"]);
+});
+
+// 23 Dec 2026: with a pass's 785 uncommitted fixes, its plan read asked Git for each file's old lines one call at a time,
+// and a second read coverage query read the whole index again: the plan read passed its 15 s limit. The session's own
+// changes cost one Git call of each kind, whatever the number of files, and one read coverage query.
+test("a plan read judges the session's own changes with one Git call of each kind, whatever the number of files", async (t) => {
+  const generated = Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`src/server/generated/file${index}.js`, `export const n = ${index};\n`]));
+  const f = await fixture(t, { files: { ...FILES, ...generated }, committed: true });
+  const canonical = head(f);
+  await readServer(f);
+  for (const name of Object.keys(generated)) await f.read(name);
+  for (const name of ["src/server/orders.js", ...Object.keys(generated)]) await writeFile(path.join(f.source, name), "export const fixed = true;\n");
+  await sendReview(f, canonical);
+  const calls = [];
+  const inner = f.sources.git;
+  f.sources.git = (root, args, options) => {
+    calls.push(args.filter((arg, index) => arg !== "-c" && args[index - 1] !== "-c").slice(0, 2).join(" "));
+    return inner(root, args, options);
+  };
+  assert.deepEqual(await serverMissing(f), []);
+  assert.deepEqual(calls.filter((call) => call.startsWith("cat-file")), ["cat-file --batch"]);
+  assert.equal(calls.filter((call) => call.startsWith("hash-object")).length, 1);
+  assert.equal(calls.filter((call) => call.startsWith("log")).length, 1);
 });

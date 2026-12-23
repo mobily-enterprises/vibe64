@@ -2914,10 +2914,14 @@ the commits before it the session's own, a pass that commits them. Main's
 commits an Update brings in are in the canonical history, and a merge on the
 line brought another branch in, so a version before one never counts; an edit
 after the snapshot, committed or not, and every file before any Review and
-Deslop starts are judged as they are now. One `git log --first-parent
---diff-merges=first-parent --raw` lists the line's changes, `git hash-object`
-compares each file now, and read coverage asks once per commit (`at`) where a
-file was as before such a change. A part whose mark rises, and every part at complete, is refused
+Deslop starts are judged as they are now. It costs three Git calls and one
+read coverage query whatever the number of files (`ownChangeVersions`, 23 Dec
+2026: a pass's 785 uncommitted fixes took a plan read past its 15 s limit with
+a Git call a file): one `git log --first-parent --diff-merges=first-parent
+--raw` lists the line's changes, one `git hash-object --stdin-paths` compares
+the files now, and the same query that judges the files now judges each where
+it was before such a change (read coverage's `versions`), each commit's files
+read by one `git cat-file --batch`. A part whose mark rises, and every part at complete, is refused
 (vibe64_deep_run_unread) naming its files without a full read, saying a part
 too big to read is split, never searched; an engine Vibe64 cannot measure
 (OpenCode) is named. Only the person accepts a part as it is, by their own answer
@@ -3061,7 +3065,11 @@ last. Each file comes with every read's evidence (engine, main or helper
 agent, transcript, time, range, the file's line count then, a hash of its
 lines) and whether it matches. A window (since a marker from `mark`, a time,
 or a turn or message, resolved from the session timeline) and `briefIncludes`
-narrow which reads count. It knows nothing of plans, passes or Genesis.
+narrow which reads count; `versions` (`{ at, files }` each) judges more files
+at more commits by the same reads in the same query. At a commit, the files
+reads reached are read at once, by one `git cat-file --batch` (`commitBlobs`,
+whose output must line up byte for byte, else each file is read on its own),
+never one Git call a file. It knows nothing of plans, passes or Genesis.
 Reads come first from each engine's own hook, as they happen
 (`readCoverageHooks.js`): Claude Code's and Codex's PostToolUse on Read and
 shell calls (`agentSessionCommandHook.js claude|codex`; Codex's through JSKIT's
