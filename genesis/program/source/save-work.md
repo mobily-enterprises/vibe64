@@ -403,7 +403,13 @@ environment naming `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`,
 naming an include, or a config file that is a link, not a regular file, over
 64 KiB or unreadable; the checks above run on a reused answer too;
 a change to the source or a copy from the temporary folder is refused
-(`vibe64_codex_git_command_place_mixed`), and anything outside the session
+(`vibe64_codex_git_command_place_mixed`); when Git finds a work tree there
+whose index and HEAD are the source's or a copy's (a linked worktree of it, or
+a `.git` file leading to its Git folder), the refusal says so and names a
+repository of its own (`git clone --shared --no-checkout`) instead of advising
+`git -C` into the source, which would change the session's own index
+(`borrowedRepositoryFailure`; Genesis 1.10.66's `genesis break run` made its
+copy as such a worktree on 23 Dec 2026), and anything outside the session
 (another session or project, a shared temporary folder) is refused with a
 message naming the session's temporary folder
 (`vibe64_codex_git_command_place_invalid`, or
@@ -413,6 +419,7 @@ renewal and a failed source's archive remove the temporary folder
 `tests/server/vibe64ConnectedCopies.unit.test.js`,
 `tests/server/codexGitCommand.unit.test.js`,
 `tests/server/codexGitCommandPlaces.unit.test.js`,
+`tests/server/codexGitWorktreeCopies.unit.test.js`,
 `tests/server/codexGitProbeCache.unit.test.js`,
 `tests/server/codexGitRemotesCache.unit.test.js`,
 `tests/server/vibe64RepositoryUpdateProbe.unit.test.js`,

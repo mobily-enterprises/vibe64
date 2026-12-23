@@ -245,6 +245,24 @@ function mixedFailure(place, tempRoot) {
   );
 }
 
+// A work tree in the temporary folder that keeps its index and HEAD in the source's or a copy's Git folder (a linked
+// worktree of it, in its `.git/worktrees/<name>`, or a `.git` file leading there) changes that repository with every
+// write, and its commits go to that repository's objects, so the write stays refused. Running it there instead, as
+// mixedFailure advises, would change the session's own index, so this names the copy that works: a repository of its
+// own. On 23 Dec 2026 Genesis 1.10.66's `genesis break run` made its throwaway copy as such a worktree, and its
+// `git reset` there was refused with the advice to run it in the source.
+function borrowedRepositoryFailure(place, workTree, tempRoot) {
+  const where = place.kind === "copy" ? `connected repository ${place.copy.name}` : "this session's source";
+  return commandFailure(
+    `This Git command would change ${where} from outside it: ${workTree.path} keeps its index and HEAD in ${place.path}, ` +
+      "that repository's own Git folder (a linked worktree of it, or a .git file leading there). Make a throwaway copy " +
+      `a repository of its own instead, for example git clone --shared --no-checkout ${place.root} <folder in ${tempRoot}>, ` +
+      `which only reads ${place.root}; from ${tempRoot} Git only reads the source and the copies.`,
+    "vibe64_codex_git_command_place_mixed",
+    { cwd: place.path, statusCode: 403, tempRoot }
+  );
+}
+
 /**
  * The repositories and folders a Git command changes or only reads, each as a
  * physical path: its repository (for init and clone, the one they make) and
@@ -431,7 +449,13 @@ async function placeGitCommand({ args, cwd, env, places, probeCache = null, remo
   const refused = [...found, ...reached].find((place) => place.kind === "other");
   if (refused) return { failure: outsideFailure(refused, places.tempRoot) };
   const changedSession = changed.find(isSessionPlace);
-  if (changedSession) return { failure: mixedFailure(changedSession, places.tempRoot) };
+  if (changedSession) {
+    // Git found a work tree here whose Git folder is the source's or a copy's (found: git folder, common folder, top level).
+    const workTree = found.length === 3 && found[2].kind === "temp" && found.slice(0, 2).includes(changedSession) ? found[2] : null;
+    return {
+      failure: workTree ? borrowedRepositoryFailure(changedSession, workTree, places.tempRoot) : mixedFailure(changedSession, places.tempRoot)
+    };
+  }
   const readPlaces = uniquePlaces([...sessionPlaces, ...found, ...reached].filter(isSessionPlace));
   if (readPlaces.length > 1) return { failure: severalPlacesFailure(readPlaces) };
   return {
