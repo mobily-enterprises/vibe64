@@ -3103,7 +3103,14 @@ and the viewer get each part's counts (files, read in full, missing) as
 coverage's generation (`generation()` in `readCoverage.js`: each transcript's
 kind, size, change time and inode and the read log's, one stat each, read
 without parsing `index.json` or a transcript's lines, so it moves exactly when a
-query could find new reads), the engines it can't measure and the acceptances. A plan read, tick
+query could find new reads), the engines it can't measure and the acceptances. Beside it the counts keep
+`readsKey`: the same state with read coverage's `readsStamp()` (how many reads the index ever took, the read log's
+briefs and the unmeasured engines) in the generation's place, asked only when the key misses, so a transcript that grew
+with no read in it, as the running turn's own does at every tool call, keeps the counts with no coverage query, snapshot
+or Git log (23 Dec 2026: every plan command of a Master pass worked them out again). A plan view works its counts out
+outside the plan's lock (`readDeepRunStatus` in `assistantWorkPlan.js`: views of one plan revision share one count, and
+its record goes back under the lock only while the plan and the record are still the ones it counted from), so no plan
+read, write or outcome waits on them. A plan read, tick
 or plan view whose key matches returns the kept counts with one `git status`
 per repository and no coverage query, so opening a plan costs the same at 50
 and 5,000 inventory files, reading `index.json` zero times and scanning no
@@ -3365,10 +3372,12 @@ print counts for each file whose lines are in the output whole and in order
 (a numbered print's under any numbers that follow on); grep, rg, head, tail
 and truncated output never count, and a saved Claude output
 counts once the agent Reads the saved file to its end. `readCoverage.js`
-keeps one index per session in `<session>/read-coverage/index.json` (schema 2:
-an index of another schema is read again from the start): each
-transcript's byte cursor and every read found, so a query reads only new
-transcript lines and the files it names (at a commit, the blobs of files a
+keeps one index per session in `<session>/read-coverage/`: `index.json` (schema 3) holds each transcript's byte
+cursor, the read log's, the reads' count and `appended`, and `reads.jsonl` beside it every read found, one a line, new
+ones appended (a schema-2 index, its reads inline, is taken once and its reads written out; another schema is read again
+from the start). This process keeps the index it last read or wrote in memory, for the last four sessions queried, while
+both files' size and inode are as it left them, so a query reads only new transcript lines and the files it names, and
+groups the reads of the asked files only (at a commit, the blobs of files a
 read reached). It sees only the session's recorded transcripts: reads in other
 sessions or transcripts an engine no longer keeps are not there, and an engine
 without a reader and no hook read recorded is named in `unmeasured`.

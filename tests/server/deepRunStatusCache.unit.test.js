@@ -200,3 +200,23 @@ test("a plan read answers while a deep run's view is still counting", async (t) 
   assert.equal(queries, 1);
   assert.deepEqual(status.parts.map((part) => part.readInFull), [0, 1]);
 });
+
+// A view worked out outside the plan's lock writes its record back only while the plan and the record are still the
+// ones it counted from: a tick made meanwhile keeps the counts it stored for the plan as ticked.
+test("a view that counted while a tick was written leaves the tick's counts in the record", async (t) => {
+  const run = await deepRun(t, 50);
+  await run.read("README.md");
+  let release;
+  run.counted.hold = new Promise((resolve) => { release = resolve; });
+  const counting = run.view();
+  // The view's coverage query waits; the tick, made meanwhile, runs whole (its own query waits on nothing).
+  while (run.counted.queries < 1) await new Promise((resolve) => setImmediate(resolve));
+  run.counted.hold = null;
+  await run.write(PLAN.replace("- [ ] Part 2: the readme", "- [~] Part 2: the readme"));
+  release();
+  await counting;
+  // The record keeps the tick's counts: the next view needs no coverage query.
+  const after = await run.view();
+  assert.deepEqual([after.git, after.queries], [["status"], 0]);
+  assert.deepEqual(after.status.parts.map((part) => [part.mark, part.readInFull]), [[0, 0], [1, 1]]);
+});
