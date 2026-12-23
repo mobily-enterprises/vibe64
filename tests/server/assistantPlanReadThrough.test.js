@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { manageWorkPlan, readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import { planCommandSource } from "../../packages/vibe64-terminals/src/server/agentPlanCommand.js";
+import { createAgentSessionCommandService } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
+import {
+  manageWorkPlan, readWorkPlan, readWorkPlanPage, writeItemCheck
+} from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { PAGE_LIMIT } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanFiles.js";
+import { workPlanItems } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 
 // A read returns Plan and Progress in pages. An agent that rewrote Progress from the first page alone cut the tail
 // of its Review section, and nothing refused it: the revisions it sent were current. Since 23 Dec 2026 a write needs
@@ -146,4 +155,111 @@ test("a whole Progress written without readThrough from a first page that cuts i
   const kept = `${review}\n## Security\nNo findings.\n`;
   await f.agent({ operation: "progress-write", progressText: kept, ...pair });
   assert.equal((await readWorkPlan(f.context)).progressText, kept);
+});
+
+// A Review's reread (23 Dec 2026): the guard above counted every line ending within PAGE_LIMIT characters
+// as seen, but the plan command prints a shorter first page once its whole answer would pass 28,000 characters, and a
+// big plan's first page also carries its item checks, history and deep run parts. A Progress written from that printed
+// page, dropping only the lines between its end and PAGE_LIMIT, went through. The agent's real command, against the
+// session command service, prints that page; the guard counts as seen only what it printed.
+async function printedFirstPage(t) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-printed-page-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sessionId = "printed-page-session";
+  const sessionRoot = path.join(root, sessionId);
+  const source = path.join(root, "sessions", "active", sessionId, "source");
+  await mkdir(source, { recursive: true });
+  const paths = () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") });
+  const context = { session: { sessionId }, runtime: { store: { paths } } };
+  const store = { paths, readMetadataValue: async () => undefined, writeMetadataValue: async () => {},
+    readSessionSourceDescriptor: async () => ({ sessionId,
+      metadata: { source_kind: "session_clone", source_path: source, source_path_authority: "managed_session_source" } }) };
+  const service = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger, project: {
+    createSessionStore: async () => store, readCurrentProject: async () => ({ slug: "project", projectRoot: root }),
+    runInProjectContext: async (_slug, callback) => callback()
+  }, publishSessionChanged: async () => {}, startPlan: async () => ({ ok: true, state: "building", started: true }) });
+  t.after(() => service.closeAllForSession(sessionId));
+  await service.bindSession(sessionId, { wrapperHostDir: path.join(root, "commands") });
+  // The agent's plan command, its control answered by the session command service itself.
+  const socketPath = path.join(root, "control.sock");
+  const server = http.createServer((request, response) => {
+    let body = "";
+    request.setEncoding("utf8").on("data", (chunk) => { body += chunk; });
+    request.on("end", async () => {
+      const { token: _token, sessionId: _session, generationId: _generation, ...input } = JSON.parse(body);
+      const answer = await service.managePlan(sessionId, input).catch((error) => ({ ok: false, error: error.message }));
+      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer));
+    });
+  });
+  await new Promise((resolve) => { server.listen(socketPath, resolve); });
+  t.after(() => new Promise((resolve) => { server.close(resolve); }));
+  const helper = path.join(root, "vibe64-plan.mjs");
+  await writeFile(helper, planCommandSource("VIBE64_TEST_PLAN_CONTROL", ""));
+  const run = (args, input = "") => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [helper, ...args], { cwd: root, stdio: ["pipe", "pipe", "pipe"], env: { PATH: process.env.PATH,
+      VIBE64_TEST_PLAN_CONTROL: JSON.stringify({ socketPath, token: "token-1", sessionId, generationId: "generation-1" }) } });
+    let [stdout, stderr] = ["", ""];
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    child.once("error", reject);
+    child.once("close", (exitCode) => resolve({ exitCode, stdout, stderr }));
+    child.stdin.end(input);
+  });
+  return { context, run };
+}
+
+// Ten items, each with a failing check whose reason quotes the failure: the first page's itemChecks print about 10,000
+// characters before the text.
+const CHECKED_PLAN = "# Ledger checks\n\n" + Array.from({ length: 10 }, (_, index) =>
+  `- [~] ${index + 1}. Keep part ${index + 1} of the ledger in order\n  Tests: \`tests/server/ledger${index + 1}.test.js\`\n`).join("");
+const FAILURE = "not ok 3 - a change re-checks every total it touches: expected 1240.50 to equal 1240.05 (the entry's amount, " +
+  "date and account as entered). ".repeat(20);
+const FINDINGS = "# Progress\n\n## Review\n" + Array.from({ length: 420 }, (_, index) =>
+  `- Finding ${index + 1}: the ledger keeps entry ${index + 1}'s amount, date and account.\n`).join("");
+
+test("a Progress written without readThrough from the first page the plan command printed, dropping lines before 20 KB, is refused; one keeping them is written", async (t) => {
+  const f = await printedFirstPage(t);
+  await manageWorkPlan(f.context, { operation: "new", text: CHECKED_PLAN }, "senior");
+  const start = await readWorkPlan(f.context);
+  await manageWorkPlan(f.context, { operation: "progress-write", progressText: FINDINGS, expectedRevision: start.revision,
+    expectedProgressRevision: start.progressRevision }, "senior");
+  for (const [index, entry] of workPlanItems(start.text).items.entries()) {
+    await writeItemCheck(f.context, { item: index + 1, title: entry.title, files: entry.tests?.files || [], passed: false,
+      reason: FAILURE, fix: "Fix the totals, then run vibe64-helper plan check --item " + (index + 1) + " again.",
+      command: `npm run verify -- tests/server/ledger${index + 1}.test.js`, exit: 1, runId: `run-${index + 1}`, at: "2026-12-23T22:00:00.000Z" });
+  }
+  const read = await f.run(["read"]);
+  assert.equal(read.exitCode, 0, read.stderr);
+  const page = JSON.parse(read.stdout);
+  const saved = await readWorkPlan(f.context);
+  const planCharacters = Array.from(saved.text).length;
+  assert.ok(page.hasMore && page.readThrough === undefined && page.itemChecks.length === 10, "a first page, item checks and all");
+  assert.ok(page.nextOffset > planCharacters + 2_000 && page.nextOffset < PAGE_LIMIT - 2_000,
+    `the printed page ends at ${page.nextOffset}, inside Progress and well before the server's ${PAGE_LIMIT}-character page`);
+  assert.equal(page.text + page.progressText, (saved.text + saved.progressText).slice(0, page.nextOffset));
+
+  // The Progress as built from that page: every line it printed, and every line past PAGE_LIMIT, which the guard already
+  // protected; only the lines between the printed end and PAGE_LIMIT are dropped.
+  let offset = planCharacters;
+  const kept = [];
+  const dropped = [];
+  for (const line of saved.progressText.split("\n")) {
+    const end = offset + Array.from(line).length;
+    offset = end + 1;
+    (end <= page.nextOffset || end > PAGE_LIMIT ? kept : dropped).push(line);
+  }
+  assert.ok(dropped.length > 30, `${dropped.length} lines end between the printed page's end and ${PAGE_LIMIT}`);
+  const pair = { expectedRevision: page.revision, expectedProgressRevision: page.progressRevision };
+  const refused = await f.run(["progress-write", "--input"], JSON.stringify({ progressText: kept.join("\n"), ...pair }));
+  assert.equal(refused.exitCode, 1, refused.stdout);
+  assert.match(refused.stderr.trim(), new RegExp(`^plan progress-write replaces the whole Progress, and this one drops ${dropped.length} lines ` +
+    `that only a later page of a read holds \\(past its first ${page.nextOffset} characters\\), among them “${dropped[0].replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}”.*` +
+    "Nothing changed\\.$", "su"));
+  assert.equal((await readWorkPlan(f.context)).progressText, FINDINGS, "the refused write kept every line");
+
+  // The whole Progress, with a section added: nothing dropped, so it is written without a readThrough.
+  const whole = `${FINDINGS}\n## Security\nNo findings.\n`;
+  const written = await f.run(["progress-write", "--input"], JSON.stringify({ progressText: whole, ...pair }));
+  assert.equal(written.exitCode, 0, written.stderr);
+  assert.equal((await readWorkPlan(f.context)).progressText, whole);
 });

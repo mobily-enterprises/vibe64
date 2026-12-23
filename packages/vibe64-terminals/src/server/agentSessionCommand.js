@@ -5,14 +5,16 @@ import {
 } from "@local/vibe64-core/server/projectRequestContext";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { PLAN_STATE_CHANGED, dropsPlanState, manageWorkPlan, readDeepRunStatus, readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
+import {
+  PLAN_STATE_CHANGED, dropsPlanState, manageWorkPlan, readDeepRunStatus, readPlanState, readWorkPlan, recordPrintedFirstPage
+} from "./assistantWorkPlan.js";
 import { workPlanStep } from "../shared/assistantWorkPlan.js";
 import { deepRunSources } from "./deepRunSources.js";
 import { coverageCommandSource, createAgentCoverageCommand } from "./readCoverage/agentCoverageCommand.js";
 import { recordHookEvent } from "./readCoverage/readCoverageHooks.js";
 import { sessionReadCoverage, sessionReadCoverageDirectory } from "./readCoverage/sessionReadCoverage.js";
 import { createAgentReplyCommand, replyCommandSource } from "./agentReplyCommand.js";
-import { planCommandSource } from "./agentPlanCommand.js";
+import { planCommandSource, printedPageEnd } from "./agentPlanCommand.js";
 import { createAgentRaiseProblemCommand, raiseProblemCommandSource } from "./problemReport/agentRaiseProblemCommand.js";
 import { createAgentSecretCommand, secretCommandSource } from "./secretQuestions/agentSecretCommand.js";
 import { loadProjectExecutionEnv } from "./projectExecutionEnv.js";
@@ -780,7 +782,7 @@ function createAgentSessionCommandService({
       if (input.operation === "read" && !input.archiveId && !(Number(input.offset) > 0) && result.available) {
         result.deepRun = await readDeepRunStatus(context, deepRun, { stages });
       }
-      return {
+      const answer = {
         ok: true,
         ...result,
         ...(planStartRefused ? { planStartRefused } : {}),
@@ -793,6 +795,12 @@ function createAgentSessionCommandService({
           } : null
         } : {})
       };
+      // The command prints this answer and may cut its page sooner (printedPageEnd): where a current plan's first page
+      // ends as printed is all a write without readThrough can have been built from (recordPrintedFirstPage).
+      if (input.operation === "read" && input.all !== true && !input.archiveId && !input.summary && !(Number(input.offset) > 0) && result.available) {
+        await recordPrintedFirstPage(context, answer, printedPageEnd(answer));
+      }
+      return answer;
     });
   }
 

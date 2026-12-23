@@ -56,18 +56,22 @@ const DROPPED_LINE_SHOWN = 100;
 
 /**
  * Refuses an agent's write or progress-write without readThrough that drops a line of the current Plan or Progress
- * which does not end within a read's first page (PAGE_LIMIT characters of the pair, Plan first): only a read that went
- * on, and so has a readThrough, can have seen it. The Master pass review (23 Dec 2026) found a Plan over 20 KB written
- * back from page 1 lost its later items and Technical details, and a Progress whose ## Review crossed page 1's end lost
- * that section's tail though every heading stayed. A Plan's lines compare as workPlanScope's do, so a tick, State or
- * Checked line changes anywhere; a line the pair repeats counts once for each time the write has it fewer times. A
- * write that keeps every such line goes through as before.
+ * which does not end within a read's first page (PAGE_LIMIT characters of the pair, Plan first, or less where the plan
+ * command printed less of this document at its revision: `printed`): only a read that went on, and so has a
+ * readThrough, can have seen it. The Master pass review (23 Dec 2026) found a Plan over 20 KB written back from page 1
+ * lost its later items and Technical details, and a Progress whose ## Review crossed page 1's end lost that section's
+ * tail though every heading stayed; a Review's reread (23 Dec 2026) found the printed page 1 of a big plan
+ * ends sooner, so the lines between its end and PAGE_LIMIT went unguarded. A Plan's lines compare as workPlanScope's
+ * do, so a tick, State or Checked line changes anywhere; a line the pair repeats counts once for each time the write
+ * has it fewer times. A write that keeps every such line goes through as before.
  * @param {string} operation
  * @param {{ readThrough?: string }} input
  * @param {object | null} current the current plan, or null
  * @param {string} written the whole Plan (as it will be saved) or Progress the write leaves
+ * @param {{ plan?: { revision: string, seen: number }, progress?: { revision: string, seen: number } } | null} [printed]
+ *   the plan command's shorter printed first pages (recordPrintedFirstPage in assistantWorkPlan.js)
  */
-function refuseUnreadLinesDropped(operation, input, current, written) {
+function refuseUnreadLinesDropped(operation, input, current, written, printed = null) {
   if (!current || input.readThrough !== undefined || !["write", "progress-write"].includes(operation)) return;
   const plan = operation === "write";
   const text = String((plan ? current.text : current.progressText) || "");
@@ -79,13 +83,20 @@ function refuseUnreadLinesDropped(operation, input, current, written) {
   for (const [line, times] of count(plan ? workPlanScopeLines(written) : String(written).split("\n"))) {
     if (missing.has(line)) missing.set(line, missing.get(line) - times);
   }
+  // How many of the document's characters a first page holds: the pair's first PAGE_LIMIT, or what the plan command
+  // printed of this document at its revision, when that is less.
+  const planCharacters = Array.from(String(current.text || "")).length;
+  const pageHolds = plan ? PAGE_LIMIT : Math.max(0, PAGE_LIMIT - planCharacters);
+  const shorter = printed?.[plan ? "plan" : "progress"];
+  const atRevision = shorter?.revision === (plan ? current.revision : current.progressRevision || "");
+  const seen = atRevision ? Math.min(pageHolds, shorter.seen) : pageHolds;
   const dropped = [];
-  let offset = plan ? 0 : Array.from(String(current.text || "")).length;
+  let offset = 0;
   raw.forEach((line, index) => {
     const end = offset + Array.from(line).length;
     offset = end + 1;
     const key = compared[index];
-    if (end <= PAGE_LIMIT || !key?.trim() || !(missing.get(key) > 0)) return;
+    if (end <= seen || !key?.trim() || !(missing.get(key) > 0)) return;
     missing.set(key, missing.get(key) - 1);
     dropped.push(line.trim());
   });
@@ -95,7 +106,7 @@ function refuseUnreadLinesDropped(operation, input, current, written) {
   const document = plan ? "Plan" : "Progress";
   throw planError(
     `plan ${operation} replaces the whole ${document}, and this one drops ${dropped.length} line${dropped.length === 1 ? "" : "s"} ` +
-      `that only a later page of a read holds (past its first ${PAGE_LIMIT} characters), among them ${shown.join(", ")}: ` +
+      `that only a later page of a read holds (past its first ${plan ? seen : planCharacters + seen} characters), among them ${shown.join(", ")}: ` +
       `read the rest first (vibe64-helper plan read --all) and write the ${document} from all of it; to drop them on purpose, ` +
       "give the readThrough that read answers. Nothing changed.",
     "vibe64_work_plan_unread_dropped"

@@ -2930,7 +2930,15 @@ reads, each with its first 5 `missingFiles`, with `partCount` and
 `partsMore`). A page whose printed answer would pass 28,000 characters
 (`PRINTED_LIMIT`, room under Claude's 30,000) is cut there (`shownPage`), its
 `hasMore` true and its `nextOffset` where the cut fell, and carries no
-readThrough. `vibe64-helper plan
+readThrough. These functions are one source text (`PRINTED_ANSWER_SOURCE`),
+which the command runs and Vibe64 runs too (`printedPageEnd`, compiled with
+`node:vm`, since the release's minified bundle renames a module's own
+functions), so for each first page of the current plan the plan route sends
+(`agentSessionCommand.js`) Vibe64 knows where the agent's printed page ends,
+and when that is before `PAGE_LIMIT` (a page cut to print, or a smaller
+`limit`) records how much of the Plan and of Progress it held, at their
+revisions, the smallest for each (`first-page.json`,
+`recordPrintedFirstPage`; a plan replaced or archived drops it). `vibe64-helper plan
 read --all`, and a read whose `--input` is `{"all":true}`, writes Plan and
 Progress as two Markdown files in a folder of its
 own under the process's TMPDIR, named with the revisions, and answers their
@@ -2966,9 +2974,13 @@ Dec 2026: a 225 KB plan took 377 page reads before every tick), except that a
 progress-write without one that drops a `## ` heading the current Progress has
 is refused naming the headings (vibe64_work_plan_progress_heading_dropped), and
 a write or progress-write without one that drops a line which does not end
-within a read's first page (`PAGE_LIMIT` characters of the pair, Plan first) is
+within a read's first page (`PAGE_LIMIT` characters of the pair, Plan first, or
+what the plan command printed of that document at its revision, when less) is
 refused naming the lines (vibe64_work_plan_unread_dropped,
-`refuseUnreadLinesDropped`): a Plan's lines compare as `workPlanScopeLines`
+`refuseUnreadLinesDropped`; a Review's reread, 23 Dec 2026: a big
+plan's printed first page, item checks and all, ended thousands of characters
+before `PAGE_LIMIT`, and a Progress written from it dropped the lines in
+between unrefused): a Plan's lines compare as `workPlanScopeLines`
 gives them, so ticks, State and Checked lines change anywhere, and a repeated
 line counts each time the write has it fewer times. So a Plan or Progress built
 from one page never loses what later pages held (the Master pass review, 23 Dec

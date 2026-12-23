@@ -190,6 +190,42 @@ function writeItemCheck(context, record) {
     if (itemCheckWrites.get(file) === write) itemCheckWrites.delete(file);
   });
 }
+// How much of each current document the agent's plan command printed on a first page that printed less than the
+// pair's first PAGE_LIMIT characters (printedPageEnd in agentPlanCommand.js: a page cut to print within 28,000
+// characters, or a smaller limit): `{ plan: { revision, seen }, progress: { revision, seen } }`, seen in characters of
+// that document at that revision, the smallest such page's for each. A write without readThrough counts as seen only
+// those (refuseUnreadLinesDropped; a Review's reread, 23 Dec 2026: a big plan's printed first page,
+// item checks and all, ended thousands of characters before PAGE_LIMIT, and a Progress written from it dropped the
+// lines in between unrefused). A plan replaced or archived drops it.
+function firstPagePath(context) {
+  return path.join(planDirectory(context), "first-page.json");
+}
+/** The record of printed first pages, or null for none (or one in another shape). */
+async function readPrintedFirstPage(context) {
+  const record = await readPlanRecord(firstPagePath(context));
+  return record?.schemaVersion === 1 ? record : null;
+}
+/**
+ * Records where the plan command's printed first page of the current pair ended, when that is before PAGE_LIMIT and
+ * before the pair's end, for the revisions the page was read at, if they are still the current ones.
+ * @param {object} context
+ * @param {{ revision: string, progressRevision: string, totalCharacters: number }} page the first page's answer
+ * @param {number} end where its printed page ends, a pair offset
+ */
+async function recordPrintedFirstPage(context, page, end) {
+  if (!(end < PAGE_LIMIT && end < page.totalCharacters)) return;
+  await withWorkPlan(context, async () => {
+    const current = await readWorkPlanUnlocked(context);
+    if (!current || current.revision !== page.revision || (current.progressRevision || "") !== page.progressRevision) return;
+    const planCharacters = Array.from(current.text).length;
+    const earlier = await readPrintedFirstPage(context);
+    const smallest = (kind, revision, seen) => ({ revision,
+      seen: earlier?.[kind]?.revision === revision ? Math.min(earlier[kind].seen, seen) : seen });
+    await writePlan(firstPagePath(context), JSON.stringify({ schemaVersion: 1,
+      plan: smallest("plan", current.revision, Math.min(end, planCharacters)),
+      progress: smallest("progress", current.progressRevision || "", Math.max(0, end - planCharacters)) }) + "\n");
+  });
+}
 // The plan's record (shared/planState.js), schemaVersion 2 since 15 Dec 2026: the person's on/off flag, where the plan
 // is (Building or Checking), and, when it can't go on by itself, why it waits for the person; none while the plan is
 // not running. A plan replaced or archived drops it. Earlier records (schemaVersion 1, with a Stopped state, and an
@@ -913,7 +949,9 @@ async function prepareWorkPlanChange(context, input, role, { agent = false, queu
       break;
     }
   }
-  if (agent) refuseUnreadLinesDropped(operation, input, current, operation === "write" ? next : progressText);
+  if (agent) {
+    refuseUnreadLinesDropped(operation, input, current, operation === "write" ? next : progressText, await readPrintedFirstPage(context));
+  }
   return { current, next, progressText };
 }
 
@@ -941,6 +979,7 @@ async function publishWorkPlanChange(context, input, role, { queuedOrigin = null
     await rm(itemChecksPath(context), { force: true });
     await rm(planStatePath(context), { force: true });
     await rm(queuedOriginPath(context), { force: true });
+    await rm(firstPagePath(context), { force: true });
     await removeRecord(planDirectory(context));
   }
   if (operation === "archive") await rm(pairPath(context));
@@ -1208,6 +1247,7 @@ export {
   readWorkPlanMark,
   carryWorkPlanMark,
   readWorkPlanPage,
+  recordPrintedFirstPage,
   manageWorkPlan,
   planProgressUpgradeChanges,
   queueAdd,

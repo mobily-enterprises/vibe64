@@ -1,3 +1,4 @@
+import vm from "node:vm";
 import { agentControlIdentitySource } from "@local/vibe64-execution/server";
 import { AGENT_COMMAND_LIMIT_MINUTES, PLAN_CHECK_ANSWER_MINUTES, PLAN_CHECK_ANSWER_MS, PLAN_CHECK_GOES_ON_EXIT_CODE } from "./planCheckRuns.js";
 import { MANUAL_PROOF_FORM } from "../shared/assistantWorkPlan.js";
@@ -44,7 +45,7 @@ if (!operation || ["--help", "-h"].includes(operation)) {
     + '       vibe64-helper plan check --item <N>\\n'
     + 'check --item N: Vibe64 runs the test files item N names on its Tests line, with the runner the Stack declares for them, and records the run: an item\\'s check runs its tests twice (before and after the change), on the session\\'s tree, where they must pass, then on the commit the plan\\'s changes start from, where they must fail. A session\\'s checks run one at a time, so starting several at once saves nothing: check one item, then the next. plan check answers within ${PLAN_CHECK_ANSWER_MINUTES} minutes, under an agent command\\'s ${AGENT_COMMAND_LIMIT_MINUTES}-minute limit: when the item\\'s check is still going, it prints the ids of the checks it runs and exits ${PLAN_CHECK_GOES_ON_EXIT_CODE}: the item\\'s check goes on, and running vibe64-helper plan check --item N again waits for it and gives its result, never starting a second one. Only the check\\'s record makes the item Built, tests pass, and lets a turn full-tick it (- [x]). The one Checked line you write is for an item no automated check can cover (Tests: refactor, a real phone, a suite only CI runs): ${MANUAL_PROOF_FORM}, saying why no check covers it and how you proved it; it lets you full-tick that item, and the plan view shows it. Tests: refactor needs no run; a runner Vibe64 doesn\\'t know leaves the item Built with the reason and the fix; a check that passed on the same tree returns its record without running again.\\n'
     + 'Mutations take JSON input on stdin. new/write require text (Markdown title and checklists: - [ ] not done yet, - [~] built, - [x] proven). A full tick (- [x]) needs proof: a passed check --item N, or a Checked line by hand; Vibe64 refuses it without either, naming the item and the fix, and changes nothing. progress-write requires progressText: the whole new Progress, under the name read returns it. A field an operation does not read, or a missing one it needs, is refused, never ignored, and changes nothing: the refusal names the fields the operation takes. The operation is the argument, never a field. A change with no answer within ${answerMs / 1000} s goes on in Vibe64 and can still land: the command then reads the plan and says whether it landed (landed: true, with the revisions the next change takes), has not landed yet, or can\\'t be told, and what to do next; never run it again before that read says so.\\n'
-    + 'write and progress-write replace the whole Plan or Progress, built from all of it; they need only expectedRevision and expectedProgressRevision. readThrough is optional: the last page of a read (hasMore false), read --all and the answer of each write return it, and one that is given must be the current one. A progress-write without readThrough whose new Progress drops a ## heading the current Progress has is refused, naming it: read the whole pair with read --all and write from it. So is a write or progress-write without readThrough that drops a line past a read\\'s first page (${PAGE_LIMIT} characters), naming it. A write\\'s answer gives its revisions and readThrough, never the text.\\n'
+    + 'write and progress-write replace the whole Plan or Progress, built from all of it; they need only expectedRevision and expectedProgressRevision. readThrough is optional: the last page of a read (hasMore false), read --all and the answer of each write return it, and one that is given must be the current one. A progress-write without readThrough whose new Progress drops a ## heading the current Progress has is refused, naming it: read the whole pair with read --all and write from it. So is a write or progress-write without readThrough that drops a line past what a read\\'s first page printed (at most ${PAGE_LIMIT} characters, fewer where the page ended sooner), naming it. A write\\'s answer gives its revisions and readThrough, never the text.\\n'
     + 'read --all writes the whole Plan and Progress to two Markdown files of its own in this process\\'s TMPDIR and answers their paths as planFile and progressFile first, with the revisions and readThrough: Read both files in full. An engine that shows less than 30,000 characters of an answer (Codex shows 10 KiB) reads planFile and progressFile in line ranges, to the last line. For read pages (offset, limit up to ${PLAN_LIMIT}; a page is ${PAGE_LIMIT} characters by default) or archive selection, use read --input with JSON on stdin; read takes no other argument, and --all takes no --input. An answer gives its revisions, paging, readThrough and deepRun before its text; its current.step names the first ${LIST_SHOWN} items of each list (ready, waiting, working, blocked, unproven) and counts the rest as readyMore, waitingMore and so on: the checklist has them all. So do itemChecks, queue.entries (first ${LIST_SHOWN}), history (first ${HISTORY_SHOWN}) and deepRun.parts (the first ${LIST_SHOWN} parts that still need reads, each with its first ${MISSING_FILES_SHOWN} missingFiles and missingMore; partCount and partsNeedingReads count them all). A page that would print past ${PRINTED_LIMIT} characters ends sooner: follow its nextOffset. Bare read, read --all and history never wait for stdin.\\n'
     + 'Mutations require expectedRevision and expectedProgressRevision from the current paired read, unless no current plan exists.\\n'
     + 'Read returns BOTH text (Plan) and progressText (Progress). Before working or reviewing, read it all: read --all and both its files, or every page using offset/limit/expectedRevision/expectedProgressRevision, following nextOffset while hasMore.\\n'
@@ -58,52 +59,7 @@ if (!operation || ["--help", "-h"].includes(operation)) {
     + 'queue takes {text} and optionally session, text a whole plan as new takes it: the person asks for a plan while another is building, checking or waiting, so it goes in this session\\'s queue instead of replacing that plan, and starts by itself once the plan ahead of it is completed and saved; with no plan current or building it starts now, its first turn once yours ends. With session (another session\\'s ID or name, in this project; never your own), the plan goes in that session\\'s queue instead, and starts there by itself as one queued there would: only the person who may start work in that session\\'s main chat queues one there, its AI gets no message, and both chats get Vibe64\\'s line. A Senior or Junior turn queues a plan, for the person\\'s own request only (never another session\\'s message or Colleague\\'s). The answer\\'s line is what Vibe64 wrote in the chat about it: say only that about the queue.');
   process.exit(0);
 }
-// The printed answer's own bounds (the API and the person's view keep everything): each list's first few, the rest
-// counted as <name>More, and a page's text cut where the whole answer would print past PRINTED_LIMIT.
-const shownList = (value, shown) => Array.isArray(value) && value.length > shown ? [value.slice(0, shown), value.length - shown] : [value, 0];
-const shownLists = (object, limits) => Object.fromEntries(Object.entries(object).flatMap(([name, value]) => {
-  const [list, more] = shownList(value, limits[name] ?? Infinity);
-  return more ? [[name, list], [name + 'More', more]] : [[name, list]];
-}));
-function shownDeepRun(deepRun) {
-  if (!deepRun || typeof deepRun !== 'object' || !Array.isArray(deepRun.parts)) return deepRun;
-  const needing = deepRun.parts.filter(part => part?.missing !== 0 && !part?.accepted);
-  const [parts, partsMore] = shownList(needing, ${LIST_SHOWN});
-  return { ...deepRun, partCount: deepRun.parts.length, partsNeedingReads: needing.length,
-    parts: parts.map(part => {
-      const [missingFiles, missingMore] = shownList(part?.missingFiles, ${MISSING_FILES_SHOWN});
-      return missingMore ? { ...part, missingFiles, missingMore } : part;
-    }), ...(partsMore ? { partsMore } : {}) };
-}
-// plan history prints its history whole: it is where an agent finds an archiveId.
-function shownAnswer(answer, listing) {
-  const shown = shownLists(answer, { history: listing ? Infinity : ${HISTORY_SHOWN}, itemChecks: ${LIST_SHOWN}, planFileProblems: ${LIST_SHOWN} });
-  const step = shown.current?.step;
-  if (step && typeof step === 'object') shown.current = { ...shown.current, step: shownLists(step, Object.fromEntries(Object.keys(step).map(name => [name, ${LIST_SHOWN}]))) };
-  if (Array.isArray(shown.queue?.entries)) shown.queue = shownLists(shown.queue, { entries: ${LIST_SHOWN} });
-  if (shown.deepRun) shown.deepRun = shownDeepRun(shown.deepRun);
-  return shown;
-}
-// A page as printed: its text and progressText after everything else, cut (in characters, as offsets count them) so
-// the whole answer prints within PRINTED_LIMIT; a cut page has more, starts its next page where it ends, and is not
-// read through.
-function shownPage(answer, planText, progressText) {
-  const plan = Array.from(planText);
-  const progress = Array.from(progressText);
-  const printed = (kept) => {
-    const cut = kept < plan.length + progress.length;
-    const { readThrough, ...rest } = answer;
-    return JSON.stringify({ ...rest, ...(cut ? { nextOffset: (answer.offset || 0) + kept, hasMore: true } : readThrough === undefined ? {} : { readThrough }),
-      text: plan.slice(0, kept).join(''), progressText: progress.slice(0, Math.max(0, kept - plan.length)).join('') });
-  };
-  let [low, high] = [0, plan.length + progress.length];
-  if (printed(high).length <= ${PRINTED_LIMIT}) return printed(high);
-  while (low < high) {
-    const middle = Math.ceil((low + high) / 2);
-    if (printed(middle).length <= ${PRINTED_LIMIT}) low = middle; else high = middle - 1;
-  }
-  return printed(low);
-}
+${PRINTED_ANSWER_SOURCE}
 try {
   const checking = operation === 'check';
   const whole = operation === 'read' && extra.length === 1 && extra[0] === '--all';
@@ -198,7 +154,7 @@ try {
     console.log(JSON.stringify({ planFile: file('plan', revision, planText), progressFile: file('progress', progressRevision, progressText),
       revision, progressRevision, ...(readThrough === undefined ? {} : { readThrough }), ...rest }));
   } else if (operation === 'read' && (planText !== undefined || progressText !== undefined)) {
-    console.log(shownPage(bounded, planText || '', progressText || ''));
+    console.log(shownPage(bounded, planText || '', progressText || '').printed);
   } else {
     console.log(JSON.stringify(bounded));
   }
@@ -208,4 +164,76 @@ try {
 `;
 }
 
-export { planCommandSource };
+// The printed answer's own bounds, as source: the plan command runs this text, and Vibe64 runs the same text to
+// know where a printed first page ends (printedPageEnd), so both cut a page at the same character. It stays source
+// rather than functions of this module, whose names the release's minified bundle changes.
+const PRINTED_ANSWER_SOURCE = `
+// The printed answer's own bounds (the API and the person's view keep everything): each list's first few, the rest
+// counted as <name>More, and a page's text cut where the whole answer would print past PRINTED_LIMIT.
+const shownList = (value, shown) => Array.isArray(value) && value.length > shown ? [value.slice(0, shown), value.length - shown] : [value, 0];
+const shownLists = (object, limits) => Object.fromEntries(Object.entries(object).flatMap(([name, value]) => {
+  const [list, more] = shownList(value, limits[name] ?? Infinity);
+  return more ? [[name, list], [name + 'More', more]] : [[name, list]];
+}));
+function shownDeepRun(deepRun) {
+  if (!deepRun || typeof deepRun !== 'object' || !Array.isArray(deepRun.parts)) return deepRun;
+  const needing = deepRun.parts.filter(part => part?.missing !== 0 && !part?.accepted);
+  const [parts, partsMore] = shownList(needing, ${LIST_SHOWN});
+  return { ...deepRun, partCount: deepRun.parts.length, partsNeedingReads: needing.length,
+    parts: parts.map(part => {
+      const [missingFiles, missingMore] = shownList(part?.missingFiles, ${MISSING_FILES_SHOWN});
+      return missingMore ? { ...part, missingFiles, missingMore } : part;
+    }), ...(partsMore ? { partsMore } : {}) };
+}
+// plan history prints its history whole: it is where an agent finds an archiveId.
+function shownAnswer(answer, listing) {
+  const shown = shownLists(answer, { history: listing ? Infinity : ${HISTORY_SHOWN}, itemChecks: ${LIST_SHOWN}, planFileProblems: ${LIST_SHOWN} });
+  const step = shown.current?.step;
+  if (step && typeof step === 'object') shown.current = { ...shown.current, step: shownLists(step, Object.fromEntries(Object.keys(step).map(name => [name, ${LIST_SHOWN}]))) };
+  if (Array.isArray(shown.queue?.entries)) shown.queue = shownLists(shown.queue, { entries: ${LIST_SHOWN} });
+  if (shown.deepRun) shown.deepRun = shownDeepRun(shown.deepRun);
+  return shown;
+}
+// A page as printed: its text and progressText after everything else, cut (in characters, as offsets count them) so
+// the whole answer prints within PRINTED_LIMIT; a cut page has more, starts its next page where it ends, and is not
+// read through. kept: how many of the page's characters it printed.
+function shownPage(answer, planText, progressText) {
+  const plan = Array.from(planText);
+  const progress = Array.from(progressText);
+  const printed = (kept) => {
+    const cut = kept < plan.length + progress.length;
+    const { readThrough, ...rest } = answer;
+    return JSON.stringify({ ...rest, ...(cut ? { nextOffset: (answer.offset || 0) + kept, hasMore: true } : readThrough === undefined ? {} : { readThrough }),
+      text: plan.slice(0, kept).join(''), progressText: progress.slice(0, Math.max(0, kept - plan.length)).join('') });
+  };
+  // The whole page when it fits, else the most characters that do (the loop ends with low and high equal).
+  let [low, high] = [0, plan.length + progress.length];
+  if (printed(high).length > ${PRINTED_LIMIT}) {
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (printed(middle).length <= ${PRINTED_LIMIT}) low = middle; else high = middle - 1;
+    }
+  }
+  return { kept: high, printed: printed(high) };
+}
+`;
+
+// The printed answer's functions in Vibe64's own process, compiled once from the command's text, in a scope of their own.
+const printedAnswer = new vm.Script(`(() => {\n${PRINTED_ANSWER_SOURCE}\nreturn { shownAnswer, shownPage };\n})()`, {
+  filename: "plan-printed-answer.js"
+}).runInThisContext();
+
+/**
+ * Where the plan command's printed page of this read answer ends, as an offset of the pair (Plan first): the answer's
+ * own nextOffset, or sooner where the command cuts it to print within PRINTED_LIMIT. Vibe64 records it for a first
+ * page, the only part of the pair a write without readThrough may have been built from (refuseUnreadLinesDropped).
+ * @param {object} answer the read's answer as the plan route sends it
+ */
+function printedPageEnd(answer) {
+  // As the command gets it: parsed from the route's JSON, its documents apart.
+  const { text: planText, progressText, ...rest } = JSON.parse(JSON.stringify(answer));
+  const page = printedAnswer.shownPage(printedAnswer.shownAnswer(rest, false), planText || "", progressText || "");
+  return (rest.offset || 0) + page.kept;
+}
+
+export { planCommandSource, printedPageEnd };
