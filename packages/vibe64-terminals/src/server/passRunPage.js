@@ -5,13 +5,15 @@
 // once and afterwards replaces its data, and a deep run's plan change updates each page that exists, at most every 30 s
 // (a change inside them is sent once they pass). A Master pass needs no command: the first deep-run plan of a Master
 // pass request publishes the session's Master pass page (or brings the one it has up to date), once per request, and
-// the chat shows its link, with no AI step (deepRunPlanChanged).
+// the chat shows its link, with no AI step (deepRunPlanChanged). The page's headline progress is the session's plan, as
+// the plan bar reads it, and it says when each source it shows was last written.
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
-import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import { readFileBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
+import { readWorkPlanPage } from "./assistantWorkPlan.js";
 import { MASTER_PASS_TASK } from "./masterPassRecord.js";
 import { runGit } from "./sessionSourceCommands.js";
 
@@ -53,19 +55,42 @@ data. Once a page exists, Vibe64 also updates it after each change to a deep run
 A Master pass's page needs no command: Vibe64 publishes it when the Master pass starts and shows its link in the chat.`;
 
 /**
- * The page's data: Genesis's run status as it is, what the Master pass's ledger and run log add when they say it (the
- * step in words, the running pass's steps, each pass's fix count), and when it was read.
+ * The page's data: Genesis's run status as it is, the session's plan's count (planCount), what the Master pass's ledger
+ * and run log add when they say it (the step in words, the running pass's steps, each pass's fix count, when the ledger
+ * was last written), and when it was read.
  * @param {object} status @param {Date} now
- * @param {{ nowStep?: string, passSteps?: object | null, fixCounts?: object | null }} [master]
+ * @param {{ nowStep?: string, passSteps?: object | null, fixCounts?: object | null, ledgerWrittenAt?: string,
+ *   plan?: { built: number, items: number, updatedAt: string } | null }} [extras]
  */
-function passRunPageData(status, now, { nowStep = "", passSteps = null, fixCounts = null } = {}) {
+function passRunPageData(status, now, { nowStep = "", passSteps = null, fixCounts = null, ledgerWrittenAt = "", plan = null } = {}) {
   return {
     ...status,
+    ...(plan ? { plan } : {}),
     ...(nowStep ? { nowStep } : {}),
     ...(passSteps ? { passSteps } : {}),
     ...(fixCounts ? { fixCounts } : {}),
+    ...(ledgerWrittenAt ? { ledgerWrittenAt } : {}),
     generatedAt: now.toISOString()
   };
+}
+
+/**
+ * The session's current plan as the plan bar reads it (the plan's summary, `/work-plan?summary=true`): its step, with
+ * its record, and when the AI last brought it up to date. @param {object} store @param {string} sessionId
+ */
+async function sessionPlanSummary(store, sessionId) {
+  return (await readWorkPlanPage({ runtime: { store }, session: { sessionId } }, { summary: true })).current;
+}
+
+/**
+ * The plan's count, the one the plan bar shows (`<built> of <items> built`: every item once the plan is past building),
+ * and when the AI last brought the plan up to date (the plan view's Updated, otherwise when it was saved); null without
+ * a current plan with items. @param {{ step?: object | null, updatedAt?: string } | null} summary
+ */
+function planCount(summary) {
+  const step = summary?.step;
+  if (!Number.isSafeInteger(step?.items) || step.items < 1) return null;
+  return { built: step.step === "implementation" ? step.built : step.items, items: step.items, updatedAt: summary.updatedAt || "" };
 }
 
 /** Text in one line, at most `max` characters, ending with an ellipsis when cut. @param {string} text @param {number} max */
@@ -180,20 +205,23 @@ function createPassRunPages({
 
   /**
    * What the Master pass's ledger and run log add to the page, each read once, bounded and through no link: the step
-   * in words and the running pass's steps from the ledger, each pass's fix count from the log. Anything missing or
-   * unreadable gives none of it: the page shows the run without it.
+   * in words, the running pass's steps and when the ledger was last written, from the ledger, each pass's fix count
+   * from the log. Anything missing or unreadable gives none of it: the page shows the run without it.
    */
   async function readMasterPassExtras(sourceRoot) {
     const gitDirectory = await gitDirectoryOf(sourceRoot).catch(() => null);
     if (!gitDirectory) return {};
-    const read = (relativePath, maxBytes) => readFileBeneath(gitDirectory, relativePath, {
-      area: "the session's Git directory",
-      encoding: "utf8",
-      links: "none",
-      maxBytes
-    }).catch(() => "");
-    const [ledger, log] = await Promise.all([read(LEDGER_PATH, LEDGER_MAX_BYTES), read(EVENTS_PATH, EVENTS_MAX_BYTES)]);
-    return { nowStep: ledgerNowStep(ledger), passSteps: ledgerPassSteps(ledger), fixCounts: runLogFixCounts(log) };
+    const beneath = { area: "the session's Git directory", links: "none" };
+    const read = (relativePath, maxBytes) => readFileBeneath(gitDirectory, relativePath, { ...beneath, encoding: "utf8", maxBytes })
+      .catch(() => "");
+    const [ledger, log, ledgerEntry] = await Promise.all([read(LEDGER_PATH, LEDGER_MAX_BYTES), read(EVENTS_PATH, EVENTS_MAX_BYTES),
+      statBeneath(gitDirectory, LEDGER_PATH, beneath).catch(() => null)]);
+    return {
+      nowStep: ledgerNowStep(ledger),
+      passSteps: ledgerPassSteps(ledger),
+      fixCounts: runLogFixCounts(log),
+      ledgerWrittenAt: ledger && ledgerEntry ? ledgerEntry.mtime.toISOString() : ""
+    };
   }
 
   /**
@@ -208,7 +236,9 @@ function createPassRunPages({
     if (!pages) throw vibe64Error("Vibe64 pages are unavailable here.", "vibe64_passes_pages_unavailable");
     const status = await inspectRun({ projectRoot: sourceRoot, run });
     const master = run === "master-pass" ? await readMasterPassExtras(sourceRoot) : {};
-    const data = encoded(passRunPageData(status, new Date(now()), master));
+    // A plan that can't be read leaves the page without its count, never unsent.
+    const plan = planCount(await sessionPlanSummary(store, sessionId).catch(() => null));
+    const data = encoded(passRunPageData(status, new Date(now()), { ...master, plan }));
     const by = await pageAuthor(store, sessionId);
     const readLayout = async (name) => ({ path: name, content: await readFile(new URL(name, LAYOUT_FOLDER)) });
     const layoutFiles = await Promise.all(LAYOUT_FILES.map(readLayout));

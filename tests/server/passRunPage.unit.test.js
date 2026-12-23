@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createAssistantRoutingPlanFinish } from "../../packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js";
+import { manageWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import {
   ANNOUNCED_METADATA,
   createPassesCommandGroup,
@@ -30,7 +31,8 @@ const STATUS = {
   changes: []
 };
 
-function world({ status = STATUS, failInspect = false, gitDirectory = null } = {}) {
+// With a session root, the session's store keeps its plans there, as a session's does.
+function world({ status = STATUS, failInspect = false, gitDirectory = null, sessionRoot = null } = {}) {
   let clock = Date.parse("2026-12-18T10:00:00Z");
   const metadata = new Map();
   const calls = [];
@@ -66,7 +68,8 @@ function world({ status = STATUS, failInspect = false, gitDirectory = null } = {
   };
   const store = {
     readMetadataValue: async (_sessionId, key) => metadata.get(key) || "",
-    writeMetadataValue: async (_sessionId, key, value) => metadata.set(key, value)
+    writeMetadataValue: async (_sessionId, key, value) => metadata.set(key, value),
+    ...(sessionRoot ? { paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") }) } : {})
   };
   const passRunPages = createPassRunPages({
     readPages: () => pages,
@@ -86,7 +89,7 @@ function world({ status = STATUS, failInspect = false, gitDirectory = null } = {
     now: () => clock,
     schedule: (run, ms) => scheduled.push({ run, ms })
   });
-  return { passRunPages, calls, gitAsked, metadata, warnings, scheduled, versions, advance: (ms) => { clock += ms; } };
+  return { passRunPages, store, calls, gitAsked, metadata, warnings, scheduled, versions, advance: (ms) => { clock += ms; } };
 }
 
 const decoded = (base64) => JSON.parse(Buffer.from(base64, "base64").toString("utf8"));
@@ -449,4 +452,56 @@ test("a single pass's page has neither steps nor counts", async (t) => {
   assert.equal("fixCounts" in lastData(w), false);
   await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
   assert.deepEqual([lastData(w).passSteps.pass, lastData(w).fixCounts], ["speed-pass", { review: 1 }]);
+});
+
+// 23 Dec 2026: Mercbot's Master pass page read the ledger's "Review: 65 of 149 parts read in full ... 9% of this pass" all
+// night, the ledger unwritten since 18:34, while Vibe64's plan bar said 156 of 157 built, and its "updated" time was only
+// when the page was sent. The page's data now carries the plan's count, read as the plan bar reads it (the plan's summary,
+// with its step and record), and when the plan and the ledger were last written.
+async function sessionWithPlan(t, text) {
+  const sessionRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-run-plan-"));
+  t.after(() => rm(sessionRoot, { recursive: true, force: true }));
+  const w = world({ sessionRoot });
+  if (text !== null) {
+    await manageWorkPlan({ runtime: { store: w.store }, session: { sessionId: "s1" } }, { operation: "new", text }, "senior");
+    // When the plan was last saved, the plan view's time while the AI's own update has none.
+    const at = new Date("2026-12-23T08:31:00Z");
+    await utimes(path.join(sessionRoot, "plans", "current.json"), at, at);
+  }
+  return w;
+}
+
+test("a page's data has the session's plan count, as the plan bar reads it, and when the plan was last brought up to date", async (t) => {
+  let w = await sessionWithPlan(t, "# Security pass\n\n- [~] Part 1: config\n- [~] Part 2: server\n- [ ] Part 3: client\n");
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.deepEqual(lastData(w).plan, { built: 2, items: 3, updatedAt: "2026-12-23T08:31:00.000Z" });
+  // Past building (every item proven), every item counts, as the plan bar's Review and Deslop says.
+  w = await sessionWithPlan(t, "# Security pass\n\n- [x] Part 1: config\n  Checked: by hand — read on screen: shown\n");
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source", run: "review" });
+  assert.deepEqual(lastData(w).plan, { built: 1, items: 1, updatedAt: "2026-12-23T08:31:00.000Z" }, "a single pass's page too");
+  // No plan, or a plan that can't be read (this store keeps no plans), leaves the count out and the page is sent.
+  w = await sessionWithPlan(t, null);
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.equal("plan" in lastData(w), false);
+  w = world();
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.deepEqual(["plan" in lastData(w), lastData(w).state, w.warnings], [false, "running", []]);
+});
+
+test("a Master pass page's data says when the ledger was last written; no ledger, or one that is a link, says nothing", async (t) => {
+  const gitDirectory = await gitDirectoryWith(t, stepsLedger());
+  const at = new Date("2026-12-22T18:34:00Z");
+  await utimes(path.join(gitDirectory, LEDGER), at, at);
+  let w = world({ gitDirectory });
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.equal(lastData(w).ledgerWrittenAt, "2026-12-22T18:34:00.000Z");
+  await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source", run: "review" });
+  assert.equal("ledgerWrittenAt" in lastData(w), false, "a single pass's page reads no ledger");
+  const linked = await gitDirectoryWith(t);
+  await symlink(path.join(gitDirectory, LEDGER), path.join(linked, LEDGER));
+  for (const directory of [await gitDirectoryWith(t), linked, null]) {
+    w = world({ gitDirectory: directory });
+    await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+    assert.equal("ledgerWrittenAt" in lastData(w), false, String(directory));
+  }
 });

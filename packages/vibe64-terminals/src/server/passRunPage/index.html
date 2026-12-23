@@ -55,6 +55,7 @@
 <header class="v64-header">
   <h1 id="title">Passes</h1>
   <p class="v64-subtitle" id="subtitle">Loading…</p>
+  <p class="v64-muted" id="sources" hidden></p>
 </header>
 <div id="problem" class="v64-callout v64-callout--error" hidden><p id="problem-text"></p></div>
 <div id="empty" class="v64-callout" hidden><p>No run logged yet: the page fills in once a pass or Master pass logs its start.</p></div>
@@ -116,6 +117,9 @@
   function render(view) {
     document.querySelector("#title").textContent = view.title;
     document.querySelector("#subtitle").textContent = view.subtitle;
+    // When the plan and the ledger were last written, so a source that stopped shows at a glance.
+    document.querySelector("#sources").textContent = view.sources || "";
+    document.querySelector("#sources").hidden = !view.sources;
     if (view.empty) {
       document.querySelector("#empty").hidden = false;
       return;
@@ -130,6 +134,8 @@
       element("div", { class: `eyebrow ${now.tone}` }, now.eyebrow),
       element("h2", {}, now.headline),
       now.why ? element("p", { class: "why" }, now.why) : null,
+      // The plan's count leads, when the session has a plan (view.js's planBar).
+      ...bar(now.plan),
       ...bar(now.progress),
       ...(now.stepBar ? drawStepBar(now.stepBar) : []),
       now.checklistLine ? element("p", { class: "chk" }, now.checklistLine) : null,

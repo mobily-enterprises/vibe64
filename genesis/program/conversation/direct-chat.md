@@ -2946,6 +2946,23 @@ which draws what `passRunPage/view.js` makes of the status, sent as `data.json`.
   and catch-up runs, passes undoing each other, the newest 15 changes and the
   whole-suite question. Each pass's checklist is its `checklist.items` (text,
   done), else the run's `checklists` map by pass id. Every field may be missing.
+- **The plan's count:** every run's page also carries the session's current
+  plan as the plan bar reads it (`readWorkPlanPage`'s summary, the plan view's
+  `/work-plan?summary=true`: the plan's step with its `plans/state.json`
+  record), as `plan`: `{ built, items, updatedAt }`, its items built of all
+  (every item once past building) and when the AI last brought it up to date,
+  else when it was saved; no current plan with items, or one that can't be
+  read, gives none and the page is still sent. While the run is not finished,
+  it is the headline of what runs now (**Plan: N of M built**): the running
+  pass's step bar takes its bar and label from it (`passSteps` then gives only
+  the step's words and the steps), or, without steps, its own bar takes the
+  checklist bar's place, the checklist in one line; a catch-up round leads with
+  it above the round's count, and the pass the round follows keeps its steps'
+  own bar (23 Dec 2026: Mercbot's page read the ledger's "9% of this pass" all
+  night, unwritten since 18:34, while the plan bar said 156 of 157 built).
+- **Sources' ages:** under the subtitle (whose **updated** time is when the
+  page was sent), `sources` says when the plan (`plan.updatedAt`) and the
+  ledger (`ledgerWrittenAt`) were last written: **plan: … · ledger: written …**.
 - **Master pass ledger and run log:** a Master pass's page also reads, from the
   session's Git directory (`git rev-parse --absolute-git-dir`), bounded and
   through no link, the ledger `genesis/passes/master-pass.md` (64 KiB) and the
@@ -2969,6 +2986,8 @@ which draws what `passRunPage/view.js` makes of the status, sent as `data.json`.
   run log's `fix` events by pass are `fixCounts`: a pass's card then reads
   **N fixes in all**, since Genesis counts every fix to the pass's latest run,
   its catch-ups' included; without it the card keeps the full run's **N fixes**.
+  The ledger's modification time, when the page read the ledger, is
+  `ledgerWrittenAt`.
 - **Session metadata:** each run's page is kept in `pass_run_pages` as
   `{ id, version, layout, handMade }`, where `layout` is the two files' hash;
   an earlier editor kept the id alone.

@@ -107,3 +107,14 @@ test("the running pass's step bar is drawn where the view puts it: in what happe
   assert.match(passes, /▶ Now: fixing the second findingStep 2 of 2: Fix and prove · 1 of 4 findings63% of this pass/u);
   assert.match(passes, /5 fixes in all/u);
 });
+
+test("the page draws when the plan and the ledger were last written under its subtitle, and the plan's bar first", async () => {
+  const plan = { built: 2, items: 3, updatedAt: "2026-12-23T08:31:00.000Z" };
+  const elements = await drawPage({ ...PASS_RUNNING, plan, ledgerWrittenAt: "2026-12-22T18:34:00.000Z" });
+  const sources = elements.get("#sources");
+  assert.equal(sources.hidden, false);
+  assert.match(sources.textContent, /^plan: .+ · ledger: written .+$/u);
+  assert.match(elements.get("#now").textContent, /^Now · pass 2 of 2Speed passPlan: 2 of 3 built67%/u);
+  const without = (await drawPage(PASS_RUNNING)).get("#sources");
+  assert.deepEqual([without.hidden, without.textContent], [true, ""]);
+});

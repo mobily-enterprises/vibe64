@@ -240,3 +240,47 @@ test("a checklist naming another run than the one going on shows no ticks; one n
   assert.equal(rowItems("Review the whole app."), 0, "the full run's ticks");
   assert.equal(rowItems(null), 2, "a checklist with no request is taken as it is");
 });
+
+// 23 Dec 2026: Mercbot's page led with the ledger's "Review: 65 of 149 parts read in full ... 9% of this pass" all night
+// while the plan bar said 156 of 157 built, and its five steps weigh the same, so a pass still reading showed about 4%
+// with a third of its checklist proven. The plan's count (the plan bar's) is the headline, and the step bar follows it.
+const PLAN = { built: 52, items: 157, updatedAt: "2026-12-23T08:31:00.000Z" };
+const READING = withSteps([10, 149], [0, 0], [0, 1], [0, 0], [0, 1]);
+
+test("the plan's count is what runs now's headline: the step bar's bar and label follow it, the ledger's steps stay words", () => {
+  const ledgerOnly = passRunView({ ...SPEED_RUNNING, passSteps: READING }).now.stepBar;
+  assert.deepEqual([ledgerOnly.percent, ledgerOnly.label], [1, "1% of this pass"], "the ledger alone weighs its five steps the same");
+  const view = passRunView({ ...SPEED_RUNNING, passSteps: READING, plan: PLAN });
+  const { stepBar } = view.now;
+  assert.deepEqual([stepBar.head, stepBar.donePercent, stepBar.percent, stepBar.label],
+    ["Step 1 of 5: Read every part · 10 of 149 parts", 0, 33, "Plan: 52 of 157 built · 33%"]);
+  assert.deepEqual(stepBar.steps.map((entry) => [entry.mark, entry.state, entry.amount]),
+    [["1", "current", "10 of 149 parts"], ["2", "", "0 of 0 findings"], ["3", "", "0 of 1 run"], ["4", "", "0 of 0 catch-ups"], ["5", "", "0 of 1 step"]]);
+  assert.equal("plan" in view.now, false, "one bar: the step bar carries the plan's count");
+  assert.equal(view.now.checklistLine, "Checklist: 1 of 2 items ticked (an item is ticked once its fixes are measured and its tests pass)");
+  assert.deepEqual(view.passes[3].stepBar, { head: "Step 1 of 5: Read every part · 10 of 149 parts", donePercent: 0, percent: 33, label: "Plan: 52 of 157 built · 33%" });
+});
+
+test("without the ledger's steps the plan's bar leads; a catch-up round leads with it too; a finished run shows none", () => {
+  const plain = passRunView({ ...SPEED_RUNNING, plan: PLAN }).now;
+  assert.deepEqual(plain.plan, { done: 52, total: 157, status: "running", label: "Plan: 52 of 157 built", right: "33%" });
+  assert.deepEqual(["progress" in plain, plain.checklistLine], [false, "Checklist: 1 of 2 items ticked (an item is ticked once its fixes are measured and its tests pass)"]);
+  const recheck = passRunView({ ...RECHECKING, plan: PLAN, passSteps: { ...STEPS, pass: "test-pass" } }).now;
+  assert.deepEqual([recheck.plan.label, recheck.progress.label], ["Plan: 52 of 157 built", "0 of 1 catch-ups finished in this round"]);
+  assert.equal(recheck.stepByStep.stepBar.label, "36% of this pass", "the pass a round follows keeps its own steps' bar: the plan is the catch-up's");
+  assert.equal("plan" in passRunView({ ...SPEED_RUNNING, state: "finished", plan: PLAN }).now, false);
+  // A count that isn't one (none, more built than items, no items) is no plan: the page leads as it did.
+  for (const plan of [null, { built: 3, items: 2 }, { built: 0, items: 0 }, { built: "52", items: 157 }]) {
+    const { now } = passRunView({ ...SPEED_RUNNING, passSteps: STEPS, plan });
+    assert.deepEqual([now.stepBar.label, "plan" in now], ["36% of this pass", false], JSON.stringify(plan));
+  }
+});
+
+test("the page says when each source was last written: the plan, and the ledger", () => {
+  const sources = (fields) => passRunView({ ...SPEED_RUNNING, ...fields }).sources;
+  assert.equal(sources({ plan: PLAN, ledgerWrittenAt: "2026-12-22T18:34:00.000Z" }), "plan: 2026-12-23T08:31:00.000Z · ledger: written 2026-12-22T18:34:00.000Z");
+  assert.equal(sources({ ledgerWrittenAt: "2026-12-22T18:34:00.000Z" }), "ledger: written 2026-12-22T18:34:00.000Z");
+  assert.equal(sources({ plan: PLAN }), "plan: 2026-12-23T08:31:00.000Z");
+  assert.equal(sources({}), "");
+  assert.equal(sources({ state: "finished", plan: PLAN }), "plan: 2026-12-23T08:31:00.000Z", "a finished run still says how old its plan is");
+});

@@ -176,19 +176,36 @@ first pass writes its plan, Vibe64 publishes **Passes: Master pass**, a page
 everyone on the project can open, and the chat shows **Master pass started**
 with its link. The page leads with what is happening now: **Right now:** and
 the step in words, as the Master pass's own notes say it, then the pass
-running, with its checklist and how far through it is, or **Re-checking what
-<pass> changed** during a catch-up round, with each catch-up's own checklist.
-When the notes list the running pass's steps, the page shows which step it is
-on (**Step 2 of 5: Fix and prove · 7 of 9 findings**, say) and how far through
-the pass it is, with each step ticked or not; a step with nothing to do (0 of 0)
-counts as done. Then **N of M passes done**, a step for each pass, or **Every
-pass is done** at the end. Below that it shows:
+running, or **Re-checking what <pass> changed** during a catch-up round, with
+each catch-up's own checklist. How far the work is comes from the session's
+plan, the same count the plan bar shows: **Plan: 52 of 157 built · 33%**, say.
+When the notes list the running pass's steps, the page also shows which step it
+is on (**Step 1 of 5: Read every part · 10 of 149 parts**, say), with each step
+ticked or not; a step with nothing to do (0 of 0) counts as done. While the
+session has a plan, the bar follows the plan's count, never the steps, so it
+can't disagree with the plan bar; during a catch-up round the plan is the
+catch-up's, and the pass the round follows keeps its steps' own bar. The pass's
+checklist follows in one line (**Checklist: 1 of 157 items
+ticked**: an item is ticked once its fixes are measured and its tests pass).
+Then **N of M passes done**, a step for each pass, or **Every pass is done** at
+the end.
+
+Under the page's title, after when the page was last updated, it says when each
+of its sources was last written: **plan: 23 Dec, 08:31 · ledger: written 22 Dec,
+18:34**, say. The plan's time is when the AI last updated the plan; the
+ledger's is when it last wrote the Master pass's notes, where **Right now:** and
+the steps come from. A ledger time that stays put while the plan's moves on
+means the AI stopped keeping its notes: those words and steps are that old,
+and the plan's count is the current one.
+
+Below that it shows:
 - **Needs you**, when the run needs you: an open question, something the run
   lists for you, or the whole test suite waiting for your OK.
 - Each pass with its state, its own checklist, items ticked or not, and its
   catch-up runs folded inside it. The pass running now is highlighted, with a
-  **now** pill, its step in words and a small bar of its steps. A pass's
-  commits read **N fixes in all** when they count its catch-ups' fixes too.
+  **now** pill, its step in words and, when the notes list its steps, a small
+  bar with the step it is on and the plan's count. A pass's commits read
+  **N fixes in all** when they count its catch-ups' fixes too.
 - Passes undoing each other's changes.
 - The newest 15 changes, with a count of the rest.
 - The whole test suite's answer.

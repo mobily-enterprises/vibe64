@@ -3,7 +3,10 @@
 // undoing each other, the newest changes and the whole-suite question (the design beepollen's Master pass page showed,
 // 21 Dec 2026, version 66: the step running now in words, from the Master pass ledger's nowStep, the pass running now
 // marked in the list, that pass's own steps from the ledger's passSteps, and each pass's commits from the run log's
-// fixCounts when it has them). Plain words and numbers only: index.html draws them. Every field of the status may be missing.
+// fixCounts when it has them). How far the work running now is comes from the session's plan, its count as the plan bar
+// shows it (`plan`), never from the hand-kept ledger, and the page says when the plan and the ledger were last written
+// (23 Dec 2026: Mercbot's page read the ledger's "9% of this pass" all night, frozen since 18:34, while the plan bar
+// said 156 of 157 built). Plain words and numbers only: index.html draws them. Every field of the status may be missing.
 // The page loads this file beside index.html; tests run it in a sandbox and read globalThis.passRunView.
 (function definePassRunView(scope) {
   const NEWEST_CHANGES = 15;
@@ -24,28 +27,33 @@
     return { status, label };
   };
   const count = (value) => Number.isSafeInteger(value) && value >= 0;
+  // The plan's count as the plan bar shows it: its items built of all, in its words.
+  const planCountOf = (plan) => count(plan?.built) && count(plan?.items) && plan.items > 0 && plan.built <= plan.items
+    ? { done: plan.built, total: plan.items, words: `Plan: ${plan.built} of ${plan.items} built` } : null;
 
   /**
    * A pass's step bar (the one shape now.stepBar, a card's stepBar and stepByStep.stepBar have), from its own steps
    * (the Master pass ledger's passSteps): the current step is the first whose done is below its total (`0 of 0` is
    * done, never current), k is its index, or the number of steps once every one is done, and the pass is (k + the
-   * current step's done / total) / n through. The bar's done part is k / n. Compact leaves out the list of steps. Null
-   * when there is no valid step. @param {object} passSteps @param {boolean} [compact]
+   * current step's done / total) / n through. The bar's done part is k / n. With the plan's count (planCountOf), the bar
+   * and its label are the plan's instead, so they never contradict the page's headline: the steps stay the ledger's
+   * words. Compact leaves out the list of steps. Null when there is no valid step.
+   * @param {object} passSteps @param {boolean} [compact] @param {ReturnType<typeof planCountOf>} [plan]
    */
-  function stepBarOf(passSteps, compact = false) {
+  function stepBarOf(passSteps, compact = false, plan = null) {
     const steps = list(passSteps?.steps).filter((step) => count(step?.done) && count(step?.total) && step.done <= step.total);
     const n = steps.length;
     if (!n) return null;
     const current = steps.findIndex((step) => step.done < step.total);
     const k = current < 0 ? n : current;
-    const fraction = (k + (current < 0 ? 0 : steps[current].done / steps[current].total)) / n;
+    const fraction = plan ? plan.done / plan.total : (k + (current < 0 ? 0 : steps[current].done / steps[current].total)) / n;
     const amount = (step) => [`${step.done} of ${step.total}`, step.unit].filter(Boolean).join(" ");
     const percentage = Math.round(100 * fraction);
     const view = {
       head: current < 0 ? `All ${n} steps done` : `Step ${k + 1} of ${n}: ${steps[current].name} · ${amount(steps[current])}`,
-      donePercent: Math.round((100 * k) / n),
+      donePercent: plan ? 0 : Math.round((100 * k) / n),
       percent: percentage,
-      label: `${percentage}% of this pass`
+      label: plan ? `${plan.words} · ${percentage}%` : `${percentage}% of this pass`
     };
     if (compact) return view;
     return {
@@ -109,6 +117,9 @@
     const passSteps = !finished && data.passSteps && typeof data.passSteps.pass === "string" &&
       (data.passSteps.pass === nowPass || (step?.kind === "catch-up" && data.passSteps.pass === openRound?.after)) ? data.passSteps : null;
     const fixCounts = data.fixCounts && typeof data.fixCounts === "object" ? data.fixCounts : {};
+    // The plan's count leads what runs now: the work's own count, read when the page was sent.
+    const plan = finished ? null : planCountOf(data.plan);
+    const planBar = plan && { done: plan.done, total: plan.total, status: "running", label: plan.words, right: `${percent(plan.done, plan.total)}%` };
     const roundRuns = (id, ended) => list(byId[id]?.runs).filter((run) =>
       run.kind === "catch-up" && run.round === openRound?.round && Boolean(run.endedAt) === ended);
 
@@ -168,21 +179,23 @@
           right: next ? `Next: ${next.title || next.id}` : ""
         },
         rows,
+        ...(planBar ? { plan: planBar } : {}),
         ...(after ? { stepByStep: { title: `${passTitle(openRound.after).replace(/ pass$/iu, "")} pass, step by step`, stepBar: after } } : {})
       };
     } else if (step?.pass) {
       const pass = byId[step.pass];
       const progress = counts(pass, [...list(pass?.runs)].reverse().find((run) => !run.endedAt));
       const index = passes.indexOf(pass);
-      const own = passSteps && stepBarOf(passSteps);
+      const own = passSteps && stepBarOf(passSteps, false, plan);
+      // The pass's own steps, when the ledger has them (their bar the plan's when it has a count), else the plan's bar,
+      // take the checklist bar's place, with the checklist in a line once its total is known.
+      const lead = own ? { stepBar: own } : planBar ? { plan: planBar } : null;
       now = {
         tone: "running",
         eyebrow: master && index >= 0 ? `Now · pass ${index + 1} of ${passes.length}` : "Now",
         headline: passTitle(step.pass),
-        // The pass's own steps, when the ledger has them, take the checklist bar's place, with the checklist in a line
-        // once its total is known.
-        ...(own ? {
-          stepBar: own,
+        ...(lead ? {
+          ...lead,
           ...(progress.total ? {
             checklistLine: `Checklist: ${progress.done} of ${progress.total} items ticked (an item is ticked once its fixes are measured and its tests pass)`
           } : {})
@@ -206,6 +219,10 @@
       title,
       subtitle: [data.request, `started ${when(data.startedAt)} at ${short(data.startCommit)}`, data.headCommit ? `now at ${short(data.headCommit)}` : "",
         `updated ${when(data.generatedAt)}`].filter(Boolean).join(" · "),
+      // When each source was last written, beside the subtitle's time the page was sent: a source that stopped shows.
+      sources: [typeof data.plan?.updatedAt === "string" && data.plan.updatedAt ? `plan: ${when(data.plan.updatedAt)}` : "",
+        typeof data.ledgerWrittenAt === "string" && data.ledgerWrittenAt ? `ledger: written ${when(data.ledgerWrittenAt)}` : ""]
+        .filter(Boolean).join(" · "),
       now: { ...now, ...(nowStep ? { step: nowStep } : {}), stepper, overall },
       tiles: [
         { status: "done", value: `${settled} / ${passes.length}`, label: "Passes done" },
@@ -226,7 +243,7 @@
         const behind = pass.behindBy?.commits ? ` · ${pass.behindBy.commits} commits behind` : "";
         const isNow = Boolean(nowPass) && pass.id === nowPass;
         // The running pass's card carries its step bar in place of its meta line.
-        const stepBar = isNow && passSteps ? stepBarOf(passSteps, true) : null;
+        const stepBar = isNow && passSteps ? stepBarOf(passSteps, true, plan) : null;
         // The run log's count is every fix of the pass, its catch-ups' included (Genesis counts each fix to the pass's
         // latest run, even an ended one), so it says "in all"; the full run's own count is that run's alone.
         const fixes = count(fixCounts[pass.id]) ? `${fixCounts[pass.id]} fixes in all` : `${full?.fixes ?? 0} fixes`;
