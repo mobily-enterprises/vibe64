@@ -131,6 +131,16 @@ the files given (`tests/server/testCommand.unit.test.js` refuses one that does).
   own. Only Playwright's browsers stay the account's (`PLAYWRIGHT_BROWSERS_PATH`),
   and the guard lets a test start a browser from that folder, as it lets it
   start the Node running it.
+- `APP_ENV=test`, whatever the shell says, as `jskit test` gives it: the server
+  runners (`withTestAppEnvironment` in `tooling/run-targeted-tests.mjs`),
+  Vitest's `test.env` in `vite.config.mjs`, and `playwright.config.mjs`, which
+  Playwright's runner and each worker load. A shell whose `APP_ENV` is staging
+  or production is refused. A Vibe64 session's shell carries development, so
+  only CI, which sets none, shows a place that gives none. A runtime a test
+  builds itself takes no environment from its process: one with JSKIT's
+  realtime provider gives it `"runtime.env": { APP_ENV: "test" }`, or the
+  provider refuses to start (`tests/server/testRunAppEnv.unit.test.js` proves
+  each).
 
 ## Tests that start Playwright
 

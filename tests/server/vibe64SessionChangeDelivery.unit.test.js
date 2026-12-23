@@ -172,7 +172,9 @@ test("pages receive only the changes of the projects and sessions they watch", {
   let events;
   const runtime = createCapabilityRuntime({
     inputs: {
-      "runtime.config": {}, "runtime.env": {}, "runtime.fastify": { server: httpServer },
+      // JSKIT's realtime provider reads where the app runs from runtime.env's APP_ENV and refuses to start without it
+      // (appEnvironment, since realtime 0.2.122): the test process's own APP_ENV never reaches it.
+      "runtime.config": {}, "runtime.env": { APP_ENV: "test" }, "runtime.fastify": { server: httpServer },
       "runtime.logger": { debug() {}, warn() {}, info() {}, error() {} },
       "vibe64.sessions": { async probeRepositoryUpdates(slug) { probes.push(slug); return { failed: false, inUse: false }; } }
     },

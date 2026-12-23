@@ -180,6 +180,9 @@ export default defineConfig({
   ],
   test: {
     include: ["tests/client/**/*.vitest.js"],
+    // Every test process runs as APP_ENV=test, as `jskit test` runs it, whatever the shell says (CI sets none). Only
+    // the tests' own environment: this config also builds the release, which keeps its shell's APP_ENV.
+    env: { APP_ENV: "test" },
     // As many test files at once as the machine's test budget allows.
     maxWorkers: testConcurrency(),
     // Vitest's own defaults, written down so they stay low: a test still running at 5 s, or a hook at 10 s, fails by

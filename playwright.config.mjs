@@ -1,7 +1,15 @@
 import { defineConfig } from "@playwright/test";
 import { browserTestConfig } from "@jskit-ai/jskit-catalog/browser-tests";
 
+import { withTestAppEnvironment } from "./tooling/run-targeted-tests.mjs";
 import { loadTimeBudgets } from "./tooling/test-time-budgets.mjs";
+
+// The specs run as APP_ENV=test, as JSKIT's browser-test servers do, whatever the shell says: Playwright's runner
+// loads this config before it starts its workers, which inherit its environment, and each worker loads it again, so
+// what a spec starts in its own process reads test too. A Vibe64 session's shell carries development, which hid that
+// the workers had no APP_ENV where CI sets none (a Verify run, 23 Dec 2026). A shell whose APP_ENV is staging or
+// production is refused (withTestAppEnvironment).
+process.env.APP_ENV = withTestAppEnvironment(process.env).APP_ENV;
 
 // JSKIT's browser-test harness: it builds the app once (reused while its
 // sources are unchanged) and starts one app server per worker on

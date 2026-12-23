@@ -443,7 +443,9 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
     inputs: { "runtime.actions": actions, "runtime.http": http, "runtime.fastify": app,
       "runtime.config": { surfaceDefinitions: { app: { enabled: true, requiresWorkspace: false } },
         assistantSurfaces: { app: { settingsSurfaceId: "app", configScope: "global" } } },
-      "runtime.env": {}, "runtime.logger": { debug() {}, info() {}, warn() {}, error() {} }, "vibe64.sessions": sessions,
+      // JSKIT's realtime provider reads where the app runs from runtime.env's APP_ENV and refuses to start without it
+      // (appEnvironment, since realtime 0.2.122): the test process's own APP_ENV never reaches it.
+      "runtime.env": { APP_ENV: "test" }, "runtime.logger": { debug() {}, info() {}, warn() {}, error() {} }, "vibe64.sessions": sessions,
       "auth.service": { realtime: { requireAuthentication: true }, async authenticateRequest() {
         return { authenticated: !state.rejectConnections, actor: { id: "42" } };
       } }
@@ -610,15 +612,12 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
   // Observe initial Engine.IO handshakes after Socket.IO installs its request
   // handler. Polling upgrades carry sid and are not another connection attempt.
   app.server.on("request", connectionAttempt);
-  app.server.on("upgrade", (request, socket) => {
-    connectionAttempt(request);
-    if (new URL(request.url!, "http://127.0.0.1").pathname === "/socket.io/") return;
-    // The shared host leaves application upgrades to their owner. This fixture
-    // exposes no browser-lifecycle/native terminal socket; reject it explicitly
-    // so Chromium does not queue its Socket.IO handshake behind an open upgrade.
-    socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-  });
   await app.listen({ port: 0, host: "127.0.0.1" });
+  // Upgrades are only observed, once the server listens: since realtime 0.2.122 a server whose own 'upgrade'
+  // listeners are there as it starts listening, without config.realtime.upgradePaths, fails to start (23 Dec 2026:
+  // every spec on this server failed so), and realtime itself refuses at once, with a 404, an upgrade nothing takes,
+  // such as the browser-lifecycle or terminal sockets this fixture does not serve.
+  app.server.on("upgrade", connectionAttempt);
   return {
     state,
     temporary,
