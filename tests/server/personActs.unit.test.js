@@ -24,12 +24,12 @@ const PERSON = Object.freeze({ channel: "api", surface: "app", requestMeta: { re
 const ASKING = "Everything is checked.\n\n[1] Save this session's work? The form's 3 files.\n[2] Deploy to Production? Commit abc1234, $12 a month.";
 
 /** The acts' owners, faked: each action run is recorded with its input and the context it ran as. */
-function owners({ asking = ASKING, actions = {} } = {}) {
+function owners({ asking = ASKING, actions = {}, tail = null } = {}) {
   const runs = [];
   const reads = [];
   const context = { runtime: { store: { readConversationTail: async () => {
     reads.push("tail");
-    return [{ assistant: { messageId: "a-1", text: asking }, messages: [{ role: "user", messageId: "m-0", text: "Finish it." },
+    return tail || [{ assistant: { messageId: "a-1", text: asking }, messages: [{ role: "user", messageId: "m-0", text: "Finish it." },
       { role: "assistant", messageId: "a-1", text: asking }] }];
   } } } };
   const known = {
@@ -376,4 +376,25 @@ test("an acceptance that fails says so in the chat, where the person reads it, a
   g.ask("[1] Accept “Part 9: nothing” as it is? Generated.");
   await g.answer("Yes");
   assert.deepEqual(g.chat, ["Your answer accepted no part: no part of the plan is titled “Part 9: nothing”."]);
+});
+
+// 23 Dec 2026 (a review of 39777aed): the look-back for an accept question the AI's later words
+// followed handed on its whole message, so `[1] Yes\n[2] Yes` answering an old `[1] Accept “Part …” as it is?` and
+// `[2] Deploy to Production?` deployed as the person. Every act but accepting a part closes at the AI's next words.
+test("a yes to an accept question looked back for accepts the part and does no other act its message asked", async () => {
+  const asked = `[1] Accept “${MIRROR}” as it is? Its pages are a copy.\n` +
+    "[2] Deploy to Production? Commit abc1234, the form, $12 a month.\n[3] Save this session's work? The form's 3 files.\n" +
+    "[4] Publish to Staging? Commit abc1234.";
+  const answer = "[1] Yes\n[2] Yes\n[3] Yes\n[4] Yes";
+  const deploy = { "vibe64.production.deploy.answered": () => ({ ok: true, message: "Deploy to Production started." }),
+    "vibe64.staging.publish.answered": () => ({ ok: true, message: "Publish to Staging started." }) };
+  const later = owners({ actions: deploy, tail: askedThenWentOn(asked) });
+  assert.deepEqual(await personActsFromAnswer(later, "s1", { message: answer }, {}, PERSON), ["Accepted “Part 2: client” as it is."]);
+  assert.deepEqual(later.runs, [], "no Deploy, Save or Publish");
+  // The same question still open (no later words of the AI's): each act it asked runs, as today.
+  const open = owners({ actions: deploy, tail: askedThenWentOn(asked).slice(0, 1) });
+  assert.deepEqual(await personActsFromAnswer(open, "s1", { message: answer }, {}, PERSON), ["Accepted “Part 2: client” as it is.",
+    "Deploy to Production started.", "Saved 3 files to this project's main.", "Publish to Staging started."]);
+  assert.deepEqual(open.runs.map(({ actionId }) => actionId), ["vibe64.production.deploy.answered", "vibe64.sessions.work.inspect",
+    "vibe64.sessions.work.save", "vibe64.staging.publish.answered"]);
 });

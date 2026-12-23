@@ -7039,7 +7039,11 @@ person's own action context only for their own request (`personTyped`: channel
 `api`, never Colleague's in-app tools or MCP door), and the terminals' send
 (`answeringPersonActs`) runs each act as that person, Save through Save's own
 actions and the others through the action each names, then tells the AI
-what each did with the message. `personActs.unit.test.js`.
+what each did with the message. Each act is read from the AI's open question
+only; an accept question looked back for past the AI's later words
+(`questionAsked`) accepts its parts and does no other act its message asked
+(23 Dec 2026: `[1] Yes\n[2] Yes` to an old Accept question and Deploy to
+Production deployed as the person). `personActs.unit.test.js`.
 
 Each act's action is a `PERSON_ACT` ([actionContext.js](../../../packages/vibe64-core/src/server/actionContext.js)):
 the action policy runs it only for the person's own request (`personTyped`),

@@ -119,20 +119,25 @@ function acceptQuestionSincePerson(turns) {
 /**
  * The AI's question the person's own message answers: its open question set (latestAssistantQuestionsAwaitingUserReply),
  * else, for a message that may accept a deep run's part (answerMayAccept), its accept question since the person's own
- * latest message (acceptQuestionSincePerson). 23 Dec 2026, production: a deep run's turn ended asking `[1] Accept
- * “Part …” as it is?`, the plan went on at once with Vibe64's own "Continue implementation.", and the person's answer,
- * a steer or the option picked in the composer while the AI worked, read no open question (Vibe64's message and the
- * AI's later words followed it), so it accepted nothing and said nothing. Only the person accepts a part, so their
- * answer counts however it arrives; every other act's question still closes at the AI's next words.
+ * latest message (acceptQuestionSincePerson), `open` false. 23 Dec 2026, production: a deep run's turn ended asking
+ * `[1] Accept “Part …” as it is?`, the plan went on at once with Vibe64's own "Continue implementation.", and the
+ * person's answer, a steer or the option picked in the composer while the AI worked, read no open question (Vibe64's
+ * message and the AI's later words followed it), so it accepted nothing and said nothing. Only the person accepts a
+ * part, so their answer counts however it arrives; every other act's question still closes at the AI's next words.
  * @param {{ readConversationTail: Function }} store
  * @param {string} sessionId
  * @param {string} answer the person's own message
+ * @returns {Promise<{ text: string, open: boolean }>}
  */
-async function questionAnswered(store, sessionId, answer) {
+async function questionAsked(store, sessionId, answer) {
   const accepts = answerMayAccept(answer);
   const tail = await store.readConversationTail(sessionId, { userLimit: accepts ? ACCEPT_QUESTION_TURNS : 1 });
-  return latestAssistantQuestionsAwaitingUserReply(tail) || (accepts ? acceptQuestionSincePerson(tail) : "");
+  const open = latestAssistantQuestionsAwaitingUserReply(tail);
+  return open ? { text: open, open: true } : { text: accepts ? acceptQuestionSincePerson(tail) : "", open: false };
 }
+
+/** The text of the AI's question the person's own message answers (questionAsked). */
+const questionAnswered = async (store, sessionId, answer) => (await questionAsked(store, sessionId, answer)).text;
 
 /**
  * The Save act, as the person: the session's work as Save inspects it, saved to where Save would save it, the same
@@ -168,8 +173,11 @@ async function personActsFromAnswer({ assistantContext, executeAction, acceptPar
     return answerAcceptsParts("", input.message) ? acceptParts(sessionId, input, { ...options, notThePerson: true }) : [];
   }
   const context = await assistantContext.assistantSessionOptions(sessionId, options);
-  const asking = await questionAnswered(context.runtime.store, sessionId, input.message);
-  const answered = asking ? personActsAnswered(asking, input.message) : [];
+  const { text: asking, open } = await questionAsked(context.runtime.store, sessionId, input.message);
+  // A question looked back for, past the AI's later words, answers only its accept questions: its other acts closed at
+  // those words (23 Dec 2026, the review of 39777aed: `[1] Yes\n[2] Yes` to an old `[1] Accept “Part …” as it is?` and
+  // `[2] Deploy to Production?` deployed as the person).
+  const answered = (asking ? personActsAnswered(asking, input.message) : []).filter((entry) => open || entry.act.act === "accept-part");
   // Every part the message accepts is read from it at once (acceptParts): an accept question's yes, the person's own
   // words naming parts with no question before it, or a yes meant for an accept question that matched none, which says why.
   const acts = answered.filter((entry) => entry.act.act !== "accept-part");
