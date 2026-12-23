@@ -44,6 +44,33 @@ function installedGenesis(listed, order) {
     : { passes: LISTED, master: { ...master, passes: order } };
 }
 
+/**
+ * The fixture's runs sized as Genesis sizes them for a project: a run's size follows the project's own files.
+ * @param {object[]} runs
+ * @param {{ files: number, lines: number }} size the project's whole-app run's
+ */
+function resized(runs, { files, lines }) {
+  const size = `${files.toLocaleString("en-US")} files, ${lines.toLocaleString("en-US")} lines`;
+  return runs.map((run) => run.files === undefined ? run : { ...run, label: run.label.replace(/\(.*\)$/u, `(${size})`), files, lines });
+}
+
+/** A listing's whole-app size, from its first pass's whole-app run. */
+const wholeSize = ({ passes }) => passes[0].runs.find(({ id }) => id === "whole");
+
+/**
+ * Turns Git's automatic maintenance off in a test's own repository, as Vibe64 does in the repositories it owns
+ * (gitUpkeep.js), with gc.auto too, as deepRunReadCounts.unit.test.js does. From Git 2.54 every `git commit` starts
+ * `git maintenance run --auto --detach`, which packs the repository behind the test while its next commits write: on 23
+ * Dec 2026 two of three runs on the test machines lost a commit object mid-test (`git log`: "Could not read 9592533…",
+ * "Failed to traverse parents"; a pack of 69 objects appeared that nothing here writes), so a pass's files since its
+ * last run read null instead of 30.
+ * @param {(args: string[]) => Promise<unknown>} git
+ */
+async function withoutGitMaintenance(git) {
+  await git(["config", "gc.auto", "0"]);
+  await git(["config", "maintenance.auto", "false"]);
+}
+
 test("Passes read Genesis's own list for a fresh project: never run, then a recorded run with its runs, and the suggestions", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-genesis-passes-"));
   t.after(() => rm(root, { force: true, recursive: true }));
@@ -54,6 +81,7 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   await git(["init", "--initial-branch=main"]);
   await git(["config", "user.name", "Vibe64 Test"]);
   await git(["config", "user.email", "vibe64@example.test"]);
+  await withoutGitMaintenance(git);
   await initializeGenesisProject({ projectRoot: source });
   await git(["add", "-A"]);
   // Committed two days ago, so it never shares the second of the recorded run below.
@@ -70,13 +98,11 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
     ({ id, title, description, request, lastRun, lastPasses, unavailable, passes, onlyWhenNamed, runs });
   const listed = await listGenesisPasses({ projectRoot: source });
   assert.equal(listed.unavailable, null, "the Genesis Vibe64 runs runs every pass");
-  const { files, lines } = listed.passes[0].runs.find(({ id }) => id === "whole");
+  const { files, lines } = wholeSize(listed);
   assert.ok(Number.isSafeInteger(files) && files > 0 && Number.isSafeInteger(lines) && lines > 0, "the fresh project's own source");
-  const size = `${files.toLocaleString("en-US")} files, ${lines.toLocaleString("en-US")} lines`;
-  const resized = (runs) => runs.map((run) => run.files === undefined ? run : { ...run, label: run.label.replace(/\(.*\)$/u, `(${size})`), files, lines });
   const genesis = installedGenesis(listed, listed.master.passes);
-  assert.deepEqual(listed.passes.map(shape), genesis.passes.map((pass) => shape({ ...pass, runs: resized(pass.runs) })));
-  assert.deepEqual(masterShape(listed.master), masterShape({ ...genesis.master, runs: resized(genesis.master.runs) }));
+  assert.deepEqual(listed.passes.map(shape), genesis.passes.map((pass) => shape({ ...pass, runs: resized(pass.runs, { files, lines }) })));
+  assert.deepEqual(masterShape(listed.master), masterShape({ ...genesis.master, runs: resized(genesis.master.runs, { files, lines }) }));
 
   const clock = { now: Date.now() };
   const passes = createProjectPasses({
@@ -202,8 +228,10 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   assert.equal(later.recommendation, "deslop", "a snooze ends after a week");
   assert.equal(later.byId["ui-pass"].dismissed, true, "a dismissal lasts until the pass completes again");
 
-  // Of Genesis's Master pass the list keeps only the order several passes run in: Several passes replaces its row.
-  assert.deepEqual(later.master, { passes: genesis.master.passes });
+  // Genesis's whole Master pass: the order several passes run in, and its runs, sized to the project as it is now, which
+  // Passes' Run sends when every pass is selected (since e4bb66a23, 23 Dec 2026, "A Master pass can now be started from
+  // Passes"; before it the list kept only the order).
+  assert.deepEqual(later.master, { ...genesis.master, runs: resized(genesis.master.runs, wholeSize(later)) });
 });
 
 test("a project that declares an older genesis-compiler is served the Genesis Vibe64 runs: every pass runs, and one is suggested", async (t) => {
@@ -215,6 +243,7 @@ test("a project that declares an older genesis-compiler is served the Genesis Vi
   await git(["init", "--initial-branch=main"]);
   await git(["config", "user.name", "Vibe64 Test"]);
   await git(["config", "user.email", "vibe64@example.test"]);
+  await withoutGitMaintenance(git);
   await initializeGenesisProject({ projectRoot: source });
   // genesis-compiler 1.10.15, as the project installs it: a release from before passes, with its two pass skills.
   // It serves only the project's own scripts; Vibe64's Genesis serves the project.
@@ -253,6 +282,7 @@ test("a project that declares an older genesis-compiler is served the Genesis Vi
   }
   assert.ok(result.passes.every(({ filesSince }) => filesSince >= 40), "every pass, never completed, is due by the app's files");
   assert.notEqual(result.recommendation, "", "so one is suggested");
-  assert.deepEqual(result.master, { passes: genesis.master.passes }, "and several passes run in Genesis's order");
+  assert.deepEqual(result.master, { ...genesis.master, runs: resized(genesis.master.runs, wholeSize(result)) },
+    "and Genesis's Master pass, with several passes in Genesis's order and its runs");
   assert.doesNotMatch(JSON.stringify(result), /npm install|genesis-compiler@|commit the change/u, "nothing asks the project to change its dependencies");
 });
