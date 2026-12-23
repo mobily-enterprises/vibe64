@@ -252,7 +252,8 @@ test("a helper agent's Read counts from its numbered lines, and an index from be
     [["src/a.js", "full", 3], ["src/b.js", "partial", 10], ["src/c.js", "full", 1], ["README.md", "none", 0]]);
   assert.deepEqual(files["src/a.js"].reads.map(({ agent, start, end, total, matches }) => ({ agent, start, end, total, matches })),
     [{ agent: "helper", start: 1, end: 3, total: 3, matches: true }]);
-  assert.equal(JSON.parse(await readFile(state, "utf8")).schemaVersion, 2);
+  // Index schema 3 since 23 Dec 2026 (its reads in reads.jsonl): a version 1 index is still read again from the start.
+  assert.equal(JSON.parse(await readFile(state, "utf8")).schemaVersion, 3);
 });
 
 // 12 Dec 2026: 108 of the files a project's deep run never counted were printed whole by commands that did more than

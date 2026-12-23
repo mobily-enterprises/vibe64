@@ -9,7 +9,7 @@ import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { readThroughOf, refuseUnprovenAgentWrite } from "./assistantWorkPlanAgentWrites.js";
-import { acceptDeepRunParts, deepRunStatus, gateDeepRunChange, removeRecord, titleList, writeRecord } from "./deepRunCoverage.js";
+import { acceptDeepRunParts, deepRunStatus, gateDeepRunChange, readRecord, removeRecord, titleList, writeRecord } from "./deepRunCoverage.js";
 import { parseDeepRunPlan } from "./deepRunParts.js";
 import {
   PAGE_LIMIT, PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, readPlanFile, withPlanFileProblems, writePlan
@@ -21,6 +21,9 @@ import {
 // Process-wide: whole pair reads, publication/cleanup of a plan file and changes to its plan queue run
 // one at a time per plan path, whichever service asks.
 const workPlanLock = createKeyedQueue();
+// The deep run views being worked out, by plan folder and plan revision: views of the same plan share one.
+// readable-check: allow no-process-state - per-process: this process's computations in flight, dropped as each settles
+const deepRunViews = new Map();
 // An archived plan does not change: its record names content-addressed plan
 // and progress documents. Plan history keeps each archived plan's summary
 // while the identities (device, inode, size, times) of its record and
@@ -1015,15 +1018,30 @@ function planProgressUpgradeChanges(files) {
 }
 
 /**
- * The current deep run's counts (deepRunStatus), read under the plan's lock: null without a current deep run.
+ * The current deep run's counts (deepRunStatus): null without a current deep run. The plan is read under the plan's lock,
+ * and its counts are worked out outside it, so no plan read, write or outcome of the session waits on them (23 Dec 2026:
+ * plan commands of a Master pass queued for minutes behind one view's coverage query, snapshot and Git log). Views of the
+ * same plan revision share one count. The record goes back under the lock, only while the plan and the record are still
+ * the ones it was worked out from: a write meanwhile keeps its own.
  * @param {object} context
  * @param {() => Promise<import("./deepRunCoverage.js").DeepRunSources>} sources read only for a deep run
  */
-function readDeepRunStatus(context, sources) {
-  return withWorkPlan(context, async () => {
-    const current = await readWorkPlanUnlocked(context);
-    return current?.status === "active" ? deepRunStatus(current, planDirectory(context), sources) : null;
-  });
+async function readDeepRunStatus(context, sources) {
+  const current = await readWorkPlan(context);
+  if (current?.status !== "active") return null;
+  const directory = planDirectory(context);
+  const view = `${directory}\0${current.revision}`;
+  if (!deepRunViews.has(view)) {
+    const save = (write, read) => withWorkPlan(context, async () => {
+      const now = await readWorkPlanUnlocked(context);
+      if (now?.status !== "active" || now.revision !== current.revision) return;
+      const record = await readRecord(directory).catch(() => undefined);
+      if (record === undefined || (record && JSON.stringify(record)) !== read) return;
+      await write();
+    });
+    deepRunViews.set(view, deepRunStatus(current, directory, sources, { save }).finally(() => deepRunViews.delete(view)));
+  }
+  return deepRunViews.get(view);
 }
 
 /**

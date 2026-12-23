@@ -49,7 +49,8 @@ async function deepRun(t, count, plan = PLAN) {
   await mkdir(path.dirname(main), { recursive: true });
   await writeFile(main, JSON.stringify({ type: "user", message: { role: "user", content: REQUEST } }) + "\n");
   const transcripts = { main: [main], helpers: [], unmeasured: [] };
-  const counted = { git: [], queries: 0 };
+  // `hold`: a promise each coverage query waits on before it starts, while one is set.
+  const counted = { git: [], queries: 0, hold: null };
   const git = async (directory, args, { input } = {}) => {
     counted.git.push(args.filter((arg, index) => arg !== "-c" && args[index - 1] !== "-c")[0]);
     return execFileSync("git", ["-C", directory, ...args], { encoding: "utf8", input });
@@ -57,8 +58,9 @@ async function deepRun(t, count, plan = PLAN) {
   const coverage = createReadCoverage({ sourceRoot: source, transcripts: async () => transcripts,
     stateDirectory: path.join(sessionRoot, "plans", "read-coverage"), resolveTurn: async () => null, git });
   const sources = { sourceRoot: source, connectedRoots: [], transcripts: async () => transcripts, requestText: REQUEST, git,
-    coverage: { ...coverage, read: (query) => {
+    coverage: { ...coverage, read: async (query) => {
       counted.queries += 1;
+      await counted.hold;
       return coverage.read(query);
     } } };
   let calls = 0;
@@ -90,7 +92,7 @@ async function deepRun(t, count, plan = PLAN) {
       expectedProgressRevision: page.progressRevision, readThrough: page.readThrough }, "junior", { agent: true, deepRun: async () => sources });
     return { queries: counted.queries };
   };
-  return { read, view, write, record };
+  return { read, view, write, record, main, context, counted };
 }
 
 /** The plan views whose costs are compared: after new reads came in (its counts worked out), then nothing changed. */
@@ -162,4 +164,39 @@ test("a tick with kept counts parses no coverage index and scans no transcript",
   // Its counts are kept for the plan as ticked: the next view makes no query either.
   const kept = await run.view();
   assert.deepEqual([kept.status.parts, kept.git, kept.queries], [computed.status.parts, ["status"], 0]);
+});
+
+// 23 Dec 2026, release 20261223-2ebc024: the running turn's own transcript grows at every tool call, which moved the
+// kept counts' key, so every plan read and write of a Master pass worked its counts out again (a coverage query over the
+// whole read history, a snapshot of the working tree, a Git log). A transcript that grew with no read in it keeps them.
+test("a plan view after the transcript grew with no read in it keeps its counts, at 50 files as at 5,000", async (t) => {
+  for (const count of [50, 5000]) {
+    const { run, computed } = await views(t, count);
+    await appendFile(run.main, JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Next part." }] } }) + "\n");
+    const kept = await run.view();
+    assert.deepEqual([kept.status, kept.git, kept.queries], [computed.status, ["status"], 0], `${count} files`);
+  }
+});
+
+// The same release worked a view's counts out under the plan's lock, so every plan read, write and outcome of the
+// session queued behind one view for minutes. A plan read answers while a view is still counting.
+test("a plan read answers while a deep run's view is still counting", async (t) => {
+  const run = await deepRun(t, 50);
+  await run.read("README.md");
+  let release;
+  run.counted.hold = new Promise((resolve) => { release = resolve; });
+  const counting = run.view();
+  try {
+    let bound;
+    // jskit-test: fixed-wait - a failure bound only: a plan read that waits for the view never answers before it
+    const waited = new Promise((resolve) => { bound = setTimeout(() => resolve("waited"), 5000); });
+    const answered = await Promise.race([readWorkPlanPage(run.context).then(() => "answered"), waited]);
+    clearTimeout(bound);
+    assert.equal(answered, "answered");
+  } finally {
+    release();
+  }
+  const { status, queries } = await counting;
+  assert.equal(queries, 1);
+  assert.deepEqual(status.parts.map((part) => part.readInFull), [0, 1]);
 });

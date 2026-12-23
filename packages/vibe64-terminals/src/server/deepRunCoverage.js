@@ -480,8 +480,20 @@ async function countsState(sources, coverage, record) {
 /** A state's key with the parts the person accepted (countsState): null where the state can't be known. */
 const keyWithAccepted = (state, accepted) => state && sha256Hex([...state, JSON.stringify(accepted)].join("\n"));
 
-/** The key a deep run's kept counts hold for (countsState, and the parts the person accepted). */
-const countsKey = async (sources, coverage, record) => keyWithAccepted(await countsState(sources, coverage, record), record.accepted);
+/**
+ * The keys a deep run's kept counts hold for (countsState, and the parts the person accepted): `key`, with the
+ * transcripts' places, which holds while nothing moved at all; and `readsKey()`, asked only when `key` misses, with the
+ * reads the coverage index holds in their place (its readsStamp), which still holds while a transcript grew with no read
+ * in it, as the running turn's own transcript does at every tool call. Both null where the state can't be known.
+ */
+async function countsKeys(sources, coverage, record) {
+  const state = await countsState(sources, coverage, record);
+  // countsState's last line is the coverage's generation: the reads key puts the reads in its place.
+  const readsKey = async () => state && coverage.readsStamp
+    ? keyWithAccepted([...state.slice(0, -1), `reads\0${await coverage.readsStamp()}`], record.accepted)
+    : null;
+  return { key: keyWithAccepted(state, record.accepted), readsKey };
+}
 
 /** The plan's identity for its kept counts: its text, which says its parts and their marks. */
 const planKey = (text) => sha256Hex("vibe64-deep-run-plan-v1\0" + text);
@@ -636,10 +648,19 @@ async function gateDeepRunChange({ operation, current, nextText, directory, sour
   const risesNow = (part) => part.mark > (marks.get(partKey(part)) ?? 0);
   // Completing the plan judges every part afresh. A new plan or a change works out the parts it ticks, and any part
   // whose counts the record does not keep for the source as it is now, and keeps them all for the plan as changed.
-  const key = operation === "complete" ? null : await countsKey(sources, coverage, record);
-  const kept = key && record.counts?.key === key && Array.isArray(record.counts.parts)
-    ? new Map(record.counts.parts.map((part) => [part.key, part])) : new Map();
+  const keys = operation === "complete" ? null : await countsKeys(sources, coverage, record);
+  const key = keys?.key ?? null;
+  // Kept while nothing moved, or while only a transcript grew with no new read in it (the reads key, asked then).
+  let readsKey = key && record.counts?.key === key ? record.counts.readsKey ?? null : null;
+  if (key && record.counts?.key !== key) {
+    readsKey = await keys.readsKey();
+    if (readsKey && record.counts?.readsKey !== readsKey) readsKey = null;
+  }
+  const keptCountsNow = key && (record.counts?.key === key || readsKey) && Array.isArray(record.counts?.parts);
+  const kept = keptCountsNow ? new Map(record.counts.parts.map((part) => [part.key, part])) : new Map();
   const asked = next.parts.filter((part) => risesNow(part) || !kept.has(acceptanceKey(files.get(part))));
+  // Taken before the counts are worked out, so the reads they keep for are never later than the reads they saw.
+  if (key && asked.length) readsKey = await keys.readsKey();
   // Completing it as its Review and Deslop does: the snapshot taken again, so the review's own edits count.
   const retaken = operation === "complete" && asked.length > 0 && sources.reviewedNow ? await ownChangesOf(sources.reviewedNow) : null;
   const { parts: worked, covered } = asked.length
@@ -662,7 +683,7 @@ async function gateDeepRunChange({ operation, current, nextText, directory, sour
   if (retaken?.commit && sources.keepReviewed) await sources.keepReviewed(retaken.commit);
   if (key) {
     const unmeasured = covered?.unmeasured ?? record.counts?.unmeasured ?? [];
-    record.counts = { key, plan: planKey(nextText), unmeasured, parts: counts.map(keptPart) };
+    record.counts = { key, readsKey, plan: planKey(nextText), unmeasured, parts: counts.map(keptPart) };
   }
   return record;
 }
@@ -676,13 +697,15 @@ async function gateDeepRunChange({ operation, current, nextText, directory, sour
  * @param {string} directory
  * @param {() => Promise<DeepRunSources>} loadSources
  */
-async function deepRunStatus(current, directory, loadSources) {
+async function deepRunStatus(current, directory, loadSources, { save = (write) => write() } = {}) {
   const plan = parseDeepRunPlan(current.text);
   if (!plan.request || !plan.scope) return null;
   const sources = await loadSources();
   const coverage = runCoverage(sources, directory);
-  let record = await readRecord(directory);
-  if (record && record.request !== plan.request) record = null;
+  const loaded = await readRecord(directory);
+  // The record as it was read: a caller that saves later writes only over this one (save's second argument).
+  const onDisk = loaded && JSON.stringify(loaded);
+  let record = loaded && loaded.request === plan.request ? loaded : null;
   const stored = record && JSON.stringify(record);
   if (!record) {
     try {
@@ -691,9 +714,19 @@ async function deepRunStatus(current, directory, loadSources) {
       return { request: plan.request, problem: error.message };
     }
   }
-  const saveChanged = () => JSON.stringify(record) === stored ? null : writeRecord(directory, record);
-  const key = await countsKey(sources, coverage, record);
+  const saveChanged = () => JSON.stringify(record) === stored ? null : save(() => writeRecord(directory, record), onDisk);
+  const { key, readsKey: askReadsKey } = await countsKeys(sources, coverage, record);
   let counts = keptCounts(record, current.text, key);
+  let readsKey = counts ? record.counts.readsKey ?? null : null;
+  if (!counts && key) {
+    // Only a transcript grew, with no read in it: the counts still hold, under the key as it is now.
+    readsKey = await askReadsKey();
+    const kept = record.counts;
+    if (readsKey && kept?.readsKey === readsKey && kept.plan === planKey(current.text) && Array.isArray(kept.parts)) {
+      record.counts = { ...kept, key };
+      counts = record.counts;
+    }
+  }
   if (!counts) {
     let files;
     try {
@@ -713,7 +746,7 @@ async function deepRunStatus(current, directory, loadSources) {
     }
     const { parts, covered } = worked;
     counts = { unmeasured: covered.unmeasured, parts: parts.map(keptPart) };
-    if (key) record.counts = { key, plan: planKey(current.text), ...counts };
+    if (key) record.counts = { key, readsKey, plan: planKey(current.text), ...counts };
   }
   await saveChanged();
   return {
