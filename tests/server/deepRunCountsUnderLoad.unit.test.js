@@ -69,7 +69,12 @@ async function atSize(t) {
 }
 test.after(() => shared && rm(shared.root, { recursive: true, force: true, maxRetries: 5 }));
 
-test("under a pass's load, each plan view and tick counts only the parts that moved, a commit of the working tree moves none, and no count is of every part", async (t) => {
+// Measured 4.6 s on a 2-CPU test machine on 23 Dec 2026 with the fast-import fixture (about 6 s on the slower host office;
+// 15 s there with the earlier fixture): a 150-part run over 5,550 files in real Git, fourteen helpers' reads, edits, a
+// commit of the whole working tree and a tick. Twice its measure, above the 10 s default a host of that speed nears.
+const LOAD_TIMEOUT_MS = 12_000;
+
+test("under a pass's load, each plan view and tick counts only the parts that moved, a commit of the working tree moves none, and no count is of every part", { timeout: LOAD_TIMEOUT_MS }, async (t) => {
   const { root, run, text } = await atSize(t);
   const notes = [];
   const counted = [];
