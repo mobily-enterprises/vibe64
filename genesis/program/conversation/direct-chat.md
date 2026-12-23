@@ -3095,8 +3095,15 @@ history since then, every commit Save did not record as this session's
 (`sessionSavedCommits` in vibe64-core's `savedVersions.js`, the newest 200 of
 the project's Saves) is from outside (`outsideCommits`, one `rev-list`), as
 main's commits an Update brought in are, and so is a merge on the line, so a
-version before one never counts (whs2: 609 of 1,527 files un-read after 9
-Saves). A Save the record misses counts as outside, so its files need a read,
+version of a file before one that changed it never counts (whs2: 609 of 1,527
+files un-read after 9 Saves). A commit from outside cuts only the files it
+changed: an Update rebuilds the session's line on main's commits, its own
+commits since its saved version now uncommitted, so the versions the run's
+reads saw are on the line no more; once commits from outside are on the line,
+a file none of them changed is the session's own at every version, judged with
+`at: null` as a file it added is (24 Dec 2026: a pass's tick after hot patch 7
+refused with 86 of 3,945 files un-read; no Git call more, the line's one log
+says which files each commit changed). A Save the record misses counts as outside, so its files need a read,
 never a wrong one. The snapshot's own change is what was uncommitted, a pass
 that leaves its fixes uncommitted, and the commits before it the session's
 own, a pass that commits them. An edit after the snapshot, committed or not,

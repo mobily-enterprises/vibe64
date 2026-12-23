@@ -426,8 +426,10 @@ function repositoryFiles(sources, paths) {
  * to the canonical commit as the run started (its record's `ownChangesFrom`; the canonical history the session last saw for a record
  * from before it): the snapshot's own change is what was uncommitted (a pass whose fixes stay uncommitted), and the
  * commits before it the session's own (a pass that commits them, and the commits its Saves made). An Update's commits
- * from main (outsideCommits), and a merge on the line, which brought another branch in, are from outside, so a version
- * before one never counts. An edit since the snapshot, committed or not, leaves the file to be read again. Before a
+ * from main (outsideCommits), and a merge on the line, which brought another branch in, are from outside, so a version of
+ * a file before one that changed it never counts (once they are on the line, a file none of them changed is the
+ * session's own at every version: an Update leaves the versions before it off the line). An edit since the snapshot,
+ * committed or not, leaves the file to be read again. Before a
  * Review and Deslop the snapshot is the working tree itself over HEAD (`own.working`, planOwnChanges): its own change is
  * read for the asked files only (uncommittedChanges), as the snapshot's commit would have it. Three Git calls in all
  * (five with the working tree's), one more once a Save or Update moved the canonical history, whatever the number of
@@ -522,13 +524,19 @@ async function repositoryVersions(git, root, where, paths, { reviewed, from, out
   // The commits each file was as before an own change, after the line's last change from outside. A file the line
   // added with no change from outside (the session made it, untracked or committed since its own changes started) is
   // the session's own at every version: a read of it in full at any of them counts, whatever its line count now, but a
-  // read that saw it empty only while it is empty now (read coverage's `at: null`, anyVersionCoverage).
+  // read that saw it empty only while it is empty now (read coverage's `at: null`, anyVersionCoverage). So is, once
+  // commits from outside are on the line, a file none of them changed: an Update rebuilds the session's line on main's
+  // commits, its own commits since its saved version now uncommitted, and the versions the run's reads saw are on the
+  // line no more. A commit from outside cuts the versions of the files it changed only, from the same log, with no Git
+  // call more. 24 Dec 2026, a pass session's Part 87 tick after hot patch 7 ("86 of 3945 file(s) not read in full"):
+  // after an Update onto main, files main never changed, read in full and then edited in the session's own commits,
+  // counted as unread.
   const versions = new Map();
   const ownFiles = [];
   present.forEach((name, index) => {
     const list = changes.get(name);
     if (list.at(-1).after !== now[index]) return;
-    if (/^0+$/u.test(list[0].before) && !list.some((entry) => entry.outside)) {
+    if (!list.some((entry) => entry.outside) && (outside.size || /^0+$/u.test(list[0].before))) {
       ownFiles.push(name);
       return;
     }
