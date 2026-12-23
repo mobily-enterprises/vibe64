@@ -5,7 +5,7 @@ import * as testFiles from "../../packages/vibe64-genesis/src/server/testFiles.j
 import * as testFileRunners from "../../packages/vibe64-genesis/src/server/testFileRunners.js";
 
 const { parseVibe64TestFilesLines, vibe64TestFilesInspection } = testFiles;
-const { namedFilesPlan } = testFileRunners;
+const { namedFilesPlan, runnerOf, runsWholeSuite } = testFileRunners;
 
 const CWD = "/work/app";
 const plan = (argv, files, scripts) => namedFilesPlan({ argv, files, scripts });
@@ -147,6 +147,33 @@ test("node --test and go test run exactly the operands they are given; their opt
     { files: ["c_test.go", "pkg/a/a_test.go", "pkg/a/b_test.go", "pkg/a/x_test.go"] }, "a package's every test file runs");
   assert.match(plan(["go", "test", "./..."], ["a_test.go"]).refusal.reason, /go test runs every package it is given/u);
   assert.match(plan(["go", "test"], ["a.go"]).refusal.reason, /_test\.go/u);
+});
+
+// 23 Dec 2026, the operator: two projects' Security passes couldn't lint the files they changed through their Stack's
+// lint part, as eslint was no runner Vibe64 knew ("npm run lint runs `eslint .`: no test runner Vibe64 can ask which
+// files it would run without running them"), and the `## Test files` entry the refusal asked for was refused the same way.
+test("a lint part lints exactly the named files with eslint, whose operands are its listing; a lint is no test runner elsewhere", () => {
+  const scripts = { lint: "eslint --max-warnings=0", "lint:all": "eslint .", "lint:apart": "eslint --ext .js" };
+  const script = plan(["npm", "run", "lint"], ["src/a.js", "src/b.js"], scripts);
+  assert.deepEqual([script.runner, script.runArgv, script.listArgv], ["eslint", ["npm", "run", "lint", "--", "src/a.js", "src/b.js"], null]);
+  assert.deepEqual(read(script, "", ["src/a.js", "src/b.js"]), { files: ["src/a.js", "src/b.js"] }, "the files it is given are its listing");
+  // The Test files entry the refusal names: ESLint's own command, through npm.
+  const declared = plan(["npm", "exec", "--no", "--", "eslint", "--max-warnings=0"], ["src/a.js"]);
+  assert.deepEqual([declared.runArgv, declared.listArgv], [["npm", "exec", "--no", "--", "eslint", "--max-warnings=0", "src/a.js"], null]);
+  assert.deepEqual(plan(["npx", "eslint"], ["src/a.js"]).runArgv, ["npx", "eslint", "src/a.js"]);
+  // A path of the command's own would lint other files too: refused, saying how to leave the files to the check.
+  for (const [name, operand] of [["lint:all", "."], ["lint:apart", ".js"]]) {
+    const { refusal } = plan(["npm", "run", name], ["src/a.js"], scripts);
+    assert.equal(refusal.reason, `npm run ${name} runs \`${scripts[name]}\`: eslint lints every path it is given, and \`${operand}\` would be `
+      + "one (a path of the command's own, or an option's value written apart)");
+    assert.match(refusal.fix, /write the script as `eslint` and its options alone .* `npm` `exec` `--no` `--` `eslint`/u);
+  }
+  assert.match(plan(["npm", "run", "missing"], ["src/a.js"], scripts).refusal.fix, /one of these runners: .*cargo test, or for a lint eslint$/u);
+  // Nowhere else is a lint a test runner: no whole-suite run in a turn's shell, no runner whose pass carries over.
+  for (const argv of [["npx", "eslint"], ["npm", "run", "lint"]]) {
+    assert.equal(runnerOf({ argv, scripts }), null, argv.join(" "));
+    assert.equal(runsWholeSuite(argv, { scripts }), false, argv.join(" "));
+  }
 });
 
 test("cargo test runs the integration test targets the files are, listed by cargo metadata", () => {

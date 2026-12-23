@@ -54,10 +54,10 @@ function cargoFiles(output, { cwd, files }) {
 }
 
 /** The runner's words after it, all options written whole (`--name=value`): then the only operands are the files. */
-function operandsProblem(command, unit, words, fix) {
+function operandsProblem(command, unit, words, fix, does = "runs") {
   const operand = words.find((word) => !option(word));
   return operand === undefined ? null : {
-    reason: `${command} runs every ${unit} it is given, and \`${operand}\` would be one (a ${unit} of the command's own, or an `
+    reason: `${command} ${does} every ${unit} it is given, and \`${operand}\` would be one (a ${unit} of the command's own, or an `
       + "option's value written apart)",
     fix
   };
@@ -136,13 +136,31 @@ const RUNNERS = Object.freeze([
   }
 ].map((runner) => Object.freeze({ check: () => null, take: (files) => files, ...runner })));
 const RUNNER_NAMES = RUNNERS.map(({ name }) => name).join(", ");
-const FIX = "under the Stack's ## Test files, declare the runner's own command for the check's files (- Files of `<label>`: "
-  + `\`pytest\`, say; vibe64-helper spec test-files), one of these runners: ${RUNNER_NAMES}`;
 
-/** The runner a command runs, behind its wrappers (`npx`, `uv run`, `python3 -m`, `bundle exec`), or null. */
-function findRunner(tokens) {
+// The linters a check of named files may lint exactly the files with: a Verification part that lints (`- Verify
+// \`lint\`: \`npm\` \`run\` \`lint\``), then `--` and the files (23 Dec 2026, the operator: two projects' Security passes
+// couldn't lint the files they changed, as eslint was no runner of this table, so their fixers skipped lint or ran
+// eslint on the workspace's own machine). Only namedFilesPlan reads them: a lint is no test runner anywhere else, so a
+// turn's shell lint is no whole-suite run (runsWholeSuite) and a lint part's pass never carries over from another tree,
+// as it reads every file (runnerOf, checkRecords.js). ESLint lints exactly the paths it is given, so they are its
+// listing, as node --test's; a script's own path (`eslint .`) would lint the whole project too.
+const ESLINT_FIX = "leave the files to the check: write the script as `eslint` and its options alone (ESLint 9 and later lint "
+  + "the project given no files), or under `## Test files` declare `npm` `exec` `--no` `--` `eslint` and its options alone";
+const LINTERS = Object.freeze([
+  {
+    name: "eslint",
+    at: (t, i) => base(t[i]) === "eslint",
+    check: (words) => operandsProblem("eslint", "path", words.slice(1), ESLINT_FIX, "lints")
+  }
+].map((linter) => Object.freeze({ take: (files) => files, ...linter })));
+const LINTER_NAMES = LINTERS.map(({ name }) => name).join(", ");
+const FIX = "under the Stack's ## Test files, declare the runner's own command for the check's files (- Files of `<label>`: "
+  + `\`pytest\`, say; vibe64-helper spec test-files), one of these runners: ${RUNNER_NAMES}, or for a lint ${LINTER_NAMES}`;
+
+/** The runner of `table` a command runs, behind its wrappers (`npx`, `uv run`, `python3 -m`, `bundle exec`), or null. */
+function findRunner(tokens, table = RUNNERS) {
   for (let at = 0; at < tokens.length; at += 1) {
-    const runner = RUNNERS.find((candidate) => candidate.at(tokens, at));
+    const runner = table.find((candidate) => candidate.at(tokens, at));
     if (runner) return { runner, at };
     if (!option(tokens[at]) && !WRAPPER.test(base(tokens[at]))) return null;
   }
@@ -257,7 +275,7 @@ function namedFilesPlan({ argv, files, scripts = {}, listWith = null }) {
   const resolved = resolveCommand(command, scripts);
   if (resolved.problem) return { refusal: { reason: resolved.problem, fix: FIX } };
   const where = resolved.text ? `${resolved.shown} runs \`${resolved.text}\`: ` : "";
-  const found = findRunner(resolved.tokens);
+  const found = findRunner(resolved.tokens) || findRunner(resolved.tokens, LINTERS);
   if (!found) {
     return {
       refusal: {
@@ -357,4 +375,4 @@ function expandShards(entry, n) {
   });
 }
 
-export { RUNNER_NAMES, expandShards, namedFilesPlan, runnerOf, runsWholeSuite };
+export { LINTER_NAMES, RUNNER_NAMES, expandShards, namedFilesPlan, runnerOf, runsWholeSuite };
