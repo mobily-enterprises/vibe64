@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { constants, readFileSync } from "node:fs";
+import { mkdir, mkdtemp, open, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
@@ -250,6 +251,59 @@ test("the Git control refuses a stale generation with its reconnect payload", as
     } finally {
       await removeCodexGitCommandSession(options);
     }
+  });
+});
+
+// CI, 23 Dec 2026: the test above failed with "ENOTEMPTY: directory not empty, rmdir '…/codex-git-command/<session>'".
+// A prepare leaves the session's git write (the native client, once built) running after it returns, and the
+// removal ran while that write put its program in the folder. Here the build is held by a cc of the test's own, and
+// the write held reading the session's git, made a pipe that answers when the test writes to it: the removal waits for
+// the write under way, then removes the folder whole, and the session gets its git with nothing logged.
+test("a session's removal waits for its git write under way, then removes the folder whole", posix, async () => {
+  await withTemporaryRoot(async (root) => {
+    const bin = path.join(root, "bin");
+    await mkdir(bin);
+    const go = path.join(bin, "cc.go");
+    await runFile("mkfifo", [go]);
+    // The build waits for the test's word, then "builds" a program the test never runs.
+    await writeFile(path.join(bin, "cc"), `#!/bin/sh
+read word < '${go}'
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ]; then printf 'built' > "$2"; fi
+  shift
+done
+`, { mode: 0o755 });
+    const session = sessionSource(root, "git-write-session");
+    const options = {
+      env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(root, "attachments") },
+      sessionId: session.sessionId,
+      stateRoot: path.join(root, "state")
+    };
+    const { logger, records } = recordingLogger();
+    const prepared = await prepareCodexGitCommand({ ...options, commandService: serviceForSession(session, { logger }) });
+    const gitPath = path.join(prepared.hostWrapperDir, "git");
+    await rm(gitPath);
+    await runFile("mkfifo", [gitPath]);
+    await writeFile(go, "go\n");
+    // The write has opened the session's git once a writer that does not wait can open it (ENXIO until a reader has).
+    let held = null;
+    for (const deadline = Date.now() + 10_000; !held;) {
+      held = await open(gitPath, constants.O_WRONLY | constants.O_NONBLOCK).catch((error) => {
+        if (error?.code !== "ENXIO" || Date.now() > deadline) throw error;
+        return null;
+      });
+      if (!held) await delay(10);
+    }
+    const removal = removeCodexGitCommandSession(options).then(() => "removed");
+    // Proves a removal that does not wait: one that removes a few files ends well within this.
+    const early = await Promise.race([removal, delay(300).then(() => "waiting")]);
+    await held.write("an older git");
+    await held.close();
+    assert.equal(await removal, "removed");
+    assert.equal(early, "waiting", "the removal waits for the git write under way");
+    assert.equal(await prepared.gitClient, "native");
+    await assert.rejects(stat(prepared.hostWrapperDir), { code: "ENOENT" });
+    assert.deepEqual(records.filter(({ level }) => level !== "info"), []);
   });
 });
 

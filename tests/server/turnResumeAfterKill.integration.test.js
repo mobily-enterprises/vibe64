@@ -65,8 +65,12 @@ test("a Main chat turn whose server was killed mid-turn ends its request until t
     assert.equal(ended.error, "Vibe64 restarted (the server stopped unexpectedly). Send a message to go on.");
     assert.equal(sessionAssistantWorking(await h.store.readSession("test")), false, "the stopped turn is not the AI at work");
 
-    // The person's next message goes on, as a new request.
-    const next = await h.sendAsPerson({ messageId: "go-on", message: "Go on with the report" });
+    // The person's next message goes on, as a new request, in a turn the synthetic Claude keeps working on ("Keep
+    // working on …") until the orderly restart below: whether the AI is busy is its engine's. 23 Dec 2026, CI and
+    // this file's checks from e4bb66a23 on: the message was "Go on with the report", which that Claude answers at
+    // once, so its turn ended by itself and the restart found nothing to carry on, unless the restart came before
+    // Vibe64 read that end (it did on earlier commits, and failed on d14cb9e29 too once the test took longer there).
+    const next = await h.sendAsPerson({ messageId: "go-on", message: "Keep working on the report from where it stopped" });
     assert.notEqual(next.ok, false, JSON.stringify(next));
     await h.waitFor(async () => (await request())?.messageId === "go-on" && await h.turnActive(),
       async () => JSON.stringify({ trace: await h.trace(), warnings: h.warnings }));
@@ -83,6 +87,7 @@ test("a Main chat turn whose server was killed mid-turn ends its request until t
 
     // Stopped and started again at once, in order, as a release or its rollback stops it: the state is kept, so the
     // turn carries on, told in one informational line, however soon after its resume.
+    assert.equal(await h.turnActive(), true, "the person's turn is still at work when the restart comes");
     await h.restart();
     assert.equal((await h.service.recoverInterruptedTurns()).ok, true, JSON.stringify(h.warnings));
     await h.waitFor(async () => (await resumes()).length === 1, async () => JSON.stringify({ notices: await notices(), warnings: h.warnings }));

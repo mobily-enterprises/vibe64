@@ -536,6 +536,9 @@ async function writeWrappers(options) {
     if (command !== "git") await writeExecutableFileIfChanged(wrapperHostPath(options, command), source);
     else if (!git) await writeExecutableFileIfChanged(gitPath, source);
   }));
+  const write = { stopped: false, writing: null };
+  const writes = gitWrites.get(dir) || new Set();
+  gitWrites.set(dir, writes.add(write));
   const gitClient = nativeGitClient({ env: options.env }).then(({ program }) => ({ client: "native", content: program }), (error) => {
     if (!nodeClientReported) {
       nodeClientReported = true;
@@ -543,16 +546,39 @@ async function writeWrappers(options) {
     }
     return { client: "node", content: source };
   }).then(async ({ client, content }) => {
-    // A session removed meanwhile gets no git back.
-    if (!(await stat(dir).then(() => true, () => false))) return client;
-    await writeExecutableFileIfChanged(gitPath, content);
+    // A session removed meanwhile gets no git back: its removal stops this write (stopGitWrites), and a folder
+    // removed some other way stays removed.
+    const present = await stat(dir).then(() => true, () => false);
+    if (write.stopped || !present) return client;
+    write.writing = writeExecutableFileIfChanged(gitPath, content);
+    await write.writing;
     return client;
   }).catch((error) => {
     // Nothing awaits this but tests: a failed write keeps the git the session has.
     options.logger?.warn(`Managed git could not write the session's git: ${error?.message || error}`);
     return "unchanged";
+  }).finally(() => {
+    writes.delete(write);
+    if (!writes.size && gitWrites.get(dir) === writes) gitWrites.delete(dir);
   });
   return { gitClient };
+}
+
+// The git writes writeWrappers left running after it returned, by session folder.
+// readable-check: allow no-process-state - per-process: the session git writes this editor process has under way
+const gitWrites = new Map();
+
+/**
+ * Stops the session's git writes before its folder is removed: one not yet started never starts, and one under way
+ * is waited for. CI, 23 Dec 2026: a removal that ran while the write put the native client in the folder failed with
+ * "ENOTEMPTY: directory not empty, rmdir '…/codex-git-command/<session>'" (and a write that began after the removal
+ * would have put the folder back with its git).
+ * @param {{ env: RuntimeEnv, sessionId?: string, stateRoot?: string }} options
+ */
+async function stopGitWrites(options) {
+  const writes = [...(gitWrites.get(commandHostDir(options)) || [])];
+  for (const write of writes) write.stopped = true;
+  await Promise.all(writes.map((write) => write.writing?.catch(() => null)));
 }
 
 /**
@@ -603,6 +629,7 @@ export {
   commandHostDir,
   commandSocketHostPath,
   nativeGitClient,
+  stopGitWrites,
   VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR_ENV,
   wrapperScriptSource,
   writeControlFile,

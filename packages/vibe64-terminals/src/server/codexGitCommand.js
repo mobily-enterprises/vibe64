@@ -28,6 +28,7 @@ import {
   commandEnvironment,
   commandHostDir,
   commandSocketHostPath,
+  stopGitWrites,
   VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR_ENV,
   writeControlFile,
   writeWrappers
@@ -817,6 +818,8 @@ async function removeCodexGitCommandSession({
   }
   const options = { env, sessionId: normalizedSessionId, stateRoot };
   await commandServers.close(commandSocketHostPath(options));
+  // The git write a prepare left running ends before the folder goes, and none starts after (stopGitWrites).
+  await stopGitWrites(options);
   await removeTree(commandHostDir(options));
   return { ok: true, removed: true };
 }

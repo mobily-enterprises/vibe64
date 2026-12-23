@@ -497,7 +497,12 @@ outside any session and reach every session as its git (review, 22 Dec 2026).
 Each session's folder gets its own copy as `git`. A session's prepare never waits for
 the build (5 s on a fresh machine, which once moved a fresh editor's Preview
 start into the canary's release check, 22 Dec 2026): its `git` is the Node
-script until the native client is ready, then the native one. Where there is no `cc` or the
+script until the native client is ready, then the native one. That later write
+is the session's to stop: a session's final close (`removeCodexGitCommandSession`)
+first stops its git writes (`stopGitWrites`; one not yet started never starts, one
+under way is waited for), then removes the folder whole, so the removal never
+races the program being put in place (CI, 23 Dec 2026: `ENOTEMPTY` removing the
+folder; `tests/server/sessionControlServer.unit.test.js`). Where there is no `cc` or the
 build fails, `git` stays the Node script and the editor logs `Managed git uses
 the Node client: <reason>` once; `gh` and `vibe64-github` are always the Node
 script (`buildCodexGitCommandClient`, `nativeGitClient` and `writeWrappers` in
