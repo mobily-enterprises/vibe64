@@ -2972,7 +2972,7 @@ which draws what `passRunPage/view.js` makes of the status, sent as `data.json`.
   the step's words and the steps), or, without steps, its own bar takes the
   checklist bar's place, the checklist in one line; a catch-up round leads with
   it above the round's count, and the pass the round follows keeps its steps'
-  own bar (23 Dec 2026: Mercbot's page read the ledger's "9% of this pass" all
+  own bar (23 Dec 2026: a project's page read the ledger's "9% of this pass" all
   night, unwritten since 18:34, while the plan bar said 156 of 157 built).
 - **Sources' ages:** under the subtitle (whose **updated** time is when the
   page was sent), `sources` says when the plan (`plan.updatedAt`) and the

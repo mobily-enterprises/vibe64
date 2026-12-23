@@ -104,7 +104,7 @@ test("says which files were received in full, partly or not at all, with each re
   assert.deepEqual(files["src/missing.js"], { path: "src/missing.js", exists: false, lines: null, status: "none", linesReceived: 0, linesRead: [], staleReads: 0, reads: [] });
 });
 
-// PR-YP2CH49B, 23 Dec 2026, Mercbot's Master pass: a deep run's part was refused three times for
+// PR-YP2CH49B, 23 Dec 2026, a project's Master pass: a deep run's part was refused three times for
 // mobile/android/gradlew.bat (112 lines, CRLF) after two full Reads, as a file's lines kept their CR while the Read
 // tool's lines, CRLF shown as LF, had none. A line ends at LF or CRLF, wherever it is read.
 test("a full read of a file with CRLF or mixed line ends counts as one with LF does, by the Read tool or the shell", async (t) => {

@@ -605,7 +605,7 @@ test("a run Genesis 1.10.63 words without “deeply” is gated as a deep run, w
   await assert.rejects(since.tick(1), /1 of 2 range\(s\) not read with every line: `src\/client\/app\.js:30-40`/u);
 });
 
-// 23 Dec 2026, Mercbot's Review pass: its fixer commits changed 677 files in 124 of its 149 parts after they were read, so
+// 23 Dec 2026, a project's Review pass: its fixer commits changed 677 files in 124 of its 149 parts after they were read, so
 // its plan completed only once the person had accepted each of those parts as it is. The owner: a file read in full whose
 // later changes all came from the session's own commits, which the plan's Review and Deslop reviewed, stays read; only a
 // change from outside, a commit after that review's, or an uncommitted edit needs a new read.

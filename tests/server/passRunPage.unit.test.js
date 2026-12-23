@@ -454,7 +454,7 @@ test("a single pass's page has neither steps nor counts", async (t) => {
   assert.deepEqual([lastData(w).passSteps.pass, lastData(w).fixCounts], ["speed-pass", { review: 1 }]);
 });
 
-// 23 Dec 2026: Mercbot's Master pass page read the ledger's "Review: 65 of 149 parts read in full ... 9% of this pass" all
+// 23 Dec 2026: a project's Master pass page read the ledger's "Review: 65 of 149 parts read in full ... 9% of this pass" all
 // night, the ledger unwritten since 18:34, while Vibe64's plan bar said 156 of 157 built, and its "updated" time was only
 // when the page was sent. The page's data now carries the plan's count, read as the plan bar reads it (the plan's summary,
 // with its step and record), and when the plan and the ledger were last written.

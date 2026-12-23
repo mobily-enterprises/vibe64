@@ -5,7 +5,7 @@
 // marked in the list, that pass's own steps from the ledger's passSteps, and each pass's commits from the run log's
 // fixCounts when it has them). How far the work running now is comes from the session's plan, its count as the plan bar
 // shows it (`plan`), never from the hand-kept ledger, and the page says when the plan and the ledger were last written
-// (23 Dec 2026: Mercbot's page read the ledger's "9% of this pass" all night, frozen since 18:34, while the plan bar
+// (23 Dec 2026: a project's page read the ledger's "9% of this pass" all night, frozen since 18:34, while the plan bar
 // said 156 of 157 built). Plain words and numbers only: index.html draws them. Every field of the status may be missing.
 // The page loads this file beside index.html; tests run it in a sandbox and read globalThis.passRunView.
 (function definePassRunView(scope) {

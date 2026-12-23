@@ -241,7 +241,7 @@ test("a checklist naming another run than the one going on shows no ticks; one n
   assert.equal(rowItems(null), 2, "a checklist with no request is taken as it is");
 });
 
-// 23 Dec 2026: Mercbot's page led with the ledger's "Review: 65 of 149 parts read in full ... 9% of this pass" all night
+// 23 Dec 2026: a project's page led with the ledger's "Review: 65 of 149 parts read in full ... 9% of this pass" all night
 // while the plan bar said 156 of 157 built, and its five steps weigh the same, so a pass still reading showed about 4%
 // with a third of its checklist proven. The plan's count (the plan bar's) is the headline, and the step bar follows it.
 const PLAN = { built: 52, items: 157, updatedAt: "2026-12-23T08:31:00.000Z" };
