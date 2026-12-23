@@ -335,6 +335,23 @@ test("a later message of the person's own closes the accept question: an answer 
   assert.equal(f.sent.at(-1).message, `[Vibe64: your answer accepted no part: ${refused}.]\n\n[1] Yes, accept V1/ as it is`);
 });
 
+// The operator, 23 Dec 2026, when the tab's own messages became the person's: whatever context it is sent with, a yes
+// that is another session's message, a lesson's, Colleague's, or a plan or review action's accepts no part.
+test("a yes from another session, a lesson, Colleague, a plan action or a review action accepts nothing, sent with the person's context", async (t) => {
+  for (const [label, input] of [
+    ["another session's message", { turnMetadata: { projectMessage: { fromSession: "other" } } }],
+    ["a lesson's", { turnMetadata: { source: "lesson" } }],
+    ["Colleague's", { turnMetadata: { orchestrator: { client: "Claude Code", forPerson: "Ada" } } }],
+    ["a plan action's", { planAction: "resume" }],
+    ["a review action's", { reviewAction: "deslop" }]
+  ]) {
+    const f = await deepRun(t, { plan: MIRROR_PLAN });
+    f.tail(askedThenWentOn(MIRROR_ASKED));
+    await f.answer("[1] Yes, accept V1/ as it is", input);
+    assert.deepEqual(await f.accepted(), [null, null, null], label);
+  }
+});
+
 test("the person's own words accept the part while the AI works on, the part's title typed with straight quotes", async (t) => {
   const f = await deepRun(t, { plan: MIRROR_PLAN });
   f.tail(askedThenWentOn(MIRROR_ASKED));
