@@ -13,7 +13,8 @@ const AFTER_PLAN_CONNECTED_METADATA = "after_plan_connected_bases";
 // that review (HEAD itself when nothing was uncommitted). A deep run's file read before the session's own changes up to
 // it, committed or not, changed it stays read (deepRunCoverage.js).
 const PLAN_REVIEW_METADATA = "plan_review_commit";
-// Who the snapshot commit is by: it is no one's commit, and no ref names it.
+// Who the snapshot's commits are by (`stash create` makes commits too, and a daemon user may have no name Git takes): they
+// are no one's, and no ref names them.
 const SNAPSHOT_IDENTITY = ["-c", "user.name=Vibe64", "-c", "user.email=vibe64@localhost"];
 // A full SHA-1 or SHA-256 commit id.
 const COMMIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
@@ -106,7 +107,7 @@ async function rememberPlanReviewCommit(store, session) {
   const sourceRoot = sessionSourcePath(session);
   const head = await commitNamed(sourceRoot, "HEAD");
   if (!head) return;
-  const stash = await sourceCommit(sourceRoot, ["stash", "create"]);
+  const stash = await sourceCommit(sourceRoot, [...SNAPSHOT_IDENTITY, "stash", "create"]);
   const snapshot = stash && await sourceCommit(sourceRoot, [...SNAPSHOT_IDENTITY, "commit-tree", `${stash}^{tree}`, "-p", head,
     "-m", "The working tree as the plan's Review and Deslop was sent"]);
   await store.writeMetadataValue(session.sessionId, PLAN_REVIEW_METADATA, snapshot || head);
