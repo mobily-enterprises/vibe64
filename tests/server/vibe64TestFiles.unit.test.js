@@ -176,6 +176,55 @@ test("a lint part lints exactly the named files with eslint, whose operands are 
   }
 });
 
+// 23 Dec 2026, the operator's choice for the owner: a Stack whose lint runs inside a combined Verification part (JSKIT's
+// one `application` part, `jskit verify`, whose parts are lint, Genesis's check and the suites) had no lint part to give
+// files to, so item 16's lint of named files never reached it; `Lint of` names the linter command such a part runs.
+test("Lint of declares the linter a combined Verification part runs, which lints named files; earlier forms read as before", () => {
+  const LINT = ["npm", "--prefix=online", "exec", "--no", "--", "eslint"];
+  const inspection = vibe64TestFilesInspection({ status: "ready", lines: [
+    "- Files of `application`, listed with `--list`: `node` `online/tooling/online-tests.mjs`",
+    "- Lint of `application`: `npm` `--prefix=online` `exec` `--no` `--` `eslint`",
+    "- Shards of `browser`: sharded `--shard={k}/{n}` up to 4"
+  ] });
+  assert.deepEqual(inspection.lints, [{ label: "application", argv: LINT, line: 2 }]);
+  // The Files of and Shards of entries are as an earlier Stack's: a lint is neither.
+  assert.deepEqual(inspection.entries, [{ label: "application", argv: ["node", "online/tooling/online-tests.mjs"], listWith: ["--list"] }]);
+  assert.deepEqual(inspection.shards.map(({ label }) => label), ["browser"]);
+  assert.deepEqual(parseVibe64TestFilesLines(["- Lint of `application`: `npx` `eslint`", "- Files of `unit`: `pytest`"]),
+    [{ label: "unit", argv: ["pytest"] }]);
+  assert.deepEqual(vibe64TestFilesInspection({ status: "ready", lines: ["- Files of `unit`: `pytest`"] }).lints, [], "an earlier Stack declares no lint");
+  assert.equal(vibe64TestFilesInspection({ status: "ready", lines: ["- Lint of `app`: `npx` `eslint`"] }).status, "ready",
+    "a section of Lint of entries alone is declared");
+
+  for (const [lines, message, line] of [
+    [["- Lint of `app`: npx eslint"], /backticked/u, 1],
+    [["- Files of `unit`: `pytest`", "- Lint of `app` `npx` `eslint`"], /Use: - Lint of `verification-label`: `command` `argument`\.\.\./u, 2],
+    [["- Lint of `app`: `npx` `eslint`", "- Lint of `app`: `npm` `exec` `--no` `--` `eslint`"], /Duplicate lint Verification label/u, 2],
+    [["- Lint of `app`: `../bin/eslint`"], /safe executable/u, 1]
+  ]) {
+    assert.throws(() => vibe64TestFilesInspection({ status: "ready", lines }), (error) => message.test(error.message)
+      && error.details.line === line && error.message.endsWith(" Exact grammar: vibe64-helper spec test-files."), lines.join(" | "));
+  }
+
+  // Its label must be a Verification entry's, as a Shards of entry's.
+  const verification = [{ label: "application", argv: ["npm", "--prefix", "online", "run", "verify"] }];
+  assert.deepEqual(testFiles.verificationLints(verification, inspection.lints), inspection.lints);
+  assert.throws(() => testFiles.verificationLints([{ label: "unit", argv: ["npm", "test"] }], inspection.lints),
+    (error) => /Lint of `application` names no Verification entry \(line 2\)/u.test(error.message) && error.details.line === 2);
+
+  // Its plan lints exactly the files it is given with a linter Vibe64 knows, the files after it, which are its listing.
+  const linted = namedFilesPlan({ argv: LINT, files: ["online/lib/a.js", "online/lib/b.js"], lint: true });
+  assert.deepEqual([linted.runner, linted.runArgv, linted.listArgv], ["eslint", [...LINT, "online/lib/a.js", "online/lib/b.js"], null]);
+  assert.deepEqual(read(linted, "", ["online/lib/a.js", "online/lib/b.js"]), { files: ["online/lib/a.js", "online/lib/b.js"] });
+  const script = namedFilesPlan({ argv: ["npm", "run", "lint:files"], files: ["src/a.js"], scripts: { "lint:files": "eslint" }, lint: true });
+  assert.deepEqual(script.runArgv, ["npm", "run", "lint:files", "--", "src/a.js"]);
+  // A lint is a linter's: a test runner declared as one, or a script that lints paths of its own, is refused.
+  assert.equal(namedFilesPlan({ argv: ["node", "--test"], files: ["src/a.js"], lint: true }).refusal.reason,
+    "node --test: no linter Vibe64 knows (eslint), which lints exactly the files it is given");
+  assert.match(namedFilesPlan({ argv: ["npm", "run", "lint"], files: ["src/a.js"], scripts: { lint: "eslint ." }, lint: true }).refusal.reason,
+    /^npm run lint runs `eslint \.`: eslint lints every path it is given, and `\.` would be one/u);
+});
+
 test("cargo test runs the integration test targets the files are, listed by cargo metadata", () => {
   const cargo = plan(["cargo", "test", "--release"], ["tests/api.rs"]);
   assert.deepEqual(cargo.runArgv, ["cargo", "test", "--release", "--test", "api"]);

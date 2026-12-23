@@ -12,6 +12,11 @@ import { backtickedArguments, invalidStackOperation, isExplicitlyEmptyStackSecti
  * A `Shards of` entry splits a Verification part a whole run runs into shards, one check each: the runner's own argument
  * that runs one shard (`--shard={k}/{n}`), and the most shards it may be split into. Genesis owns `## Verification`'s
  * grammar, so the part's sharding is declared here, in Vibe64's section, by its Verification label.
+ *
+ * A `Lint of` entry names the linter command a Verification part runs among its others (a combined part, JSKIT's
+ * `jskit verify`: lint, Genesis's check, the suites), so a check of that command, then `--` and files, lints exactly
+ * those (testFileRunners.js's namedFilesPlan, given `lint`), while the part's whole run stays a whole run (23 Dec 2026,
+ * the operator's choice for the owner: a Stack whose lint runs inside a combined part had no lint part to give files to).
  */
 
 const VIBE64_TEST_FILES_SECTION = "Test files";
@@ -21,7 +26,8 @@ const LOCATION = "genesis/stack.md#Test files";
 const TEST_FILES_ENTRY_FORMS = Object.freeze([
   "- Files of `verification-label`: `command` `argument`...",
   "- Files of `verification-label`, listed with `--option`...: `command` `argument`...",
-  "- Shards of `verification-label`: sharded `--option={k}/{n}` up to <max>"
+  "- Shards of `verification-label`: sharded `--option={k}/{n}` up to <max>",
+  "- Lint of `verification-label`: `command` `argument`..."
 ]);
 const SHARD_ENTRY = /^- Shards of `([^`\r\n]+)`:[ \t]+sharded[ \t]+`([^`\r\n]+)`[ \t]+up to[ \t]+([1-9]\d*)$/u;
 
@@ -43,20 +49,35 @@ function shardEntry(source, line) {
   return { label, shard: { argument, max }, line };
 }
 
+/** A `Lint of` entry's label and command, refused naming its line unless it is the form. */
+function lintEntry(source, line) {
+  const match = source.match(/^- Lint of `([^`\r\n]+)`:[ \t]+(.+)$/u);
+  if (!match) invalidStackOperation(CODE, LOCATION, `Use: ${TEST_FILES_ENTRY_FORMS[3]} (line ${line}: ${source})`, line);
+  return { label: match[1], argv: processArguments(match[2], CODE, LOCATION, "A Lint of command", line), line };
+}
+
 /**
  * @param {string[]} lines the section's lines
  * @returns {{ entries: { label: string, argv: string[], listWith?: string[] }[],
- *   shards: { label: string, shard: { argument: string, max: number }, line: number }[] }}
+ *   shards: { label: string, shard: { argument: string, max: number }, line: number }[],
+ *   lints: { label: string, argv: string[], line: number }[] }}
  */
 function parseTestFilesSection(lines) {
   if (!Array.isArray(lines)) invalidStackOperation(CODE, LOCATION, "Expected exact Test files section lines.");
-  if (isExplicitlyEmptyStackSection(lines)) return { entries: [], shards: [] };
+  if (isExplicitlyEmptyStackSection(lines)) return { entries: [], shards: [], lints: [] };
   const entries = [];
   const shards = [];
+  const lints = [];
   for (const [index, text] of lines.entries()) {
     const source = text.trim();
     if (!source) continue;
     const line = index + 1;
+    if (source.startsWith("- Lint of ")) {
+      const entry = lintEntry(source, line);
+      if (lints.some(({ label }) => label === entry.label)) invalidStackOperation(CODE, LOCATION, "Duplicate lint Verification label.", line);
+      lints.push(entry);
+      continue;
+    }
     if (source.startsWith("- Shards of ")) {
       const entry = shardEntry(source, line);
       if (shards.some(({ label }) => label === entry.label)) invalidStackOperation(CODE, LOCATION, "Duplicate sharded Verification label.", line);
@@ -76,8 +97,8 @@ function parseTestFilesSection(lines) {
       ...(listWith ? { listWith } : {})
     });
   }
-  if (!entries.length && !shards.length) invalidStackOperation(CODE, LOCATION, "Declare an entry or exactly `- Nothing.`.");
-  return { entries, shards };
+  if (!entries.length && !shards.length && !lints.length) invalidStackOperation(CODE, LOCATION, "Declare an entry or exactly `- Nothing.`.");
+  return { entries, shards, lints };
 }
 
 /**
@@ -104,18 +125,34 @@ function shardedVerification(commands, shards = []) {
   });
 }
 
+/**
+ * The section's `Lint of` entries, each naming a Verification entry's label; one naming none is refused, naming its line.
+ * @param {{ label: string, argv: string[] }[]} commands the Stack's Verification commands
+ * @param {{ label: string, argv: string[], line: number }[]} lints
+ */
+function verificationLints(commands, lints = []) {
+  for (const { label, line } of lints) {
+    if (!commands.some((command) => command.label === label)) {
+      invalidStackOperation(CODE, LOCATION, `Lint of \`${label}\` names no Verification entry (line ${line}).`, line);
+    }
+  }
+  return lints;
+}
+
 function vibe64TestFilesInspection(section = {}) {
-  const { entries, shards } = section.status === "ready" ? parseTestFilesSection(section.lines) : { entries: [], shards: [] };
+  const { entries, shards, lints } = section.status === "ready" ? parseTestFilesSection(section.lines)
+    : { entries: [], shards: [], lints: [] };
   return {
     contract: VIBE64_TEST_FILES_CONTRACT,
-    status: section.status === "blocked" ? "blocked" : entries.length || shards.length ? "ready" : "unconfigured",
+    status: section.status === "blocked" ? "blocked" : entries.length || shards.length || lints.length ? "ready" : "unconfigured",
     entries,
     shards,
+    lints,
     diagnostics: section.diagnostics || []
   };
 }
 
 export {
   TEST_FILES_ENTRY_FORMS, VIBE64_TEST_FILES_CONTRACT, VIBE64_TEST_FILES_SECTION,
-  parseVibe64TestFilesLines, shardedVerification, vibe64TestFilesInspection
+  parseVibe64TestFilesLines, shardedVerification, verificationLints, vibe64TestFilesInspection
 };

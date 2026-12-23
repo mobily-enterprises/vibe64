@@ -156,6 +156,9 @@ const LINTERS = Object.freeze([
 const LINTER_NAMES = LINTERS.map(({ name }) => name).join(", ");
 const FIX = "under the Stack's ## Test files, declare the runner's own command for the check's files (- Files of `<label>`: "
   + `\`pytest\`, say; vibe64-helper spec test-files), one of these runners: ${RUNNER_NAMES}, or for a lint ${LINTER_NAMES}`;
+// A Stack's `Lint of` entry (testFiles.js) lints with a linter alone: a test runner there would run tests as its lint.
+const LINT_FIX = "under the Stack's ## Test files, declare the linter's own command for the part (- Lint of `<label>`: `npm` `exec` "
+  + "`--no` `--` `eslint`; vibe64-helper spec test-files)";
 
 /** The runner of `table` a command runs, behind its wrappers (`npx`, `uv run`, `python3 -m`, `bundle exec`), or null. */
 function findRunner(tokens, table = RUNNERS) {
@@ -262,20 +265,25 @@ function declaredPlan(command, named, listWith) {
  * @param {{ argv: string[], files: string[], scripts?: Record<string, string>, listWith?: string[] }} input argv: the
  *   command that runs the check's files (its Test files entry, else its Verification command); files: the names,
  *   relative to the check's folder; scripts: package.json's, where the command is a package manager's script;
- *   listWith: the entry's `listed with` options, for a runner of the project's own
+ *   listWith: the entry's `listed with` options, for a runner of the project's own; lint: argv is a `Lint of` entry's,
+ *   which only a linter may run
  * @returns {{ runner: string, runArgv: string[], listArgv: string[] | null,
  *   read: (output: string, context: { cwd: string }) => { files: string[] } | { total: number } | null }
  *   | { refusal: { reason: string, fix: string } }} listArgv null: the runner runs exactly the files it is given, so
  *   they are its listing; read gives null for output that is no listing of the runner's
  */
-function namedFilesPlan({ argv, files, scripts = {}, listWith = null }) {
+function namedFilesPlan({ argv, files, scripts = {}, listWith = null, lint = false }) {
   const command = (Array.isArray(argv) ? argv : []).map(String);
   const named = (Array.isArray(files) ? files : []).map(String);
-  if (Array.isArray(listWith) && listWith.length > 0) return declaredPlan(command, named, listWith.map(String));
+  if (Array.isArray(listWith) && listWith.length > 0 && !lint) return declaredPlan(command, named, listWith.map(String));
   const resolved = resolveCommand(command, scripts);
-  if (resolved.problem) return { refusal: { reason: resolved.problem, fix: FIX } };
+  if (resolved.problem) return { refusal: { reason: resolved.problem, fix: lint ? LINT_FIX : FIX } };
   const where = resolved.text ? `${resolved.shown} runs \`${resolved.text}\`: ` : "";
-  const found = findRunner(resolved.tokens) || findRunner(resolved.tokens, LINTERS);
+  const found = lint ? findRunner(resolved.tokens, LINTERS) : findRunner(resolved.tokens) || findRunner(resolved.tokens, LINTERS);
+  if (!found && lint) {
+    const reason = `${where || `${command.join(" ")}: `}no linter Vibe64 knows (${LINTER_NAMES}), which lints exactly the files it is given`;
+    return { refusal: { reason, fix: LINT_FIX } };
+  }
   if (!found) {
     return {
       refusal: {
