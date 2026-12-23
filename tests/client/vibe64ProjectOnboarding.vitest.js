@@ -487,10 +487,15 @@ describe("Preview project onboarding", () => {
 
       fixture.aiTasks.task = { id: "task-1", kind: "project-setup", phase: "working" };
       await Vue.nextTick();
-      expect(fixture.button("Being fixed…")).not.toBeNull();
-      await fixture.click(fixture.button("Being fixed…"));
+      const beingFixed = fixture.button("Being fixed…");
+      expect(beingFixed).not.toBeNull();
+      await fixture.click(beingFixed);
       expect(fixture.aiTasks.show).toHaveBeenCalledOnce();
-      expect(fixture.aiTasks.start).toHaveBeenCalledOnce();
+      // Since e4bb66a23 (23 Dec 2026, "Fix it with AI counts the owner's press") a press on the open task's button shows
+      // it and still sends the person's press, which the server answers with that same task (service.js `start`,
+      // aiTaskMachine.js `pressed`; aiTaskButton.vitest.js). Expecting one start failed here from then on: "called once, but got 2 times".
+      expect(fixture.aiTasks.start).toHaveBeenCalledTimes(2);
+      expect(fixture.aiTasks.start).toHaveBeenLastCalledWith("project-setup", beingFixed, { mode: "repair" });
       expect(fixture.reads).toHaveLength(1);
 
       fixture.aiTasks.task = { ...fixture.aiTasks.task, phase: "done" };
