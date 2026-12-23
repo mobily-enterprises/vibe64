@@ -191,6 +191,11 @@ function fakeBrowserSignalsRoot(runtimeRoot) {
 }
 
 /** A file whose presence makes the fake browser's next navigation fail, once. */
+// How many of the fake request context's next GETs of the Preview hang up, as a Preview that does not answer yet does.
+function fakePreviewHangupsPath(runtimeRoot) {
+  return path.join(runtimeRoot, "preview-hangups");
+}
+
 function fakeNavigationFailurePath(runtimeRoot) {
   return path.join(runtimeRoot, "fail-next-navigation");
 }
@@ -233,13 +238,20 @@ const browserSource = "process.on('SIGTERM', () => { " +
   "require('node:fs').writeFileSync(require('node:path').join(process.argv[1], String(process.pid)), 'SIGTERM'); " +
   "process.exit(0); }); setInterval(() => {}, 1000);";
 const navigationFailurePath = ${JSON.stringify(fakeNavigationFailurePath(runtimeRoot))};
+const previewHangupsPath = ${JSON.stringify(fakePreviewHangupsPath(runtimeRoot))};
 // A context created with a storage state holding the app's session cookie starts signed in as that user.
 function identityRequestContext(storageState = null) {
   const restored = storageState?.cookies?.find((cookie) => cookie.name === "app_session")?.value || "";
   let selectedIdentity = restored ? { [restored.includes("@") ? "email" : "login"]: restored } : null;
   return {
     async dispose() {},
-    async get() {},
+    async get() {
+      const left = existsSync(previewHangupsPath) ? Number(readFileSync(previewHangupsPath, "utf8")) : 0;
+      if (left > 0) {
+        require("node:fs").writeFileSync(previewHangupsPath, String(left - 1));
+        throw new Error("apiRequestContext.get: socket hang up");
+      }
+    },
     async post(url, options) {
       if (new URL(url).pathname !== identityControlPath) {
         throw new Error("Managed browser used the wrong identity control path.");
@@ -1991,6 +2003,44 @@ test("managed preview writes authenticated Playwright state without changing the
       force: true,
       recursive: true
     });
+  }
+});
+
+// Tickets 112 and PR-7FQXRXFY, 22 Dec 2026: a browser-test run started right after Preview switched to its test target
+// ended with "apiRequestContext.get: socket hang up ... Project tests were not started", every time with two workers:
+// the sign-in's first GET of the Preview's address came while it did not answer yet. Each worker's sign-in waits for
+// the address to answer, as long as a server takes to come up, and then signs in.
+test("each worker's sign-in waits for a Preview address that hangs up at first, then writes its state", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-storage-hangup-"));
+  const runtimeRoot = path.join(root, "runtime-packs");
+  const sessionId = "browser-storage-hangup-session";
+  const commandService = createReadyPreviewCommandService({
+    previewUrl: "https://preview.example.test/home?vibe64_preview_token=identity-token",
+    async selectPreviewIdentity() {
+      return { grant: "grant:ada@example.com", ok: true, requestedIdentity: { mode: "identity", name: "admin" } };
+    }
+  });
+  try {
+    await createFakePlaywrightRuntime(runtimeRoot);
+    await writeFile(fakePreviewHangupsPath(runtimeRoot), "4");
+    const prepared = await prepareAgentPreviewCommand({
+      commandService,
+      env: packEnv(runtimeRoot),
+      sessionId,
+      wrapperHostDir: path.join(root, "commands")
+    });
+    const commandEnv = { ...process.env, ...prepared.env };
+    const outputs = [0, 1].map((worker) => path.join(root, `storage-state-${worker}.json`));
+    await Promise.all(outputs.map((outputPath, worker) => execFileAsync(prepared.hostWrapperPath, [
+      "browser", "storage-state", "default", "--output", outputPath, ...(worker ? ["--worker", String(worker)] : [])
+    ], { env: commandEnv })));
+    for (const outputPath of outputs) {
+      assert.equal(JSON.parse(await readFile(outputPath, "utf8")).cookies[0].value, "ada@example.com", outputPath);
+    }
+    assert.equal(await readFile(fakePreviewHangupsPath(runtimeRoot), "utf8"), "0", "every hang-up was waited out");
+  } finally {
+    await commandService.closeAllForSession(sessionId);
+    await rm(root, { force: true, recursive: true });
   }
 });
 

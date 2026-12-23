@@ -84,6 +84,25 @@ async function selectApplicationIdentity(input = {}) {
   };
 }
 
+// Just after Preview switches to a browser-test target, its address may not answer for a moment and hangs up on a
+// request (tickets 112 and PR-7FQXRXFY, 22 Dec 2026). The sign-in's first GET, which changes nothing, waits for it to
+// answer, as long as a test server takes to start; any other failure, or one that lasts, is the sign-in's.
+const PREVIEW_ANSWER_WAIT_MS = 60000;
+const PREVIEW_ANSWER_RETRY_MS = 250;
+const PREVIEW_AWAY = /socket hang up|ECONNRESET|ECONNREFUSED|EPIPE/u;
+
+async function previewAnswered(requestContext, previewUrl) {
+  const deadline = Date.now() + PREVIEW_ANSWER_WAIT_MS;
+  for (;;) {
+    try {
+      return await requestContext.get(previewUrl);
+    } catch (error) {
+      if (!PREVIEW_AWAY.test(String(error?.message || error)) || Date.now() >= deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, PREVIEW_ANSWER_RETRY_MS));
+    }
+  }
+}
+
 async function writePlaywrightStorageState(input = {}) {
   const outputPath = outputPathFromInput(input);
   if (!outputPath || !path.isAbsolute(outputPath)) {
@@ -92,7 +111,7 @@ async function writePlaywrightStorageState(input = {}) {
   const storageContext = await request.newContext();
   try {
     // Establish the host's preview cookie without rendering the application.
-    await storageContext.get(input.previewUrl);
+    await previewAnswered(storageContext, input.previewUrl);
     await exchangeApplicationIdentity(storageContext, input.previewUrl, input.grant);
     const storageState = await storageContext.storageState();
     try {
