@@ -550,7 +550,7 @@ function createReadCoverage({
    * Where the reads a query counts stand, after reading what is new into the index: how many reads it ever took, the
    * briefs the read log gave and the engines it cannot measure. It moves exactly when a query could count a read it
    * did not before, and stays as it is while a transcript grew with no read in it, so a deep run's counts kept by it
-   * (deepRunCoverage.js countsKeys) hold through the running turn's own transcript.
+   * (deepRunCoverage.js keptParts) hold through the running turn's own transcript.
    * @returns {Promise<string>}
    */
   function readsStamp() {

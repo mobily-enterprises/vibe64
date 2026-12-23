@@ -113,14 +113,14 @@ test("a plan view costs the same Git calls and coverage queries at 50 inventory 
   assert.deepEqual([small.computed.git, small.computed.queries], [large.computed.git, large.computed.queries]);
   assert.equal(small.computed.queries, 1);
   // Nothing changed: the kept counts, one Git call (the source's state), and no coverage query.
-  assert.deepEqual([small.kept.git, small.kept.queries], [["status"], 0]);
-  assert.deepEqual([large.kept.git, large.kept.queries], [["status"], 0]);
+  assert.deepEqual([small.kept.git, small.kept.queries], [["rev-parse"], 0]);
+  assert.deepEqual([large.kept.git, large.kept.queries], [["rev-parse"], 0]);
 });
 
 test("a deep-run record without its counts' key is stale: its counts are worked out again, then kept", async (t) => {
   const { run } = await views(t, 50);
   const record = JSON.parse(await readFile(run.record, "utf8"));
-  assert.ok(record.counts?.key, "the record keeps its counts with their key");
+  assert.ok(record.counts?.v && record.counts.head && record.counts.files, "the record keeps its counts with what they were worked out from");
   // A record an earlier release wrote: no counts, no key.
   delete record.counts;
   await writeFile(run.record, JSON.stringify(record) + "\n");
@@ -141,7 +141,7 @@ test("a kept plan view parses no coverage index and scans no transcript, at 50 f
     // An index no parse can read: a view that parsed it, or scanned a transcript into it, fails.
     await writeFile(index, "{");
     const kept = await run.view();
-    assert.deepEqual([kept.status, kept.git, kept.queries], [computed.status, ["status"], 0], `${count} files`);
+    assert.deepEqual([kept.status, kept.git, kept.queries], [computed.status, ["rev-parse"], 0], `${count} files`);
     assert.equal(await readFile(index, "utf8"), "{", "the kept view wrote no index");
   }
 });
@@ -163,7 +163,7 @@ test("a tick with kept counts parses no coverage index and scans no transcript",
   assert.equal(await readFile(index, "utf8"), "{", "the tick wrote no index");
   // Its counts are kept for the plan as ticked: the next view makes no query either.
   const kept = await run.view();
-  assert.deepEqual([kept.status.parts, kept.git, kept.queries], [computed.status.parts, ["status"], 0]);
+  assert.deepEqual([kept.status.parts, kept.git, kept.queries], [computed.status.parts, ["rev-parse"], 0]);
 });
 
 // 23 Dec 2026, release 20261223-2ebc024: the running turn's own transcript grows at every tool call, which moved the
@@ -174,7 +174,7 @@ test("a plan view after the transcript grew with no read in it keeps its counts,
     const { run, computed } = await views(t, count);
     await appendFile(run.main, JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Next part." }] } }) + "\n");
     const kept = await run.view();
-    assert.deepEqual([kept.status, kept.git, kept.queries], [computed.status, ["status"], 0], `${count} files`);
+    assert.deepEqual([kept.status, kept.git, kept.queries], [computed.status, ["rev-parse"], 0], `${count} files`);
   }
 });
 
@@ -217,7 +217,7 @@ test("a view that counted while a tick was written leaves the tick's counts in t
   await counting;
   // The record keeps the tick's counts: the next view needs no coverage query.
   const after = await run.view();
-  assert.deepEqual([after.git, after.queries], [["status"], 0]);
+  assert.deepEqual([after.git, after.queries], [["rev-parse"], 0]);
   assert.deepEqual(after.status.parts.map((part) => [part.mark, part.readInFull]), [[0, 0], [1, 1]]);
 });
 

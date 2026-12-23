@@ -1140,17 +1140,17 @@ test("a change from main a Save brought in under the session's own saved commit 
 
 // 23 Dec 2026 (the plan's review): an acceptance worked out its counts' key again before it stored them, so a file
 // edited after the counts were read was stored as read under the newer key, and the plan view kept the stale counts.
-test("an acceptance stores its counts under the key it read them for: a file edited meanwhile needs a new read", async (t) => {
+// An acceptance now leaves the kept counts as they are, each held by its files' stats (sourceState).
+test("an acceptance stores no counts a file edited meanwhile would leave stale: it needs a new read", async (t) => {
   const f = await fixture(t, { committed: true });
   countQueries(f);
   for (const name of ["src/server/orders.js", "src/server/users.js", "README.md"]) await f.read(name);
   assert.equal((await f.status()).parts[0].readInFull, 3);
-  // The person's acceptance of the client part, and an edit of a read server file while it runs, after its counts' key
-  // was first read.
-  const { generation } = f.sources.coverage;
+  // The person's acceptance of the client part, and an edit of a read server file while it runs, after its query.
+  const { read } = f.sources.coverage;
   let edited = false;
-  f.sources.coverage.generation = async () => {
-    const answer = await generation();
+  f.sources.coverage.read = async (query) => {
+    const answer = await read(query);
     if (!edited) {
       edited = true;
       await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS("\"edited\""));
@@ -1159,7 +1159,7 @@ test("an acceptance stores its counts under the key it read them for: a file edi
   };
   await acceptDeepRunPartAsIs(f.context, { parts: [{ item: 1, reason: "Generated." }], ...await revisions(f.context) }, "Ada", async () => f.sources);
   assert.ok(edited);
-  f.sources.coverage.generation = generation;
+  f.sources.coverage.read = read;
   const parts = (await f.status()).parts;
   assert.equal(parts[1].accepted?.by, "Ada");
   assert.equal(parts[0].readInFull, 2, "the edited file needs a new read");
@@ -1189,7 +1189,7 @@ test("the own-changes snapshot holds the session's untracked inventory files, an
   execFileSync("git", ["-C", f.source, "rm", "-q", "--cached", "src/server/added.js"]);
   const canonical = commitAll(f, "Leave the session's new file untracked");
   const index = await readFile(path.join(f.source, ".git", "index"));
-  const { commit } = await planOwnChanges(sessionOf(f, canonical));
+  const { commit } = await retakePlanReviewCommit(sessionOf(f, canonical));
   assert.notEqual(commit, canonical, "the untracked file is an own change of the snapshot's");
   assert.equal(gitOut(f, "show", `${commit}:src/server/added.js`), "export const added = 1;\n");
   assert.equal(gitOut(f, "rev-parse", `${commit}^`).trim(), canonical);
@@ -1266,8 +1266,9 @@ test("a catch-up is vouched for only by its own pass's seen-through commit, in t
 
 // 23 Dec 2026, the plan's second review: the own-changes snapshot throws when it can't be written (the checkpoint disk
 // budget refuses the session's untracked files), and that throw failed the whole plan view and the review's handoff.
-// The view and the review go on: the counts are unavailable with the reason, a tick says it, and no marker is recorded.
-test("a snapshot that can't be taken leaves the plan view and the review working, saying why, and records no marker", async (t) => {
+// The review goes on, saying why, and no marker is recorded. A plan view and a tick before the review take no snapshot
+// (hot patch 2's evidence, 23 Dec 2026: 6 to 9 s each with ~1,300 changed files): they count, whatever the budget.
+test("a snapshot that can't be taken leaves the plan view and a tick counting and the review working, saying why, and records no marker", async (t) => {
   const { f, canonical } = await untrackedFixture(t);
   f.sources.reviewed = () => planOwnChanges(sessionOf(f, canonical));
   await readServer(f);
@@ -1277,14 +1278,14 @@ test("a snapshot that can't be taken leaves the plan view and the review working
     if (budget === undefined) delete process.env.VIBE64_CHECKPOINT_TEMPORARY_DISK_BUDGET_BYTES;
     else process.env.VIBE64_CHECKPOINT_TEMPORARY_DISK_BUDGET_BYTES = budget;
   });
-  const reason = /Vibe64 could not take its snapshot of the session's working tree.*refused this checkpoint/su;
   const status = await f.status();
   assert.equal(status.request, REQUEST);
-  assert.equal(status.inventory > 0, true, "the rest of the deep run's view is there");
-  assert.deepEqual(status.parts, []);
-  assert.match(status.problem, reason);
+  assert.equal(status.problem, undefined);
+  assert.deepEqual(status.parts.map((part) => [part.files, part.readInFull]), [[4, 3], [2, 0]], "the untracked file needs its read");
   assert.match((await readWorkPlan(f.context)).text, /Deep run: /u, "the plan itself reads");
-  await assert.rejects(f.tick(1), (error) => error.code === "vibe64_deep_run_snapshot_unavailable" && reason.test(error.message));
+  await assert.rejects(f.tick(1), (error) => error.code === "vibe64_deep_run_unread" && /`src\/server\/added\.js`/u.test(error.message));
+  await f.read("src/server/added.js");
+  await f.tick(1);
   // The review is sent: its message says the snapshot couldn't be taken and why, and no marker is recorded.
   const records = createAssistantRoutingRecords({ routingState: { timings: new Map(), cancelling: new Set(), stopping: new Set() },
     agent: {}, publish: async () => {}, listPasses: async () => { throw new Error("No Genesis here."); } });

@@ -13,7 +13,7 @@ const AFTER_PLAN_BASE_METADATA = "after_plan_base";
 const AFTER_PLAN_CONNECTED_METADATA = "after_plan_connected_bases";
 // The current plan's Review and Deslop snapshot: a commit of the session source's working tree on its HEAD as Vibe64 sent
 // that review (HEAD itself when nothing was uncommitted). A deep run's file read before the session's own changes up to
-// it, committed or not, changed it stays read (deepRunCoverage.js); before it, a fresh snapshot stands in (planOwnChanges).
+// it, committed or not, changed it stays read (deepRunCoverage.js); before it, the working tree stands in (planOwnChanges).
 const PLAN_REVIEW_METADATA = "plan_review_commit";
 // Who the snapshot's commit is by (a daemon user may have no name Git takes): it is no one's, and no ref names it.
 const SNAPSHOT_IDENTITY = ["-c", "user.name=Vibe64", "-c", "user.email=vibe64@localhost"];
@@ -154,19 +154,22 @@ function planReviewedCommits(session) {
 
 /**
  * The session's own changes a deep run's check judges reads through (deepRunCoverage.js ownChangeVersions): the plan's
- * Review and Deslop's (planReviewedCommits) once it was sent; before it, the working tree as it is now, in a fresh
- * snapshot that writes nothing, so a file read in full stays read through the pass's own fixes while it builds its plan.
- * Empty strings when the session has no canonical history to start them from.
+ * Review and Deslop's (planReviewedCommits) once it was sent; before it, the working tree as it is now over HEAD
+ * (`working`), so a file read in full stays read through the pass's own fixes while it builds its plan. The check reads
+ * the working tree's change for the files it asks only, as a snapshot commit's would be (ownChangeVersions'
+ * uncommittedChanges), and writes no snapshot (23 Dec 2026: the snapshot of a working tree with ~1,300 changed files
+ * took 6 to 9 s at every plan read and tick, `git add -A` hashing each changed file again). Empty strings when the
+ * session has no canonical history to start them from, or its source no commit.
  * @param {{ metadata?: Record<string, string> }} session
- * @returns {Promise<{ commit: string, canonical: string }>}
+ * @returns {Promise<{ commit: string, canonical: string, working?: true }>}
  */
 async function planOwnChanges(session) {
   const reviewed = planReviewedCommits(session);
   if (reviewed.commit) return reviewed;
   const canonical = String(session.metadata?.canonical_commit || session.metadata?.base_commit || "");
   if (!COMMIT_ID.test(canonical)) return { commit: "", canonical: "" };
-  const commit = await workingTreeSnapshot(sessionSourcePath(session), "The working tree as a deep run's check read it");
-  return commit ? { commit, canonical } : { commit: "", canonical: "" };
+  const head = await commitNamed(sessionSourcePath(session), "HEAD");
+  return head ? { commit: head, canonical, working: true } : { commit: "", canonical: "" };
 }
 
 /**
@@ -182,8 +185,8 @@ function planOwnChangesStart(session) {
 
 /**
  * What the session's own changes are judged through, as the session's record names it, with no Git call: the plan's
- * Review and Deslop snapshot and the canonical history (planOwnChanges takes a fresh snapshot without the first, which
- * the working tree's state decides). A deep run's kept counts are keyed by it (deepRunCoverage.js countsKey).
+ * Review and Deslop snapshot and the canonical history (planOwnChanges judges the working tree over HEAD without the
+ * first, which each file's stat decides). A deep run's kept counts are keyed by it (deepRunCoverage.js sourceState).
  * @param {{ metadata?: Record<string, string> }} session
  */
 function planReviewKey(session) {

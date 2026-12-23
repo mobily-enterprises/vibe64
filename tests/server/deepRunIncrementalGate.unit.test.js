@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { FILES, deepRunAtSize, fileName } from "./deepRunAtSizeFixture.js";
+
+// 23 Dec 2026, hot patch 2: ticks of a pass session with ~1,300 uncommitted changes and ~150 parts took 11 to 26 s, each
+// one counting every part again (10 to 14 s) after a snapshot of the working tree (9 s), since any edit anywhere moved
+// the counts' key. A tick now works out the part it ticks and the parts whose files moved, and judges each as before:
+// after the plan's Review and Deslop snapshot, an edit of a file read in full, one already changed or one that was not,
+// refuses the tick until the file is read again; a read lets it through; a commit that removes the part's unread file
+// lets it through. The same work at 15 parts as at 150.
+const sizes = [{ parts: 15, dirtyPerPart: 9 }, { parts: 150, dirtyPerPart: 9 }];
+
+const work = ({ refused: _refused, ...cost }) => cost;
+
+// Each size's ticks and what they cost, by size, compared once both ran.
+const measured = new Map();
+
+for (const size of sizes) {
+  test(`a tick works out only its part and the parts whose files moved, and refuses an edited file until it is read again, at ${size.parts} parts`, async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-deep-run-gate-"));
+    t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+    const run = await deepRunAtSize(t, { root, ...size });
+    const label = `${size.parts} parts`;
+    await run.view();
+    // The plan's Review and Deslop is sent: its snapshot is the session's own changes now, every part counted once.
+    await run.sendReview();
+    await run.viewSettled();
+    const events = {};
+    // A part read in full ticks.
+    await run.helperReads(6, [fileName(6, FILES - 1)]);
+    const ticked = await run.tick(6);
+    assert.equal(ticked.refused, null, `${label}: the part read in full ticks`);
+    events.tick = work(ticked);
+    // A file read in full, already changed, edited after the snapshot: the part's tick is refused, naming it.
+    await run.helperReads(7, [fileName(7, FILES - 1)]);
+    await run.edit(7, 0);
+    const edited = await run.tick(7);
+    assert.equal(edited.refused?.code, "vibe64_deep_run_unread", `${label}: the edited file needs a read`);
+    assert.match(edited.refused.message, new RegExp(`“Part 8: p7”: 1 of ${FILES} file\\(s\\) not read in full: \`src/p7/f0\\.js\``, "u"), label);
+    events.editRefused = work(edited);
+    // Read again, it ticks.
+    await run.helperReads(7, [fileName(7, 0)]);
+    const reread = await run.tick(7);
+    assert.equal(reread.refused, null, `${label}: read again, the part ticks`);
+    events.reread = work(reread);
+    // A file read in full that was not changed is changed now: the tick is refused, naming it.
+    await run.helperReads(8, [fileName(8, FILES - 1)]);
+    await run.edit(8, 30);
+    const changed = await run.tick(8);
+    assert.match(String(changed.refused?.message), new RegExp(`“Part 9: p8”: 1 of ${FILES} file\\(s\\) not read in full: \`src/p8/f30\\.js\``, "u"), label);
+    events.newChangeRefused = work(changed);
+    // A commit removes part 10's unread file: its tick goes through with no read. Part 9's file moved since the counts
+    // the record keeps (a refused tick keeps none), so it is worked out again too.
+    assert.match(String((await run.tick(9)).refused?.message), /“Part 10: p9”: 1 of 37 file\(s\) not read in full: `src\/p9\/f36\.js`/u, label);
+    run.commitRemoval(9, FILES - 1);
+    const committed = await run.tick(9);
+    assert.equal(committed.refused, null, `${label}: the removed file needs no read`);
+    events.commit = work(committed);
+    // The view after them shows each part as a count of every part afresh does.
+    const after = await run.view();
+    assert.deepEqual(after.status.parts.slice(6, 10).map((part) => [part.mark, part.readInFull]),
+      [[1, FILES], [1, FILES], [0, FILES - 1], [1, FILES]], label);
+    measured.set(size.parts, events);
+  });
+}
+
+test("a tick costs the same work at 15 parts as at 150: its part's files and those that moved, never a snapshot", () => {
+  assert.equal(measured.size, 2, "both sizes ran");
+  assert.deepEqual(measured.get(15), measured.get(150));
+  const events = measured.get(15);
+  for (const [name, parts] of [["tick", [6]], ["editRefused", [7]], ["reread", [7]], ["newChangeRefused", [8]], ["commit", [8, 9]]]) {
+    assert.deepEqual([events[name].parts, events[name].snapshots], [parts, 0], name);
+    assert.ok(events[name].asked <= 2 * FILES && events[name].hashed <= 2 * FILES, `${name}: ${JSON.stringify(events[name])}`);
+  }
+});

@@ -3033,23 +3033,32 @@ exactly as in the snapshot and was read in full, in the run's window, as it
 was before one of the session's own changes on the first-parent line from the
 snapshot back to where the run's own changes start changed it. The snapshot
 is `plan_review_commit` once the plan's Review and Deslop was sent; before
-that, a fresh one each time (`planOwnChanges`, `workingTreeSnapshot` in
-`afterPlanBase.js`: the working tree's files, tracked and untracked but not
-ignored, written through a temporary index (vibe64-execution's
-`writeGitWorktreeTree`, as a turn checkpoint is) and `commit-tree` on HEAD, or
-HEAD when that tree is HEAD's; it changes no ref, file or index entry and never
-takes the session's `index.lock`, so a pass's own `git commit` beside a tick
-still works, and a failure is an error, never a silent HEAD: 23 Dec 2026, `git
-stash create` took the lock and fell back to HEAD while the agent held it); and as the review completes the plan, one taken
-again and recorded (`retakePlanReviewCommit`, `sources.reviewedNow`), so the
-review's own edits count. A snapshot that can't be written (the checkpoint disk
-budget refuses the session's large untracked files, say) is never replaced by
-HEAD: `ownChangesOf` refuses the tick with `vibe64_deep_run_snapshot_unavailable`
+that, the working tree itself over HEAD (`planOwnChanges` in `afterPlanBase.js`
+answers HEAD with `working`), whose own change `uncommittedChanges` in
+`deepRunCoverage.js` reads for the asked files only, as a snapshot commit's
+would be (HEAD's files as they are now, and each untracked file Git does not
+ignore): HEAD's listing, one `hash-object` of the asked files and one
+`ls-files --others` of the untracked ones, writing nothing (23 Dec 2026, hot
+patch 2's stage timings: a snapshot of a working tree with ~1,300 changed files
+took 6 to 9 s at every plan read and tick, `git add -A` hashing each again).
+The review's snapshot (`rememberPlanReviewCommit`, `workingTreeSnapshot`: the
+working tree's files, tracked and untracked but not ignored, written through a
+temporary index (vibe64-execution's `writeGitWorktreeTree`, as a turn
+checkpoint is) and `commit-tree` on HEAD, or HEAD when that tree is HEAD's; it
+changes no ref, file or index entry and never takes the session's
+`index.lock`, so a pass's own `git commit` beside a tick still works, and a
+failure is an error, never a silent HEAD: 23 Dec 2026, `git stash create` took
+the lock and fell back to HEAD while the agent held it) is taken once as it is
+sent, and as the review completes the plan, again and recorded
+(`retakePlanReviewCommit`, `sources.reviewedNow`), so the review's own edits
+count. A snapshot that can't be written (the checkpoint disk budget refuses
+the session's large untracked files, say) is never replaced by HEAD:
+`ownChangesOf` refuses the complete with `vibe64_deep_run_snapshot_unavailable`
 and Git's reason ("Vibe64 could not take its snapshot of the session's working
-tree … Nothing changed."), the plan read's `deepRun` carries that reason as its
-`problem` with no part counts while the rest of the plan view stands, and the
-plan's Review and Deslop is still sent, with no snapshot recorded and a note
-(`snapshotNote` in `assistantRoutingRecords.js`) saying so and why. A file the
+tree … Nothing changed."), and the plan's Review and Deslop is still sent,
+with no snapshot recorded and a note (`snapshotNote` in
+`assistantRoutingRecords.js`) saying so and why; a plan read or tick before it
+takes none, so it counts whatever the budget. A file the
 session itself added on that line (untracked, or committed since its own
 changes started, with no change from outside) is its own at every version, so
 read coverage judges it with `at: null` (`anyVersionCoverage` in
@@ -3112,17 +3121,41 @@ actions accept nothing, and no route, action or assistant tool accepts a part;
 the plan viewer shows each acceptance ("Accepted by <name>: <reason>") with no
 button (22 Dec 2026). The agent's plan read
 and the viewer get each part's counts (files, read in full, missing) as
-`deepRun`. `deep-run.json` keeps the last counts beside their key
-(`countsKey`): the plan revision, the own-changes snapshot or HEAD
-(`planReviewKey`), `ownChangesFrom` and the session's saved commits, the read
-coverage's generation (`generation()` in `readCoverage.js`: each transcript's
-kind, size, change time and inode and the read log's, one stat each, read
-without parsing `index.json` or a transcript's lines, so it moves exactly when a
-query could find new reads), the engines it can't measure and the acceptances. Beside it the counts keep
-`readsKey`: the same state with read coverage's `readsStamp()` (how many reads the index ever took, the read log's
-briefs and the unmeasured engines) in the generation's place, asked only when the key misses, so a transcript that grew
-with no read in it, as the running turn's own does at every tool call, keeps the counts with no coverage query, snapshot
-or Git log (23 Dec 2026: every plan command of a Master pass worked them out again). A plan view works its counts out
+`deepRun`. `deep-run.json` keeps the last counts (`counts`, version 2, kept
+across restarts) beside what they were worked out from (`sourceState` in
+`deepRunCoverage.js`, read with one Git call, `rev-parse HEAD`, no file hashed
+and no coverage index parsed): the plan's text, HEAD, each of the run's files'
+stat (size, change times, inode, mode), the session's own changes as its record
+names them (`planReviewKey`, `ownChangesFrom` and the session's saved
+commits), the read coverage's generation (`generation()` in `readCoverage.js`:
+each transcript's kind, size, change time and inode and the read log's, one
+stat each, read without parsing `index.json` or a transcript's lines, so it
+moves exactly when a query could find new reads) and the reads stamp they saw
+(`readsStamp()`). While none of it moved, a view returns them as they are,
+each part's acceptance read from the record. Otherwise a view or tick works
+out again only the parts one of whose files moved (`keptParts`): its stat
+changed (an edit, a file newly changed, a removal), a commit since changed it
+(one `git diff --name-only` between the two HEADs), or reads came in for it
+(`readsSince` in `readCoverage.js`), so a transcript that grew with no read in
+it, as the running turn's own does at every tool call, moves no part; a tick
+also works out every part it raises. Every part is worked out again only when
+no kept count can hold: the session's own changes moved (the Review and
+Deslop's snapshot recorded, a Save, an Update), an earlier release's counts,
+or reads since that can't be told (the index dropped its oldest, a brief or an
+unmeasured engine changed). Such a view, once its count took 2 s, answers with
+the counts the record last kept, marked `refreshing: true`, and goes on
+counting (deepRunStatus's `early`, `countOrAnswer`); every view of that plan revision gets them until the count ends,
+and the next counts only what moved (23 Dec 2026, hot patch 2: with ~1,300
+uncommitted changes, every plan read and tick of a 150-part pass took 11 to
+26 s, its key a `git status` that hashes each changed file again (2.5 to 5
+s) and any edit anywhere recounting every part (6 to 14 s); after an editor
+restart a 152-part run over 5,673 files counted for 94 s and the views that
+joined it waited 40 to 55 s). A count over many files costs a few Git calls
+whatever their number: a run since a commit follows its ranges through one
+listing of its start commit and one `git diff` per 500 files (`lineMaps`), not
+two Git calls a file. `complete` still judges every part afresh, against a
+snapshot taken again (`retakePlanReviewCommit`): one `git add -A` of the
+working tree and one count of every part, once per plan. A plan view works its counts out
 outside the plan's lock (`readDeepRunStatus` in `assistantWorkPlan.js`: views of one plan revision share one count, and
 its record goes back under the lock only while the plan and the record are still the ones it counted from), so no plan
 read, write or outcome waits on them. A deep run's plan change (new, write, complete) passes its gate the same way
@@ -3133,22 +3166,22 @@ lock, its caller gave up at 15 s, and every plan read of the session timed out b
 `vibe64.agent_session_command.plan` with its operation, duration and outcome, never its text; one over 2 s logs it at
 warn with its `stages` (`planCommandStages.js`: the session, the wait for the plan's lock apart from the work under it,
 the source state, the gate, the deep run's sources, key, coverage index, snapshot and counts, the publish, and `other`),
-which never overlap and add up to its time. While the source is as the kept counts were worked out from (the key without
-the transcripts' places, `source`) and only reads came in, a view or tick works out again only the parts whose files
-those reads name (`readsSince` in `readCoverage.js`, `keptParts`), through the own-changes snapshot the counts kept;
-an edit or a commit still recounts every part. A coverage query holds the index only while it takes its reads from it,
+which never overlap and add up to its time. A coverage query holds the index only while it takes its reads from it,
 and reads and judges the source after, so a view asking only for new reads never waits behind a tick's query
 (`deepRunReadCounts.unit.test.js`; 23 Dec 2026, after hot patch 8d78ebf: with helpers reading, each first page of a
 150-part Master pass worked every part out again with a snapshot of the working tree, and plan reads took 3 s one moment
 and over 15 s the next). A plan read, tick
-or plan view whose key matches returns the kept counts with one `git status`
-per repository and no coverage query, so opening a plan costs the same at 50
+or plan view whose state holds returns the kept counts with one `git rev-parse`
+and no coverage query, so opening a plan costs the same at 50
 and 5,000 inventory files, reading `index.json` zero times and scanning no
-transcript (`deepRunStatusCache.unit.test.js`); `acceptDeepRunParts` stores the
-counts under the key it read them for, so a file edited meanwhile recomputes
-them next time; a tick still
-recomputes the parts it raises; `deep-run.json` is written only when the
-result changed; a record without the key is recomputed. Read coverage reads a
+transcript (`deepRunStatusCache.unit.test.js`); a view, a tick and a fresh
+process over a kept record cost the same at 15 parts as at 150 over 5,550
+files with ~1,300 uncommitted changes, one part's files for each edit, newly
+changed file, read or commit of it (`deepRunIncrementalCounts`,
+`deepRunIncrementalGate`, `deepRunCountsRestart` unit tests), and a view
+whose count of every part waits answers refreshing (`deepRunCountsRefreshing`);
+`acceptDeepRunParts` leaves the kept counts as they are (an acceptance changes
+no count); `deep-run.json` is written only when the result changed. Read coverage reads a
 file's content only when a read reached it, in the working tree as at a commit
 (`readSourceFile` seam).
 

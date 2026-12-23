@@ -1035,7 +1035,10 @@ function planProgressUpgradeChanges(files) {
  * and its counts are worked out outside it, so no plan read, write or outcome of the session waits on them (23 Dec 2026:
  * plan commands of a Master pass queued for minutes behind one view's coverage query, snapshot and Git log). Views of the
  * same plan revision share one count. The record goes back under the lock, only while the plan and the record are still
- * the ones it was worked out from: a write meanwhile keeps its own.
+ * the ones it was worked out from: a write meanwhile keeps its own. A count of every part past 2 s answers with the counts
+ * the record last kept, marked `refreshing`, and goes on (deepRunStatus's `early`): each view of that revision gets them
+ * until it ends, and the next counts only what moved (23 Dec 2026: views that joined a restarted editor's 94 s count
+ * waited 40 to 55 s for it).
  * @param {object} context
  * @param {() => Promise<import("./deepRunCoverage.js").DeepRunSources>} sources read only for a deep run
  * @param {{ stages?: typeof NO_STAGES }} [options] the plan command's stages: a view another command is counting is
@@ -1048,14 +1051,27 @@ async function readDeepRunStatus(context, sources, { stages = NO_STAGES } = {}) 
   const view = `${directory}\0${current.revision}`;
   return stages.time("deepRun", () => {
     if (!deepRunViews.has(view)) {
+      // A count that answered early goes on after the command that started it: it times nothing of that command's.
+      let timing = stages;
       const save = (write, read) => withWorkPlan(context, async () => {
         const now = await readWorkPlanUnlocked(context);
         if (now?.status !== "active" || now.revision !== current.revision) return;
         const record = await readRecord(directory).catch(() => undefined);
         if (record === undefined || (record && JSON.stringify(record)) !== read) return;
         await write();
-      }, stages);
-      deepRunViews.set(view, deepRunStatus(current, directory, sources, { save, stages }).finally(() => deepRunViews.delete(view)));
+      }, timing);
+      let answer;
+      const answered = new Promise((resolve) => {
+        answer = resolve;
+      });
+      const early = (status) => {
+        timing = NO_STAGES;
+        answer(status);
+      };
+      const counting = deepRunStatus(current, directory, sources, { save, stages, early }).finally(() => deepRunViews.delete(view));
+      // Once it answered early, no view waits on the count: a failure is left for the next view to count again.
+      counting.catch(() => {});
+      deepRunViews.set(view, Promise.race([counting, answered]));
     }
     return deepRunViews.get(view);
   });

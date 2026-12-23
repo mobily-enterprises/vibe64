@@ -94,9 +94,12 @@ async function deepRun(t, parts) {
     } });
   const sources = {
     sourceRoot: source, connectedRoots: [], transcripts: async () => transcripts, requestText: REQUEST,
-    reviewed: () => {
-      counted.snapshots += 1;
-      return planOwnChanges(session);
+    // A snapshot of the working tree, written as its own commit: own changes judged through the working tree itself
+    // (`working`) take none.
+    reviewed: async () => {
+      const own = await planOwnChanges(session);
+      if (!own.working) counted.snapshots += 1;
+      return own;
     },
     reviewKey: () => planReviewKey(session),
     ownChangesStart: () => planOwnChangesStart(session),
@@ -166,17 +169,18 @@ test("a plan view's kept counts follow a new helper's reads, a commit and an edi
   const helped = await run.view();
   assert.deepEqual(run.readInFull(helped.status).slice(0, 4), [FILES - 1, FILES - 1, FILES, FILES - 1]);
   assert.deepEqual([helped.queries, helped.asked, helped.snapshots], [1, FILES, 0]);
-  // A commit deletes part 4's unread file, which then needs no read: the source moved, so every part is counted again.
+  // A commit deletes part 4's unread file, which then needs no read: only part 4, whose file the commit changed, is
+  // counted again, with no snapshot of the working tree (23 Dec 2026, hot patch 2: any commit or edit counted every part
+  // again, after a snapshot).
   await rm(path.join(run.source, "src", "p3", "f19.js"));
   run.commit("Remove p3/f19.js");
   const committed = await run.view();
   assert.deepEqual(run.readInFull(committed.status).slice(0, 5), [FILES - 1, FILES - 1, FILES, FILES, FILES - 1]);
-  assert.equal(committed.snapshots, 1);
-  // A file read in full that changes, other than by the session's own changes, needs a read again: here the change
-  // lands with the snapshot unknown (the source moved), so it is judged afresh, and the session's own edit keeps it read.
+  assert.deepEqual([committed.queries, committed.asked, committed.snapshots], [1, FILES, 0]);
+  // The session's own edit of a file read in full keeps it read: only its part is counted again.
   await writeFile(path.join(run.source, "src", "p4", "f0.js"), "export const edited = true;\n");
   const edited = await run.view();
-  assert.equal(edited.snapshots, 1);
+  assert.deepEqual([edited.queries, edited.asked, edited.snapshots], [1, FILES, 0]);
   assert.equal(run.readInFull(edited.status)[4], FILES - 1, "the session's own edit keeps its file read");
   // Then reads come in again: only the part read is counted again, with the snapshot kept.
   await run.helperReads(5, "src/p5/f19.js");
