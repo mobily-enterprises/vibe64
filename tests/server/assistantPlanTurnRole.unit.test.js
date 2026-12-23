@@ -4,8 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { createAgentSessionCommandService } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import { manageWorkPlan, readWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { createPlanStages } from "../../packages/vibe64-terminals/src/server/planCommandStages.js";
 import { GENESIS_MASTER_PASS, GENESIS_PASSES } from "../fixtures/genesisPasses.js";
 import { coverItems } from "../fixtures/planItemCoverage.js";
 
@@ -17,7 +19,8 @@ const TICKED = PLAN.replace("- [ ] Save the supervisor", "- [x] Save the supervi
   .replace("- [ ] Prove", "- [~] Prove");
 const OTHER_PLAN = "# Contact threads\n\n- [ ] One thread per contact\n";
 
-async function planCommand(t, { connected = [], listPasses, logger = silentLogger } = {}) {
+// now: the service's clock; onRequestRead: called as the command reads the chat's routing request.
+async function planCommand(t, { connected = [], listPasses, logger = silentLogger, now, onRequestRead = () => {} } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-turn-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const sessionId = "test-session";
@@ -31,7 +34,10 @@ async function planCommand(t, { connected = [], listPasses, logger = silentLogge
   const copies = connected.length ? JSON.stringify(Object.fromEntries(connected.map((name) => [name, {
     repository: `example/${name}`, branch: "main", path: path.join(path.dirname(source), "connected", name), baseCommit: commit, canonicalCommit: commit
   }]))) : undefined;
-  const metadataValues = { assistant_routing_request: () => JSON.stringify(request), connected_copies: () => copies };
+  const metadataValues = { assistant_routing_request: () => {
+    onRequestRead();
+    return JSON.stringify(request);
+  }, connected_copies: () => copies };
   const store = { paths,
     readMetadataValue: async (_id, name) => metadataValues[name]?.(),
     writeMetadataValue: async () => {},
@@ -42,7 +48,7 @@ async function planCommand(t, { connected = [], listPasses, logger = silentLogge
     runInProjectContext: async (_slug, callback) => callback()
   }, publishSessionChanged: async () => {},
   startPlan: async () => ({ ok: true, state: "building", started: true }),
-  ...(listPasses ? { listPasses } : {}) });
+  ...(listPasses ? { listPasses } : {}), ...(now ? { now } : {}) });
   t.after(() => service.closeAllForSession(sessionId));
   await service.bindSession(sessionId, { wrapperHostDir: path.join(root, "commands") });
   await manageWorkPlan(context, { operation: "new", text: PLAN }, "senior");
@@ -223,4 +229,49 @@ test("each plan command logs one line as it ends: its operation, its time and it
     [["read", true, ""], ["write", false, "vibe64_work_plan_changed"]]);
   for (const { fields } of planLines) assert.ok(Number.isFinite(fields.durationMs) && fields.durationMs >= 0);
   assert.ok(!JSON.stringify(planLines).includes("Contact threads"), "the plan's text is never logged");
+});
+
+// 23 Dec 2026, after hot patch 8d78ebf: plan reads of Master passes still took 9 to 15 s, and their info lines never
+// reached the journal. A plan command over 2 s logs its line at warn, with each stage's time (`other`: what no stage
+// names), so they add up to the command's; a faster one logs its line as before.
+test("a plan command over 2 s logs at warn with its stages' times, which add up to its time; a faster one logs as before", async t => {
+  const lines = [];
+  const logger = { ...silentLogger, info: (fields, message) => lines.push({ level: "info", fields, message }),
+    warn: (fields, message) => lines.push({ level: "warn", fields, message }) };
+  let at = 0;
+  let step = 0;
+  // The clock moves only while the command reads the chat's routing request, before it takes the plan's lock.
+  const f = await planCommand(t, { logger, now: () => at, onRequestRead: () => { at += step; } });
+  f.turn({ mode: "senior", resolvedMode: "senior", reason: "implementation", stage: "implementation", workflow: true });
+  await f.plan({ operation: "read" });
+  step = 2500;
+  await f.plan({ operation: "read" });
+  const planLines = lines.filter((line) => line.fields.event === "vibe64.agent_session_command.plan");
+  assert.deepEqual(planLines.map(({ level, fields }) => [level, fields.operation, fields.ok, fields.durationMs]),
+    [["info", "read", true, 0], ["warn", "read", true, 2500]]);
+  assert.equal(planLines[0].fields.stages, undefined, "a fast command's line is as before");
+  const { stages } = planLines[1].fields;
+  assert.deepEqual(stages, { session: 2500, lock: 0, plan: 0, deepRun: 0, other: 0 });
+  assert.ok(!JSON.stringify(planLines).includes("Reporting tree"), "the plan's text is never logged");
+});
+
+// The stages never overlap: a stage's time inside another's is its own, and the plan's lock's wait is apart from the
+// work under it (`lock` and `plan`), as withWorkPlan times them.
+test("a plan command's stages time the wait for a lock apart from the work under it", async () => {
+  let at = 0;
+  const stages = createPlanStages(() => at);
+  const queue = createKeyedQueue();
+  const held = Promise.withResolvers();
+  const holding = queue.run("plan", () => held.promise);
+  const waiting = stages.time("lock", () => queue.run("plan", () => stages.time("plan", async () => { at += 30; })));
+  at += 400;
+  held.resolve();
+  await holding;
+  await waiting;
+  await stages.time("counts", async () => {
+    at += 5;
+    await stages.time("coverageIndex", async () => { at += 7; });
+    at += 3;
+  });
+  assert.deepEqual(stages.spent(), { lock: 400, plan: 30, counts: 8, coverageIndex: 7 });
 });

@@ -12,6 +12,7 @@ import { readThroughOf, refuseUnprovenAgentWrite } from "./assistantWorkPlanAgen
 import { DEEP_RUN_GATED, gatedPlanChange } from "./deepRunPlanGate.js";
 import { acceptDeepRunParts, deepRunStatus, readRecord, removeRecord, titleList, writeRecord } from "./deepRunCoverage.js";
 import { parseDeepRunPlan } from "./deepRunParts.js";
+import { NO_STAGES } from "./planCommandStages.js";
 import {
   PAGE_LIMIT, PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, readPlanFile, withPlanFileProblems, writePlan
 } from "./assistantWorkPlanFiles.js";
@@ -722,12 +723,13 @@ async function retireUnreferencedDocuments(context) {
   return skipped.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-async function withWorkPlan(context, operation) {
-  return workPlanLock.run(workPlanPath(context), operation);
+/** Runs `operation` under the plan's lock: `stages` times the wait for it (`lock`) apart from the work under it (`plan`). */
+async function withWorkPlan(context, operation, stages = NO_STAGES) {
+  return stages.time("lock", () => workPlanLock.run(workPlanPath(context), () => stages.time("plan", operation)));
 }
 
-function readWorkPlan(context) {
-  return withWorkPlan(context, () => readWorkPlanUnlocked(context));
+function readWorkPlan(context, stages = NO_STAGES) {
+  return withWorkPlan(context, () => readWorkPlanUnlocked(context), stages);
 }
 function readWorkPlanPage(context, options) {
   return withWorkPlan(context, () => readWorkPlanPageUnlocked(context, options));
@@ -793,25 +795,26 @@ const READ_ONLY_PLAN = "This turn can update checklist ticks, State and Checked 
  * @param {string} role a writer (PLAN_WRITERS), user (the person's archive and reopen), or another turn's (ticks and Progress)
  * @param {{ sourceState?: () => Promise<object | null>, agent?: boolean,
  *   deepRun?: () => Promise<import("./deepRunCoverage.js").DeepRunSources>, queuedProgress?: string,
- *   queuedOrigin?: { id: string, title: string, from: import("./workPlanQueue.js").QueueOrigin } | null }} [options]
+ *   queuedOrigin?: { id: string, title: string, from: import("./workPlanQueue.js").QueueOrigin } | null,
+ *   stages?: typeof NO_STAGES }} [options] stages: the plan command's, which time its lock's wait, its work and its gate
  */
 async function manageWorkPlan(context, input, role, options = {}) {
-  const { sourceState, deepRun = null } = options;
+  const { sourceState, deepRun = null, stages = NO_STAGES } = options;
   // Read before taking the plan's lock: Git's status of the source takes longer than the plan's own reads.
   const marking = Boolean(sourceState) && MARKING_OPERATIONS.includes(input.operation);
-  const source = marking ? await sourceState().catch(() => null) : null;
+  const source = marking ? await stages.time("sourceState", sourceState).catch(() => null) : null;
   const prepare = () => prepareWorkPlanChange(context, input, role, options);
   const publish = (prepared, deepRunRecord) =>
     publishWorkPlanChange(context, input, role, options, { ...prepared, deepRunRecord, marking, source });
   // A deep run's part is ticked only once Vibe64 proves its files were read in full, gated outside the plan's lock.
   if (deepRun && DEEP_RUN_GATED.includes(input.operation)) {
-    const lock = (operation) => withWorkPlan(context, operation);
-    return gatedPlanChange({ operation: input.operation, directory: planDirectory(context), sources: deepRun, lock, prepare, publish });
+    const lock = (operation) => withWorkPlan(context, operation, stages);
+    return gatedPlanChange({ operation: input.operation, directory: planDirectory(context), sources: deepRun, lock, prepare, publish, stages });
   }
   return withWorkPlan(context, async () => {
     const prepared = await prepare();
     return prepared.answer || publish(prepared, null);
-  });
+  }, stages);
 }
 
 /**
@@ -1035,23 +1038,27 @@ function planProgressUpgradeChanges(files) {
  * the ones it was worked out from: a write meanwhile keeps its own.
  * @param {object} context
  * @param {() => Promise<import("./deepRunCoverage.js").DeepRunSources>} sources read only for a deep run
+ * @param {{ stages?: typeof NO_STAGES }} [options] the plan command's stages: a view another command is counting is
+ *   waited on as `deepRun`
  */
-async function readDeepRunStatus(context, sources) {
-  const current = await readWorkPlan(context);
+async function readDeepRunStatus(context, sources, { stages = NO_STAGES } = {}) {
+  const current = await readWorkPlan(context, stages);
   if (current?.status !== "active") return null;
   const directory = planDirectory(context);
   const view = `${directory}\0${current.revision}`;
-  if (!deepRunViews.has(view)) {
-    const save = (write, read) => withWorkPlan(context, async () => {
-      const now = await readWorkPlanUnlocked(context);
-      if (now?.status !== "active" || now.revision !== current.revision) return;
-      const record = await readRecord(directory).catch(() => undefined);
-      if (record === undefined || (record && JSON.stringify(record)) !== read) return;
-      await write();
-    });
-    deepRunViews.set(view, deepRunStatus(current, directory, sources, { save }).finally(() => deepRunViews.delete(view)));
-  }
-  return deepRunViews.get(view);
+  return stages.time("deepRun", () => {
+    if (!deepRunViews.has(view)) {
+      const save = (write, read) => withWorkPlan(context, async () => {
+        const now = await readWorkPlanUnlocked(context);
+        if (now?.status !== "active" || now.revision !== current.revision) return;
+        const record = await readRecord(directory).catch(() => undefined);
+        if (record === undefined || (record && JSON.stringify(record)) !== read) return;
+        await write();
+      }, stages);
+      deepRunViews.set(view, deepRunStatus(current, directory, sources, { save, stages }).finally(() => deepRunViews.delete(view)));
+    }
+    return deepRunViews.get(view);
+  });
 }
 
 /**

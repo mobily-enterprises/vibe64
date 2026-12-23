@@ -155,6 +155,13 @@ function markerCursors(marker) {
 const unmeasuredEngines = (listing, index) => (listing.unmeasured || [])
   .filter((name) => !index.hooks.engines.some((engine) => ENGINE_NAMES[engine] === name));
 
+/**
+ * Where the reads a query counts stand (readsStamp): how many reads the index ever took, the briefs the read log gave
+ * and the engines it cannot measure.
+ */
+const stampOf = ({ index, listing }) =>
+  [index.appended, Object.keys(index.hookBriefs || {}).length, unmeasuredEngines(listing, index).join(",")].join("\0");
+
 // A file's name from the source's root, as queries name it.
 const nameOf = (sourceRoot, file) => path.relative(sourceRoot, file).split(path.sep).join("/");
 
@@ -455,13 +462,17 @@ function createReadCoverage({
    *   read there once, and a commit no such file needs costs nothing; `at: null` judges its files by their full reads of any
    *   version (anyVersionCoverage), for files the caller knows no one else changed
    */
-  function read({ files, at, since = null, agents = {}, versions = [] }) {
-    return indexQueue.run(stateDirectory, async () => {
-      if (!Array.isArray(files) || !files.length || files.some((file) => typeof file !== "string" || !file.trim())) {
-        throw coverageError("Name the files to check: paths or globs from the source's root.", "vibe64_read_coverage_files_required");
-      }
-      const target = await queryTarget(sourceRoot, at, git, readSourceFile);
-      const { window, test } = await windowTest(since);
+  async function read({ files, at, since = null, agents = {}, versions = [] }) {
+    if (!Array.isArray(files) || !files.length || files.some((file) => typeof file !== "string" || !file.trim())) {
+      throw coverageError("Name the files to check: paths or globs from the source's root.", "vibe64_read_coverage_files_required");
+    }
+    const target = await queryTarget(sourceRoot, at, git, readSourceFile);
+    const { window, test } = await windowTest(since);
+    const names = await queryFiles(target, files);
+    // The index is held only while its new reads are read in and the asked files' reads are taken from it; the files
+    // are read and judged after (23 Dec 2026, after hot patch 8d78ebf: a tick's query read thousands of source files
+    // holding it, and every plan view that only needed its new reads waited, past its caller's 15 s).
+    const { byFile, listing, unmeasured } = await indexQueue.run(stateDirectory, async () => {
       const { index, listing } = await refresh();
       // A hook's read names its agent; a transcript's read, its transcript's.
       const counted = (read) => {
@@ -471,7 +482,6 @@ function createReadCoverage({
         if (!kind || kind === "helper" && agents.briefIncludes && !String(brief).includes(agents.briefIncludes)) return false;
         return test(read, index);
       };
-      const names = await queryFiles(target, files);
       // The asked files' reads only, each read file named once.
       const asked = new Set(names);
       const nameByFile = new Map();
@@ -483,36 +493,37 @@ function createReadCoverage({
         if (!byFile.has(name)) byFile.set(name, []);
         byFile.get(name).push({ ...entry, agent: index.transcripts[entry.transcript]?.kind ?? entry.agent });
       }
-      await target.load(names.filter((name) => byFile.has(name)));
-      const covered = await Promise.all(names.map((name) => fileCoverage(target, name, byFile.get(name) || [])));
-      const unread = new Set(covered.filter((file) => file.exists && file.status !== "full").map((file) => file.path));
-      const judged = [];
-      for (const version of versions) {
-        const asked = version.files.filter((name) => unread.has(name) && byFile.has(name));
-        if (!asked.length) continue;
-        if (version.at === null) {
-          const found = await Promise.all(asked.map((name) => anyVersionCoverage(target, name, byFile.get(name))));
-          for (const file of found) if (file.status === "full") unread.delete(file.path);
-          judged.push({ at: null, files: found });
-          continue;
-        }
-        const there = await queryTarget(sourceRoot, version.at, git, readSourceFile);
-        await there.load(asked);
-        const found = await Promise.all(asked.map((name) => fileCoverage(there, name, byFile.get(name))));
-        for (const file of found) if (file.status === "full") unread.delete(file.path);
-        judged.push({ at: there.at, files: found });
-      }
-      const count = (status) => covered.filter((file) => file.status === status).length;
-      return {
-        at: target.at,
-        since: window,
-        unmeasured: unmeasuredEngines(listing, index),
-        transcripts: { main: listing.main.length, helpers: listing.helpers.length },
-        counts: { files: covered.length, full: count("full"), partial: count("partial"), none: count("none") },
-        files: covered,
-        ...(versions.length ? { versions: judged } : {})
-      };
+      return { byFile, listing, unmeasured: unmeasuredEngines(listing, index) };
     });
+    await target.load(names.filter((name) => byFile.has(name)));
+    const covered = await Promise.all(names.map((name) => fileCoverage(target, name, byFile.get(name) || [])));
+    const unread = new Set(covered.filter((file) => file.exists && file.status !== "full").map((file) => file.path));
+    const judged = [];
+    for (const version of versions) {
+      const asked = version.files.filter((name) => unread.has(name) && byFile.has(name));
+      if (!asked.length) continue;
+      if (version.at === null) {
+        const found = await Promise.all(asked.map((name) => anyVersionCoverage(target, name, byFile.get(name))));
+        for (const file of found) if (file.status === "full") unread.delete(file.path);
+        judged.push({ at: null, files: found });
+        continue;
+      }
+      const there = await queryTarget(sourceRoot, version.at, git, readSourceFile);
+      await there.load(asked);
+      const found = await Promise.all(asked.map((name) => fileCoverage(there, name, byFile.get(name))));
+      for (const file of found) if (file.status === "full") unread.delete(file.path);
+      judged.push({ at: there.at, files: found });
+    }
+    const count = (status) => covered.filter((file) => file.status === status).length;
+    return {
+      at: target.at,
+      since: window,
+      unmeasured,
+      transcripts: { main: listing.main.length, helpers: listing.helpers.length },
+      counts: { files: covered.length, full: count("full"), partial: count("partial"), none: count("none") },
+      files: covered,
+      ...(versions.length ? { versions: judged } : {})
+    };
   }
 
   /**
@@ -543,9 +554,29 @@ function createReadCoverage({
    * @returns {Promise<string>}
    */
   function readsStamp() {
+    return indexQueue.run(stateDirectory, async () => stampOf(await refresh()));
+  }
+
+  /**
+   * The files the reads since a reads stamp (readsStamp's) name, from the source's root, after reading what is new into
+   * the index, with the stamp now (`reads`): a query's counts of any other file are as they were at that stamp, so
+   * deepRunCoverage.js works out again only the parts those files are in. null where that can't be told: a stamp from
+   * no reads, the index no longer holding every read since (it dropped its oldest), or a brief the read log gave or an
+   * engine Vibe64 cannot measure changing which earlier reads count.
+   * @param {string} stamp
+   * @returns {Promise<{ reads: string, files: string[] } | null>}
+   */
+  function readsSince(stamp) {
     return indexQueue.run(stateDirectory, async () => {
       const { index, listing } = await refresh();
-      return [index.appended, Object.keys(index.hookBriefs || {}).length, unmeasuredEngines(listing, index).join(",")].join("\0");
+      const now = stampOf({ index, listing });
+      const [from, ...rest] = String(stamp).split("\0");
+      const count = index.appended - Number(from);
+      if (!/^\d+$/u.test(from) || rest.join("\0") !== now.split("\0").slice(1).join("\0") || count < 0 || count > index.reads.length) {
+        return null;
+      }
+      const files = new Set(index.reads.slice(index.reads.length - count).map((entry) => nameOf(sourceRoot, entry.file)));
+      return { reads: now, files: [...files] };
     });
   }
 
@@ -558,7 +589,8 @@ function createReadCoverage({
     read,
     mark,
     generation,
-    readsStamp
+    readsStamp,
+    readsSince
   });
 }
 

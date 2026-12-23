@@ -87,6 +87,7 @@ import { runningMasterPass } from "./masterPassRecord.js";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { requestIsOpen } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { sessionSourceState } from "./planSourceChanges.js";
+import { createPlanStages } from "./planCommandStages.js";
 import { commandLineFailure } from "./commandFailure.js";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
 import { NO_CHECK_RUNNER, checkPlanItem, refuseStaleChecks } from "./planItemChecks.js";
@@ -246,29 +247,41 @@ function logCommandFinished(logger, sessionId, result, startedAtMs) {
   }, "Vibe64 agent session command finished.");
 }
 
+// A plan command slower than this logs at warn, with its stages' times (loggedPlanCommand).
+const SLOW_PLAN_COMMAND_MS = 2000;
+
 /**
  * `vibe64-helper plan`'s end in the operational log: its operation, how long it took and how it ended (ok, or the
  * refusal's code), one line per command, never the plan's text (23 Dec 2026: a Master pass's plan reads timed out for
- * minutes, and the editor's log showed nothing of where they waited).
+ * minutes, and the editor's log showed nothing of where they waited). A command over 2 s logs at warn, with each
+ * stage's time (planCommandStages.js) and `other`, what no stage names (23 Dec 2026, after hot patch 8d78ebf: plan
+ * reads still took 9 to 15 s, and their info lines never reached the journal).
+ * @param {(sessionId: string, input: object, stages: ReturnType<typeof createPlanStages>) => Promise<object>} run
+ * @param {() => number} now
  */
-async function loggedPlanCommand(logger, sessionId, input, run) {
-  const startedAtMs = Date.now();
+async function loggedPlanCommand(logger, sessionId, input, run, now) {
+  const startedAtMs = now();
+  const stages = createPlanStages(now);
   let code = "";
   try {
-    return await run(sessionId, input);
+    return await run(sessionId, input, stages);
   } catch (error) {
     code = toText(error?.code) || "vibe64_agent_plan_command_failed";
     throw error;
   } finally {
-    logOperationalEvent(logger, "info", {
+    const durationMs = now() - startedAtMs;
+    const slow = durationMs > SLOW_PLAN_COMMAND_MS;
+    const spent = slow ? stages.spent() : null;
+    logOperationalEvent(logger, slow ? "warn" : "info", {
       code,
       component: "vibe64.agent_session_command",
-      durationMs: Date.now() - startedAtMs,
+      durationMs,
       event: "vibe64.agent_session_command.plan",
       ok: !code,
       operation: toText(input?.operation),
-      sessionId
-    }, "Vibe64 agent plan command finished.");
+      sessionId,
+      ...(spent ? { stages: { ...spent, other: durationMs - Object.values(spent).reduce((sum, ms) => sum + ms, 0) } } : {})
+    }, slow ? "Vibe64 agent plan command finished slowly." : "Vibe64 agent plan command finished.");
   }
 }
 
@@ -675,11 +688,14 @@ function createAgentSessionCommandService({
     }));
   }
 
-  const managePlan = (sessionId, input) => loggedPlanCommand(logger, sessionId, input, runPlanCommand);
+  const managePlan = (sessionId, input) => loggedPlanCommand(logger, sessionId, input, runPlanCommand, now);
 
-  async function runPlanCommand(sessionId, input) {
+  async function runPlanCommand(sessionId, input, stages) {
+    const startedAtMs = now();
     return runInSessionProject(sessionId, async ({ binding, store, descriptor }) => {
-      const request = JSON.parse(await store.readMetadataValue(sessionId, "assistant_routing_request") || "null");
+      // The session's binding, store and records, then the chat's request.
+      stages.add("session", now() - startedAtMs);
+      const request = JSON.parse(await stages.time("session", () => store.readMetadataValue(sessionId, "assistant_routing_request")) || "null");
       const { operation, ...fields } = input;
       if (operation === "outcome") {
         refuseUnreadFields(fields, OUTCOME_FIELDS);
@@ -734,7 +750,7 @@ function createAgentSessionCommandService({
       try {
         // The AI's change records the session's source as it is now: the plan view counts the files changed since.
         result = await manageWorkPlan(context, replacesCompleted ? { ...input, archiveCurrent: true } : input, role, {
-          sourceState: () => sessionSourceState(store, sessionId, descriptor), agent: true, deepRun
+          sourceState: () => sessionSourceState(store, sessionId, descriptor), agent: true, deepRun, stages
         });
       } catch (error) {
         // A turn whose role only ticks hears which turn it is and how the person gets the change.
@@ -752,12 +768,14 @@ function createAgentSessionCommandService({
         ? await startPassPlan({ startPlan, logger }, sessionId, request)
         : null;
       if (input.operation === "reopen") await rememberAfterPlanBase(store, { ...descriptor, sessionId }, { onlyWhenUnset: true });
-      if (!["read", "history"].includes(input.operation)) await publishSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice || "" } });
+      if (!["read", "history"].includes(input.operation)) {
+        await stages.time("publish", () => publishSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice || "" } }));
+      }
       // An archive or a replacement drops the plan's state: the session list reads it again.
-      if (dropsPlanState(input)) await publishSessionChanged(sessionId, { reason: PLAN_STATE_CHANGED });
+      if (dropsPlanState(input)) await stages.time("publish", () => publishSessionChanged(sessionId, { reason: PLAN_STATE_CHANGED }));
       // A read's first page carries the deep run's counts, computed by Vibe64.
       if (input.operation === "read" && !input.archiveId && !(Number(input.offset) > 0) && result.available) {
-        result.deepRun = await readDeepRunStatus(context, deepRun);
+        result.deepRun = await readDeepRunStatus(context, deepRun, { stages });
       }
       return {
         ok: true,

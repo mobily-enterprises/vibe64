@@ -4,6 +4,7 @@
 // that nothing the gate judged moved and publish (23 Dec 2026: a Master pass's tick gated for minutes under the lock,
 // its caller gave up at 15 s, and every plan read of the session timed out behind it).
 import { gateDeepRunChange, readRecord } from "./deepRunCoverage.js";
+import { NO_STAGES } from "./planCommandStages.js";
 
 // The changes a deep run's gate judges, and how many times a change whose gate inputs moved is gated again outside the
 // lock before its last attempt gates under it, as every change did before.
@@ -18,12 +19,13 @@ const MOVED = Symbol("the deep run's gate inputs moved");
 const judgedRecord = (directory) => readRecord(directory)
   .then((record) => JSON.stringify(record && { ...record, counts: undefined }), () => undefined);
 
-const gateInput = (operation, prepared, directory, sources) => ({
+const gateInput = (operation, prepared, directory, sources, stages) => ({
   operation,
   current: operation === "new" ? null : prepared.current,
   nextText: prepared.next,
   directory,
-  sources
+  sources,
+  stages
 });
 
 /**
@@ -34,9 +36,11 @@ const gateInput = (operation, prepared, directory, sources) => ({
  * @param {{ operation: string, directory: string, sources: () => Promise<object>,
  *   lock: <T>(operation: () => Promise<T>) => Promise<T>,
  *   prepare: () => Promise<{ answer?: object, current?: object | null, next?: string }>,
- *   publish: (prepared: object, record: object | null) => Promise<object> }} change
+ *   publish: (prepared: object, record: object | null) => Promise<object>,
+ *   stages?: typeof NO_STAGES }} change stages: the plan command's, which time each gate as `gate`
  */
-async function gatedPlanChange({ operation, directory, sources, lock, prepare, publish }) {
+async function gatedPlanChange({ operation, directory, sources, lock, prepare, publish, stages = NO_STAGES }) {
+  const gate = (prepared, gateSources) => stages.time("gate", () => gateDeepRunChange(gateInput(operation, prepared, directory, gateSources, stages)));
   for (let attempt = 1; attempt < GATE_ATTEMPTS; attempt += 1) {
     const judged = await lock(async () => {
       const prepared = await prepare();
@@ -52,7 +56,7 @@ async function gatedPlanChange({ operation, directory, sources, lock, prepare, p
       };
       return { ...loaded, keepReviewed };
     };
-    const record = await gateDeepRunChange(gateInput(operation, judged, directory, deferred));
+    const record = await gate(judged, deferred);
     const result = await lock(async () => {
       const prepared = await prepare();
       if (prepared.answer) return prepared.answer;
@@ -67,7 +71,7 @@ async function gatedPlanChange({ operation, directory, sources, lock, prepare, p
   return lock(async () => {
     const prepared = await prepare();
     if (prepared.answer) return prepared.answer;
-    return publish(prepared, await gateDeepRunChange(gateInput(operation, prepared, directory, sources)));
+    return publish(prepared, await gate(prepared, sources));
   });
 }
 

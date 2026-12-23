@@ -3110,7 +3110,22 @@ with no read in it, as the running turn's own does at every tool call, keeps the
 or Git log (23 Dec 2026: every plan command of a Master pass worked them out again). A plan view works its counts out
 outside the plan's lock (`readDeepRunStatus` in `assistantWorkPlan.js`: views of one plan revision share one count, and
 its record goes back under the lock only while the plan and the record are still the ones it counted from), so no plan
-read, write or outcome waits on them. A plan read, tick
+read, write or outcome waits on them. A deep run's plan change (new, write, complete) passes its gate the same way
+(`gatedPlanChange` in `deepRunPlanGate.js`): checked and read under the lock, gated outside it, then checked again and
+published under it only while the plan, the change and the record are the ones the gate judged, otherwise gated again,
+its last attempt under the lock as before; a refusal changes nothing (23 Dec 2026: a tick gated for minutes under the
+lock, its caller gave up at 15 s, and every plan read of the session timed out behind it). Each agent plan command logs
+`vibe64.agent_session_command.plan` with its operation, duration and outcome, never its text; one over 2 s logs it at
+warn with its `stages` (`planCommandStages.js`: the session, the wait for the plan's lock apart from the work under it,
+the source state, the gate, the deep run's sources, key, coverage index, snapshot and counts, the publish, and `other`),
+which never overlap and add up to its time. While the source is as the kept counts were worked out from (the key without
+the transcripts' places, `source`) and only reads came in, a view or tick works out again only the parts whose files
+those reads name (`readsSince` in `readCoverage.js`, `keptParts`), through the own-changes snapshot the counts kept;
+an edit or a commit still recounts every part. A coverage query holds the index only while it takes its reads from it,
+and reads and judges the source after, so a view asking only for new reads never waits behind a tick's query
+(`deepRunReadCounts.unit.test.js`; 23 Dec 2026, after hot patch 8d78ebf: with helpers reading, each first page of a
+150-part Master pass worked every part out again with a snapshot of the working tree, and plan reads took 3 s one moment
+and over 15 s the next). A plan read, tick
 or plan view whose key matches returns the kept counts with one `git status`
 per repository and no coverage query, so opening a plan costs the same at 50
 and 5,000 inventory files, reading `index.json` zero times and scanning no
@@ -3627,7 +3642,9 @@ session's own source as that entry's run of no files on the tree, and once every
 entry the Stack declares has passed on that tree records the project's full test
 suite as passed (`recordFullTestSuitePass`); one entry's pass is not the suite's
 ([host contract](../../../docs/host-check-runner-contract.md)). Delivery also records where the turn's
-transcripts end (`turnShellRuns.start`, `wholeSuiteRuns.js`); a report during
+transcripts end (`turnShellRuns.start`, `wholeSuiteRuns.js`), and each later look reads only what each transcript
+gained since the one before, so a plan outcome costs what the turn wrote since, not its transcripts whole
+(`planCommandTranscriptReads.unit.test.js`, at 15 and 150 helpers); a report during
 Implementation whose turn ran the whole suite in the shell (`runsWholeSuite`: the
 Stack's Verification argv, or a known runner given no files of its own, read
 after `cd`, environment words and `timeout`) is refused once, naming the command
