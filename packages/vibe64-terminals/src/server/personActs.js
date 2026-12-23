@@ -1,8 +1,9 @@
 import { parseNumberedQuestionPrompt } from "@jskit-ai/assistant-core/shared/conversation";
-import { latestAssistantQuestionsAwaitingUserReply } from "@local/vibe64-runtime/shared/conversationQuestions";
+import { assistantReplyAsksPerson, latestAssistantQuestionsAwaitingUserReply } from "@local/vibe64-runtime/shared/conversationQuestions";
 import { personTyped } from "@local/vibe64-core/server/actionContext";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
-import { answerAcceptsParts, isAcceptQuestion, numberedAnswers, saysYes } from "./deepRunCoverage.js";
+import { answerAcceptsParts, answerMayAccept, isAcceptQuestion, numberedAnswers, saysYes } from "./deepRunCoverage.js";
+import { automaticTurn } from "./assistantRoutingRequests.js";
 import { messageWithMainChatNote } from "./mainChatNote.js";
 
 // The acts only the person does (the owner, 22 Dec 2026): Save the session's work (unless the person's own
@@ -88,6 +89,51 @@ function personActsAnswered(asking, answer) {
   });
 }
 
+// How far back, in turns with a user message, a person's answer looks for the accept question it answers.
+const ACCEPT_QUESTION_TURNS = 10;
+
+/**
+ * The AI's latest accept question (isAcceptQuestion) since the person's own latest message, or "": Vibe64's own messages
+ * (a plan's next turn, a note: automaticTurn) and the AI's later words keep it, a newer question of the AI's that asks
+ * something else, or the person's own message (a steer of Vibe64's turn included), ends it.
+ * @param {object[]} turns the conversation's tail, oldest first
+ */
+function acceptQuestionSincePerson(turns) {
+  for (const turn of [...turns].reverse()) {
+    const messages = turn?.messages?.length ? turn.messages : [turn?.user && { ...turn.user, role: "user" },
+      ...(turn?.commentary || []).map((entry) => ({ ...entry, role: "commentary" })), turn?.assistant && { ...turn.assistant, role: "assistant" }]
+      .filter(Boolean);
+    // An automatic turn's own message, its first, is Vibe64's; a later one in it is the person's steer.
+    const vibe64s = automaticTurn(turn) ? messages.find((message) => message.role === "user") : null;
+    for (const message of [...messages].reverse()) {
+      const text = String(message?.text || "").trim();
+      if (!text || message === vibe64s) continue;
+      if (message.role === "user") return "";
+      if (!["assistant", "commentary"].includes(message.role) || !assistantReplyAsksPerson(text)) continue;
+      return (parseNumberedQuestionPrompt(text).questions || []).some((question) => isAcceptQuestion(question.label)) ? text : "";
+    }
+  }
+  return "";
+}
+
+/**
+ * The AI's question the person's own message answers: its open question set (latestAssistantQuestionsAwaitingUserReply),
+ * else, for a message that may accept a deep run's part (answerMayAccept), its accept question since the person's own
+ * latest message (acceptQuestionSincePerson). 23 Dec 2026, production: a deep run's turn ended asking `[1] Accept
+ * “Part …” as it is?`, the plan went on at once with Vibe64's own "Continue implementation.", and the person's answer,
+ * a steer or the option picked in the composer while the AI worked, read no open question (Vibe64's message and the
+ * AI's later words followed it), so it accepted nothing and said nothing. Only the person accepts a part, so their
+ * answer counts however it arrives; every other act's question still closes at the AI's next words.
+ * @param {{ readConversationTail: Function }} store
+ * @param {string} sessionId
+ * @param {string} answer the person's own message
+ */
+async function questionAnswered(store, sessionId, answer) {
+  const accepts = answerMayAccept(answer);
+  const tail = await store.readConversationTail(sessionId, { userLimit: accepts ? ACCEPT_QUESTION_TURNS : 1 });
+  return latestAssistantQuestionsAwaitingUserReply(tail) || (accepts ? acceptQuestionSincePerson(tail) : "");
+}
+
 /**
  * The Save act, as the person: the session's work as Save inspects it, saved to where Save would save it, the same
  * Save as the Save button's. Answers what happened, in the person's words.
@@ -116,9 +162,13 @@ async function saveAsPerson(executeAction, sessionId, context) {
  * @returns {Promise<(string | { acceptedNoPart: string })[]>} what each act did, and why a yes accepted no part
  */
 async function personActsFromAnswer({ assistantContext, executeAction, acceptParts }, sessionId, input, options, personContext) {
-  if (!personTyped(personContext)) return [];
+  // A message not the person's own does nothing; its own words meaning to accept a part are told so (acceptParts),
+  // and nothing else of it is read.
+  if (!personTyped(personContext)) {
+    return answerAcceptsParts("", input.message) ? acceptParts(sessionId, input, { ...options, notThePerson: true }) : [];
+  }
   const context = await assistantContext.assistantSessionOptions(sessionId, options);
-  const asking = latestAssistantQuestionsAwaitingUserReply(await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 }));
+  const asking = await questionAnswered(context.runtime.store, sessionId, input.message);
   const answered = asking ? personActsAnswered(asking, input.message) : [];
   // Every part the message accepts is read from it at once (acceptParts): an accept question's yes, the person's own
   // words naming parts with no question before it, or a yes meant for an accept question that matched none, which says why.
@@ -186,4 +236,6 @@ function sendWithPersonActs({ assistant, assistantContext, actions, agentConvers
   return answeringPersonActs(assistant, actsFromAnswer, logger);
 }
 
-export { answeringPersonActs, sendWithPersonActs, PERSON_ACTS, personActQuestion, personActsAnswered, personActsFromAnswer };
+export {
+  answeringPersonActs, sendWithPersonActs, PERSON_ACTS, personActQuestion, personActsAnswered, personActsFromAnswer, questionAnswered
+};

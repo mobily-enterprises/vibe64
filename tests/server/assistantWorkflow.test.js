@@ -502,6 +502,33 @@ for (const decision of ["continue", "handoff"]) test(`a final question stops the
   assert.equal(await waitingKind(f), "question");
 });
 
+// 23 Dec 2026, production: a deep run's turn ended asking the person to accept a part, reported continue, and the plan
+// started its next turn at once ("Continue implementation."), so every answer of the person's arrived mid-turn.
+const ACCEPT_ASKED = "Part 121 is read.\n\n[1] Accept “Part 122: V1/, the legacy mirror: the old app’s pages” as it is? " +
+  "Its pages are a copy of the old app’s.\nPossible answers:\n- Yes, accept V1/ as it is\n- No, read it in full";
+test("a continue turn whose final reply asks the person to accept a part waits for them; one without a question goes on", async t => {
+  const f = await fixture(t); await execute(f);
+  await report(f, "continue"); askPerson(f, [{ role: "assistant", text: ACCEPT_ASKED }]);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(f.sends.length, 1, "no next turn starts before the person answers");
+  assert.deepEqual([await runState(f), await waitingKind(f)], ["waiting", "question"]);
+  const g = await fixture(t); await execute(g);
+  await finish(g, "continue");
+  assert.equal(g.sends.length, 2, "the plan's next turn, as reported");
+  assert.equal(await runState(g), "working");
+});
+
+// Claude Code saves a message's words as commentary when a tool call ends it: a turn that wrote its question, then
+// reported continue in the same message and said nothing more, ended asking, with no reply after it.
+test("a continue turn whose last words ask the person, saved as commentary before its report's tool call, waits for them", async t => {
+  const f = await fixture(t); await execute(f);
+  await report(f, "continue");
+  askPerson(f, [{ role: "user", text: "Execute the plan" }, { role: "commentary", text: ACCEPT_ASKED }, { role: "thinking", text: "Outcome reported." }]);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(f.sends.length, 1, "no next turn starts before the person answers");
+  assert.deepEqual([await runState(f), await waitingKind(f)], ["waiting", "question"]);
+});
+
 // The AI asks, reports its outcome and closes with one short line; the questions it wrote before that tool call are
 // saved as commentary. Any later words end a question (the owner, 22 Dec 2026, superseding 96b12af22, which kept it
 // open past a short closing line): the turn goes on as it reported, and the plan never waits on the question.
@@ -904,7 +931,7 @@ test("Deslop typed in Main chat runs as a request of its own, never a plan, and 
 // How a turn is told to end: a turn of any level implementing a plan says the
 // work continues after it, since its Review and Deslop follows; every other
 // workflow turn ends normally.
-const CONTINUES = "When you report continue or handoff, this piece of work continues automatically after your turn: end your final reply with what you changed and what you verified, and don't use it to ask the person to try, publish or deploy the work or to offer next steps.";
+const CONTINUES = "When you report continue or handoff, this piece of work continues automatically after your turn, unless your final reply ends with numbered questions for the person, which wait for their answer: end your final reply with what you changed and what you verified, and don't use it to ask the person to try, publish or deploy the work or to offer next steps.";
 // Either way, the turn records the commit message every Save uses.
 const SAVE_MESSAGE = " Whenever you finish a piece of work, and before `vibe64-helper session save`, record its commit message with `vibe64-helper session save-message` (the message on stdin) after your last edit, covering all the work since the last Save: the next Save, the person's included, commits it word for word in this session's repository and each connected one only while their files are as they were when you recorded it, and, when none is recorded, it carries the messages of the commits you made yourself. Its subject says what changed; for a fix its body gives `Symptom:` (the exact error text, word for word), `Cause:`, `Class:` (what else could fail the same way, and what was checked) and `Guard:` when a check now catches it.";
 const SAVE_ON = "Vibe64 saves this work automatically once it is finished, after the plan's Review and Deslop. Before then, save each finished and checked stage of a plan, or a finished piece of work, yourself with `vibe64-helper session save`, never mid-edit, running `vibe64-helper session update` first when session status says this session is behind; once it has saved, tell the other sessions you are working with, so they update before building on the old code. After your complete reply, say what you saved or that the work will be saved automatically, as a note that never replaces the reply, since the person reads only your final response; never ask the person to press Save." + SAVE_MESSAGE;

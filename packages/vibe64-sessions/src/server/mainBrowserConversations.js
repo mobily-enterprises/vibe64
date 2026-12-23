@@ -3,6 +3,7 @@ import { createSchema } from "@jskit-ai/kernel/shared/validators";
 import { conversationTransportSchema } from "./conversationTransportSchema.js";
 import { mainConversationRequestContext } from "./mainConversationAuthority.js";
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
+import { personTyped } from "@local/vibe64-core/server/actionContext";
 import { ACTION_READ_CANONICAL_AGENT_GOAL, ACTION_UPDATE_CANONICAL_AGENT_GOAL } from "@local/vibe64-terminals/server/actions";
 import {
   ACTION_INTERRUPT_AGENT_TURN,
@@ -81,6 +82,12 @@ function createMainBrowserConversations({ actions, inspectHeldMessage, terminals
     // Never retain an action contributor's cached authority for a later read,
     // subscription publication or mutation.
     const requestContext = mainConversationRequestContext(context);
+    // The person's own message typed in the tab goes on as their request (personTyped: channel api, never Colleague's
+    // or an MCP client's), so the acts only they do read it (sessionMessages.js sendMainChatMessage, personActs.js).
+    // 23 Dec 2026, production: the retained context's internal channel reached the send, so no message typed in the
+    // tab (a reply, a held send, a steer) ever did one: the owner's yes to a deep run's accept question, three times,
+    // accepted nothing and said nothing.
+    const sendContext = personTyped(context) ? { ...requestContext, channel: "api" } : requestContext;
     const grant = await actions.execute({ actionId: ACTION_READ_CONVERSATION_CONTEXT, input: accessTarget, context: requestContext });
     const actorId = grant.actor.id;
 
@@ -104,9 +111,9 @@ function createMainBrowserConversations({ actions, inspectHeldMessage, terminals
         : terminals.openBrowserConversation(target.sessionId, options))));
     }
 
-    async function execute(actionId, input = {}) {
+    async function execute(actionId, input = {}, actionContext = requestContext) {
       await currentAccess();
-      return actions.execute({ actionId, input: { ...input, ...target }, context: requestContext });
+      return actions.execute({ actionId, input: { ...input, ...target }, context: actionContext });
     }
 
     async function read(query = {}) {
@@ -127,7 +134,7 @@ function createMainBrowserConversations({ actions, inspectHeldMessage, terminals
         // steering keeps its finished-turn rejection and fallback.
         ...(input.steer === true ? { submissionKind: "steer" } : {}),
         ...(Object.hasOwn(input, "attachmentIds") ? { attachmentIds: input.attachmentIds } : {})
-      }));
+      }, sendContext));
     }
 
     async function cancel() {

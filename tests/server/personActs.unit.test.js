@@ -151,12 +151,30 @@ async function deepRun(t, { plan = DEEP_PLAN } = {}) {
   }
   execFileSync("git", ["init", "-q", source]);
   let asking = "";
+  // The conversation's turns, oldest first, when a test gives them (tail); else one turn whose reply is `asking`.
+  let turns = null;
+  // What the chat shows of Vibe64's own notices (writeConversationSystemMessage).
+  const chat = [];
   const context = {
     session: { sessionId, metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: source } },
     runtime: { store: {
       paths: () => ({ sessionRoot: path.join(root, sessionId), conversationsRoot: path.join(root, sessionId, "conversations") }),
-      readConversationTail: async () => [{ user: { messageId: "m-0", text: DEEP_REQUEST }, assistant: { messageId: "a-0", text: asking },
-        messages: [{ role: "user", messageId: "m-0", text: DEEP_REQUEST }, { role: "assistant", messageId: "a-0", text: asking }] }]
+      readConversationTail: async (_id, { userLimit = 2 } = {}) => {
+        if (!turns) return [{ user: { messageId: "m-0", text: DEEP_REQUEST }, assistant: { messageId: "a-0", text: asking },
+          messages: [{ role: "user", messageId: "m-0", text: DEEP_REQUEST }, { role: "assistant", messageId: "a-0", text: asking }] }];
+        // As the store reads it: back from the newest turn to the userLimit-th with a user message.
+        let users = 0;
+        const read = [];
+        for (const turn of [...turns].reverse()) {
+          read.unshift(turn);
+          if (turn.user && ++users >= userLimit) break;
+        }
+        return read;
+      },
+      writeConversationSystemMessage: async (_id, notice) => {
+        chat.push(notice.text);
+        return { turnId: `system-${chat.length}`, messages: [{ role: "system", text: notice.text }] };
+      }
     } }
   };
   const sources = { sourceRoot: source, connectedRoots: [], requestText: DEEP_REQUEST,
@@ -175,9 +193,11 @@ async function deepRun(t, { plan = DEEP_PLAN } = {}) {
   const send = answeringPersonActs({ sendAgentMessage: async (_id, input) => sent.push(input) },
     (id, input, options, personContext) => personActsFromAnswer(owners, id, input, options, personContext), silentLogger);
   return {
-    context, notices, sent,
+    context, notices, sent, chat, sources,
     ask: (text) => { asking = text; },
-    answer: (message) => send(sessionId, { messageId: `m-${sent.length + 1}`, message }, { personContext: PERSON, vibe64User: { preferredName: "Ada" } }),
+    tail: (given) => { turns = given; },
+    answer: (message, input = {}) => send(sessionId, { messageId: `m-${sent.length + 1}`, message, ...input },
+      { personContext: PERSON, vibe64User: { preferredName: "Ada" } }),
     accepted: async () => (await readDeepRunStatus(context, async () => sources)).parts.map((part) => part.accepted?.by || null)
   };
 }
@@ -266,4 +286,77 @@ test("a yes to an untitled “Accept … as it is?” question outside a deep ru
   await none.answer("Yes");
   assert.equal(none.sent.at(-1).message, "Yes", "no plan");
   assert.deepEqual(none.notices, []);
+});
+
+// 23 Dec 2026, production (two sessions): a deep run's turn ended asking `[1] Accept “Part …” as it is?`, the plan went on
+// at once with Vibe64's own "Continue implementation.", and the person's answer arrived while the AI worked: as a steer,
+// or the option picked in the composer, which steers too. Their answer read no question, since Vibe64's own message
+// and the AI's later words came after it, so nothing was accepted and nothing said so; the AI's tick stayed refused.
+const MIRROR = "Part 122: V1/, the legacy mirror: the old app’s pages";
+const MIRROR_PLAN = [`# Review`, "", `Deep run: ${DEEP_REQUEST}`, "", "- [ ] Part 1: server", "  Files: `src/server.js`",
+  `- [ ] ${MIRROR}`, "  Files: `src/client.js`", "- [ ] Part 3: docs", "  Files: `README.md`", ""].join("\n");
+const MIRROR_ASKED = `Part 1 is read.\n\n[1] Accept “${MIRROR}” as it is? Its pages are a copy of the old app’s.\n` +
+  "Possible answers:\n- Yes, accept V1/ as it is\n- No, read it in full";
+/** The turn that asked, then Vibe64's own next turn of the plan, in which the AI works on (its words after the question). */
+const askedThenWentOn = (asked) => [
+  { user: { messageId: "m-0", text: DEEP_REQUEST }, assistant: { messageId: "a-0", text: asked },
+    messages: [{ role: "user", messageId: "m-0", text: DEEP_REQUEST }, { role: "assistant", messageId: "a-0", text: asked }] },
+  { user: { messageId: "f-1", text: "Continue implementation." }, metadata: { assistantRouting: { parentMessageId: "m-0" } },
+    messages: [{ role: "user", messageId: "f-1", text: "Continue implementation." },
+      { role: "commentary", messageId: "c-1", text: "Reading Part 123 next." }] }
+];
+
+test("the person's answer to the accept question counts while the AI works on: a steer, or the option picked in the composer", async (t) => {
+  const f = await deepRun(t, { plan: MIRROR_PLAN });
+  f.tail(askedThenWentOn(MIRROR_ASKED));
+  // The composer's picked option, with the person's added context, sent as a steer of the running turn.
+  await f.answer("[1] Yes, accept V1/ as it is\n\nIt is only kept for reference.", { submissionKind: "steer" });
+  assert.deepEqual(await f.accepted(), [null, "Ada", null]);
+  assert.match(f.sent.at(-1).message, /^\[Vibe64: the person's answer did this: Accepted “Part 122: V1\/, the legacy mirror: the old app’s pages” as it is\.\]/u);
+  assert.equal(f.sent.at(-1).submissionKind, "steer", "it still steers the running turn");
+  assert.deepEqual(f.chat, [], "an acceptance that went through shows only on the plan");
+});
+
+test("a later message of the person's own closes the accept question: an answer after it accepts nothing", async (t) => {
+  const f = await deepRun(t, { plan: MIRROR_PLAN });
+  const [asked, wentOn] = askedThenWentOn(MIRROR_ASKED);
+  // The person's own steer of Vibe64's turn, after the question: their next "Yes" is no answer to it.
+  f.tail([asked, { ...wentOn, messages: [...wentOn.messages, { role: "user", messageId: "s-1", text: "How far is it?" }] }]);
+  await f.answer("[1] Yes", { submissionKind: "steer" });
+  assert.deepEqual(await f.accepted(), [null, null, null]);
+  assert.equal(f.sent.at(-1).message, "[1] Yes");
+  // Nor is a message that is not the person's own (Colleague's), whatever it says.
+  f.tail(askedThenWentOn(MIRROR_ASKED));
+  await f.answer("[1] Yes, accept V1/ as it is", { submissionKind: "steer", turnMetadata: { source: "orchestrator" } });
+  assert.deepEqual(await f.accepted(), [null, null, null]);
+  // It is told so, and the chat says so, where the person reads it.
+  const refused = "only the person's own message, typed in the chat, accepts a part as it is, and this one is not theirs";
+  assert.equal(f.chat.at(-1), `This message accepted no part: ${refused}.`);
+  assert.equal(f.sent.at(-1).message, `[Vibe64: your answer accepted no part: ${refused}.]\n\n[1] Yes, accept V1/ as it is`);
+});
+
+test("the person's own words accept the part while the AI works on, the part's title typed with straight quotes", async (t) => {
+  const f = await deepRun(t, { plan: MIRROR_PLAN });
+  f.tail(askedThenWentOn(MIRROR_ASKED));
+  await f.answer("accept \"Part 122: V1/, the legacy mirror: the old app's pages\" as it is, it is the old app kept for reference",
+    { submissionKind: "steer" });
+  assert.deepEqual(await f.accepted(), [null, "Ada", null]);
+  assert.match((await readWorkPlan(f.context)).progressText, /Reason: it is the old app kept for reference/u);
+});
+
+test("an acceptance that fails says so in the chat, where the person reads it, and tells the AI it accepted nothing", async (t) => {
+  const f = await deepRun(t, { plan: MIRROR_PLAN });
+  f.tail(askedThenWentOn(MIRROR_ASKED));
+  // The acceptance itself fails: the session's source can't be read for the part's files.
+  f.context.session = { ...f.context.session, metadata: {} };
+  await f.answer("[1] Yes, accept V1/ as it is", { submissionKind: "steer" });
+  assert.equal(f.chat.length, 1);
+  assert.match(f.chat[0], /^Your answer accepted no part: “Part 122: V1\/, the legacy mirror: the old app’s pages” was not accepted: ./u);
+  assert.match(f.sent.at(-1).message, /^\[Vibe64: your answer accepted no part: “Part 122: V1\/, the legacy mirror: the old app’s pages” was not accepted: ./u);
+  assert.equal(f.notices.at(-1), f.chat[0], "the plan's notice says the same");
+  // A yes that matched no part says so in the chat too.
+  const g = await deepRun(t);
+  g.ask("[1] Accept “Part 9: nothing” as it is? Generated.");
+  await g.answer("Yes");
+  assert.deepEqual(g.chat, ["Your answer accepted no part: no part of the plan is titled “Part 9: nothing”."]);
 });

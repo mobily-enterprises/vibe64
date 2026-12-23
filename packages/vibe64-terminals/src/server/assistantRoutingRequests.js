@@ -414,6 +414,7 @@ function withSelection(context, selection) {
 
 export {
   ASSISTANT_ROUTING_REQUEST_SCHEMA,
+  automaticTurn,
   CANCELLED_KEY,
   CONVERSATION_BUSY,
   MAX_CANCELLED_MESSAGES,

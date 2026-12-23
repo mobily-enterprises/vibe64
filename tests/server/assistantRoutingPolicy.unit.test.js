@@ -426,7 +426,7 @@ test("workflow instructions say what happens with saving, as the chat's Automati
 });
 
 test("every level implementing a plan is told the work continues, since the plan's Review and Deslop follows; every other turn ends normally", () => {
-  const continues = "When you report continue or handoff, this piece of work continues automatically after your turn: end your final reply with what you changed and what you verified, and don't use it to ask the person to try, publish or deploy the work or to offer next steps.";
+  const continues = "When you report continue or handoff, this piece of work continues automatically after your turn, unless your final reply ends with numbered questions for the person, which wait for their answer: end your final reply with what you changed and what you verified, and don't use it to ask the person to try, publish or deploy the work or to offer next steps.";
   const save = (autoSave) => autoSave ? SAVE_ON : SAVE_OFF;
   for (const mode of ["auto", "senior", "junior", "custom"]) for (const resolvedMode of ["junior", "senior"]) for (const planInvolved of [true, false]) {
     for (const autoSave of [true, false]) {

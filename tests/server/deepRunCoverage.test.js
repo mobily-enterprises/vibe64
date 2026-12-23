@@ -419,6 +419,19 @@ test("the person's own yes accepts the part with their name and reason, busy AI 
   assert.equal(typeof conversations.acceptSessionDeepRunPart, "undefined", "no operation of its own accepts a part");
 });
 
+// 23 Dec 2026, production: a part's title is matched as the person reads it, so the AI's typography in its question
+// (’ or ', “ ” or straight quotes, a `code` span or none, spacing) never makes a yes accept nothing.
+test("a part's title in the question matches the plan's whatever its quotes, apostrophes, code spans and spacing", () => {
+  const plan = deepPlan(REQUEST, ["- [ ] Part 1: server", "  Files: `src/server/`",
+    "- [ ] Part 122: `V1/`, the legacy mirror: the old app’s pages", "  Files: `src/client/`"]);
+  for (const asked of ["Part 122: V1/, the legacy mirror: the old app’s pages", "Part 122: V1/, the legacy mirror: the old app's pages",
+    "Part 122: `V1/`,  the legacy mirror: the old app’s pages"]) {
+    assert.deepEqual(partsAcceptedByAnswer(`[1] Accept “${asked}” as it is? A copy of the old app.\nPossible answers:\n- Yes, accept V1/ as it is\n- No`,
+      "[1] Yes, accept V1/ as it is\n\nOnly kept for reference.", plan), [{ item: 1, reason: "accept V1/ as it is" }], asked);
+  }
+  assert.deepEqual(partsAcceptedByAnswer("[1] Accept “Part 122: V2/, the legacy mirror” as it is?", "Yes", plan), [], "another title");
+});
+
 // 23 Dec 2026 (the owner): one accept question may list several parts, and their acceptance is one coverage query over
 // only those parts' files, one Progress section and one publish, never a whole-inventory query per part.
 const THREE_PARTS = deepPlan(REQUEST, ["- [ ] Part 1: server", "  Files: `src/server/`", "- [ ] Part 2: client", "  Files: `src/client/`",

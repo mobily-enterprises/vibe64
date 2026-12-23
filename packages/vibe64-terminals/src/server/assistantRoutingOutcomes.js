@@ -8,7 +8,9 @@ import {
   assistantRoutingOutcomeNotice,
   assistantRunsPlanReview
 } from "@local/vibe64-runtime/shared/assistantRouting";
-import { assistantReplyAsksPerson, latestAssistantQuestionsAwaitingUserReply } from "@local/vibe64-runtime/shared/conversationQuestions";
+import {
+  assistantReplyAsksPerson, assistantWordsSincePerson, latestAssistantQuestionsAwaitingUserReply
+} from "@local/vibe64-runtime/shared/conversationQuestions";
 import {
   QUEUED_START_STAGE,
   read,
@@ -275,10 +277,14 @@ async function movePastQuestion(records, context, state, plan) {
 
 /**
  * Whether the AI's latest words ask the person something (latestAssistantQuestionsAwaitingUserReply): a question counts
- * only while nothing the AI wrote follows it (the owner, 22 Dec 2026).
+ * only while nothing the AI wrote follows it (the owner, 22 Dec 2026). At a turn's end its last words count too when
+ * they are commentary: Claude Code saves a message's words so when a tool call ends it, and a turn that asked, then
+ * reported continue in the same message and wrote nothing more, ended asking with no reply after its question
+ * (23 Dec 2026, production: a deep run's accept question, and the plan's next turn started at once).
  * @param {object | object[]} conversation the tail since the person's latest message
  */
-const questionAtEnd = (conversation) => assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(conversation));
+const questionAtEnd = (conversation) => assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(conversation) ||
+  assistantWordsSincePerson(conversation).at(-1) || "");
 
 /**
  * At the end of a turn whose numbered question ended its request (askedIn), in the same turn its engine started again:

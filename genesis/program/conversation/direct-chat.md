@@ -3096,28 +3096,50 @@ to the AI's numbered question the refusal tells it to ask (`[N] Accept
 as they are? “<title>”, “<title>” <why>`), or by their own message naming
 parts with no question needed (`accept “A” and “B” as they are`, their reason
 after): before the person's message is routed, `acceptPartsFromAnswer`
-(serviceAgentConversations.js) reads the AI's open question, the one the
-chat's answer fields offer (`latestAssistantQuestionsAwaitingUserReply`), and
-the message (`acceptanceByAnswer` in deepRunCoverage.js: `[N] Yes …` or `[N]
-Accept …`, the whole message for a single question), and records every part
+(serviceAgentConversations.js) reads the AI's question the message answers
+(`questionAnswered` in personActs.js: the open one the chat's answer fields
+offer, `latestAssistantQuestionsAwaitingUserReply`, else, for a message that
+may accept, the AI's latest accept question since the person's own latest
+message, through Vibe64's own messages such as a plan's next turn
+(`automaticTurn`) and the AI's later words, ended by a newer question of the
+AI's about anything else or by the person's own message), so the answer counts
+however it arrives: a reply, a steer, or the option picked in the composer
+while the AI works (23 Dec 2026: a deep run's turn asked, the plan went on at
+once with "Continue implementation.", and every answer of the person's arrived
+mid-turn and accepted nothing). It reads the message (`acceptanceByAnswer` in
+deepRunCoverage.js: `[N] Yes …` or `[N] Accept …`, the whole message for a
+single question; titles matched as read, `titleAsRead`, whatever their quotes,
+apostrophes, code spans and spacing), and records every part
 it accepts at once with the person's name and reason (their words after the
 yes, else the AI's why) in the run's record and in one Progress section under
 "Accepted as is", with one publish (`acceptDeepRunPartAsIs`,
 `acceptDeepRunParts`: one coverage query over only those parts' files), whether
-the AI is busy or not. A listed part with nothing unread is refused by name
+the AI is busy or not; a plan the AI changed between the read and the
+acceptance is read again, up to three times. A listed part with nothing unread is refused by name
 (vibe64_deep_run_part_read when every one is) while the others are accepted,
 and a listed title no part has is named in the notice. A yes meant for an
 accept question that accepted no part (a title no part has, no active plan, a
 plan that is no deep run, several questions answered without `[N]`, and, only
 while a deep run is the plan, a question that named no part by title or the
-person's own words that named no part) says why
-in a note of its own, `[Vibe64: your answer accepted no part: <why>.]`
-(`personActs.js`, `acceptedNoPart`). Outside a deep run an untitled "Accept …
+person's own words that named no part), and an acceptance that failed
+(“<title>” was not accepted: <why>), says why to the AI in a note of its own,
+`[Vibe64: your answer accepted no part: <why>.]` (`personActs.js`,
+`acceptedNoPart`), and to the person in the chat, as Vibe64's own entry, and in
+the plan's notice: "Your answer accepted no part: <why>." (23 Dec 2026: such a
+failure reached only the plan's notice). Outside a deep run an untitled "Accept …
 as it is?" question (“Accept the new artwork as it is?”) is about anything
 else, so its yes, like such own words, is just the person's yes and gets no
 note (`acceptanceByAnswer`'s `untitled` and `ownMeant`). A
 message from Colleague, another session or a lesson, Check delivery and plan
 actions accept nothing, and no route, action or assistant tool accepts a part;
+where such a message means to accept (its own words, or a yes to the open
+accept question), the AI's note and the chat say that only the person's own
+typed message accepts a part. The tab's composer sends as the person's own
+request: the Main conversation's send keeps the channel the person's request
+came on (mainBrowserConversations.js `sendContext`, `personTyped`), since its
+retained context is internal, which reached the send and did no act for any
+message typed in the tab (23 Dec 2026: the owner's yes, three times, accepted
+nothing and said nothing);
 the plan viewer shows each acceptance ("Accepted by <name>: <reason>") with no
 button (22 Dec 2026). The agent's plan read
 and the viewer get each part's counts (files, read in full, missing) as
@@ -4170,7 +4192,9 @@ person's Resume carries it on"). (2) A turn ends reporting
 `continue`, `handoff` or a review's completion (`endOfTurn` in
 `assistantRoutingOutcomes.js`): while the plan is on Vibe64 goes on (the next
 turn, the Review and Deslop, the final check); while it is off the request ends
-(`status: "complete"`) and nothing starts, the phase left as it is. The same
+(`status: "complete"`) and nothing starts, the phase left as it is. A turn
+whose last words ask the person waits for their answer instead, whatever it
+reported (`questionAtEnd`). The same
 gate guards the handoff to the Review and Deslop, the review's completion to
 the check, a final check's automatic fix and report turn, and what a check
 owes at a turn's end (`owedAtTurnEnd`).
@@ -4208,7 +4232,7 @@ between that turn's deliveries, is refused unsent ("The plan's final check is
 running: send your message again once it ends.").
 
 Building is the plan's implementation turns, each AI `continue` starting the
-next with no step limit, then its Review and Deslop: once the implementing turn
+next with no step limit (unless its last words ask the person), then its Review and Deslop: once the implementing turn
 reports the plan finished (every item built), one Senior turn reviews and
 deslops its changes, proves each item and completes the plan
 (`startPlanReview`); where it can't start by itself (no automatic steps, a
@@ -5561,7 +5585,13 @@ the owner, 22 Dec 2026, "Any later words end it", superseding the short closing
 line kept by 96b12af22). Nothing is offered while that reply is being written.
 A workflow turn that ends with such questions waits for the person's answer
 (`awaitingAnswer`), reading the same questions from the saved tail since the
-person's latest message.
+person's latest message, whatever outcome it reported (a `continue` that asks
+waits too). At a turn's end its last words count even as commentary
+(assistantRoutingOutcomes.js `questionAtEnd`): Claude Code saves a message's
+words so when a tool call ends it, and a turn that asked, reported `continue`
+in the same message and wrote nothing more ended asking with no reply after its
+question, so the plan's next turn started at once (23 Dec 2026, a deep run's
+accept question).
 The person's next message is a new request (in Auto, Router picks its model), except where a
 turn of the plan asked: the question makes the plan wait (`question`,
 "Waiting for you: the AI asked you something"), and while the plan is on the

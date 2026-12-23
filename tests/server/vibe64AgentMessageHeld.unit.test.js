@@ -10,7 +10,7 @@ import http from "node:http";
 import test from "node:test";
 import Fastify from "fastify";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
-import { createVibe64ActionPolicy, registerVibe64ActionContext } from "@local/vibe64-core/server/actionContext";
+import { createVibe64ActionPolicy, personTyped, registerVibe64ActionContext } from "@local/vibe64-core/server/actionContext";
 import { createSessionActions } from "../../packages/vibe64-sessions/src/server/sessionActions.js";
 import { registerRoutes } from "../../packages/vibe64-sessions/src/server/registerRoutes.js";
 import { mainConversationId } from "../../packages/vibe64-sessions/src/shared/conversationIdentity.js";
@@ -125,6 +125,16 @@ async function listen({ actions, service }, { apiBase, apiRouteBase, projectCont
     });
     return conversation.inspectDelivery({ messageId: request.params.messageId });
   });
+  // The Main conversation's send, as the assistant route's send reaches it from the tab's composer (a picked option, a
+  // typed reply, or a steer while the AI works), in the person's own request: channel api, as its route runs it.
+  server.post("/converse", async (request) => {
+    const conversation = await service.browserConversations.open({
+      id: conversationId,
+      // Colleague's in-app tools mark their context; such a send is never the person's own.
+      context: { channel: "api", surface: "app", requestMeta: { request }, ...(request.query.colleague ? { colleague: { autonomous: false } } : {}) }
+    });
+    return conversation.send(request.body);
+  });
   await server.listen({ host: "127.0.0.1", port: 0 });
   const { port } = server.server.address();
 
@@ -150,6 +160,7 @@ async function listen({ actions, service }, { apiBase, apiRouteBase, projectCont
   return {
     close: () => server.close(),
     inspect: (messageId) => post(`/inspect/${messageId}`, {}),
+    converse: (body, query = "") => post(`/converse${query}`, body),
     send: (body) => post(`${apiBase}/vibe64/sessions/${SESSION_ID}/agent-message`, body)
   };
 }
@@ -438,4 +449,39 @@ test("a held message whose attachment is gone reports it not sent, saying to att
     release.resolve();
     await held.close();
   }
+});
+
+// 23 Dec 2026, production: the owner's yes to a deep run's accept question, typed in the tab three times (the option
+// picked mid-turn, the option sent held at a turn's start while the plan waited for them, their own words), accepted
+// nothing and said nothing: the tab's send reached the acts only the person does without the person's context, so none
+// of them ever ran for a message typed in the tab.
+test("a message typed in the tab carries the person's own context to their acts: a reply, a held send and a steer", async () => {
+  await withRouteProject(async (project) => {
+    const world = messageWorld();
+    const server = await listen(world, project);
+    try {
+      // Held: sent at a turn's start while the workspace is prepared, delivered once it ends.
+      const held = await within(server.converse({ messageId: "message_tab_accept_held", text: "[1] Yes, accept V1/ as it is" }),
+        ANSWER_WAIT_MS, "the held send did not answer");
+      assert.equal(held.body.ok, true, JSON.stringify(held.body));
+      world.finishPreparation();
+      await eventually(() => world.delivered.length === 1, "the held message was not delivered");
+      await server.converse({ messageId: "message_tab_accept_reply", text: "accept “Part 122: V1/” as it is, kept for reference" });
+      await server.converse({ messageId: "message_tab_accept_steer", text: "[1] Yes, accept V1/ as it is\n\nOnly kept for reference.",
+        steer: true });
+      await eventually(() => world.delivered.length === 3, "the reply and the steer were not delivered");
+      assert.deepEqual(world.delivered.map(({ input }) => [input.messageId, input.submissionKind || "send"]), [
+        ["message_tab_accept_held", "send"], ["message_tab_accept_reply", "send"], ["message_tab_accept_steer", "steer"]]);
+      for (const { input, options } of world.delivered) {
+        assert.equal(personTyped(options.personContext), true, `${input.messageId}: the person's own typed message`);
+      }
+      // The same send in a context of Colleague's carries none.
+      await server.converse({ messageId: "message_colleague_accept", text: "[1] Yes, accept V1/ as it is" }, "?colleague=1");
+      await eventually(() => world.delivered.length === 4, "Colleague's message was not delivered");
+      assert.equal(world.delivered[3].options.personContext, undefined, "not the person's own: no person's context");
+    } finally {
+      world.finishPreparation();
+      await server.close();
+    }
+  });
 });

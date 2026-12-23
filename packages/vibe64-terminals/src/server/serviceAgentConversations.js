@@ -3,9 +3,10 @@ import { nativeConversationBindings } from "./nativeConversationRetirement.js";
 import {
   PLAN_STATE_CHANGED, acceptDeepRunPartAsIs, manageWorkPlan, queueHead, readDeepRunStatus, readWorkPlan, readWorkPlanPage
 } from "./assistantWorkPlan.js";
-import { acceptanceByAnswer, answerMayAccept } from "./deepRunCoverage.js";
+import { acceptanceByAnswer, answerAcceptsParts, answerMayAccept, titleList } from "./deepRunCoverage.js";
+import { parseDeepRunPlan } from "./deepRunParts.js";
+import { questionAnswered } from "./personActs.js";
 import { fromAnotherSession, fromColleague } from "./assistantRoutingRequests.js";
-import { latestAssistantQuestionsAwaitingUserReply } from "@local/vibe64-runtime/shared/conversationQuestions";
 import { createServiceWorkPlanQueue } from "./serviceWorkPlanQueue.js";
 import { workPlanTitleInText } from "../shared/assistantWorkPlan.js";
 import { personName } from "./assistantRoutingPlanQueue.js";
@@ -39,16 +40,23 @@ import { sessionHasActiveAiTask } from "./temporaryConversationRules.js";
 // or Update hold for minutes; the hosted edge ends a request after about a minute. Thirty seconds leaves the upload
 // time to store its file and answer with the holder's worded, retryable refusal, which the composer sends again.
 const ATTACHMENT_UPLOAD_LOCK_WAIT_MS = 30_000;
+// How often a person's acceptance reads the plan again when the AI changed it meanwhile (acceptPartsFromAnswer).
+const ACCEPT_PLAN_TRIES = 3;
+// Why a message that is not the person's own (Colleague's, another session's, a lesson's, Vibe64's) accepts no part.
+const NOT_THE_PERSON = "only the person's own message, typed in the chat, accepts a part as it is, and this one is not theirs";
 
 /**
  * The person's own answer to the AI's numbered question asking to accept deep run parts as they are, the question the
  * chat's answer fields offer, or their own message naming parts (acceptanceByAnswer), is the acceptance (the owner, 22
  * Dec 2026: no button in the plan view, and a person's act is never blocked by the AI being busy): recorded with their
- * name and their reason (acceptDeepRunPartAsIs), every part at once, before their message goes to the AI. A message not
- * the person's own (Colleague's, another session's, a lesson's, a plan action or Check delivery) accepts nothing, nor
- * can any assistant tool. What it accepted, or why it couldn't, is the plan's notice, and what it answers
- * (personActs.js tells the AI); a yes that accepted no part answers `{ acceptedNoPart: <why> }`, which personActs.js
- * puts to the AI as its own note. The message goes on either way.
+ * name and their reason (acceptDeepRunPartAsIs), every part at once, before their message goes to the AI. It counts
+ * however it arrives, a reply, a steer or the option picked in the composer while the AI works (personActs.js
+ * questionAnswered). A message not the person's own (Colleague's, another session's, a lesson's, a plan action or Check
+ * delivery) accepts nothing, nor can any assistant tool. What it accepted is the plan's notice, and what it answers
+ * (personActs.js tells the AI); a yes that accepted no part, or an acceptance that failed, answers
+ * `{ acceptedNoPart: <why> }`, which personActs.js puts to the AI as its own note, and the chat shows it too, where the
+ * person reads it (23 Dec 2026, production: such a failure reached only the plan's notice, so the person never knew and
+ * the AI kept ticking the part). The message goes on either way.
  * @param {{ assistantContext: object, deepRunHomes: object, publishAgentSessionChanged: Function }} owners
  * @param {string} sessionId
  * @param {{ message?: string, turnMetadata?: { source?: string }, reviewAction?: string, planAction?: string }} input
@@ -56,30 +64,56 @@ const ATTACHMENT_UPLOAD_LOCK_WAIT_MS = 30_000;
  * @returns {Promise<(string | { acceptedNoPart: string })[]>} the acceptance's notice, or why it accepted no part
  */
 async function acceptPartsFromAnswer({ assistantContext, deepRunHomes, publishAgentSessionChanged }, sessionId, input, options = {}) {
-  if (fromColleague(input) || fromAnotherSession(input) || input.turnMetadata?.source || input.reviewAction || input.planAction ||
-    !answerMayAccept(input.message)) return [];
+  // Continue and the plan's Resume and Pause send no answer of the person's.
+  if (input.reviewAction || input.planAction || !answerMayAccept(input.message)) return [];
+  const notThePerson = options.notThePerson === true || fromColleague(input) || fromAnotherSession(input) || Boolean(input.turnMetadata?.source);
   const context = await assistantContext.assistantSessionOptions(sessionId, options);
-  const question = latestAssistantQuestionsAwaitingUserReply(await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 }));
-  const current = await readWorkPlan(context);
-  const { accepted, unmatched, why } = acceptanceByAnswer(question, input.message, current?.status === "active" ? current.text : null);
+  const question = notThePerson && answerAcceptsParts("", input.message) ? "" : await questionAnswered(context.runtime.store, sessionId, input.message);
   const publish = (notice) => publishAgentSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: notice } });
-  if (!accepted.length) {
-    if (!why) return [];
-    await publish(`Your answer accepted no part: ${why}.`);
-    return [{ acceptedNoPart: why }];
+  // Vibe64's own entry in the chat, where the person reads it. One that can't be written leaves the plan's notice and
+  // the AI's note, and the message goes on.
+  const showInChat = async (notice, payload = {}) => {
+    const turn = await Promise.resolve().then(() => context.runtime.store.writeConversationSystemMessage(sessionId, { text: notice }))
+      .catch(() => null);
+    if (!turn && !payload.planNotice) return;
+    await publishAgentSessionChanged(sessionId, { reason: "work-plan-changed",
+      payload: { ...payload, ...(turn ? { conversationLogPatch: { type: "upsert-turn", turn } } : {}) } });
+  };
+  // A message not the person's own accepts nothing, whatever it says: where it means to, the chat and the AI hear why.
+  if (notThePerson) {
+    if (!answerAcceptsParts(question, input.message)) return [];
+    await showInChat(`This message accepted no part: ${NOT_THE_PERSON}.`);
+    return [{ acceptedNoPart: NOT_THE_PERSON }];
   }
+  // Why the answer accepted no part: the plan's notice, and the chat's.
+  const acceptedNoPart = async (why) => {
+    const notice = `Your answer accepted no part: ${why}.`;
+    await showInChat(notice, { planNotice: notice });
+    return [{ acceptedNoPart: why }];
+  };
   const by = personName(currentProjectRequestContext()?.vibe64User || options.vibe64User);
   const sources = async () => deepRunSources(context.session, deepRunHomes, context.runtime.store.paths(sessionId));
-  let notice;
-  try {
-    const revisions = { expectedRevision: current.revision, expectedProgressRevision: current.progressRevision || "" };
-    notice = (await acceptDeepRunPartAsIs(context, { parts: accepted, ...revisions }, by, sources)).notice;
-  } catch (error) {
-    notice = `${accepted.length > 1 ? "The parts were" : "The part was"} not accepted: ${error.message}`;
+  // The plan as it is when the acceptance takes its lock: the AI working beside the answer may change it first (a tick,
+  // Progress), so a change between the read and the acceptance reads the plan again, a few times.
+  for (let tries = 1; ; tries += 1) {
+    const current = await readWorkPlan(context);
+    const { accepted, unmatched, why } = acceptanceByAnswer(question, input.message, current?.status === "active" ? current.text : null);
+    if (!accepted.length) return why ? acceptedNoPart(why) : [];
+    let notice;
+    try {
+      const revisions = { expectedRevision: current.revision, expectedProgressRevision: current.progressRevision || "" };
+      notice = (await acceptDeepRunPartAsIs(context, { parts: accepted, ...revisions }, by, sources)).notice;
+    } catch (error) {
+      if (error?.code === "vibe64_work_plan_changed" && tries < ACCEPT_PLAN_TRIES) continue;
+      const { parts } = parseDeepRunPlan(current.text);
+      const titles = titleList(accepted.map(({ item }) => parts.find((part) => part.item === item)?.title || `item ${item + 1}`));
+      const failed = String(error?.message || error).replace(/\.+$/u, "");
+      return acceptedNoPart(`${titles} ${accepted.length > 1 ? "were" : "was"} not accepted: ${failed}`);
+    }
+    if (unmatched.length) notice += ` No part of the plan is titled ${unmatched.map((title) => `“${title}”`).join(", ")}.`;
+    await publish(notice);
+    return [notice];
   }
-  if (unmatched.length) notice += ` No part of the plan is titled ${unmatched.map((title) => `“${title}”`).join(", ")}.`;
-  await publish(notice);
-  return [notice];
 }
 
 /** @typedef {import("./types.js").ServiceSessionAccess} ServiceSessionAccess */

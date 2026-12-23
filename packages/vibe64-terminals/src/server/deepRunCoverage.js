@@ -998,6 +998,15 @@ function askedTitles(label) {
 }
 
 /**
+ * A part's title as the person reads it, for matching the AI's question or the person's words to the plan: its quotes,
+ * apostrophes, code spans, emphasis and spacing aside (23 Dec 2026, production: a person's yes to an accept question
+ * accepted nothing; a title compared as typed also fails where the AI writes ’ and the plan ', or drops its `code` span).
+ * @param {string} title
+ */
+const titleAsRead = (title) => String(title || "").replace(/[`*]/gu, "").replace(/[‘’ʼ′]/gu, "'").replace(/[“”″]/gu, "\"")
+  .replace(/\s+/gu, " ").trim().toLowerCase();
+
+/**
  * What the person's own message accepts as it is, and why it accepted nothing it meant to: their answer to the AI's
  * open numbered question (the owner, 22 Dec 2026: no button in the plan view; the person's answer is the acceptance),
  * each question asked in ACCEPT_QUESTION_FORM or ACCEPT_LIST_FORM about parts of the plan by their titles, answered
@@ -1048,7 +1057,7 @@ function acceptanceByAnswer(asking, answer, planText) {
   const accepted = [];
   const unmatched = [];
   for (const { title, reason } of asked) {
-    const part = plan.parts.find((entry) => entry.title === title);
+    const part = plan.parts.find((entry) => titleAsRead(entry.title) === titleAsRead(title));
     if (!part) unmatched.push(title);
     else if (!accepted.some((entry) => entry.item === part.item)) accepted.push({ item: part.item, reason: reason.slice(0, 500) });
   }
