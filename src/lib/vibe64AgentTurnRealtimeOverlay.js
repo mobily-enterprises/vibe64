@@ -93,6 +93,14 @@ function sessionWithAgentTurnRealtimeOverlay(session = null, overlay = null) {
     return session;
   }
   const overlayAgentSession = normalizeObject(overlay.agentSession);
+  const overlayTurn = normalizeObject(overlayAgentSession.turn);
+  const turn = {
+    ...normalizeObject(session.agentSession?.turn),
+    ...overlayTurn,
+    active: overlay.active === true
+  };
+  // A turn's quiet stretch is the server's word in each turn it publishes: a turn without one has none (it ended).
+  if (Object.keys(overlayTurn).some((key) => key !== "active") && !("quietWait" in overlayTurn)) delete turn.quietWait;
   return {
     ...session,
     agentRuns: mergeAgentRunOverlay(session.agentRuns, normalizeObject(overlay.agentRun)),
@@ -103,11 +111,7 @@ function sessionWithAgentTurnRealtimeOverlay(session = null, overlay = null) {
         ...normalizeObject(session.agentSession?.thread),
         ...normalizeObject(overlayAgentSession.thread)
       },
-      turn: {
-        ...normalizeObject(session.agentSession?.turn),
-        ...normalizeObject(overlayAgentSession.turn),
-        active: overlay.active === true
-      }
+      turn
     },
     revision: overlay.revision
   };

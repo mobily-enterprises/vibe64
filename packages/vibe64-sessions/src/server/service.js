@@ -15,6 +15,7 @@ import { createSessionWorkOperations } from "./sessionWorkOperations.js";
 import { createSessionWorkRecovery } from "./sessionWorkRecovery.js";
 import { createSessionWorkspaceSetup } from "./sessionWorkspaceSetup.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
+import { sessionMasterPassRunning } from "@local/vibe64-terminals/server/sessionRecords";
 
 const LISTED_CONFLICTS = 5;
 
@@ -115,6 +116,7 @@ function createService({
   });
   const work = createSessionWork({
     logger,
+    masterPassRunning: sessionMasterPassRunning,
     project,
     publishSessionChanged,
     recovery,

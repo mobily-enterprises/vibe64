@@ -6,14 +6,16 @@
 // (a change inside them is sent once they pass). A Master pass needs no command: the first deep-run plan of a Master
 // pass request publishes the session's Master pass page (or brings the one it has up to date), once per request, and
 // the chat shows its link, with no AI step (deepRunPlanChanged). The page's headline progress is the session's plan, as
-// the plan bar reads it, and it says when each source it shows was last written.
+// the plan bar reads it, only while the plan's `Deep run:` request is the run going on now, and it says when each source
+// it shows was last written.
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { readFileBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
-import { readWorkPlanPage } from "./assistantWorkPlan.js";
+import { readWorkPlan, readWorkPlanPage } from "./assistantWorkPlan.js";
+import { parseDeepRunPlan } from "./deepRunParts.js";
 import { MASTER_PASS_TASK } from "./masterPassRecord.js";
 import { runGit } from "./sessionSourceCommands.js";
 
@@ -55,9 +57,9 @@ data. Once a page exists, Vibe64 also updates it after each change to a deep run
 A Master pass's page needs no command: Vibe64 publishes it when the Master pass starts and shows its link in the chat.`;
 
 /**
- * The page's data: Genesis's run status as it is, the session's plan's count (planCount), what the Master pass's ledger
- * and run log add when they say it (the step in words, the running pass's steps, each pass's fix count, when the ledger
- * was last written), and when it was read.
+ * The page's data: Genesis's run status as it is, the session's plan's count (planCount) while the plan is the run going
+ * on now's (isRunGoingOn), what the Master pass's ledger and run log add when they say it (the step in words, the
+ * running pass's steps, each pass's fix count, when the ledger was last written), and when it was read.
  * @param {object} status @param {Date} now
  * @param {{ nowStep?: string, passSteps?: object | null, fixCounts?: object | null, ledgerWrittenAt?: string,
  *   plan?: { built: number, items: number, updatedAt: string } | null }} [extras]
@@ -76,10 +78,40 @@ function passRunPageData(status, now, { nowStep = "", passSteps = null, fixCount
 
 /**
  * The session's current plan as the plan bar reads it (the plan's summary, `/work-plan?summary=true`): its step, with
- * its record, and when the AI last brought it up to date. @param {object} store @param {string} sessionId
+ * its record, and when the AI last brought it up to date; with the run its `Deep run:` line names (parseDeepRunPlan),
+ * read from the same revision of the plan, else no summary. @param {object} store @param {string} sessionId
  */
 async function sessionPlanSummary(store, sessionId) {
-  return (await readWorkPlanPage({ runtime: { store }, session: { sessionId } }, { summary: true })).current;
+  const context = { runtime: { store }, session: { sessionId } };
+  const plan = await readWorkPlan(context);
+  const summary = (await readWorkPlanPage(context, { summary: true })).current;
+  if (!plan || summary?.revision !== plan.revision) return null;
+  return { ...summary, deepRun: parseDeepRunPlan(plan.text) };
+}
+
+/**
+ * Whether a plan's `Deep run:` request is the run going on now, as the run status names it: its latest run (`step`),
+ * that pass's run still open, and the pass's title. The request names the pass (Genesis words a pass's run with its
+ * title, a whole-app run with the pass's own request, such as "Give the whole app its visual identity.", which holds
+ * it), and its scope is that run's: the whole app for a full run (any request that isn't one since a commit, as the
+ * identity pass's reads to parseDeepRunPlan as no scope), the changes since the commit a run since a commit or a
+ * catch-up starts from. Either Genesis wording reads ("deeply", "since base commit"); a finished or stopped run, or
+ * one between passes, runs nothing.
+ * @param {ReturnType<typeof parseDeepRunPlan> | undefined} deepRun the plan's run @param {object} status
+ */
+function isRunGoingOn(deepRun, status) {
+  const { request, scope } = deepRun || {};
+  if (!request || ["finished", "stopped"].includes(status?.state)) return false;
+  const step = status?.step;
+  const pass = Array.isArray(status?.passes) ? status.passes.find((entry) => entry?.id === step?.pass) : null;
+  const run = Array.isArray(pass?.runs) ? pass.runs.findLast((entry) => !entry?.endedAt) : null;
+  const title = typeof pass?.title === "string" ? pass.title.toLowerCase() : "";
+  if (!run || !title) return false;
+  const words = request.toLowerCase().replace(/ deeply(?=[.:])/gu, "");
+  if (scope?.kind !== "since") return run.kind === "full" && words.includes(title);
+  const from = String(typeof run.from === "string" ? run.from : run.from?.id || run.from?.short || "").toLowerCase();
+  return run.kind !== "full" && words.split(": the changes since ")[0] === title &&
+    Boolean(from) && (from.startsWith(scope.commit) || scope.commit.startsWith(from));
 }
 
 /**
@@ -236,8 +268,10 @@ function createPassRunPages({
     if (!pages) throw vibe64Error("Vibe64 pages are unavailable here.", "vibe64_passes_pages_unavailable");
     const status = await inspectRun({ projectRoot: sourceRoot, run });
     const master = run === "master-pass" ? await readMasterPassExtras(sourceRoot) : {};
-    // A plan that can't be read leaves the page without its count, never unsent.
-    const plan = planCount(await sessionPlanSummary(store, sessionId).catch(() => null));
+    // A plan that can't be read, or one of another run than the one going on now, leaves the page without its count,
+    // never unsent.
+    const summary = await sessionPlanSummary(store, sessionId).catch(() => null);
+    const plan = isRunGoingOn(summary?.deepRun, status) ? planCount(summary) : null;
     const data = encoded(passRunPageData(status, new Date(now()), { ...master, plan }));
     const by = await pageAuthor(store, sessionId);
     const readLayout = async (name) => ({ path: name, content: await readFile(new URL(name, LAYOUT_FOLDER)) });

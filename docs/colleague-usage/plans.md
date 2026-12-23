@@ -24,27 +24,61 @@ Senior confirms creation or updates after the plan helper has saved the result.
 Both direct Senior and Junior receive the plan format and command instructions.
 Both roles must read the full Plan, including its technical details, and Progress
 before implementing or reviewing. Collapsing details in the viewer does not hide
-them from the agent. The agent reads a long plan in pages, and Vibe64 refuses
-its rewrite of the whole Plan or Progress unless it read both to the last page,
-so a long Progress is never cut to the part one page returned. The agent writes
+them from the agent. The agent reads the whole plan in one call
+(`vibe64-helper plan read --all`), which writes Plan and Progress to two
+Markdown files of their own in the session's temporary folder and answers
+their paths with the revisions, so the agent reads each file in lines; or in
+pages of 20 KB (a page may be asked for up to the plan's size limit), each
+answer giving its revisions and where the next page starts before its text.
+What the agent's command prints stays short enough for the engine to show
+whole, and counts what it leaves out: the first 10 items of each list in the
+plan's step (ready, waiting and so on), of the item checks and of the plan
+queue, the first 3 entries of its history in a page of the plan (the agent's
+plan history command prints every archived plan), and, for a deep run, the first 10
+parts that still need reads, each with its first 5 unread files, with how many
+parts there are and how many need reads. A page that would print more than
+28,000 characters is cut there, and says where the next page starts. Asking
+for the whole plan as a field (`{"all":true}` in `--input`) writes the two
+files as `--all` does. A write prints no plan text, only the revisions the next
+write needs. The plan view and the checklist always have everything.
+The person's plan view reads the whole plan in one request. A write needs only
+the plan's current revisions, never a read of every page first, and a write
+over a plan that changed since its read is refused. `readThrough`, which the
+last page of a read and each write's answer return, is optional; one that is
+given must be the current one. A Progress write replaces the whole Progress,
+so the agent writes it from all of it: one without `readThrough` that drops a
+section heading (a `## ` line) the current Progress has is refused, naming the
+heading, so a Progress built from one page never loses the rest. A read refuses a field it doesn't read
+(`page`, say), naming the ones it does, an argument other than `--input` or
+`--all` (`--offset 16000`, say), saying the fields go in the `--input` JSON,
+and `--all` with `--input`, saying `--all` takes no `--input`: it never
+answers page 1 instead. The agent writes
 each document under the name it reads it by (the Plan as `text`, Progress as
 `progressText`); a write under any other name is refused, saying the names the
 command takes, so a misnamed Progress is never saved empty or reported as saved. The implementing turn updates Progress and the marks of checklist
 items as the work goes: a half tick once an item is built, a full tick once
 it is proven (see [Checklist marks](#checklist-marks-and-item-statuses)).
 Senior and Junior create, change, reopen and archive a plan alike, in a Senior,
-Junior or Auto chat: a level is only a choice of model, never of what the AI may
-do. Only the plan's Review and Deslop completes a plan. An unsuccessful save
+Junior, Auto or **Custom** chat: a level is only a choice of model, never of
+what the AI may do. A Custom chat makes and changes plans as Senior does, but
+can't build one: **Implement plan** and **Resume** there are refused, since its
+one model only reads a plan; choose Senior, Junior or Auto to build it. Only the plan's Review and Deslop completes a plan. An unsuccessful save
 must be reported, and a chat outline alone is not a saved plan.
 
 Every turn works on the plan with its role, also one that only answers a
 question such as **Are you going to do it?**: Senior's and Junior's changes
-are saved alike. A pass you start from [Passes](passes.md), a **Custom**
-chat, and a turn the chat has no running request for save ticks and Progress
-but cannot make, reopen or archive a plan or change its scope. When such a turn
-tries one, the AI hears which turn it is and tells you how to get the change:
-ask for it in a new message once the pass ends, or in a **Senior**, **Junior**
-or **Auto** chat.
+are saved alike. A Genesis pass you start from [Passes](passes.md), or a
+Master pass you type, makes and builds its own plan, as its deep run says; a
+message that only asks for passes in other words is an ordinary request, whose
+AI may make a plan for them. **Deslop** or
+the **UI pass** started on its own, a **Fix it with AI** chat, and a turn the
+chat has no running request for save ticks and Progress but cannot make,
+reopen or archive a plan or change its scope. When such a turn tries one, the
+AI hears which turn it is and tells you how to get the change: ask for it in a
+new message once the pass ends, or in Main chat once the repair is done.
+
+A lesson's plan is built at every level, as Main chat's is: not only in
+**Auto**.
 
 A plan has no **Passes** section: no pass runs after it. Its one step after
 the implementation is its **Review and Deslop** (see [Follow a plan's
@@ -564,7 +598,8 @@ If this replaces a current plan, Senior identifies which paired artifact will be
 and confirms your choice unless you already authorized replacement. To implement
 an active plan, explicitly request it in chat or select **Implement plan** on the
 card above the message box, which offers it whenever a saved plan waits for
-approval, in an Auto, Senior or Junior chat (that chat's role implements it). The
+approval, in an Auto, Senior or Junior chat (that chat's role implements it),
+a lesson's included. The
 viewer itself has no Implement button. Asking only to change a plan (add an item,
 say) never starts building it: while the plan isn't being built, every step
 Vibe64 sends by itself goes on with your request as you asked it
@@ -587,7 +622,10 @@ and every other archived plan work as usual. Cleanup keeps everything that
 plan may still need. To bring it back, someone who administers the computer
 gives the file back to the account Vibe64 runs as, or restores it from a backup;
 it then reappears in History. When the current plan's own file is unreadable,
-the plan command and the viewer refuse with that file's name and the same fix.
+the plan command and the viewer refuse with that file's name and the same fix,
+and so does every main chat request, in a Senior, Junior or Custom chat as in
+Auto, a lesson's and a pass's included; a **Fix it with AI** chat and a
+temporary chat go on.
 
 Colleague can explain these steps and, when its plan-reading action is available
 for the session, offer to read the plan or summarize the recorded work and blockers from both documents, including

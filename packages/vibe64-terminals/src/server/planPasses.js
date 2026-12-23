@@ -7,6 +7,10 @@ import { sessionConnectedRoots } from "@local/vibe64-core/server/projectReposito
 import { afterPlanBase } from "./afterPlanBase.js";
 import { failure } from "./assistantRoutingRequests.js";
 
+// Inside a running Master pass, a pass plan's Review and Deslop is the pass run's own review of its changes, in Genesis's
+// words (genesis-compiler prompts/pass-deep.txt, b6b315e), from the plan's base: no Review or Deslop pass of its own.
+const masterPassReview = (base) => "The run's own changes are checked by one review: every change since the commit the " +
+  `run started from, diff by diff. That commit is ${base}: start from git diff ${base}.`;
 // The runs several passes take together, by Genesis's run id: the whole app, or the changes since each last completed.
 const RUN_SCOPES = Object.freeze({ whole: "whole app", "since-last": "since last completed" });
 // Why a plan with no recorded starting commit gets no Genesis request for its Review and Deslop.
@@ -28,18 +32,21 @@ function listSessionPasses(listPasses, session) {
  * Genesis's requests for the plan's Review and Deslop: each pass's run over the changes since the session's after-plan
  * base (`sinceBase`, its `{base}` replaced), which Genesis never records. Never a pass's own whole-app run, which reads
  * every file and records the pass: a session whose history names no base gets no request, and says why. A pass the
- * Genesis serving the project can't run has no request, and its reason instead.
+ * Genesis serving the project can't run has no request, and its reason instead. Inside a running Master pass
+ * (`masterPass`), the one request is Genesis's review of the run's changes, diff by diff, since that base, and no Deslop.
  * @param {object} session
  * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} listPasses
+ * @param {{ masterPass?: boolean }} [options]
  * @returns {Promise<{ base: string, review: string, deslop: string, problems: string[] }>}
  */
-async function planReviewRequests(session, listPasses) {
-  const [base, listing] = await Promise.all([afterPlanBase(session), listSessionPasses(listPasses, session)]);
+async function planReviewRequests(session, listPasses, { masterPass = false } = {}) {
+  const [base, listing] = await Promise.all([afterPlanBase(session), masterPass ? null : listSessionPasses(listPasses, session)]);
   const requests = { base, review: "", deslop: "", problems: [] };
   if (!base) {
     requests.problems.push(NO_PLAN_BASE);
     return requests;
   }
+  if (masterPass) return { ...requests, review: masterPassReview(base) };
   for (const id of PLAN_REVIEW_PASSES) {
     const pass = listing.passes.find((entry) => entry.id === id);
     const request = pass?.sinceBase?.request?.replace("{base}", base) || "";

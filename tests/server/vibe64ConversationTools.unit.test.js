@@ -7,6 +7,7 @@ import { createSessionActions } from "../../packages/vibe64-sessions/src/server/
 import { withMainChatOperations } from "./vibe64SessionsTestHelpers.js";
 import { createTerminalActions } from "../../packages/vibe64-terminals/src/server/terminalActions.js";
 import { withRouteProject } from "./vibe64RouteTestHelpers.js";
+import { workPlanTool } from "../../packages/vibe64-terminals/src/server/assistantContracts.js";
 
 test("the native JSKIT catalogue exposes bounded conversation contracts without internal state", () => withRouteProject(async ({ projectContext, slug }) => {
   const calls = [];
@@ -207,7 +208,7 @@ test("the native JSKIT catalogue exposes bounded conversation contracts without 
     ["2026-11-24T11:13:00.000Z", "updated", { files: 12, more: false }]);
   assert.equal(JSON.stringify(plan).includes("private"), false);
   assert.equal(JSON.stringify(plan).includes("secret"), false);
-  assert.equal((await execute("vibe64.terminals.work-plan.read", { sessionId: "session-1", limit: 16001 })).ok, false);
+  assert.equal((await execute("vibe64.terminals.work-plan.read", { sessionId: "session-1", limit: 256 * 1024 + 1 })).ok, false);
   assert.equal((await execute("vibe64.terminals.work-plan.read", {})).ok, false);
   const temporaryMode = await execute("vibe64.terminals.temporary-conversation.update", {
     sessionId: "session-1", conversationId: "chat-1", assistantRouting: { mode: "junior" }
@@ -299,4 +300,10 @@ test("session lifecycle tools preserve canonical execution, bounded results and 
       assert.equal(calls.length, admitted, "invalid or revoked requests must not reach the service");
     }
   });
+});
+
+test("the plan read tool says all: true reads the whole pair, and an engine showing less reads the helper's files in ranges", () => {
+  const { description } = workPlanTool();
+  assert.match(description, /all: true reads the whole Plan and Progress in one answer/u);
+  assert.match(description, /an engine that shows less than 30,000 characters of an answer \(Codex shows 10 KiB\) reads them with vibe64-helper plan read --all, which writes them to two files to read in line ranges/u);
 });

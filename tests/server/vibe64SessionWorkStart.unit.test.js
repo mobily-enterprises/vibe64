@@ -19,6 +19,8 @@ const SESSION_ID = "session-1";
 const destinationReview = { sessionId: SESSION_ID, mode: "managed_git", repository: "example", branch: "main" };
 // Long enough for any answer that comes at once; the work it waits for stays held until the test lets it go.
 const ANSWER_WAIT_MS = 5_000;
+const MASTER_PASS_RUNNING = "A Master pass is running in this session. Its passes keep commit ids that a Save or Update would " +
+  "rewrite, so Save and Update wait until it ends; Vibe64 saves its work then.";
 
 /** A gate the stubbed work waits at until the test opens it. */
 function gate() {
@@ -122,7 +124,7 @@ function sessionWorkWorld() {
       })
     }
   });
-  return { calls, conversations, gates, metadata, publications, refusals, service, tasks };
+  return { calls, conversations, gates, metadata, publications, refusals, service, session, tasks };
 }
 
 /** The sessions routes on a real Fastify server, over a real socket, as the browser reaches them. */
@@ -271,6 +273,32 @@ for (const kind of ["update", "save"]) {
         assert.equal(aiTask.body.error, "Fix Update is still running. Wait for it to finish first.");
         assert.equal(world.tasks.has(taskId), false);
         assert.equal(world.calls[kind], 1, "the AI task's refusal comes before the work is asked for");
+      } finally {
+        world.gates[kind].work.open();
+        await server.close();
+      }
+    });
+  });
+
+  test(`a ${kind} waits while a Master pass request runs, saying why, and goes ahead once it ends`, async () => {
+    await withRouteProject(async (project) => {
+      const world = sessionWorkWorld();
+      const server = await listen(world.service, project);
+      const masterPass = status => JSON.stringify({ messageId: "m1", status, task: "master-pass" });
+      try {
+        world.session.metadata.assistant_routing_request = masterPass("working");
+        world.gates[kind].lock.open();
+        const held = await within(server.post(suffix, body).answer, ANSWER_WAIT_MS, "the Master pass refusal did not answer");
+        assert.equal(held.status, 400);
+        assert.equal(held.body.code, "vibe64_master_pass_running");
+        assert.equal(held.body.error, MASTER_PASS_RUNNING);
+        assert.equal(world.tasks.has(taskId), false);
+        assert.equal(world.calls[kind], 0, "nothing is asked of the work while the Master pass runs");
+
+        world.session.metadata.assistant_routing_request = masterPass("complete");
+        const started = await within(server.post(suffix, body).answer, ANSWER_WAIT_MS, `the ${kind} did not start once the Master pass ended`);
+        assert.equal(started.status, 202, JSON.stringify(started.body));
+        assert.equal(world.calls[kind], 1);
       } finally {
         world.gates[kind].work.open();
         await server.close();

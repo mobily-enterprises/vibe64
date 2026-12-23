@@ -18,10 +18,27 @@ function backgroundWorkLabel(count = 0, detail = "") {
 /**
  * The Main chat's working line while its AI turn waits on background tasks (public #64), in the noun its background
  * tasks icon and panel use: "waiting on 2 background tasks", or "waiting on background tasks" before it can count them.
+ * While the server's quiet-wait watchdog finds them all quiet it adds how long: "waiting on 1 background task, quiet
+ * for 12 min".
  * @param {number} count how many background tasks run (backgroundTaskCount), 0 when not known
+ * @param {{ quietMinutes?: number }} [options] quietMinutes: how long they have all been quiet (quietWaitMinutes), 0
+ *   when they are not
  */
-function backgroundTasksLabel(count) {
-  return count > 0 ? backgroundWorkLabel(count) : "Still working · waiting on background tasks…";
+function backgroundTasksLabel(count, { quietMinutes = 0 } = {}) {
+  if (!(count > 0)) return "Still working · waiting on background tasks…";
+  if (!(quietMinutes > 0)) return backgroundWorkLabel(count);
+  return `Still working · waiting on ${count} background ${count === 1 ? "task" : "tasks"}, quiet for ${quietMinutes} min…`;
 }
 
-export { BACKGROUND_WORK_SHORT, backgroundTasksLabel, backgroundWorkLabel };
+/**
+ * How many whole minutes a turn's quiet stretch has lasted (its `quietWait`, which the turn carries only once the
+ * watchdog finds the wait quiet), or 0 with none.
+ * @param {{ since?: unknown } | null | undefined} quietWait
+ * @param {number} nowMs
+ */
+function quietWaitMinutes(quietWait, nowMs) {
+  const since = Date.parse(typeof quietWait?.since === "string" ? quietWait.since : "");
+  return Number.isFinite(since) ? Math.max(0, Math.floor((nowMs - since) / 60_000)) : 0;
+}
+
+export { BACKGROUND_WORK_SHORT, backgroundTasksLabel, backgroundWorkLabel, quietWaitMinutes };

@@ -901,7 +901,16 @@ value's file, never the value.
 Owns each Main turn's count of its repeated shell commands
 (`agentCommandRepeats.js`), in memory and for the running turn only: a turn
 that clearly reruns too much tells its AI once through Main chat's note and
-shows the person its numbers when it ends, never stopping or slowing a command.
+shows the person its numbers when it ends, never stopping or slowing a command;
+a loop on one command (five runs of it in a turn) wakes the turn once per
+command through the same note path. Owns the quiet-wait watchdog
+(`quietWaitWatchdog.js`, built with the loop's wake in
+`serviceCommandServices.js`'s `createRoutedTurnWakes`), in memory in the server
+owning the turn: a Claude Main turn whose reply is written and that waits only
+on background items gets one Vibe64 note once they have been quiet 10 minutes
+with no chat event and no progress from them (Claude's `task_progress` frames
+count as a helper's activity), once per quiet stretch (its own note starts
+none), and the turn carries `quietWait` until the stretch ends.
 
 Owns Main chat's request routing and plan workflow (`assistantRouting*.js`, with
 the shared rules in Session runtime's `assistantRouting.js` and
@@ -940,9 +949,17 @@ They keep a merge commit the session holds the same way, with its extra parents:
 (`update-bring-in-prepare`, `prepareSessionWorkBringInDirect`) merges that branch into the session's saved work as one,
 and the update check counts the commits of the project's branch a session saving to another branch lacks
 (`mainBehind`).
-However a Master pass request ends (finished, stopped, failed, its plan archived, a new request replacing it), it has
-Genesis record each pass that settled at the commit it had seen through, by the same record commit, only from a run log
-that names that request (`masterPassRecord.js`, `finishEndedMasterPass`), with the chat's note and its Retry. It serves
+Owns the Master pass's request (task `master-pass`: Colleague's `genesisTask`, Passes' Run with every pass selected, or
+a typed "Master pass", which admission sends as Genesis's run request). While it runs, also while it waits for the
+person, whose reply carries it on (`waitInMasterPass`, `carryMasterPass`), Save and Update are held (`sessionMasterPassRunning`
+in `serviceSessionRecords.js`; the hold is described whole in Save work's `program/source/save-work.md`) and automatic
+save waits (`automaticSaveWait.js`); each pass plan ends with one review that commits its own fixes, and nothing records
+or saves a pass plan on its own. However the request ends (finished, stopped, cancelled, failed, its plan archived, a
+new request replacing it), it has Genesis record each pass that settled at the commit it had seen through, by the same
+record commit, only from a run log that names that request (`masterPassRecord.js`, `finishEndedMasterPass`), with the
+chat's note and its Retry, then saves the Master pass's work once (`masterPassEnded` in
+`assistantRoutingPlanFinish.js`), also after a refused record; a failed record saves nothing, and Retry records, then
+saves. It serves
 `vibe64-helper passes page`, a Vibe64 page per run of Genesis's run status that the session publishes and keeps up to
 date as a deep run's plan changes (`passRunPage.js`), and publishes itself, with its link in the chat, when a Master
 pass's first deep-run plan is written; a Master pass's page also reads the Master pass ledger and run log in the

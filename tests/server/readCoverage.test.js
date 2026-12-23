@@ -19,7 +19,7 @@ const FILES = {
   "README.md": "# Shop\n"
 };
 
-async function fixture(t, { unmeasured = [], resolveTurn = async () => null } = {}) {
+async function fixture(t, { unmeasured = [], resolveTurn = async () => null, readSourceFile } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-read-coverage-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = path.join(root, "source");
@@ -33,7 +33,8 @@ async function fixture(t, { unmeasured = [], resolveTurn = async () => null } = 
   const transcripts = { main: [main], helpers: [], unmeasured };
   const git = async (directory, args) => execFileSync("git", ["-C", directory, ...args], { encoding: "utf8" });
   const coverage = createReadCoverage({
-    sourceRoot: source, transcripts: async () => transcripts, stateDirectory: path.join(root, "state"), resolveTurn, git
+    sourceRoot: source, transcripts: async () => transcripts, stateDirectory: path.join(root, "state"), resolveTurn, git,
+    ...(readSourceFile ? { readSourceFile } : {})
   });
   let calls = 0;
   let clock = Date.parse("2026-12-06T10:00:00Z");
@@ -157,6 +158,35 @@ test("a read keeps its evidence after the file changes, and says it no longer ma
   assert.deepEqual(reread.reads.map((read) => read.matches), [false, true]);
 });
 
+// 23 Dec 2026: a deep run's every coverage query read each of its inventory's ~5,500 files in full, in the working
+// tree, though its reads reached a few: a file no read reached is there or not, as at a commit.
+test("a query in the working tree reads only the files its reads reached, at 500 files as at 5,000", async (t) => {
+  const contentReads = [];
+  const f = await fixture(t, { readSourceFile: (file) => {
+    contentReads.push(file);
+    return readFile(file, "utf8");
+  } });
+  const write = async (from, to) => {
+    await mkdir(path.join(f.source, "inventory"), { recursive: true });
+    await Promise.all(Array.from({ length: to - from }, (_, index) =>
+      writeFile(path.join(f.source, "inventory", `file-${from + index}.js`), `export const n = ${from + index};\n`)));
+  };
+  const names = (count) => Array.from({ length: count }, (_, index) => `inventory/file-${index}.js`);
+  await write(0, 500);
+  for (const name of ["inventory/file-1.js", "inventory/file-2.js", "inventory/file-3.js"]) await f.read(name);
+  for (const size of [500, 5000]) {
+    if (size === 5000) await write(500, 5000);
+    contentReads.length = 0;
+    const result = await f.coverage.read({ files: [...names(size), "inventory/missing.js"] });
+    assert.deepEqual(result.counts, { files: size + 1, full: 3, partial: 0, none: size - 2 });
+    assert.deepEqual(contentReads.map((file) => path.relative(f.source, file)).sort(),
+      ["inventory/file-1.js", "inventory/file-2.js", "inventory/file-3.js"]);
+    const files = byPath(result);
+    assert.deepEqual(files["inventory/file-9.js"], { path: "inventory/file-9.js", exists: true, lines: null, status: "none", linesReceived: 0, linesRead: [], staleReads: 0, reads: [] });
+    assert.equal(files["inventory/missing.js"].exists, false);
+  }
+});
+
 test("globs name every matching file, read or not, and shell prints count when they are exactly the files", async (t) => {
   const f = await fixture(t);
   await f.bash("cat -n src/a.js", (await f.content("src/a.js")).replace(/\n$/u, "").split("\n").map((line, index) => `${String(index + 1).padStart(6)}\t${line}`).join("\n"));
@@ -246,6 +276,44 @@ test("a read inside a longer command counts when what it prints is in the output
   const files = byPath(await f.coverage.read({ files: ["src/a.js", "src/b.js", "src/c.js", "README.md"] }));
   assert.deepEqual(Object.values(files).map((file) => [file.path, file.status, file.linesReceived]),
     [["src/a.js", "full", 3], ["src/b.js", "partial", 5], ["src/c.js", "full", 1], ["README.md", "none", 0]]);
+});
+
+// A shell read names its files relative to the directory it runs in: a `cd <dir> &&` or `cd <dir>;` before it, and a
+// loop after such a `cd` or with its own `cd` inside, resolve each path against the directory in effect. It still counts only when its output is
+// the whole file or a full range, and a `cd` out of the source reads files that are not the source's.
+test("a shell read with relative paths after a cd counts each file in the directory it ran in", async (t) => {
+  const f = await fixture(t);
+  const numbered = (text, from = 1) => text.replace(/\n$/u, "").split("\n").map((line, index) => `${String(from + index).padStart(6)}\t${line}`).join("\n");
+  const put = async (name, text) => {
+    await mkdir(path.dirname(path.join(f.source, name)), { recursive: true });
+    await writeFile(path.join(f.source, name), text);
+  };
+  const files = {
+    "pkg/src/a.js": "export const a = 1;\n", "pkg/src/semi.js": "export const semi = 1;\n",
+    "pkg/a.js": "one\n", "pkg/b.js": "two\nthree\n", "pkg/lib/x.js": "x\n", "pkg/lib/y.js": "y\nyy\n",
+    "pkg/lib/z.js": "lib z\n", "pkg/src/z.js": "src z\nend\n", "pkg/head.js": "h1\nh2\nh3\nh4\n", "pkg/outside.js": "same text\n"
+  };
+  for (const [name, text] of Object.entries(files)) await put(name, text);
+  // A copy outside the source, the same text at the same relative name.
+  const outside = path.join(f.root, "elsewhere");
+  await mkdir(path.join(outside, "pkg"), { recursive: true });
+  await writeFile(path.join(outside, "pkg/outside.js"), files["pkg/outside.js"]);
+  await f.bash("cd pkg && cat -n src/a.js", `${numbered(files["pkg/src/a.js"])}\n`);
+  await f.bash("cd pkg/src; cat -n semi.js", `${numbered(files["pkg/src/semi.js"])}\n`);
+  await f.bash("cd pkg && for f in a.js b.js; do cat -n \"$f\"; done", `${numbered(files["pkg/a.js"])}\n${numbered(files["pkg/b.js"])}\n`);
+  await f.bash("cd pkg; cd lib; for f in x.js y.js; do echo \"== $f\"; cat \"$f\"; done", "== x.js\nx\n== y.js\ny\nyy\n");
+  // A loop whose body moves: each read in the directory its iteration is in.
+  await f.bash("for d in pkg/lib pkg/src; do cd \"$d\" && cat -n z.js; cd ../..; done",
+    `${numbered(files["pkg/lib/z.js"])}\n${numbered(files["pkg/src/z.js"])}\n`);
+  // A head is no read, nor is a file outside the source.
+  await f.bash("cd pkg && head -n 4 head.js", files["pkg/head.js"]);
+  await f.bash(`cd ${outside} && cat -n pkg/outside.js`, `${numbered(files["pkg/outside.js"])}\n`);
+  const result = byPath(await f.coverage.read({ files: Object.keys(files) }));
+  assert.deepEqual(Object.keys(files).map((name) => [name, result[name].status]), [
+    ["pkg/src/a.js", "full"], ["pkg/src/semi.js", "full"], ["pkg/a.js", "full"], ["pkg/b.js", "full"],
+    ["pkg/lib/x.js", "full"], ["pkg/lib/y.js", "full"], ["pkg/lib/z.js", "full"], ["pkg/src/z.js", "full"],
+    ["pkg/head.js", "none"], ["pkg/outside.js", "none"]
+  ]);
 });
 
 // 12 Dec 2026: a deep run's every `plan read` failed with "Maximum call stack size exceeded" once an agent had printed a
@@ -398,10 +466,49 @@ test("a query that finds nothing new leaves the index as it was; a new read writ
   const index = path.join(f.root, "state", "index.json");
   const written = (await stat(index)).mtimeMs;
   const text = await readFile(index, "utf8");
+  // jskit-test: fixed-wait - the window lets a write move the index's mtime, so an unchanged mtime proves none happened
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(byPath(await f.coverage.read({ files: ["src/a.js"] }))["src/a.js"].status, "full");
   assert.equal((await stat(index)).mtimeMs, written);
   await f.read("src/c.js");
   assert.equal(byPath(await f.coverage.read({ files: ["src/c.js"] }))["src/c.js"].status, "full");
   assert.notEqual(await readFile(index, "utf8"), text);
+});
+
+// A deep run keeps its counts keyed by the coverage's generation (deepRunCoverage.js): it moves when a transcript or
+// the read log has new lines, so a new read moves it, and a query reading them into the index keeps it. It reads neither
+// the index nor a transcript's lines.
+test("the generation moves with new reads, a query keeps it, and it never reads the index", async (t) => {
+  const f = await fixture(t, { unmeasured: ["OpenCode"] });
+  const start = await f.coverage.generation();
+  assert.match(start, /OpenCode/u);
+  assert.equal(await f.coverage.generation(), start);
+  await f.read("src/a.js");
+  const read = await f.coverage.generation();
+  assert.notEqual(read, start);
+  await f.coverage.read({ files: ["src/a.js"] });
+  assert.equal(await f.coverage.generation(), read);
+  await writeFile(path.join(f.root, "state", "index.json"), "{");
+  assert.equal(await f.coverage.generation(), read, "the index is not read");
+  await f.read("src/c.js");
+  assert.notEqual(await f.coverage.generation(), read);
+});
+
+// 23 Dec 2026, the plan's second review: a version judged at whichever version its reads saw (`at: null`, a file the
+// session made) counted an empty file read once as read for good, whatever it held later. Its full reads must have seen
+// the file's line count as it is now.
+test("a file judged at any version counts a full read of any of its versions, a read that saw it empty only while it is empty, in fileCoverage's shape", async (t) => {
+  const f = await fixture(t);
+  await writeFile(path.join(f.source, "src/empty.js"), "");
+  await f.read("src/empty.js");
+  await f.read("src/a.js");
+  await writeFile(path.join(f.source, "src/empty.js"), Array.from({ length: 40 }, (_, index) => `line ${index + 1}`).join("\n") + "\n");
+  // The session's own edit keeps a.js at its three lines.
+  await writeFile(path.join(f.source, "src/a.js"), "const a = 10;\nconst b = 2;\nconst c = 3;\n");
+  const result = await f.coverage.read({ files: ["src/empty.js", "src/a.js"], versions: [{ at: null, files: ["src/empty.js", "src/a.js"] }] });
+  const judged = Object.fromEntries(result.versions[0].files.map((file) => [file.path, file]));
+  assert.notEqual(judged["src/empty.js"].status, "full", "read empty, then filled with 40 lines");
+  assert.deepEqual(Object.keys(judged["src/empty.js"]).sort(), Object.keys(byPath(result)["src/empty.js"]).sort());
+  assert.deepEqual([judged["src/empty.js"].lines, judged["src/empty.js"].linesReceived, judged["src/empty.js"].staleReads], [40, 0, 1]);
+  assert.deepEqual([judged["src/a.js"].status, judged["src/a.js"].lines, judged["src/a.js"].linesRead], ["full", 3, [[1, 3]]]);
 });

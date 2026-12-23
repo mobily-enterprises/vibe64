@@ -84,7 +84,9 @@
  * @property {string} [reviewedConflictId]
  * @property {boolean} [whileAiWorks] run a check waiting for the main chat's AI now
  * @property {string} [mainChatSince] when the main chat turn a check waits for started
- * @property {object} [facts] what a failed check learned, for the next try
+ * @property {object} [facts] what a failed check learned, for the next try; for `pressed`, what the kind read of
+ *   the person's press
+ * @property {string} [context] for `pressed`: the reminder above each later message, from the press's problem
  * @property {string} [step] the step a running check is on, in its owner's words
  * @property {string} [since] when that step started; empty: now, or when the same step was first reported
  * @property {string} [output] what that step has printed so far, as its owner may show it
@@ -145,8 +147,9 @@
  * @property {string} busy why another task can't start while this one is open
  * @property {boolean} [repository]
  * @property {boolean} [updateRepair]
- * @property {(context: { runtime: object, sessionId: string, vibe64User: object | null }, input: object) => Promise<AiTaskProblem>} problem
+ * @property {(context: { runtime: object, sessionId: string, vibe64User: object | null, byPerson?: boolean }, input: object) => Promise<AiTaskProblem>} problem
  *   reads the real state; it refuses a person the task's own work is not open to
+ *   (byPerson: the person's own press started the task, personTyped: never Colleague, an automation or another session)
  * @property {(problem: AiTaskProblem) => string} brief what the AI is told first
  * @property {(problem: AiTaskProblem) => string} context reminder above each message the person sends
  * @property {string[]} steps

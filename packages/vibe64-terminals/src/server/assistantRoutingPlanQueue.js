@@ -765,7 +765,8 @@ function ordinal(place) {
 /**
  * Refuses plan queue to a turn that may not queue a plan, saying why: only the person's own request queues one (never
  * another session's message or Colleague's), in a Senior or Junior turn alike (the owner, 22 Dec 2026: a level is only
- * a choice of model), never a pass started on its own, a Custom or repair chat or the plan's Review and Deslop.
+ * a choice of model), a Custom chat's as Senior's, never Deslop or the UI pass started on its own, a repair chat or the
+ * plan's Review and Deslop.
  * @param {object} state the running request
  */
 function refuseQueueing(state) {
@@ -778,7 +779,7 @@ function refuseQueueing(state) {
       "the plan was not queued.", "vibe64_assistant_plan_queue_colleague");
   }
   if (!["senior", "junior"].includes(assistantPlanRole(state))) {
-    throw failure("A pass started on its own, a Custom or repair chat and the plan's Review and Deslop queue no plan: nothing " +
+    throw failure("Deslop or the UI pass started on its own, a repair chat and the plan's Review and Deslop queue no plan: nothing " +
       "changed.", "vibe64_assistant_plan_queue_task");
   }
 }

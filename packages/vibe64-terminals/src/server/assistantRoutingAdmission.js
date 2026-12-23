@@ -15,7 +15,8 @@ import {
   assistantRoutingFromMetadata,
   assistantGoalIsActive
 } from "@local/vibe64-runtime/shared/assistantRouting";
-import { assistantExplicitTask, assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
+import { assistantExplicitTask, assistantTaskPurpose, masterPassScope } from "@local/vibe64-runtime/shared/assistantExplicitTask";
+import { MASTER_PASS_TASK } from "./masterPassRecord.js";
 import {
   REQUEST_MOVES,
   decidedStep,
@@ -35,6 +36,7 @@ import {
   fromAnotherSession,
   fromColleague,
   joinSteering,
+  notSent,
   worksPlan,
   read,
   readCancelled,
@@ -59,13 +61,14 @@ import { stopFinishedTurnBackground } from "./backgroundItemStop.js";
  * The pass a message starts, as a refusal names it: its Genesis title, and its purpose as the
  * suffix of the refusal's codes. A task Genesis does not list as a pass, or as its Master pass,
  * for the session's source is refused before it is sent, and so is a run sent by name (genesisTask,
- * as Run in Passes sends it) of a pass the Genesis serving the project cannot run, with Genesis's
- * reason.
- * @param {{ genesisTask?: string }} input
+ * as Run in Passes sends it) or a typed Master pass of a pass the Genesis serving the project cannot
+ * run, with Genesis's reason. A typed Master pass is Genesis's Master pass request, as Colleague and
+ * Passes send it: `sends` is the input it sends, its run's request named by genesisTask.
+ * @param {{ genesisTask?: string, message?: string }} input
  * @param {string} task
  * @param {object} context
  * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} listPasses
- * @returns {Promise<{ name: string, code: string } | null>}
+ * @returns {Promise<{ name: string, code: string, sends?: { message: string, genesisTask: string } } | null>}
  */
 async function explicitPass(input, task, context, listPasses) {
   if (!task) return null;
@@ -77,14 +80,17 @@ async function explicitPass(input, task, context, listPasses) {
       { delivery: "not-sent" }
     );
   }
-  if (input.genesisTask && pass.unavailable) {
+  const typedMaster = task === MASTER_PASS_TASK && !input.genesisTask;
+  if ((input.genesisTask || typedMaster) && pass.unavailable) {
     throw Object.assign(failure(pass.unavailable, "vibe64_assistant_routing_pass_unavailable"), { delivery: "not-sent" });
   }
-  return { name: pass.title, code: assistantTaskPurpose(task) };
+  const explicit = { name: pass.title, code: assistantTaskPurpose(task) };
+  if (!typedMaster) return explicit;
+  const run = pass.runs?.find(({ id }) => id === masterPassScope(input.message)) || pass.runs?.find(({ id }) => id === "whole");
+  if (!run?.request) throw Object.assign(failure(`${pass.title} has no run here.`, "vibe64_assistant_routing_pass_run_unavailable"), { delivery: "not-sent" });
+  return { ...explicit, sends: { message: run.request, genesisTask: MASTER_PASS_TASK } };
 }
 
-/** A refusal before the message reached the AI: the chat shows it as not sent, with Edit and Cancel. */
-const notSent = (message, code) => Object.assign(failure(message, code), { delivery: "not-sent" });
 /**
  * A delivery that threw a refusal proving its message never reached the AI (a missing attachment, found while its
  * input was prepared) ends its request unsent, as a rejected prompt does: failed with Retry, never uncertain, so it
@@ -148,15 +154,13 @@ const PERSONS_MESSAGE_BEFORE_FIX = "The person's message comes first: answer it 
  * implementing", and each report started another Review and Deslop); every item proven is its Review and Deslop; and
  * otherwise it builds and proves (the owner, 9 Dec 2026: only proven things go to Review and Deslop; a plan an earlier
  * editor sent to its Review and Deslop with items only built comes back to it). Refused only where nothing can go on:
- * no plan, one done, one not approved yet (Implement plan starts it), a Custom chat's implementation (its one model only
- * reads a plan), or an implementation outside Auto in a chat whose requests don't review their plan (a lesson): there
- * Auto's own Implement plan is what works a plan.
+ * no plan, one done, one not approved yet (Implement plan starts it), or a Custom chat's implementation (its one model
+ * only reads a plan). A lesson's plan goes on at every level, as Main chat's does (the owner, 23 Dec 2026).
  * @param {object} context the routing context
  * @param {string} mode the chat's mode
- * @param {boolean} reviewsPlan the chat's requests review their plan (Main chat outside a lesson and Fix it with AI)
  * @returns {Promise<{ kind: "implement", step: object, fix?: object } | { kind: "review" | "check" }>}
  */
-async function planActionStep(context, mode, reviewsPlan) {
+async function planActionStep(context, mode) {
   let plan = await readWorkPlan(context);
   const step = plan ? await currentPlanStep(context, plan) : null;
   const planState = step ? await readPlanState(context) : null;
@@ -171,7 +175,6 @@ async function planActionStep(context, mode, reviewsPlan) {
   if (["custom", "fix"].includes(mode)) {
     throw notSent("A Custom chat's model only reads a plan: choose Auto, Senior or Junior to go on with it.", "vibe64_assistant_routing_plan_requires_role");
   }
-  if (!reviewsPlan && mode !== "auto") throw notSent("This chat's plan goes on in Auto: choose Auto to go on with it.", "vibe64_assistant_routing_plan_requires_auto");
   // The fix sends a completed plan back to building.
   if (plan.status === "completed") {
     await manageWorkPlan(context, { operation: "reopen", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "senior");
@@ -255,14 +258,15 @@ function requestInput(input) {
 /**
  * Where Implement plan can't start the plan, refused, saying how to go on. It starts it in Main chat on its own role too,
  * Senior or Junior, as Resume and the person's message carry it on there (21 Dec 2026, mobilynet: a Senior chat's new
- * plan read "Plan ready: approve it" with no way to approve it). A Custom chat's model only reads a plan, and a plan in
- * a chat that doesn't review it (a lesson's) goes on in Auto.
+ * plan read "Plan ready: approve it" with no way to approve it), and in a lesson at every level (the owner, 23 Dec
+ * 2026). A Custom chat's model only reads a plan, and a request that works no plan of the chat's own (a task, generated
+ * work, a goal's) is told to choose Auto, as before.
  * @param {string} mode the chat's mode
- * @param {boolean} reviewsPlan the chat's requests review their plan
+ * @param {boolean} ownWork the request is the chat's own work, which works its plan (Main chat's, a lesson's too)
  */
-function refuseImplementPlan(mode, reviewsPlan) {
+function refuseImplementPlan(mode, ownWork) {
   if (mode === "custom") throw notSent("A Custom chat's model only reads a plan: choose Auto, Senior or Junior to implement it.", "vibe64_assistant_routing_plan_requires_role");
-  if (mode !== "auto" && !reviewsPlan) throw failure("Choose Auto to implement its plan. Direct roles work from your message.", "vibe64_assistant_routing_plan_requires_auto");
+  if (mode !== "auto" && !ownWork) throw failure("Choose Auto to implement its plan. Direct roles work from your message.", "vibe64_assistant_routing_plan_requires_auto");
 }
 
 /**
@@ -569,7 +573,7 @@ function createAssistantRoutingAdmission({
   pausePlanQueue = doNothing
 }) {
   let closing = false;
-  const { continueRequest } = createAssistantRoutingContinue({ records, decisions, delivery });
+  const { continueRequest, carryMasterPass } = createAssistantRoutingContinue({ records, decisions, delivery });
 
   /**
    * A steer joins the running turn, so while a Save or Update holds the agent-write lock it goes straight to that turn
@@ -695,7 +699,7 @@ function createAssistantRoutingAdmission({
       const passesRun = input.passes !== undefined ? passesRunRequest(input, await listSessionPasses(listPasses, context.session)) : "";
       // Run the full test suite: a Senior request of its own too.
       const suiteRun = input.fullTestSuite === true && !passesRun ? await fullTestSuiteRequest(context) : "";
-      explicit = passesRun ? { name: "The passes", code: "pass" } : suiteRun ? { name: "The full test suite", code: "full_test_suite" }
+      explicit = passesRun ? { name: "The passes", code: "pass", sends: { message: passesRun } } : suiteRun ? { name: "The full test suite", code: "full_test_suite" }
         : await explicitPass(input, explicitTask, context, listPasses);
       if (input.reviewAction === "retry") {
         if (routingState.running.has(key)) throw failure("Wait for request preparation to finish, or stop it.", "vibe64_assistant_routing_preparation_running");
@@ -789,9 +793,9 @@ function createAssistantRoutingAdmission({
       if (routingState.running.has(key)) {
         throw failure("This conversation is preparing a request. Cancel it or wait before sending another.", "vibe64_assistant_routing_request_preparing");
       }
-      // The plan's record as this message found it: whether the plan is on decides what the message is (decision point
-      // 1, 15 Dec 2026).
+      // The plan's record as this message found it: whether it is on decides what the message is (decision point 1, 15 Dec 2026).
       const planRecord = await readPlanState(context).catch(() => null);
+      if ((direct = await carryMasterPass(sessionId, context, state, input, explicit))) return;
       // A message never stops a plan (item 32, the owner: "A plan continues when a person speaks"): between its turns (or
       // while Senior changes it) it joins the plan's next turn (joinPlan). While the host runs the final check, it goes to
       // the AI and the check runs on, its end the plan's (E81: "unless the user presses STOP, tests must continue"); the
@@ -882,11 +886,13 @@ function createAssistantRoutingAdmission({
         }
         const mode = pinnedGoal?.mode || options.purpose || preferences.mode;
         const hasPlanRevision = Boolean(input.planRevision);
-        // Main chat's own requests may report their plan finished, which starts its Review and Deslop; an explicit
-        // task, generated work, a goal, temporary chats and lessons never do. Deslop must never rewrite a learner's
-        // code, and a lesson teaches Save.
-        const ownFinishes = routingState.allowAuto && !context.runtime?.learningScope && mode !== "fix" && !explicitTask &&
-          !passesRun && !suiteRun && !options.purpose && !assistantGoalIsActive(goal);
+        // Main chat's own requests may report their plan finished, which starts its Review and Deslop, and so does a
+        // Genesis pass the person started, which builds its own plan; Deslop, the UI pass, generated work, a goal,
+        // temporary chats and lessons never do (a lesson's still works its plan at every level, ownWork: the owner, 23 Dec
+        // 2026). Deslop must never rewrite a learner's code, and a lesson teaches Save.
+        const ownWork = routingState.allowAuto && mode !== "fix" && (!explicitTask || explicit?.code === "pass") && !passesRun &&
+          !suiteRun && !options.purpose && !assistantGoalIsActive(goal);
+        const ownFinishes = ownWork && !context.runtime?.learningScope;
         // Decision point 1 (15 Dec 2026): while the plan is on, the person's own message with nothing of the plan running
         // is its next turn, answering them first (planActionStep), waiting for them or not; never Colleague's or another
         // session's (the owner), a task, generated work or a goal's, which go as ordinary messages. A step that can't go on
@@ -895,18 +901,17 @@ function createAssistantRoutingAdmission({
         const carries = !resumes && !hasPlanRevision && planRecord?.on === true &&
           !fromAnotherSession(input) && !fromColleague(input) && !records.checkRunning(context);
         const planStep = routingState.allowAuto && (resumes || carries) && !explicitTask && !passesRun && !suiteRun && !options.purpose &&
-          !assistantGoalIsActive(goal) ? await planActionStep(context, mode, ownFinishes) : null;
+          !assistantGoalIsActive(goal) ? await planActionStep(context, mode) : null;
         // The person's words that a plan whose next step is its final check answers first: that turn's end runs the
         // check (`checkAfterAnswer`); Resume runs it at once.
         const answersFirst = carries && planStep?.kind === "check";
         // Another session's message is a request of its own, which never reports a plan finished, unless it carries on
         // the plan that waited.
         const finishes = ownFinishes && (!fromAnotherSession(input) || Boolean(planStep));
-        // The plan as this request found it. Auto's Router reads it to pick the model, so an unreadable one refuses the
-        // request there; a direct chat only notes it, and an unreadable one is none there.
-        const plan = mode === "auto" ? await readWorkPlan(context)
-          : finishes || planStep ? await readWorkPlan(context).catch(() => null) : null;
-        if (hasPlanRevision) refuseImplementPlan(mode, ownFinishes);
+        // The plan as this request found it. An unreadable one refuses every Main chat request, those that never report it
+        // finished too (a lesson's, a pass's, another session's: the owner, 23 Dec 2026); never a Fix chat's or Vibe64's own.
+        const plan = routingState.allowAuto && mode !== "fix" && !options.purpose || planStep || hasPlanRevision ? await readWorkPlan(context) : null;
+        if (hasPlanRevision) refuseImplementPlan(mode, ownWork);
         if (hasPlanRevision && (!plan || plan.status !== "active" || plan.revision !== input.planRevision)) {
           throw failure("The active plan changed. Read the current plan before sending your request.", "vibe64_assistant_routing_plan_changed");
         }
@@ -922,7 +927,7 @@ function createAssistantRoutingAdmission({
         const review = mode === "auto" && finishes;
         // Every chat's request is its agent's work from the start, Auto's too, whose Router only picks the model (the
         // owner, 22 Dec 2026); so is a plan's implementation in a chat whose requests don't review their plan (a
-        // lesson's, in Auto).
+        // lesson's, at every level).
         const directWork = finishes || hasPlanRevision || implementing;
         state = {
           messageId: input.messageId,
@@ -971,8 +976,8 @@ function createAssistantRoutingAdmission({
           state.input.message = `[Vibe64: ${PERSONS_MESSAGE_FIRST}]\n\n${input.message}`;
         }
         if (answersFirst) state.input.message = `[Vibe64: ${PERSONS_MESSAGE_BEFORE_CHECK}]\n\n${input.message}`;
-        // Ticked passes run as Genesis's requests for each, while the chat shows the person's own words.
-        if (passesRun) Object.assign(state.input, { message: passesRun, displayMessage: input.displayMessage || input.message });
+        // Ticked passes, and a typed Master pass (explicitPass), run as Genesis's requests; the chat shows the person's words.
+        if (explicit?.sends) Object.assign(state.input, { ...explicit.sends, displayMessage: input.displayMessage || input.message });
         // Run the full test suite asks its own words, and the request keeps what it is.
         if (suiteRun) {
           Object.assign(state.input, { message: suiteRun, displayMessage: input.displayMessage || input.message, fullTestSuite: true });
@@ -1067,8 +1072,7 @@ function createAssistantRoutingAdmission({
           // for implementation, it started a plan the owner had not approved).
           state.workPlan = null;
         } else if (!state.workflow) {
-          // A lesson's request, which reviews no plan, is a workflow in Auto all the same: Auto is where a lesson's plan
-          // is built, and its turn reports where it got.
+          // A lesson's request, which reviews no plan, is a workflow in Auto too: its turn reports where it got.
           Object.assign(state, { workflow: true, review: true, stage: "implementation" });
         }
       }

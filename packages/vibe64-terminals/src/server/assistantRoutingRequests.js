@@ -15,6 +15,7 @@ import { ASSISTANT_FINISHING_DEFAULTS } from "@local/vibe64-runtime/shared/assis
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { REQUEST_OPEN, decidedStep, moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { readPlanState } from "./assistantWorkPlan.js";
+import { runningMasterPass } from "./masterPassRecord.js";
 
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
 
@@ -119,15 +120,21 @@ async function stepWaitsForIdle({ agent, records }, context, request, error) {
 }
 
 /**
- * The role the plan command acts as for the request's running turn: "" (read only) for a task or no working request;
- * "review" for the plan's Review and Deslop, the one turn that completes a plan; otherwise the turn's own role
- * (assistantWorkflowRole), also in a turn that only answers: a person asking "Are you going to do it?" gets their plan
- * ticked. Senior and Junior change a plan alike (the owner, 22 Dec 2026: a level is only a choice of model).
+ * The role the plan command acts as for the request's running turn: "" (read only) for Deslop, the UI pass or no
+ * working request; "review" for the plan's Review and Deslop, the one turn that completes a plan; Senior for a Genesis
+ * pass the person started (the Master pass among them), which makes and builds its own plan as Genesis's deep run says;
+ * otherwise the turn's own role (assistantWorkflowRole), also in a turn that only answers: a person asking "Are you
+ * going to do it?" gets their plan ticked. Senior and Junior change a plan alike (the owner, 22 Dec 2026: a level is
+ * only a choice of model), and a Custom chat's turn, a pass the person typed among them, changes it as Senior (the
+ * owner, 23 Dec 2026).
  * @param {object | null} request the saved routing request
  */
 function assistantPlanRole(request) {
-  if (assistantTaskPurpose(request?.task) || request?.status !== REQUEST_OPEN || request.delivery !== "accepted") return "";
-  return assistantRunsPlanReview(request) ? "review" : assistantWorkflowRole(request);
+  const purpose = assistantTaskPurpose(request?.task);
+  if (purpose && purpose !== "pass" || request?.status !== REQUEST_OPEN || request.delivery !== "accepted") return "";
+  if (assistantRunsPlanReview(request)) return "review";
+  const role = purpose ? "senior" : assistantWorkflowRole(request);
+  return role === "custom" ? "senior" : role;
 }
 /**
  * What a turn whose role may only tick hears when it makes, reopens or archives a plan or changes its scope (its ticks,
@@ -135,22 +142,19 @@ function assistantPlanRole(request) {
  * @param {object | null} request the saved routing request
  */
 function readOnlyPlanRefusal(request) {
-  const purpose = assistantTaskPurpose(request?.task);
   const role = assistantPlanRole(request);
   const only = ", so it can update ticks, State lines and Progress but can't make, reopen or archive a plan or change its " +
     "scope: that was not saved.";
-  const task = { deslop: "Deslop", ui_pass: "the UI pass" }[purpose] || `the pass ${request?.task}`;
-  const next = purpose
+  // A Genesis pass makes its own plan (assistantPlanRole): only Deslop and the UI pass are outside the plan.
+  const task = { deslop: "Deslop", ui_pass: "the UI pass" }[assistantTaskPurpose(request?.task)];
+  const next = task
     ? `This turn runs ${task}, which the person started on its own, outside the plan${only} Say in your reply what the ` +
       "plan should record; the person gets it on the plan by asking for it in a new message once this turn ends."
-    : role === "custom"
-      ? `This is a Custom chat${only} Tell the person that a Senior, Junior or Auto chat changes a plan, which they choose ` +
-        "in Chat mode, and to ask again there."
-      : role === "fix"
-        ? `This is a ${assistantModeLabel("fix")} chat${only} Tell the person to ask for the plan change in Main chat ` +
-          "once this repair is done."
-        : `This turn belongs to no running request of this chat${only} Tell the person what the plan should record; ` +
-          "they get it by asking for it in a new message in this chat.";
+    : role === "fix"
+      ? `This is a ${assistantModeLabel("fix")} chat${only} Tell the person to ask for the plan change in Main chat ` +
+        "once this repair is done."
+      : `This turn belongs to no running request of this chat${only} Tell the person what the plan should record; ` +
+        "they get it by asking for it in a new message in this chat.";
   return failure(`${next} Do not repeat the plan command.`, "vibe64_work_plan_read_only");
 }
 const usesWorkPlan = state => state.planInvolved === true;
@@ -204,9 +208,25 @@ function endWithPlan(request) {
   moveRequest(request, "planEnd");
   for (const field of STEP_FIELDS) delete request[field];
 }
+/**
+ * A running Master pass that waits for the person (its AI asked, waited or stalled, its plan waits, or its next pass
+ * couldn't start) stays the open Master pass request: nothing records or saves it before its end, Save and Update stay
+ * held, and the person's own reply carries it on (assistantRoutingAdmission.js carryMasterPass). Its step's fields go,
+ * as endWithPlan clears them, and it asks the person (awaitingAnswer). Changes the request in place; its caller saves it.
+ * @param {object} request the saved routing request
+ * @returns {boolean} whether it was a running Master pass, now waiting
+ */
+function waitInMasterPass(request) {
+  if (!runningMasterPass(request) || request.stopped) return false;
+  for (const field of STEP_FIELDS) delete request[field];
+  request.awaitingAnswer = true;
+  return true;
+}
 function failure(message, code) {
   return new AppError(409, message, { code });
 }
+/** A refusal before the message reached the AI: the chat shows it as not sent, with Edit and Cancel. */
+const notSent = (message, code) => Object.assign(failure(message, code), { delivery: "not-sent" });
 /**
  * Whether the chat's requests ask the AI to work in parallel: its Work in parallel switch, on by default (a chat without
  * preferences, as a direct send has, keeps the default). Unreadable preferences leave the default too: the line asks
@@ -409,6 +429,7 @@ export {
   fromAnotherSession,
   fromColleague,
   noticeKey,
+  notSent,
   readOnlyPlanRefusal,
   followupConversation,
   joinSteering,
@@ -426,5 +447,6 @@ export {
   savesAutomatically,
   worksInParallel,
   usesWorkPlan,
+  waitInMasterPass,
   withSelection
 };

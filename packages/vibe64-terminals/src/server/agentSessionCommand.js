@@ -83,6 +83,9 @@ import {
 } from "./agentSessionCommandRun.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { assistantPlanRole, readOnlyPlanRefusal } from "./assistantRoutingRequests.js";
+import { runningMasterPass } from "./masterPassRecord.js";
+import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
+import { requestIsOpen } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { sessionSourceState } from "./planSourceChanges.js";
 import { commandLineFailure } from "./commandFailure.js";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
@@ -299,6 +302,27 @@ async function runningTurnPlan({ startPlan, queuePlan, queuePlanInSession }, ses
   refuseUnreadFields(fields, { operation: "plan start", fields: [] });
   const started = await startPlan(sessionId, turn, options);
   return { ...started, message: started.started ? "The plan is Building: start every ready item." : "The plan is running already." };
+}
+
+/**
+ * Starts a Genesis pass's plan as its plan new makes it, so the plan is Building and its first built tick is saved
+ * (refuseUnstartedBuild). A start the routing refuses leaves the plan ready, is logged, and is returned for the plan
+ * new's answer, so the AI hears it at once rather than at its first tick (23 Dec 2026: it was swallowed). Null once
+ * started. A running Master pass's pass plan names the Master pass's request on its record (`masterPass`), so that
+ * request's end saves it and no other plan unchecked (automaticSaveWait.js).
+ */
+async function startPassPlan({ logger, startPlan }, sessionId, request) {
+  try {
+    const turn = { messageId: request?.messageId, turnId: request?.turnId };
+    await startPlan(sessionId, { ...turn, masterPass: runningMasterPass(request) }, { vibe64User: request?.submittedBy || null });
+    return null;
+  } catch (error) {
+    logger.warn({ sessionId, code: error?.code || "", error: error?.message }, "A pass's plan did not start automatically.");
+    return {
+      code: String(error?.code || ""),
+      message: `Vibe64 could not start this pass's plan: ${error?.message || error} Its built ticks are refused until it starts.`
+    };
+  }
 }
 
 /** Whether a plan command writes a deep run's plan, whose session's pass-run page then follows it. */
@@ -662,8 +686,9 @@ function createAgentSessionCommandService({
       const deepRun = async () => deepRunSources(
         { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId },
         deepRunHomes,
-        store.paths(sessionId).sessionRoot,
-        request
+        store.paths(sessionId),
+        request,
+        store
       );
       // Only an explicit start builds a plan: Implement plan, Resume, or plan start, which a turn runs when the person
       // asked in chat to build it. A Senior or Junior turn's tick that marks an item built on a plan nothing started is
@@ -673,10 +698,14 @@ function createAgentSessionCommandService({
       // a turn now hears to run plan start at its first tick, so its plan is Building from then, as the backstop had it.
       if (operation === "write" && ["senior", "junior"].includes(role)) await refuseUnstartedBuild(context, input);
       if (operation === "complete" && role === "review") await refuseStaleCompletion(context, store, descriptor, sessionId);
+      // Inside a running Master pass the next pass's plan new replaces a completed plan whose archive had not run yet,
+      // archiving it with no question: Vibe64 archives a completed plan anyway (finishPlan).
+      const replacesCompleted = operation === "new" && runningMasterPass(request) &&
+        (await readWorkPlan(context).catch(() => null))?.status === "completed";
       let result;
       try {
         // The AI's change records the session's source as it is now: the plan view counts the files changed since.
-        result = await manageWorkPlan(context, input, role, {
+        result = await manageWorkPlan(context, replacesCompleted ? { ...input, archiveCurrent: true } : input, role, {
           sourceState: () => sessionSourceState(store, sessionId, descriptor), agent: true, deepRun
         });
       } catch (error) {
@@ -689,6 +718,11 @@ function createAgentSessionCommandService({
       const runSession = deepRunPlanChange(input) && { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId };
       if (runSession) void followDeepRunPlan({ passRunPages, notePassRunPage, logger }, sessionId, sessionSourcePath(runSession), request);
       if (input.operation === "new") await rememberAfterPlanBase(store, { ...descriptor, sessionId });
+      // A Genesis pass makes its plan to build it: its plan new is the start plan start records (startPassPlan), only
+      // while the pass's request is open (never one that ended, a stop included).
+      const planStartRefused = input.operation === "new" && assistantTaskPurpose(request?.task) === "pass" && requestIsOpen(request)
+        ? await startPassPlan({ startPlan, logger }, sessionId, request)
+        : null;
       if (input.operation === "reopen") await rememberAfterPlanBase(store, { ...descriptor, sessionId }, { onlyWhenUnset: true });
       if (!["read", "history"].includes(input.operation)) await publishSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice || "" } });
       // An archive or a replacement drops the plan's state: the session list reads it again.
@@ -700,6 +734,7 @@ function createAgentSessionCommandService({
       return {
         ok: true,
         ...result,
+        ...(planStartRefused ? { planStartRefused } : {}),
         ...(input.operation === "read" ? {
           workflow: request?.workflow ? {
             messageId: request.messageId,

@@ -3,12 +3,15 @@
 // commands run more than once take. A turn that crosses the line tells its AI once, and its end shows the person the
 // same numbers. The line marks what is clearly broken, not a target. The count lives only in memory, for the turn
 // running now: a new turn, its end, the session's close and a restart start it again from nothing. It never stops,
-// slows or changes a command.
+// slows or changes a command. Apart from that line, one command text run COMMAND_REPEAT_LIMITS.runs times in a turn,
+// however cheap, is a loop: the turn is woken during it, once per command, through the quiet-wait watchdog's note
+// path (quietWaitWatchdog.js).
 
 import { createHash } from "node:crypto";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { logOperationalEvent, sanitizeLogText } from "@local/vibe64-core/server/logging";
 import { decodedCommand } from "./agentSessionCommandRun.js";
+import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
 /**
  * Steers the session's running Main turn with Vibe64's note, for the person whose request it runs.
@@ -62,6 +65,15 @@ function agentNotice(turn) {
   ].join(" ");
 }
 
+/** The wake of a turn that runs one command again and again. */
+function loopWake(entry) {
+  return [
+    `Vibe64 noticed a loop: \`${entry.excerpt}\` has run ${entry.runs} times in this turn, the same command with the same input.`,
+    "If it waits for something, say for what and until when, and whether that was ever started;",
+    "otherwise stop repeating it and change approach. This note comes once per command per turn; nothing is stopped or slowed."
+  ].join(" ");
+}
+
 function personSummary(turn) {
   const listed = repeatedCommands(turn).slice(0, SUMMARY_COMMANDS)
     .map((entry) => `\`${entry.excerpt}\` ${entry.runs} times (${minutes(entry.ms)})`).join(", ");
@@ -73,10 +85,12 @@ function personSummary(turn) {
 }
 
 /**
- * @param {{ limits?: { runs: number, runsMs: number, repeatedMs: number } }} [options]
+ * @param {{ limits?: { runs: number, runsMs: number, repeatedMs: number },
+ *   wake?: (sessionId: string, message: string) => unknown }} [options] wake: the quiet-wait watchdog's note to the
+ *   session's running turn, for a loop; without one a loop wakes nothing (doNothing)
  */
-function createAgentCommandRepeats({ limits = COMMAND_REPEAT_LIMITS } = {}) {
-  /** @type {Map<string, { turnId: string, commands: Map<string, { excerpt: string, runs: number, ms: number }>, runs: number, totalMs: number, repeatedMs: number, crossed: boolean }>} */
+function createAgentCommandRepeats({ limits = COMMAND_REPEAT_LIMITS, wake = doNothing } = {}) {
+  /** @type {Map<string, { turnId: string, commands: Map<string, { excerpt: string, runs: number, ms: number, woke: boolean }>, runs: number, totalMs: number, repeatedMs: number, crossed: boolean }>} */
   const turns = new Map();
 
   /**
@@ -102,7 +116,7 @@ function createAgentCommandRepeats({ limits = COMMAND_REPEAT_LIMITS } = {}) {
     let entry = turn.commands.get(key);
     if (!entry) {
       if (turn.commands.size >= MAX_TURN_COMMANDS) return "";
-      entry = { excerpt: commandExcerpt(text), runs: 0, ms: 0 };
+      entry = { excerpt: commandExcerpt(text), runs: 0, ms: 0, woke: false };
       turn.commands.set(key, entry);
     }
     entry.runs += 1;
@@ -110,11 +124,24 @@ function createAgentCommandRepeats({ limits = COMMAND_REPEAT_LIMITS } = {}) {
     // A command's first run joins the repeated time when it runs again.
     if (entry.runs === 2) turn.repeatedMs += entry.ms;
     else if (entry.runs > 2) turn.repeatedMs += ms;
-    if (turn.crossed) return "";
-    const crossed = entry.runs >= limits.runs && entry.ms >= limits.runsMs || turn.repeatedMs >= limits.repeatedMs;
+    const crossed = !turn.crossed && (entry.runs >= limits.runs && entry.ms >= limits.runsMs || turn.repeatedMs >= limits.repeatedMs);
+    if (entry.runs >= limits.runs && !entry.woke) {
+      entry.woke = true;
+      // A run that crosses the line already tells the AI, with the same command and count.
+      if (!crossed) wakeLoop(sessionId, entry);
+    }
     if (!crossed) return "";
     turn.crossed = true;
     return agentNotice(turn);
+  }
+
+  /** The loop's wake; a wake that fails is the watchdog's to log, and never affects the count. */
+  function wakeLoop(sessionId, entry) {
+    try {
+      void Promise.resolve(wake(sessionId, loopWake(entry))).catch(() => undefined);
+    } catch {
+      // As above.
+    }
   }
 
   /**

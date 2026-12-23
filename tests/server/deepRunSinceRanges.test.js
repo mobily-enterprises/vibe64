@@ -113,3 +113,23 @@ test("files .gitattributes marks linguist-generated leave the inventory, whole o
     changes: async () => ({ files: [], fallback: true, share: 0.9 }) });
   assert.deepEqual([fallback.fallback, fallback.inventory], [true, kept]);
 });
+
+// A project's vendored copies (linguist's `linguist-vendored`) are no more its own source than generated files: GitHub
+// leaves both out of its language counts, and so does the inventory, read in the same `git check-attr` call.
+test("files .gitattributes marks linguist-vendored leave the inventory, whole or since a commit", async (t) => {
+  const repo = await repository(t);
+  const git = async (root, args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  await repo.write(".gitattributes", ["vendored.js linguist-vendored", "own.js -linguist-vendored", ""].join("\n"));
+  await repo.write("vendored.js", lines(20, "lib"));
+  await repo.write("own.js", lines(20, "own"));
+  await repo.write("app.js", lines(60, "line"));
+  const base = repo.commit("first");
+  const kept = [".gitattributes", "app.js", "own.js"];
+  assert.deepEqual((await deepRunInventory({ sourceRoot: repo.root, scope: { kind: "whole" }, git })).inventory, kept);
+  await repo.write("vendored.js", lines(20, "lib").replace("lib 10\n", "updated 10\n"));
+  await repo.write("app.js", lines(60, "line").replace("line 30\n", "line thirty\n"));
+  repo.commit("update the vendored copy and change one line");
+  const scope = { kind: "since", commit: base };
+  const changes = () => listGenesisProjectChanges({ projectRoot: repo.root, since: base });
+  assert.deepEqual((await deepRunInventory({ sourceRoot: repo.root, scope, changes, git })).inventory, ["app.js:20-40"]);
+});

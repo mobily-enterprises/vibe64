@@ -86,7 +86,8 @@ function createServiceAgentProviders({
     // The host's, or none: each engine's session guidance carries its answer to whether a test machine takes the
     // workspace's checks (sessionGuidanceInput.js).
     checkRunner,
-    codexGitCommand
+    codexGitCommand,
+    quietWaits
   } = commands;
   const mainConversations = createConversationRuntime({
     engine: "codex",
@@ -212,7 +213,8 @@ function createServiceAgentProviders({
     accountStatus: readClaudeAccountStatus,
     connectionStatus: (context) => state.assistantRuntime.claudeConnectionStatus(context),
     trackShutdownWork: state.trackShutdownWork,
-    checkRunner
+    checkRunner,
+    quietWaits
   });
   const providerAccess = createServiceProviderAccess({
     state,

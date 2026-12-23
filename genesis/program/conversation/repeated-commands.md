@@ -14,6 +14,7 @@ slows or refuses a command.
 - `packages/vibe64-terminals/src/server/serviceTurnPublication.js`
 - `packages/vibe64-terminals/src/server/mainChatNote.js`
 - `tests/server/agentCommandRepeats.unit.test.js`
+- `tests/server/agentCommandRepeatWakes.unit.test.js`
 - `docs/colleague-usage/repeated-commands.md`
 
 ## Public contract
@@ -60,6 +61,14 @@ they may still use the project). It names the most costly repeated command,
 its runs and minutes, the repeated minutes and the turn's minutes of commands,
 and the rule: batch the changes, run the narrowest test while iterating, run
 the full set once at the end. A turn that ended meanwhile refuses the steer.
+
+Apart from the line, a loop wakes the turn during it: one command text run
+`COMMAND_REPEAT_LIMITS.runs` (5) times in a turn, however cheap, sends one note
+per command per turn through the quiet-wait watchdog's note path
+(`createAgentCommandRepeats`'s `wake`, `quietWaitWatchdog.js`'s `note`, wired
+in `serviceCommandServices.js`'s `createRoutedTurnWakes`): the command's
+excerpt and its count, asking what it waits for and until when, whether that
+was ever started, or to stop and change approach. A run that also crosses the line sends only the line's note.
 
 When a Main turn that crossed the line ends, its chat gets one system row
 (`vibe64-command-repeats:<turnId>`) with the turn's final numbers and up to

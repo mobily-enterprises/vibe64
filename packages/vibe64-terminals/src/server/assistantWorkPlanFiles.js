@@ -9,6 +9,11 @@ import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 
 const PLAN_LIMIT = 256 * 1024;
+// A read's page when it names no limit, in characters: printed as JSON with its escapes and the answer's other fields
+// (a first page's current.step names every ready and waiting item), it stays under the 30,000 characters Claude shows
+// of a command's output, with about 9 KB to spare (23 Dec 2026: a 32 KB page printed about 34,000, a 24 KB one about
+// 29,000, and 16000 a page took a 225 KB plan's agent 15 reads). A read with all: true reads it whole.
+const PAGE_LIMIT = 20 * 1024;
 const INVALID_FILE = "The plan must be a regular Markdown file smaller than 256 KiB.";
 
 function planError(message, code, params) {
@@ -125,5 +130,6 @@ function planTitle(text) {
 }
 
 export {
-  PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, planFileWarning, planTitle, readPlanFile, withPlanFileProblems, writePlan
+  PAGE_LIMIT, PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, planFileWarning, planTitle, readPlanFile,
+  withPlanFileProblems, writePlan
 };

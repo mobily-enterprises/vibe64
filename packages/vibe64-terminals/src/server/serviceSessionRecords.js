@@ -1,6 +1,7 @@
 import { vibe64AgentRunStateIsActive } from "@local/vibe64-runtime/server/sessionStore";
 import { assistantRoutingRequestFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
 import { requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
+import { runningMasterPass, temporaryChatRunsMasterPass } from "./masterPassRecord.js";
 
 function agentRunIsActive(run = {}) {
   // Codex acknowledges Resume before its scheduler starts the next turn.
@@ -33,6 +34,17 @@ function sessionAssistantWorking(session = {}) {
   return sessionHasActiveAgentRun(session) || requestInFlight(assistantRoutingRequestFromMetadata(session.metadata));
 }
 
+/**
+ * Whether a Master pass is still going on in the session, from its records as they stand: Main chat's routing request
+ * (the session's metadata) or a temporary chat's (its own record).
+ * @param {{ store: object }} runtime
+ * @param {{ sessionId: string, metadata?: Record<string, string> }} session
+ */
+async function sessionMasterPassRunning(runtime, session) {
+  return runningMasterPass(assistantRoutingRequestFromMetadata(session.metadata)) ||
+    temporaryChatRunsMasterPass(runtime.store, session.sessionId);
+}
+
 function sessionRecordId(session) {
   return String(session?.sessionId || "").trim();
 }
@@ -40,5 +52,6 @@ function sessionRecordId(session) {
 export {
   sessionAssistantWorking,
   sessionHasActiveAgentRun,
+  sessionMasterPassRunning,
   sessionRecordId
 };

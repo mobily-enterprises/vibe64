@@ -214,13 +214,14 @@ function createProjectPasses({
       ...passes.map((pass) => ({ ...pass, changes: pass.filesSince })),
       { ...suiteEntry, changes: fullTestSuite.commitsSince }
     ], now());
-    // Genesis's Master pass gives the order several passes run in; it is never suggested.
+    // Genesis's Master pass gives the order several passes run in, and its runs, which Passes' Run sends when every pass
+    // is selected; it is never suggested.
     return {
       ok: true,
       sessionId,
       unavailable,
       passes,
-      master: { passes: master?.passes || [] },
+      master: { ...master, passes: master?.passes || [] },
       fullTestSuite,
       recommendation: recommended ? recommended.id : ""
     };

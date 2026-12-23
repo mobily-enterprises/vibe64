@@ -6,9 +6,11 @@ import test from "node:test";
 import { manageWorkPlan, readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 
 // A read returns Plan and Progress in pages. An agent that rewrote Progress from the first page alone cut the tail
-// of its Review section, and nothing refused it: the revisions it sent were current.
+// of its Review section, and nothing refused it: the revisions it sent were current. Since 23 Dec 2026 a write needs
+// only the current revisions (a 225 KB plan took 377 page reads before every tick): readThrough is optional, a given
+// one is still checked, and plan read --all returns the whole pair in one answer.
 const PLAN = "# Contact moves\n\n- [~] Move the contact\n- [ ] Prove the move\n";
-const REVIEW = "# Progress\n\n## Review\n" + "- A review finding a later pass must keep.\n".repeat(600) + "Review tail: the last finding.\n";
+const REVIEW = "# Progress\n\n## Review\n" + "- A review finding a later pass must keep.\n".repeat(420) + "Review tail: the last finding.\n";
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-read-through-"));
@@ -20,11 +22,11 @@ async function fixture(t) {
   // The agent's plan command: its whole-document writes need the read's readThrough.
   const agent = (input) => manageWorkPlan(context, input, "junior", { agent: true });
   const readAll = async () => {
-    let page = await readWorkPlanPage(context);
+    let page = await readWorkPlanPage(context, { limit: 16000 });
     const paired = { expectedRevision: page.revision, expectedProgressRevision: page.progressRevision };
     let [text, progressText] = [page.text, page.progressText];
     while (page.hasMore) {
-      page = await readWorkPlanPage(context, { offset: page.nextOffset, ...paired });
+      page = await readWorkPlanPage(context, { offset: page.nextOffset, limit: 16000, ...paired });
       text += page.text; progressText += page.progressText;
     }
     return { pair: { ...paired, readThrough: page.readThrough }, text, progressText };
@@ -32,19 +34,20 @@ async function fixture(t) {
   return { context, agent, readAll };
 }
 
-test("a whole Plan or Progress written from a read's first page alone is refused, naming the fix, and nothing is cut", async (t) => {
+test("a whole Plan or Progress written with a readThrough that is not the current pair's is refused, naming the fix, and nothing is cut", async (t) => {
   const f = await fixture(t);
   await manageWorkPlan(f.context, { operation: "new", text: PLAN }, "senior");
   const empty = await f.readAll();
   await f.agent({ operation: "progress-write", progressText: REVIEW, ...empty.pair });
-  const first = await readWorkPlanPage(f.context);
+  const first = await readWorkPlanPage(f.context, { limit: 16000 });
   assert.equal(first.hasMore, true);
   assert.equal(first.readThrough, undefined, "only the last page proves a read went to the end");
-  const fromFirstPage = { expectedRevision: first.revision, expectedProgressRevision: first.progressRevision };
+  // A readThrough of an earlier pair, sent with the current revisions.
+  const fromFirstPage = { expectedRevision: first.revision, expectedProgressRevision: first.progressRevision, readThrough: empty.pair.readThrough };
   const refused = { code: "vibe64_work_plan_read_through_required",
-    message: /replaces the whole Progress, so it needs readThrough.*read every page of Plan and Progress \(follow nextOffset while hasMore\).*Nothing changed\./u };
+    message: /replaces the whole Progress, and its readThrough is not the current one's.*read Plan and Progress again \(vibe64-helper plan read --all\).*Nothing changed\./u };
   await assert.rejects(f.agent({ operation: "progress-write", progressText: `${first.progressText}\n## Security\nNo findings.\n`, ...fromFirstPage }),
-    refused, "a Progress built from page 1 alone would cut the Review tail");
+    refused, "a stale readThrough is refused");
   await assert.rejects(f.agent({ operation: "write", text: first.text.replace("- [ ] Prove", "- [~] Prove"), ...fromFirstPage }),
     { code: "vibe64_work_plan_read_through_required", message: /replaces the whole Plan/u });
   assert.equal((await readWorkPlan(f.context)).progressText, REVIEW, "the refused writes kept every line");
@@ -55,7 +58,7 @@ test("a whole Plan or Progress written from a read's first page alone is refused
   assert.equal(whole.progressText, REVIEW);
   const security = `${whole.progressText}\n## Security\nNo findings.\n`;
   const written = await f.agent({ operation: "progress-write", progressText: security, ...whole.pair });
-  assert.equal(written.hasMore, true);
+  assert.equal(written.hasMore, false, "a write's answer is a 20 KB page, which holds this pair whole");
   assert.ok(written.readThrough);
   const ticked = await f.agent({ operation: "write", text: whole.text.replace("- [ ] Prove", "- [~] Prove"),
     expectedRevision: written.revision, expectedProgressRevision: written.progressRevision, readThrough: written.readThrough });
@@ -67,4 +70,29 @@ test("a whole Plan or Progress written from a read's first page alone is refused
   await assert.rejects(f.agent({ operation: "progress-write", progressText: `${security}Later.\n`, ...whole.pair, expectedRevision: ticked.revision }),
     { code: "vibe64_work_plan_progress_changed" });
   assert.notEqual(ticked.readThrough, written.readThrough, "each pair has its own readThrough");
+});
+
+// A plan over 20 KB: its first page holds the Plan alone, so a Progress written from that page alone is empty, or has
+// only what the writer added. Without a readThrough, a new Progress that drops a heading the current one has is refused,
+// naming it, and the writer hears to read the whole pair with read --all.
+test("a progress-write without readThrough that drops a ## heading of the current Progress is refused, naming it; one keeping every heading is written", async (t) => {
+  const f = await fixture(t);
+  const bigPlan = PLAN + "\n## Technical details\n\n" + "- The contact moves with its history, its notes and its owner.\n".repeat(400);
+  await manageWorkPlan(f.context, { operation: "new", text: bigPlan }, "senior");
+  const start = await readWorkPlan(f.context);
+  const progress = `${REVIEW}\n## Security\n\nNo findings.\n`;
+  await f.agent({ operation: "progress-write", progressText: progress, expectedRevision: start.revision, expectedProgressRevision: start.progressRevision });
+  const first = await readWorkPlanPage(f.context);
+  assert.ok(Buffer.byteLength(bigPlan) > 20 * 1024 && first.hasMore && first.progressText === "", "page 1 holds only the Plan");
+  const pair = { expectedRevision: first.revision, expectedProgressRevision: first.progressRevision };
+  for (const progressText of [`${first.progressText}## Security\n\nNo findings, again.\n`, "# Progress\n\nPart 2 is next.\n"]) {
+    await assert.rejects(f.agent({ operation: "progress-write", progressText, ...pair }), {
+      code: "vibe64_work_plan_progress_heading_dropped",
+      message: /drops “## Review”.*vibe64-helper plan read --all.*Nothing changed\./su
+    });
+  }
+  assert.equal((await readWorkPlan(f.context)).progressText, progress, "the refused writes kept every line");
+  const kept = `${progress}\n## Next\n\nPart 2.\n`;
+  await f.agent({ operation: "progress-write", progressText: kept, ...pair });
+  assert.equal((await readWorkPlan(f.context)).progressText, kept);
 });

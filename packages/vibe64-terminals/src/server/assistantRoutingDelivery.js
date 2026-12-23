@@ -256,7 +256,7 @@ function createAssistantRoutingDelivery({
     // The plan's Review and Deslop that the person's message or Resume starts, which adds no words of its own: its request,
     // with Genesis's requests last. One the person's message carries on (admission joins it) leads with that message.
     if (planReview && !followup) {
-      request = [state.steering?.length ? input.message : "", await records.planReviewMessage(context)].filter(Boolean).join("\n\n");
+      request = [state.steering?.length ? input.message : "", await records.planReviewMessage(context, state)].filter(Boolean).join("\n\n");
     }
     // A message the person sent while they paused the plan is a request of its own, as is Colleague's while the plan
     // waits for the person, and one while its final check runs leaves the check running: its turn hears so. Another
@@ -291,11 +291,12 @@ function createAssistantRoutingDelivery({
       const startNote = state.planInvolved === true ? workPlanStartNote(step) : "";
       if (startNote) request = `[Vibe64: ${startNote}]\n\n${request}`;
     }
-    let intent = taskPurpose || (["review", QUEUED_START_STAGE].includes(state.stage) ? state.stage : "");
+    // A pass's own plan's Review and Deslop is that review, not the pass again.
+    let intent = (!planReview && taskPurpose) || (["review", QUEUED_START_STAGE].includes(state.stage) ? state.stage : "");
     if (checks) intent = "checks";
     // A workflow turn's outcome instructions follow its request, except where Genesis's requests must stay the
-    // message's last paragraphs: the whole-project checks carry their own, and the plan's Review and Deslop gets them
-    // before its request.
+    // message's last paragraphs: the whole-project checks carry their own, and the plan's Review and Deslop and a pass
+    // (which works its own plan) get them before their request.
     // The texts that promise the plan's final check follow the chat's "Run full test suite after plan" switch. After a
     // compaction the engine steers the same outcome instructions back in (assistantRouting.js afterCompaction).
     const fullTestSuite = runsFullTestSuite(context.session.metadata);
@@ -313,7 +314,7 @@ function createAssistantRoutingDelivery({
       runsPass: planReview,
       planInstructions: checks
         ? assistantWholeChecksInstructions()
-        : planReview ? [planInstructions, outcomeInstructions].filter(Boolean).join("\n") : planInstructions
+        : planReview || taskPurpose ? [planInstructions, outcomeInstructions].filter(Boolean).join("\n") : planInstructions
     });
     // A turn that starts while a planned restart is near hears about it first, as the turns running when it came did.
     const restartWarning = plannedRestart().warning();
@@ -322,9 +323,9 @@ function createAssistantRoutingDelivery({
       plannedRestart().noteTold({ sessionId, conversationId: context.routingConversationId || "", sessionName: context.session.sessionName });
     }
     // A pass renders its own Genesis task, a review and the plan's Review and Deslop Genesis's review task.
-    let genesisTask = taskPurpose ? state.task : "";
+    let genesisTask = taskPurpose && !planReview ? state.task : "";
     if (!genesisTask && state.stage === "review") genesisTask = "review";
-    if (outcomeInstructions && !planReview) message += "\n\n" + outcomeInstructions;
+    if (outcomeInstructions && !planReview && !taskPurpose) message += "\n\n" + outcomeInstructions;
     await prepareSelection(sessionId, selection, context);
     state.deliverySelection = selection;
     // Save the delivery selection before the session selection changes. The

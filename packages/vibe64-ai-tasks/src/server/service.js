@@ -134,11 +134,13 @@ function createAiTasksService({
   /**
    * Opens this problem's task. The same problem reopens the open task; another open task refuses
    * it; one that has ended and only waits for Close is closed first. A caller that names the task, as
-   * Colleague does so a retry is safe, gets that task back while it exists.
+   * Colleague does so a retry is safe, gets that task back while it exists. The person's own press of the open
+   * task's problem gives it what the kind reads of their press (`pressed`), and runs again a check that refused it.
    * @param {string} sessionId
-   * @param {{ kind: string, input?: object, taskId?: string, vibe64User?: object | null }} request
+   * @param {{ kind: string, input?: object, taskId?: string, vibe64User?: object | null, byPerson?: boolean }} request
+   *   byPerson: the person's own press started it (personTyped), which a kind's problem may count as their yes
    */
-  async function start(sessionId, { kind: kindId, input = {}, taskId: requestedId = "", vibe64User = null }) {
+  async function start(sessionId, { kind: kindId, input = {}, taskId: requestedId = "", vibe64User = null, byPerson = false }) {
     const kind = kinds[kindId];
     if (!kind) throw new AppError(400, "Vibe64 has no such AI task.", { code: "vibe64_ai_task_kind_unknown" });
     const records = await taskRecords(sessionId);
@@ -146,12 +148,25 @@ function createAiTasksService({
     if (named) return { ok: true, task: presentAiTask(named) };
     const open = records.find(record => !aiTaskEnded(record.task));
     const runtime = await project.createRuntimeWithoutSource();
-    const problem = await kind.problem({ runtime, sessionId, vibe64User }, input).catch((error) => {
+    const problem = await kind.problem({ runtime, sessionId, vibe64User, byPerson: byPerson === true }, input).catch((error) => {
       if (open?.task.kind === kind.id) return null;
       throw error;
     });
     if (open) {
-      if (!problem || open.task.problem.key === problem.key) return { ok: true, task: presentAiTask(open) };
+      if (!problem || open.task.problem.key === problem.key) {
+        // The person's own press counts also for the task already open (Colleague's, say); no other start changes it.
+        // A check that refused the task before their press runs again (the machine's `pressed`).
+        const { phase } = open.task;
+        const record = byPerson === true && problem
+          ? await runner.apply(
+            sessionId,
+            open.conversationId,
+            { type: "pressed", id: randomUUID(), facts: problem.facts, context: kind.context(problem) }
+          )
+          : open;
+        if (record && record.task.phase !== phase) void runner.wake(sessionId);
+        return { ok: true, task: presentAiTask(record || open) };
+      }
       throw openTaskRefusal(open);
     }
     for (const ended of records) await closeEnded(sessionId, ended, vibe64User);

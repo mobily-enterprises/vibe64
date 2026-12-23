@@ -1,4 +1,5 @@
-import { computed, onScopeDispose, reactive, ref, toValue, watch } from "vue";
+import { computed, getCurrentScope, onScopeDispose, reactive, ref, toValue, watch } from "vue";
+import { quietWaitMinutes } from "@/lib/vibe64BackgroundWorkLabel.js";
 
 // A refused stop that gave no reason says what the chat's other refused Stops say.
 const STOP_REFUSED = "It did not stop. Try Stop again.";
@@ -348,6 +349,26 @@ function useVibe64BackgroundItems({ active, items, count = () => 0, unknown, sto
   });
 }
 
+/**
+ * How many whole minutes the turn's background tasks have all been quiet, for the working line's "quiet for M min":
+ * the turn carries its `quietWait` only once the server's watchdog finds the wait quiet. A clock ticks every 30 s only
+ * while it does, and stops with the caller's scope.
+ * @param {() => { quietWait?: { since?: string } } | null | undefined} turn
+ */
+function useVibe64QuietWaitMinutes(turn) {
+  const now = ref(Date.now());
+  let ticker = 0;
+  watch(() => toValue(turn)?.quietWait?.since || "", (since) => {
+    clearInterval(ticker);
+    ticker = 0;
+    if (!since) return;
+    now.value = Date.now();
+    ticker = setInterval(() => { now.value = Date.now(); }, 30_000);
+  }, { immediate: true });
+  if (getCurrentScope()) onScopeDispose(() => clearInterval(ticker));
+  return computed(() => quietWaitMinutes(toValue(turn)?.quietWait, now.value));
+}
+
 /** @typedef {ReturnType<typeof useVibe64BackgroundItems>} Vibe64BackgroundItemsState */
 
 export {
@@ -360,5 +381,6 @@ export {
   backgroundItemSpokenTime,
   backgroundItemsOnWorkingLine,
   backgroundTaskCount,
-  useVibe64BackgroundItems
+  useVibe64BackgroundItems,
+  useVibe64QuietWaitMinutes
 };

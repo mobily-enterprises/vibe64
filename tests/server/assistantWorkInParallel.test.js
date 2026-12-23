@@ -8,6 +8,8 @@ import {
   withParallelWork
 } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { worksInParallel } from "../../packages/vibe64-terminals/src/server/assistantRoutingRequests.js";
+import { readHelperConcurrency } from "../../packages/vibe64-terminals/src/server/sessionGuidanceInput.js";
+import { createRequestDispatch } from "../../packages/vibe64-terminals/src/server/assistantRouting.js";
 import { fixture } from "../fixtures/assistantRouting.js";
 import { implement, request } from "../fixtures/assistantPlanFlow.js";
 
@@ -82,4 +84,131 @@ test("with Work in parallel on, a person's request, a pass and the plan's Review
       assert.doesNotMatch(sent.input.message, /Work in parallel without compromising quality/u, `${name}: the engine adds the line, never the request`);
     }
   }
+});
+
+// A host that knows how many helpers its machine runs at once (from its task and CPU limits) gives that number
+// through its check runner's helperConcurrency(); the line then asks for up to that many at once, the rest as earlier
+// ones finish. Without an answer the line stays as it is.
+test("with the host's helper limit, the line asks for up to that many at once; without it, the line is unchanged", () => {
+  const genesis = "GENESIS deslop\n\nDeslop the whole app.";
+  const limited = withParallelWork(genesis, { workInParallel: true, helpersAtOnce: 3 });
+  assert.match(limited, / Give each piece its own helper or subagent, as many as there are pieces, up to 3 at once \(this machine's limit\), the rest as earlier ones finish; you only split, join and check\./u);
+  assert.doesNotMatch(limited, /all at once/u);
+  assert.equal(limited.replace("up to 3 at once (this machine's limit), the rest as earlier ones finish", "all at once"),
+    `${genesis}\n\n${WORK_IN_PARALLEL_LINE}`, "only the number of helpers at once changes");
+  assert.equal(withParallelWork(genesis, { workInParallel: true }), `${genesis}\n\n${WORK_IN_PARALLEL_LINE}`);
+  assert.equal(withParallelWork(genesis, { workInParallel: false, helpersAtOnce: 3 }), genesis);
+});
+
+test("routing asks the host's check runner for its helper limit as each request goes out, and sends none it cannot read", async (t) => {
+  const send = async (checkRunner) => {
+    const f = await fixture(t, { mode: "senior" }, { checkRunner });
+    await f.service.send("session-1", { ...request, message: "Why does the signup page show a blank screen?" }, f.context);
+    return f.sends[0].input;
+  };
+  const runner = (helperConcurrency) => ({ runWhole: async () => ({}), runNamedFiles: async () => ({}), helperConcurrency });
+  assert.equal((await send(runner(async () => ({ atOnce: 3 })))).helpersAtOnce, 3);
+  for (const [name, answer] of [["no method", undefined], ["throws", async () => { throw new Error("down"); }],
+    ["nothing", async () => null], ["zero", async () => ({ atOnce: 0 })], ["not a number", async () => ({ atOnce: "4" })]]) {
+    assert.equal(Object.hasOwn(await send(runner(answer)), "helpersAtOnce"), false, name);
+  }
+  const off = await fixture(t, { mode: "senior", workInParallel: false }, { checkRunner: runner(async () => ({ atOnce: 3 })) });
+  await off.service.send("session-1", { ...request, message: "Why?" }, off.context);
+  assert.equal(Object.hasOwn(off.sends[0].input, "helpersAtOnce"), false, "Work in parallel off: the host is not asked");
+});
+
+// A steer joins the running turn, which keeps the line it started with, so it never waits on the host's helper limit
+// (a late host held every steer up to the wait); and requests go out in the order they came, whatever each waits on.
+test("a steer goes out at once without asking the host's helper limit", async (t) => {
+  const asked = [];
+  const answers = [];
+  const helperConcurrency = () => {
+    const answer = Promise.withResolvers();
+    asked.push(answer);
+    return answers.length ? answers.shift() : answer.promise;
+  };
+  const f = await fixture(t, { mode: "senior" }, { checkRunner: { runWhole: async () => ({}), runNamedFiles: async () => ({}), helperConcurrency } });
+  answers.push(Promise.resolve({ atOnce: 3 }));
+  await f.service.send("session-1", { ...request, message: "Why does the signup page show a blank screen?" }, f.context);
+  assert.equal(f.sends[0].input.helpersAtOnce, 3);
+  f.turnRuns();
+  // The host never answers from here on: a steer goes out at once, not after the wait.
+  const steer = { messageId: "steer-1", message: "Look at the router too.", submissionKind: "steer" };
+  await f.service.send("session-1", steer, f.context);
+  assert.equal(asked.length, 1, "a steer does not ask the host's helper limit");
+  assert.equal(f.sends.length, 2);
+  assert.equal(f.sends[1].input.messageId, "steer-1");
+  assert.equal(Object.hasOwn(f.sends[1].input, "helpersAtOnce"), false);
+  assert.equal(f.sends[1].input.workInParallel, true, "the chat's choice still goes with it");
+});
+
+// Two steers sent while a Save holds the lock go to the running turn without it, in the order they came.
+test("requests go out in the order they came: a later steer never overtakes an earlier one", async (t) => {
+  const held = Promise.withResolvers();
+  let asked = 0;
+  const helperConcurrency = () => {
+    asked += 1;
+    return asked === 2 ? held.promise : Promise.resolve({ atOnce: 2 });
+  };
+  const f = await fixture(t, { mode: "senior" }, { checkRunner: { runWhole: async () => ({}), runNamedFiles: async () => ({}), helperConcurrency } });
+  await f.service.send("session-1", { ...request, message: "Why does the signup page show a blank screen?" }, f.context);
+  f.turnRuns();
+  const lock = f.holdLock({ whileAssistantWorks: true });
+  await lock.started;
+  try {
+    const steer = (messageId) => f.service.send("session-1", { messageId, message: `Steer ${messageId}`, submissionKind: "steer" }, f.context);
+    const first = steer("steer-1");
+    const second = steer("steer-2");
+    // Let the second steer go as far as it can before the host answers the first one's question, if it was asked.
+    for (let turn = 0; turn < 50 && f.sends.length < 3; turn += 1) await new Promise(setImmediate);
+    held.resolve({ atOnce: 2 });
+    await Promise.all([first, second]);
+  } finally {
+    lock.release();
+    await lock.ended;
+  }
+  assert.deepEqual(f.sends.map(({ input }) => input.messageId), ["request-1", "steer-1", "steer-2"]);
+});
+
+// Two requests that each ask the host's helper limit go out in the order they came, though the first one's answer comes
+// after the second one's: each takes its place in its chat's order before it waits (createRequestDispatch).
+test("two requests that wait on the host's helper limit go out in the order they came, whichever answer comes first", async () => {
+  const answers = [Promise.withResolvers(), Promise.withResolvers()];
+  let asked = 0;
+  const sent = [];
+  const dispatchRequest = createRequestDispatch({
+    dispatch: async (_sessionId, input) => { sent.push([input.messageId, input.helpersAtOnce]); return { delivered: true }; },
+    keyFor: (sessionId) => sessionId,
+    checkRunner: { helperConcurrency: () => answers[asked++].promise }
+  });
+  const context = { session: { metadata: {} } };
+  const first = dispatchRequest("session-1", { messageId: "request-1", message: "Fix the signup page.", submissionKind: "send" }, context);
+  const second = dispatchRequest("session-1", { messageId: "request-2", message: "Then the login page.", submissionKind: "send" }, context);
+  for (let turn = 0; turn < 20 && asked < 2; turn += 1) await new Promise(setImmediate);
+  assert.equal(asked, 2, "both asked the host at once");
+  answers[1].resolve({ atOnce: 4 });
+  for (let turn = 0; turn < 20; turn += 1) await new Promise(setImmediate);
+  assert.deepEqual(sent, [], "the second waits for the first, whose answer has not come");
+  answers[0].resolve({ atOnce: 3 });
+  await Promise.all([first, second]);
+  assert.deepEqual(sent, [["request-1", 3], ["request-2", 4]]);
+});
+
+test("a host that answers later than its wait gives no helper limit", async () => {
+  assert.equal(await readHelperConcurrency({ helperConcurrency: () => new Promise(() => {}) }, 5), undefined);
+  assert.equal(await readHelperConcurrency({ helperConcurrency: async () => ({ atOnce: 2.5 }) }), undefined);
+  assert.equal(await readHelperConcurrency({ helperConcurrency: async () => ({ atOnce: 2 }) }), 2);
+  assert.equal(await readHelperConcurrency(null), undefined);
+});
+
+// A turn waited on a notification from a helper it never started, saying nothing for an hour (23 Dec 2026): the line
+// says never to wait on what this turn has not started, and that a wait names what it waits for and until when.
+test("the line forbids waiting on a notification from something not started, and asks each wait to say for what and until when", () => {
+  const rule = " Never wait on a notification from something you haven't started; when you wait, say for what and until when. ";
+  const genesis = "GENESIS deslop\n\nDeslop the whole app.";
+  for (const input of [{ workInParallel: true }, { workInParallel: true, helpersAtOnce: 3 }]) {
+    const prompt = withParallelWork(genesis, input);
+    assert.equal(prompt.split(rule).length - 1, 1, `the rule once, ${input.helpersAtOnce ? "with" : "without"} a host limit`);
+  }
+  assert.ok(WORK_IN_PARALLEL_LINE.includes(rule));
 });

@@ -1299,6 +1299,41 @@ next change (12 Dec 2026, Stop on one of two sleeps emptied the list). Claude ke
 the list it shows before its publish's session write, so a read that lands at that
 write's revision, whose publish the page then ignores, already shows it (12 Dec 2026
 review: a stopped sleep came back as running until the next change).
+The quiet-wait watchdog (`quietWaitWatchdog.js`, built in
+`serviceCommandServices.js`'s `createRoutedTurnWakes`) follows a Claude
+Main turn whose reply is written and that waits only on background items
+(`followQuietWait` in `claudeConversationEvents.js`, phase `background`). Once
+the items have all been quiet for 10 minutes with no chat event (`state`,
+`message`, `text`, `thinking` and the like, or a background-tasks diagnostic,
+start a new stretch, as an item's id or status changing does), it sends the
+turn one Vibe64 note through Main chat's note path, as the person whose request
+it runs: each quiet item by id and label, how long it has been quiet and its
+last output line, asking whether
+it still works or waits on something never started. Once per stretch: the
+note's own admission (`admitted` and the like while `sendNote` delivers it)
+never starts a new one, nor does the AI's reply to it (the turn leaves its
+background wait to answer, `away`), so the stretch and its label last until the
+person, the AI or a task changes something. While the AI answers the note
+(`answering`), a message admitted into the turn (`activity` with `admitted`) or
+a task's progress (`taskActivity`) ends the wait (`stop`): the turn works, so
+no timer counts down meanwhile, and the next `watch`, the turn back in its
+background wait, starts a fresh stretch. A helper's own work is seen from
+Claude's `task_progress` and `task_updated` frames (`taskProgress` in
+`claudeConversationEvents.js`, which JSKIT forwards as `provider-event`s):
+each one is that item's activity (`taskActivity`), starting a new stretch, and
+its summary, when it carries one, becomes the item's last output line ("none
+shown in its progress" for an item seen working without one, "no output yet"
+for one never seen); a background command's line comes from its own output, as
+its record keeps it (`lastOutput`). So a working helper is normally not woken: a
+helper busy in one long step sends no frames meanwhile, so it can be, and so can
+a background command, which sends no such frames, at most once a stretch. Its timer lives only in memory in the server owning the turn and stops
+with it. Codex and OpenCode turns are not watched. While a stretch is quiet the
+turn carries `quietWait: { since, items }`, sent as `null` once it ends so the
+page's overlay (`vibe64AgentTurnRealtimeOverlay.js`) drops it, and the working
+line reads "waiting on N background tasks, quiet for M min"
+(`backgroundTasksLabel`, `quietWaitMinutes`, `useVibe64QuietWaitMinutes`,
+whose clock ticks every 30 s only then). The same note path wakes a turn that
+loops on one command (Repeated commands).
 Whenever the working line speaks for the turn (`backgroundItemsOnWorkingLine`: an
 active turn with no reconnection, unconfirmed-stop, compaction, restriction or error
 words in its place), so also while Codex's commands run, whose turn has no background
@@ -1962,6 +1997,10 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/deepRunSources.js`
 - `packages/vibe64-terminals/src/server/passRunPage.js`
 - `packages/vibe64-terminals/src/server/masterPassRecord.js`
+- `packages/vibe64-terminals/src/server/personActs.js`
+- `packages/vibe64-terminals/src/server/serviceSessionRecords.js`
+- `packages/vibe64-terminals/src/server/assistantRoutingRecords.js`
+- `tests/server/assistantRoutingInterruptions.test.js`
 - `packages/vibe64-terminals/src/server/assistantPlanProgressUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261008-plan-progress.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261010-assistant-workflow.js`
@@ -2018,6 +2057,10 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/claudeConversationEnvironment.js`
 - `packages/vibe64-terminals/src/server/settledSessionGuidance.js`
 - `packages/vibe64-terminals/src/server/claudeConversationEvents.js`
+- `packages/vibe64-terminals/src/server/quietWaitWatchdog.js`
+- `src/lib/vibe64AgentTurnRealtimeOverlay.js`
+- `tests/server/quietWaitWatchdog.unit.test.js`
+- `tests/client/vibe64AgentTurnRealtimeOverlay.vitest.js`
 - `packages/vibe64-terminals/src/server/claudeConversationAccounts.js`
 - `packages/vibe64-terminals/src/server/claudeCodeProcess.js`
 - `packages/vibe64-execution/src/server/conversationExecution.js`
@@ -2544,8 +2587,21 @@ quality, each helper's brief carrying the session guidance's "Checks on test
 machines:" paragraph where it has one, `PARALLEL_WORK_CHECKS`; see
 [Genesis context](../understanding/genesis-context.md)) after Genesis renders its own
 (`withParallelWork`): Genesis finds a pass's run by the request's last
-paragraph, so the line never goes inside the request. A steer joins its running
-turn as it is, and a slash command goes as typed.
+paragraph, so the line never goes inside the request. With the host's helper
+limit (`helpersAtOnce`, which `dispatchRequest` in `assistantRouting.js`
+asks of the check runner's optional `helperConcurrency()` only for a request
+that gets the line, never for a steer or a slash command,
+`readHelperConcurrency` in `sessionGuidanceInput.js`, within 2 s, a whole
+number of at least 1, else none, as when the limit is not measured yet) the
+line says "up to N at once (this
+machine's limit), the rest as earlier ones finish" instead of "all at once";
+without it the line is unchanged. Either way it says never to wait on a
+notification from something not started, and when waiting to say for what and
+until when. A steer joins its running
+turn as it is, at once, and a slash command goes as typed. Each chat's requests
+are dispatched in the order they came (`dispatchOrder`): each takes its place
+before any wait, so a quick second request never overtakes one still asking
+for the limit.
 A pass Genesis runs only when a person names it (`passRunsOnlyWhenNamed` in
 `assistantFinishing.js`: its listing recommends it `on-request`, as it does the
 Visual identity and the UI masterclass pass, or `first-version`, as a Genesis up
@@ -2855,13 +2911,52 @@ the current plan and every other archive keep working. Cleanup then removes
 nothing, since that archive may still reference documents, and it keeps and
 names a stray or unreadable file among the documents instead of failing.
 
-A read pages Plan then Progress as one character stream; only the page that ends
-it (hasMore false) carries readThrough, a digest of the pair's identity, and so
-does each write's answer. The agent's plan command passes `agent: true`,
-so (`assistantWorkPlanAgentWrites.js`) its write and progress-write, which replace a whole document, are refused
-(vibe64_work_plan_read_through_required) without the current pair's readThrough:
-a Progress rebuilt from the first page alone cannot cut the tail it never read.
-Vibe64's own writes build from the whole pair and need none. The same option
+A read pages Plan then Progress as one character stream, 20 KB a page by
+default (`PAGE_LIMIT` in `assistantWorkPlanFiles.js`, which the plan command and
+`assistantContracts.js` import), a `limit` up to `PLAN_LIMIT`; `all: true`
+reads both whole in one answer, and refuses an offset or limit beside it. What
+an engine shows decides the shape the agent gets (Claude shows a command's
+output whole up to 30,000 characters and cuts a Read line over 2,000; Codex
+shows 10 KiB; 23 Dec 2026, a 32 KB page printed about 34,000 characters with
+its revision after the text): the plan command prints an answer's revisions,
+paging, readThrough and `deepRun` counts before `text` and `progressText`, and
+bounds each list it prints (`shownAnswer` in `agentPlanCommand.js`; the plan
+view and the API keep them all): the first 10 items of each `current.step`
+list, of `itemChecks`, `planFileProblems` and the queue's `entries`, the first
+3 of `history` in a read's pages (`vibe64-helper plan history` prints every
+archived plan, since it is where an agent finds an `archiveId`), and of `deepRun.parts` only the first 10 parts that still need
+reads, each with its first 5 `missingFiles`, with `partCount` and
+`partsNeedingReads`; the rest are counted as `<list>More` (`missingMore`,
+`partsMore`). A page whose printed answer would pass 28,000 characters
+(`PRINTED_LIMIT`, room under Claude's 30,000) is cut there (`shownPage`), its
+`hasMore` true and its `nextOffset` where the cut fell, and carries no
+readThrough. `vibe64-helper plan
+read --all`, and a read whose `--input` is `{"all":true}`, writes Plan and
+Progress as two Markdown files in a folder of its
+own under the process's TMPDIR, named with the revisions, and answers their
+paths (`planFile`, `progressFile`) with the revisions and readThrough, so the
+agent reads them in lines, never as one printed line; `read --all --input` is
+refused ("plan read --all takes no --input"). A write's answer prints no
+`text` or `progressText`: its revisions and readThrough are what the next write
+needs. The person's plan view (`Vibe64WorkPlan.vue`) reads the
+plan with `all=true` in one request. Bounds outside those are refused
+(vibe64_work_plan_page_bounds_invalid) naming them. Only the page that ends it
+(hasMore false) carries readThrough, a digest of the pair's identity, and so
+does each write's answer. A write needs only the paired revisions
+(expectedRevision, expectedProgressRevision), which refuse a stale one; the
+agent's plan command passes `agent: true`, so (`assistantWorkPlanAgentWrites.js`)
+a readThrough it gives must be the current pair's
+(vibe64_work_plan_read_through_required), and one left out is no refusal (23
+Dec 2026: a 225 KB plan took 377 page reads before every tick), except that a
+progress-write without one that drops a `## ` heading the current Progress has
+is refused naming the headings (vibe64_work_plan_progress_heading_dropped), so
+a Progress built from one page never loses what later pages held; giving the
+readThrough of `read --all` drops one on purpose. The
+plan command's help and the plan guidance (`promptContext.js`) tell the agent
+to build a whole-document write from `read --all`. The command refuses a read
+argument other than `--input` or `--all` (`--offset 16000`) saying the fields
+go in the `--input` JSON, and a read field it doesn't take is refused like any
+operation's unread field (`refuseUnreadFields`), naming the ones it reads. The same option
 makes `planLeftovers.js` refuse (vibe64_work_plan_leftover_fixable) a
 progress-write whose Leftovers list (a Leftovers heading's section, or a
 Leftovers: line and its list; fenced code is not read) has an item naming a
@@ -2875,16 +2970,30 @@ Deep run coverage. A part of a deep run is ticked only on Vibe64's proof that
 its files were read in full, never on the agent's word. A deep run's plan names
 its run on a `Deep run: <request>` line, Genesis's deep request word for word
 (`deepRunParts.js`): the whole app (`… deeply.`) or the changes since a commit
-the person's own request names. Each part is a checklist item with an indented
-`Files:` line of backticked paths, a folder ending in `/`; a file belongs to
-the part naming it most specifically. When the plan is made
+the person's own request names, or, inside a Master pass, one Genesis's run log
+records as this pass's settled seen-through commit (a catch-up round; read
+through Genesis's own run status, `inspectGenesisPassRun`, never its files;
+`caughtUpFrom` in `deepRunCoverage.js`): only the running request's own log
+entry vouches, its request equal to the request's text (or that text's last
+paragraph after any framing), never merely containing it, and only the
+seen-through commit of the pass the run's request names, never another pass's:
+any other since-commit run is refused (vibe64_deep_run_scope_unasked). Each part is a checklist item with an indented
+`Files:` line of backticked paths, folders ending in `/` and globs (`*`, `**`
+or `?`, matched with Node's `path.matchesGlob`); a file belongs to the part
+naming it most specifically: an exact path, then a glob (deeper literal
+prefix, then more literal characters), then a folder (deeper first), and two
+entries of equal rank in different parts are refused naming both. The refusal
+that asks for parts, and the plan command's help, ask for folders and globs
+rather than every file, a file alone only to split it out of its folder, so a
+~5,500-file, ~300-part plan fits `PLAN_LIMIT` (`deepRunParts.unit.test.js`). When the plan is made
 (`deepRunCoverage.js`), Vibe64 records the run's inventory in
 `deep-run.json` beside the plan: the files Git shows in the source and each
 connected copy (`../connected/<name>/…`), without Genesis's own files,
-lockfiles, links, binaries and the files the project marks generated (the
-`linguist-generated` attribute in its `.gitattributes`, set or any value but
-`false`, as GitHub's linguist reads it; one `git check-attr` call a batch), or
-the files changed since the commit, generated ones left out the same way
+lockfiles, links, binaries and the files the project marks generated or
+vendored (the `linguist-generated` or `linguist-vendored` attribute in its
+`.gitattributes`, set or any value but `false`, as GitHub's linguist reads
+them; one `git check-attr` call a batch, `generatedOrVendoredFiles`), or
+the files changed since the commit, those left out the same way
 (`deepRunInventory.js`). A Review run, as Genesis words Review's deep requests
 (its pass list's runs and since-base request), leaves out the files each
 repository declares as tests in its Stack's `## Test locations` (Genesis's
@@ -2901,21 +3010,54 @@ there; a record from 26 has no window and counts from its `startedAt`), and
 asks for each part's files since it, judged at the working tree, counting the
 session agent and the helpers whose brief carries the `Deep run:` request, so
 a file changed since its read is read again, and a file the run deleted needs
-no read. A pass's own reviewed fixes never un-read the parts they fix (the
-owner, 23 Dec 2026; `readBeforeReviewedOwnCommits`): a file not read in full as
-it is now stays read when it is now exactly as in `plan_review_commit` (the
-plan's Review and Deslop snapshot, which judges those fixes through their
-diffs; `planReviewedCommits` in `afterPlanBase.js`) and was read in full, in
-the run's window, as it was before one of the session's own changes on the
-first-parent line from the snapshot back to the session's canonical commit (its
-last Save or Update, else its base commit) changed it: the snapshot's own
-change is what was uncommitted, a pass that leaves its fixes uncommitted, and
-the commits before it the session's own, a pass that commits them. Main's
-commits an Update brings in are in the canonical history, and a merge on the
-line brought another branch in, so a version before one never counts; an edit
-after the snapshot, committed or not, and every file before any Review and
-Deslop starts are judged as they are now. It costs three Git calls and one
-read coverage query whatever the number of files (`ownChangeVersions`, 23 Dec
+no read. The session's own changes never un-read the parts they fix, at any
+tick (the owner, 23 Dec 2026; `ownChangeVersions` in `deepRunCoverage.js`,
+`OWN_CHANGES_RULE`, the one sentence the refusal and the plan command's help
+both say): a file not read in full as it is now stays read when it is now
+exactly as in the snapshot and was read in full, in the run's window, as it
+was before one of the session's own changes on the first-parent line from the
+snapshot back to where the run's own changes start changed it. The snapshot
+is `plan_review_commit` once the plan's Review and Deslop was sent; before
+that, a fresh one each time (`planOwnChanges`, `workingTreeSnapshot` in
+`afterPlanBase.js`: the working tree's files, tracked and untracked but not
+ignored, written through a temporary index (vibe64-execution's
+`writeGitWorktreeTree`, as a turn checkpoint is) and `commit-tree` on HEAD, or
+HEAD when that tree is HEAD's; it changes no ref, file or index entry and never
+takes the session's `index.lock`, so a pass's own `git commit` beside a tick
+still works, and a failure is an error, never a silent HEAD: 23 Dec 2026, `git
+stash create` took the lock and fell back to HEAD while the agent held it); and as the review completes the plan, one taken
+again and recorded (`retakePlanReviewCommit`, `sources.reviewedNow`), so the
+review's own edits count. A snapshot that can't be written (the checkpoint disk
+budget refuses the session's large untracked files, say) is never replaced by
+HEAD: `ownChangesOf` refuses the tick with `vibe64_deep_run_snapshot_unavailable`
+and Git's reason ("Vibe64 could not take its snapshot of the session's working
+tree … Nothing changed."), the plan read's `deepRun` carries that reason as its
+`problem` with no part counts while the rest of the plan view stands, and the
+plan's Review and Deslop is still sent, with no snapshot recorded and a note
+(`snapshotNote` in `assistantRoutingRecords.js`) saying so and why. A file the
+session itself added on that line (untracked, or committed since its own
+changes started, with no change from outside) is its own at every version, so
+read coverage judges it with `at: null` (`anyVersionCoverage` in
+`readCoverage.js`): it is full once the reads that saw one line count cover
+every line of that version, whichever version it was and whatever the file
+holds now, so the session's own later edits keep it read; a read that saw it
+empty counts only while it is empty now, so an empty file read once is not
+read for good once it holds lines. The own changes start at the canonical commit the
+record kept as the run started (`ownChangesFrom`, `planOwnChangesStart`; a
+record from before it uses the canonical commit now), so the session's own
+Saves, which move the canonical commit, stay its own changes: on the canonical
+history since then, every commit Save did not record as this session's
+(`sessionSavedCommits` in vibe64-core's `savedVersions.js`, the newest 200 of
+the project's Saves) is from outside (`outsideCommits`, one `rev-list`), as
+main's commits an Update brought in are, and so is a merge on the line, so a
+version before one never counts (whs2: 609 of 1,527 files un-read after 9
+Saves). A Save the record misses counts as outside, so its files need a read,
+never a wrong one. The snapshot's own change is what was uncommitted, a pass
+that leaves its fixes uncommitted, and the commits before it the session's
+own, a pass that commits them. An edit after the snapshot, committed or not,
+is judged as it is now. It costs three Git calls, four once a Save or Update
+moved the canonical history, and one read coverage query whatever the number
+of files (`ownChangeVersions`, 23 Dec
 2026: a pass's 785 uncommitted fixes took a plan read past its 15 s limit with
 a Git call a file): one `git log --first-parent --diff-merges=first-parent
 --raw` lists the line's changes, one `git hash-object --stdin-paths` compares
@@ -2926,20 +3068,52 @@ read by one `git cat-file --batch`. A part whose mark rises, and every part at c
 too big to read is split, never searched; an engine Vibe64 cannot measure
 (OpenCode) is named. Only the person accepts a part as it is, by their own answer
 to the AI's numbered question the refusal tells it to ask (`[N] Accept
-“<the part's title>” as it is? <why>`): before the person's message is routed,
-`acceptPartsFromAnswer` (serviceAgentConversations.js) reads the AI's open
-question, the one the chat's answer fields offer
-(`latestAssistantQuestionsAwaitingUserReply`), and the answer (`partsAcceptedByAnswer` in
-deepRunCoverage.js: `[N] Yes …` or `[N] Accept …`, the whole message for a single
-question; a title no part of the current plan has accepts nothing), and records each yes with the person's name and reason (their words
-after the yes, else the AI's why) in the run's record and in Progress under
-"Accepted as is" (`acceptDeepRunPartAsIs`), whether the AI is busy or not. A
+“<the part's title>” as it is? <why>`, or for several `[N] Accept these parts
+as they are? “<title>”, “<title>” <why>`), or by their own message naming
+parts with no question needed (`accept “A” and “B” as they are`, their reason
+after): before the person's message is routed, `acceptPartsFromAnswer`
+(serviceAgentConversations.js) reads the AI's open question, the one the
+chat's answer fields offer (`latestAssistantQuestionsAwaitingUserReply`), and
+the message (`acceptanceByAnswer` in deepRunCoverage.js: `[N] Yes …` or `[N]
+Accept …`, the whole message for a single question), and records every part
+it accepts at once with the person's name and reason (their words after the
+yes, else the AI's why) in the run's record and in one Progress section under
+"Accepted as is", with one publish (`acceptDeepRunPartAsIs`,
+`acceptDeepRunParts`: one coverage query over only those parts' files), whether
+the AI is busy or not. A listed part with nothing unread is refused by name
+(vibe64_deep_run_part_read when every one is) while the others are accepted,
+and a listed title no part has is named in the notice. A yes meant for an
+accept question that accepted no part (a title no part has, no active plan, a
+plan that is no deep run, several questions answered without `[N]`, and, only
+while a deep run is the plan, a question that named no part by title or the
+person's own words that named no part) says why
+in a note of its own, `[Vibe64: your answer accepted no part: <why>.]`
+(`personActs.js`, `acceptedNoPart`). Outside a deep run an untitled "Accept …
+as it is?" question (“Accept the new artwork as it is?”) is about anything
+else, so its yes, like such own words, is just the person's yes and gets no
+note (`acceptanceByAnswer`'s `untitled` and `ownMeant`). A
 message from Colleague, another session or a lesson, Check delivery and plan
 actions accept nothing, and no route, action or assistant tool accepts a part;
 the plan viewer shows each acceptance ("Accepted by <name>: <reason>") with no
 button (22 Dec 2026). The agent's plan read
 and the viewer get each part's counts (files, read in full, missing) as
-`deepRun`.
+`deepRun`. `deep-run.json` keeps the last counts beside their key
+(`countsKey`): the plan revision, the own-changes snapshot or HEAD
+(`planReviewKey`), `ownChangesFrom` and the session's saved commits, the read
+coverage's generation (`generation()` in `readCoverage.js`: each transcript's
+kind, size, change time and inode and the read log's, one stat each, read
+without parsing `index.json` or a transcript's lines, so it moves exactly when a
+query could find new reads), the engines it can't measure and the acceptances. A plan read, tick
+or plan view whose key matches returns the kept counts with one `git status`
+per repository and no coverage query, so opening a plan costs the same at 50
+and 5,000 inventory files, reading `index.json` zero times and scanning no
+transcript (`deepRunStatusCache.unit.test.js`); `acceptDeepRunParts` stores the
+counts under the key it read them for, so a file edited meanwhile recomputes
+them next time; a tick still
+recomputes the parts it raises; `deep-run.json` is written only when the
+result changed; a record without the key is recomputed. Read coverage reads a
+file's content only when a read reached it, in the working tree as at a commit
+(`readSourceFile` seam).
 
 A run since a commit reads the changed lines with their context, as Genesis
 lists them (`inspect changes --since <commit>`, with `--pass review` for a
@@ -2972,7 +3146,13 @@ which draws what `passRunPage/view.js` makes of the status, sent as `data.json`.
   record), as `plan`: `{ built, items, updatedAt }`, its items built of all
   (every item once past building) and when the AI last brought it up to date,
   else when it was saved; no current plan with items, or one that can't be
-  read, gives none and the page is still sent. While the run is not finished,
+  read, gives none and the page is still sent. It is sent only while the
+  plan's `Deep run:` request is the run going on now (`isRunGoingOn`, from the
+  plan's text at the summary's revision): the status's current step's pass
+  still has an open run, its title is in the request, and the scope matches (a
+  full run for a whole-app request; a since run from the same commit for a
+  request since a commit); a finished or stopped run, or one between passes,
+  gives none. While the run is not finished,
   it is the headline of what runs now (**Plan: N of M built**): the running
   pass's step bar takes its bar and label from it (`passSteps` then gives only
   the step's words and the steps), or, without steps, its own bar takes the
@@ -3037,9 +3217,10 @@ run gets its link, never a page of the AI's own or one refreshed with
 
 An ended Master pass is recorded in its passes (`masterPassRecord.js`): the
 owner's rule is that interrupting a Master pass saves what it did. However a
-`master-pass` request ends (finished, stopped, failed, its plan archived, a new
-request replacing it), the routing save that marks it `complete`
-(`assistantRoutingRecords.js`) starts `masterPassEnded`
+`master-pass` request ends (finished, stopped, cancelled, failed, its plan
+archived, a new request replacing it), the routing write that marks it `complete`
+(`saved` in `assistantRoutingRecords.js`, which Stop and Cancel call too, once
+the session's lock is let go) starts `masterPassEnded`
 (`assistantRoutingPlanFinish.js`), never waited for, one at a time per request.
 It reads the Master pass's run log, which Genesis's own Master pass starts, and
 records only when the log names this request: with no log, or another run's, it
@@ -3052,7 +3233,90 @@ is recorded once; the chat's note says what was recorded, and a failure's note
 carries Retry (`#vibe64-master-pass-record-retry`, `POST
 /sessions/:sessionId/master-pass/record-retry`, action
 `vibe64.terminals.master-pass.record-retry`, no assistant tool), which records
-it again.
+it again. Then the Master pass's work is saved once, as automatic save saves a
+finished plan's (`saveFinished`: Update then Save when it needs one), with
+**Automatically save changes** on, after a record and after a refused one (no
+run log, or another run's: the work is still saved, unrecorded); a failed record
+saves nothing, its Retry records and then saves once, and a kept record
+answered again saves nothing more; that save skips only the Master pass's own
+pass plan, never a plan of the person's made before it (see **The end save**
+below).
+
+Every Genesis pass task (`assistantTaskPurpose` "pass": a single pass and the
+Master pass alike) commits and acts on its plan the same way:
+- **Commits:** its role prompt (`assistantModePrompt`'s `pass`, runtime's
+  `assistantRouting.js`) says to commit its own work as its deep run says, in
+  small commits, none left uncommitted, and never push or deploy; Deslop and
+  the UI pass keep "Do not commit".
+- **Its plan:** it acts on the plan as Senior (`assistantPlanRole`) and reviews
+  its plan; its `plan new` records the plan started (`startPassPlan` in
+  `agentSessionCommand.js`, `runningTurnPlan`'s start, so
+  `refuseUnstartedBuild` passes its first built tick). A start the routing
+  refuses is logged and comes back in the `plan new` answer as
+  `planStartRefused`, so the AI hears it at once, never at its first tick.
+
+A Master pass is the session's routing request with task `master-pass`. Three
+starts give it: a request sent with `genesisTask: "master-pass"` (Colleague's);
+**Run** in Passes with every pass selected, when Genesis's Master pass can run
+here and every pass in its order can (`masterRun` in `Vibe64PassesMenu.vue`,
+`master` in `useVibe64Passes.js`: the dialog is **Run Master pass** and lists
+the Master pass's own passes, wrapped whole, and Run sends its run's request);
+and a typed Master pass, the message alone ("Master pass", "Run a Master
+pass", "/master-pass", optionally "on the whole app"; `masterPassScope` in
+runtime's `assistantExplicitTask.js`), which admission (`explicitPass`) sends
+as Genesis's Master pass request for its run (since its last completed run, or
+the whole app) while the chat shows the person's words. A message that only
+mentions the Master pass is ordinary, and Vibe64 never guesses one from other
+words. While it runs (`runningMasterPass` in `masterPassRecord.js`: task
+`master-pass`, a message and a status other than `complete`), it changes these:
+- **Save and Update held:** until it ends, also while it waits for the person,
+  as `program/source/save-work.md` describes whole (`runningMasterPass` in
+  `masterPassRecord.js`);
+  `automaticSaveWait` returns its `master-pass` wait first, so automatic saves
+  wait with a notice.
+- **One review per pass:** a pass plan's Review and Deslop message is
+  `masterPassReviewInstructions` (runtime's `assistantFinishing.js`) with
+  Genesis's review of the run's changes, diff by diff, since the plan's base
+  (`planReviewRequests`'s `masterPass`, `planPasses.js`), no Deslop request,
+  nothing about saving, and the pass's commit rule (its own fixes in small
+  commits, none left uncommitted, never pushed or deployed); its final check
+  follows the chat's "Run full test suite after plan" as for any plan. A
+  resumed or retried review hears only "Continue the plan's review from where
+  it stopped." and keeps its snapshot (`prepareFollowup`, `planReviewSent`), as
+  a Review and Deslop outside a Master pass does with its own words.
+- **No per-pass record or save:** `finishPlan` records no pass
+  (`finishPlanPass` is skipped), saves nothing and leaves the request running
+  (`assistantRoutingPlanFinish.js`).
+- **Pass to pass:** a `plan new` over a completed plan archives it
+  (`archiveCurrent`). Once a pass plan is done, `continueMasterPass`
+  (`assistantRoutingPlanChecks.js`) sends the request's next turn without the
+  person's OK; the request ends only when Genesis's Master pass reports its end.
+- **Waits keep it:** a turn that asks, waits or stalls, a plan that waits for
+  the person (a failed final check's report) and a next pass whose delivery was
+  refused leave the request the open Master pass (`waitInMasterPass` in
+  `assistantRoutingRequests.js`, used by `assistantRoutingOutcomes.js` and
+  `assistantRoutingPlanChecks.js`): its step's fields go, it asks the person
+  (`awaitingAnswer`), nothing records or saves it, and Save and Update stay
+  held. Its waiting card offers Stop where a plan's offers Pause
+  (`assistantNextStep.js`), since Stop of a request that asked ends it, which
+  records and saves it once. The person's own reply carries it on (`carryMasterPass` in
+  `assistantRoutingContinue.js`): their words first, then the request's next
+  turn, with its task and record; a reply with attachments, a pass, Implement
+  plan, Colleague's or another session's message is refused unsent
+  (vibe64_assistant_routing_master_pass_running,
+  vibe64_assistant_routing_attachments_master_pass) until it ends.
+- **A failed final check's report waits:** the report turn after a pass plan's
+  failed or unrun final check stays a turn of the Master pass's own request
+  (`assistantRoutingPlanChecks.js`, its stage kept, its followup marked
+  `reportsCheck`), and its message tells it to report wait, its explanation the
+  question the person answers (`MASTER_PASS_REPORT` in `reportWords`); a
+  complete or handoff it reports anyway is treated as a wait
+  (`assistantRoutingOutcomes.js`), so the Master pass never ends there.
+- **The end save:** `saveFinished` with `masterPass` asks `automaticSaveWait`
+  to skip only the Master pass's own pass plan (its chat's plan recorded no
+  earlier than the request's `createdAt`), which a Stop mid pass can leave
+  waiting; a plan of the person's made before it, still waiting or paused,
+  holds the save, which waits with its notice, saying so.
 
 Read coverage (`readCoverage/`). For any of a session's files (paths or
 globs from its source's root; a name that is a file is that file, as
@@ -3090,7 +3354,12 @@ rollouts from `state_*.sqlite` (`threads.rollout_path`,
 `thread_spawn_edges`). A read is a Read result (ranges join up; a failed Read
 is none; a helper agent's transcript keeps only its numbered lines, which count
 when they are the file's lines when indexed) or a `cat`, `cat -n`, `nl -ba` or `sed -n 'A,Bp'` print, globs and
-`for` loops included, whose output is exactly the files when indexed; in a
+`for` loops included, after `cd <dir> &&` or `cd <dir>;` and with a `cd`
+inside a loop's body (which moves where its later steps read; one into a
+folder that isn't there makes the command none), each path resolved against
+the directory in effect where it runs (the shell call's own working
+directory: a Codex call with no `workdir` has none, so its relative reads
+count for nothing), whose output is exactly the files when indexed; in a
 command that does more (a ledger written first, a grep beside it), each such
 print counts for each file whose lines are in the output whole and in order
 (a numbered print's under any numbers that follow on); grep, rg, head, tail
@@ -3627,8 +3896,10 @@ Resume."). At a built plan it starts its Review and Deslop, on Senior in a
 Senior, Junior or Auto chat and on a Custom chat's own model; a plan not yet
 approved refuses it (`vibe64_assistant_routing_plan_not_approved`). It follows
 one rule in every Main chat request, a lesson's and Fix it with AI's too (7 Dec
-2026: a lesson's stopped plan had no way on), where an implementation goes on
-only in Auto (`vibe64_assistant_routing_plan_requires_auto`); temporary chats,
+2026: a lesson's stopped plan had no way on), and a lesson's implementation
+goes on at every level, as Main chat's does (the owner, 23 Dec 2026;
+`ownWork` in admission); a request that works no plan of the chat's own is
+told to choose Auto (`vibe64_assistant_routing_plan_requires_auto`); temporary chats,
 generated work, explicit pass runs and a goal never carry a plan on. Pause and
 Resume are refused there too, unsent (`vibe64_assistant_routing_plan_action_main_chat_only`,
 `vibe64_assistant_routing_plan_action_goal`), as the card never offers them.
@@ -3660,13 +3931,18 @@ commits came in by Update, and its Review read them all), is recorded when a pla
 is reopened with none recorded (through the plan command or Vibe64's own restore),
 and when a plan finishes. Each time Vibe64 sends the plan's Review and Deslop
 (`planReviewMessage`), it records the review's snapshot, `plan_review_commit`
-(`rememberPlanReviewCommit`): the working tree's tracked files as `git stash
-create` writes them, in a commit whose one parent is HEAD (`commit-tree`, by
-"Vibe64", no ref), or HEAD itself when nothing is uncommitted; recording a
-plan's base clears it; a deep run's
-gate reads it (Deep run coverage, above). A direct chat's routing reads the plan only when the request may
-report it finished, so an unreadable plan counts as none there; Auto still
-refuses one. When that Save answers `vibe64_session_save_update_required`
+(`rememberPlanReviewCommit`: `workingTreeSnapshot`, as Deep run coverage
+above describes it, by "Vibe64", no ref; one that fails is recorded as none and
+the message says why); recording a plan's base clears it; a deep run's gate
+reads it. Routing reads the plan for every Main chat request
+(Auto or a direct chat, a lesson's, a pass's and another session's message
+too, those that never report it finished included) and wherever a request
+carries it on or names its revision, and an unreadable plan refuses each the
+same way (the owner, 23 Dec 2026); a Fix it with AI chat, a temporary chat and
+Vibe64's own requests never read it there. Auto's routing no longer checks
+Senior's review model before it routes (`resolveAssistantPurpose` in
+`assistantRoutingAssignments.js`): the request's own turn checks the model it
+needs. When that Save answers `vibe64_session_save_update_required`
 (newer saved work under the session or a connected copy), the handler
 (`saveAfterCompletedPlan`) runs the ordinary `updateSessionWork`, task and
 publications included, then Save again; it stops only when that Update fails,
@@ -3848,8 +4124,8 @@ Katie's plan in its Review and Deslop, which then completed it, and going on
 reopened it as "Continue implementing", each report starting another Review and
 Deslop); else every item proven is its Review and Deslop; else its
 implementation (`implementationContinued`). It refuses only where nothing can
-go on (`plan_missing`, `plan_not_approved`, `plan_requires_role`,
-`plan_requires_auto`). Where the next step is the final check and the person
+go on (`plan_missing`, `plan_not_approved`, `plan_requires_role`; a lesson's
+plan goes on at every level, so none asks for Auto). Where the next step is the final check and the person
 sent words, one plan turn on Senior answers them first
 (`PERSONS_MESSAGE_BEFORE_CHECK`, `checkAfterAnswer`) and its end runs the
 check; Resume runs it at once. At a failed check the person's words lead the
@@ -4083,13 +4359,17 @@ and `docs/colleague-usage/full-test-suite.md` explain it to the person, and
 `docs/design/simple-plan-machine.md` records the decision.
 
 A pass the person starts is an ordinary request of its own and never joins a
-plan: Run in Passes sends its `genesisTask` with its run (`explicitPass`,
+running plan between its turns (refused unsent until that plan is paused or
+ends); a Genesis pass makes its own: Run in Passes sends its `genesisTask` with its run (`explicitPass`,
 refused unsent with `vibe64_assistant_routing_pass_unknown` or
 `vibe64_assistant_routing_pass_unavailable`), Run for several sends `passes` with
 one `passRun` (`passesRunRequest` in `planPasses.js`: Genesis's request for each
 pass's run, in its Master pass order, one after another in one request), and
-both run in their own Senior turn (a Custom chat's on its own model). A pass
-started outside the plan may only read it. A direct implementation turn that
+both run in their own Senior turn (a Custom chat's on its own model). Deslop
+or the UI pass started outside the plan may only read it; a Genesis pass makes
+and builds its own plan (see the running Master pass above), and a Custom
+chat's turn, a pass the person typed among them, makes and changes a plan as
+Senior (`assistantPlanRole`). A direct implementation turn that
 reports complete changed only a plan; one that ends without reporting is an
 ordinary reply. A direct request's first turn (`directWorkflowInstructions`,
 implementation without a follow-up) is told that an answer, or work that changed
@@ -4270,7 +4550,11 @@ and that nothing else starts at a turn's end; a direct chat's outcome
 instructions (`directWorkflowInstructions`) tell a request that reviews its plan
 (`reviewsPlan`) that its report starts the plan's Review and Deslop, and any
 other (a goal's, a lesson's, Fix it with AI's) that the person's Continue starts
-it; and every turn is told never to start a pass on its own.
+it; and every turn is told never to start a pass on its own. They also say that
+work finished in the turn, with no plan or in the Review and Deslop that
+completed it, reports at once (complete, or handoff when it changed files
+outside a Review and Deslop), never continue first, which is only for work
+that remains (23 Dec 2026: adding an item reported continue, then complete).
 
 A turn's outcome instructions are one text from one function
 (`routingOutcomeInstructions` in
@@ -4343,8 +4627,7 @@ chat (`approvable`; a Custom chat's model only reads a plan, and refuses it,
 `plan_requires_role`). In a Senior or Junior Main chat it starts the plan's
 implementation on that role, as Resume does there, never through Router (21
 Dec 2026, mobilynet: a Senior chat's saved plan read "Plan ready: approve it"
-with no way to approve it); a lesson's still goes on in Auto
-(`plan_requires_auto`). View plan opens the existing viewer. Implement plan sends a
+with no way to approve it), a lesson's too (the owner, 23 Dec 2026). View plan opens the existing viewer. Implement plan sends a
 new ordinary human message through the retained conversation owner, without
 consuming the composer draft, and supplies the existing planRevision contract.
 That explicit input chooses implementation deterministically (Junior unless the
@@ -7315,7 +7598,12 @@ retry is up to the user") decides the rest, with one automatic step:
   (`resumeTurn`): a follow-up (`followup.resume`) in the same conversation and
   engine session whose message leads with the planned restart's `resumeNote`
   ("Restarted at …. This was stopped: …") or `resumeNoteForAi`, sent as the
-  person it ran for; its entry is the green "carried on" line. A send an earlier
+  person it ran for, either followed by `helpersRunningLine`
+  (`turnInterruptions.js`): the helpers (Claude's `local_agent` background
+  items, which the run keeps as it shows them, `backgroundItems` in
+  `claudeConversationEvents.js`) its turn had running, by id and description,
+  to resume each by its id with SendMessage, keeping its "Deep run:" line,
+  rather than start it again; none without helpers, and Codex records none; its entry is the green "carried on" line. A send an earlier
   run left unsent is sent as it was left. A resume that can't be sent (an AI
   account its person can't use now, a refusal) stops it: "Vibe64 could not
   resume this turn after the restart: <reason>. Send a message to go on.",
@@ -7720,11 +8008,14 @@ suggested, and admission refuses a run of it sent with `genesisTask` with
 Genesis's reason (`vibe64_assistant_routing_pass_unavailable`). A typed bare
 Deslop or UI pass is Genesis's task over the agent's own changes and is not
 refused this way.
-The list's `master` carries only Genesis's pass order (`master.passes`). Run
-with several selected sends `passes` (the selected ids, in that order) and
+The list's `master` is Genesis's whole Master pass entry (`projectPasses.js`:
+its `passes` order, with its `runs` and `unavailable`), which Run sends when
+every pass is selected (the running Master pass, above). Run
+with several selected otherwise sends `passes` (the selected ids, in that order) and
 `passRun` (`since-last` or `whole`) with a message such as **Run Security pass,
 Data pass and Deslop since their last completed run.** (`seriesMessage` in
-`useVibe64Passes.js`), one request of its own that never joins a plan; a pass
+`useVibe64Passes.js`), one request of its own, refused unsent between a running
+plan's turns (`vibe64_assistant_routing_<code>_plan_building`); a pass
 that never completed reads the whole app for `since-last` (`passesRunRequest`). Nothing in the list marks a
 pass done: the read carries no such field and no route records one. A plan's Pause and Resume are the next step's,
 never the list's. During a goal the list says **A pass can't start during a
@@ -7746,9 +8037,10 @@ time>` with no count, or `Never completed`. A run's button sends that run's
 the ordinary Main chat send, so it shows as the person's message, Stop pauses
 it, and admission refuses it while a turn runs or a goal is unfinished. Admission
 accepts only a pass Genesis lists for the session's source and runs it as a
-request of its own, never joining a plan, in its own Senior turn (a Custom
-chat's on its own model) with Genesis's composed prompt for that task, Deslop
-and the UI pass included.
+request of its own (refused between a running plan's turns, never joining it),
+in its own Senior turn (a Custom chat's on its own model) with Genesis's
+composed prompt for that task, Deslop and the UI pass included; a Genesis pass
+makes and builds its own plan.
 
 Vibe64 picks each pass's interval from Genesis's `recommend.when` hint
 (`PASS_INTERVALS` in `projectPasses.js`: after-change 7 days and 20 changes,

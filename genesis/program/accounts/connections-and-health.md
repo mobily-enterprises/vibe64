@@ -160,6 +160,9 @@ loopback/no-login lane. Other account actions remain excluded.
 - `tests/server/editorSecurityHeaders.unit.test.js`
 - `server/lib/browserLifecycle.js`
 - `server/lib/upgradeSocketErrors.js`
+- `server/lib/upgradeObserver.js`
+- `server/lib/upgradedSockets.js`
+- `tests/server/upgradeObserver.unit.test.js`
 - `server/lib/slowRequestLog.js`
 - `tests/server/slowRequestLog.unit.test.js`
 - `tests/server/editorPeerResets.integration.test.js`
@@ -213,7 +216,17 @@ anything on the connection (no handshake, no refusal) is logged at warn
 (`vibe64.server.upgrade_socket_error`, with the address's path, never its query),
 judged from the connection's own written bytes, never from which libraries'
 error listeners it carries; the connection is destroyed either way, and an
-answered one is its handler's to close. Every request's wait is visible from its arrival
+answered one is its handler's to close. That listener, and the one keeping
+each upgraded connection so a stop's drain ends it with the rest
+(`server/lib/upgradedSockets.js`), only observe: they run through
+`observeUpgrades` (`server/lib/upgradeObserver.js`), which wraps the server's
+`emit` and runs before every 'upgrade' listener without being one. Realtime
+(from @jskit-ai/realtime 0.2.122) refuses at once an upgrade no listener takes
+and refuses to start beside an application 'upgrade' listener that declares no
+path (`config.realtime.upgradePaths`), so an observer added as a listener
+stopped the editor starting (23 Dec 2026); through the wrapper, realtime still
+records each socket's state after the observers and refuses what nobody
+serves. Every request's wait is visible from its arrival
 (`server/lib/slowRequestLog.js`): an answer that starts five seconds or more
 after its request arrived logs `vibe64.server.slow_answer`, and a request whose
 client closed before its answer (the hosted edge's minute, a closed page) logs

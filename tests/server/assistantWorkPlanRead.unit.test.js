@@ -1,14 +1,18 @@
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import assert from "node:assert/strict";
 import test from "node:test";
-import fs, { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import fs, { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import http from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { createService } from "../../packages/vibe64-terminals/src/server/service.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
-import { __testables, planProgressUpgradeChanges, queueAdd } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { __testables, manageWorkPlan, planProgressUpgradeChanges, queueAdd, readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import * as planFiles from "../../packages/vibe64-terminals/src/server/assistantWorkPlanFiles.js";
+import { planCommandSource } from "../../packages/vibe64-terminals/src/server/agentPlanCommand.js";
 import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 
@@ -170,4 +174,271 @@ test("a plan read shows who queued each plan by name only, and a hand archive na
   const archived = await service.archiveSessionWorkPlan(sessionId, { expectedRevision: current.revision });
   assert.equal(archived.ok, true, archived.error);
   assert.ok(archived.notice.endsWith(" Next queued: Registers, part 2. Resume queue starts it."), archived.notice);
+});
+
+// The agent's plan command on a plan of its own, as the session command server calls it.
+async function agentPlanFixture(t, text) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-agent-read-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sessionId = "plan-agent-read";
+  const context = { session: { sessionId }, runtime: { store: {
+    paths: () => ({ sessionRoot: path.join(root, sessionId), conversationsRoot: path.join(root, sessionId, "conversations") })
+  } } };
+  await manageWorkPlan(context, { operation: "new", text }, "senior");
+  return { context, agent: (input) => manageWorkPlan(context, input, "junior", { agent: true }) };
+}
+const LONG_PLAN = "# A long plan\n\n" + Array.from({ length: 2500 }, (_, index) =>
+  `- [ ] ${index + 1}. Keep part ${index + 1} of the ledger in order\n  Tests: \`tests/server/ledger.test.js\`\n`).join("");
+
+test("a plan tick needs only the current revisions, never a read of every page; a stale revision is still refused", async (t) => {
+  const f = await agentPlanFixture(t, LONG_PLAN);
+  const page = await readWorkPlanPage(f.context, { limit: 100 });
+  assert.equal(page.hasMore, true);
+  const pair = { expectedRevision: page.revision, expectedProgressRevision: page.progressRevision };
+  const saved = await f.agent({ operation: "progress-write", progressText: "# Progress\n\nPart 1 is next.\n", ...pair });
+  assert.equal((await readWorkPlan(f.context)).progressText, "# Progress\n\nPart 1 is next.\n");
+  await assert.rejects(f.agent({ operation: "progress-write", progressText: "# Progress\n\nStale.\n", ...pair }), { code: "vibe64_work_plan_progress_changed" });
+  const current = { expectedRevision: saved.revision, expectedProgressRevision: saved.progressRevision };
+  // A readThrough that is given is still checked.
+  await assert.rejects(f.agent({ operation: "progress-write", progressText: "# Progress\n\nWrong.\n", ...current, readThrough: "f".repeat(64) }),
+    { code: "vibe64_work_plan_read_through_required" });
+  await f.agent({ operation: "write", text: LONG_PLAN.replace("- [ ] 1. Keep", "- [~] 1. Keep"), ...current });
+  await assert.rejects(f.agent({ operation: "write", text: LONG_PLAN, ...current }), { code: "vibe64_work_plan_changed" });
+  assert.match((await readWorkPlan(f.context)).text, /- \[~\] 1\. Keep part 1 /u);
+});
+
+test("plan pages are 20 KB, a limit up to the plan's size is read, and all: true returns the whole plan in one answer", async (t) => {
+  const f = await agentPlanFixture(t, LONG_PLAN);
+  const plan = await readWorkPlan(f.context);
+  assert.ok(Buffer.byteLength(plan.text) > 200 * 1024, "a 200 KB plan");
+  const first = await f.agent({ operation: "read" });
+  assert.equal(planFiles.PAGE_LIMIT, 20 * 1024, "the page limit is one exported value");
+  assert.equal(Array.from(first.text).length, 20 * 1024, "the default page is 20 KB");
+  assert.equal(first.nextOffset, 20 * 1024);
+  const wide = await f.agent({ operation: "read", limit: 64 * 1024 });
+  assert.equal(wide.nextOffset, 64 * 1024, "a 64 KB limit is accepted");
+  assert.equal((await f.agent({ operation: "read", limit: planFiles.PLAN_LIMIT })).nextOffset, planFiles.PLAN_LIMIT > first.totalCharacters ? first.totalCharacters : planFiles.PLAN_LIMIT);
+  const whole = await f.agent({ operation: "read", all: true });
+  assert.equal(whole.text, plan.text);
+  assert.equal(whole.progressText, plan.progressText);
+  assert.deepEqual([whole.hasMore, whole.revision, whole.progressRevision], [false, plan.revision, plan.progressRevision]);
+  assert.ok(whole.readThrough, "the whole read is read through");
+  // A limit out of bounds is refused, naming the bounds.
+  for (const limit of [0, planFiles.PLAN_LIMIT + 1]) {
+    await assert.rejects(f.agent({ operation: "read", limit }), (error) => {
+      assert.equal(error.code, "vibe64_work_plan_page_bounds_invalid");
+      assert.equal(error.message, `A plan page's limit is 1 to ${planFiles.PLAN_LIMIT} characters and its offset 0 or more, whole numbers; to read the whole Plan and Progress at once, read with all: true (vibe64-helper plan read --all).`);
+      return true;
+    });
+  }
+});
+
+test("plan read refuses a field it doesn't read, naming the ones it does", async (t) => {
+  const f = await agentPlanFixture(t, LONG_PLAN);
+  await assert.rejects(f.agent({ operation: "read", page: 2 }), (error) => {
+    assert.equal(error.code, "vibe64_command_input_unread");
+    assert.match(error.message, /^plan read does not read page: nothing changed\. It takes offset, limit, /u);
+    return true;
+  });
+});
+
+// The agent's plan command as an engine runs it: the helper's own process, with its own TMPDIR, against a session
+// control that answers as the session command server does (the plan's answer, then the deep run's counts and the
+// workflow). Claude shows a command's output whole up to 30,000 characters and cuts a Read line over 2,000; Codex
+// shows 10 KiB (23 Dec 2026: a 32 KB page printed about 34,000 characters with its revision after the text, and
+// read --all of a 225 KB plan was one 230 KB line).
+// `extra` joins every answer the control gives (a deep run's counts, history, item checks), as the server's would.
+async function helperAgainst(t, f, extra = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-helper-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const helper = path.join(root, "vibe64-plan.mjs");
+  await writeFile(helper, planCommandSource("VIBE64_TEST_PLAN_CONTROL", ""));
+  const socketPath = path.join(root, "control.sock");
+  const server = http.createServer((request, response) => {
+    let body = "";
+    request.setEncoding("utf8").on("data", (chunk) => { body += chunk; });
+    request.on("end", async () => {
+      const { token: _token, sessionId: _session, generationId: _generation, ...input } = JSON.parse(body);
+      const answer = await f.agent(input).then((result) => ({ ok: true, ...result,
+        ...(input.operation === "read" && !input.offset ? { deepRun: { parts: [{ item: 1, read: 0, files: 3 }] } } : {}), ...extra, workflow: null }),
+      (error) => ({ ok: false, error: error.message }));
+      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer));
+    });
+  });
+  await new Promise((resolve) => { server.listen(socketPath, resolve); });
+  t.after(() => new Promise((resolve) => { server.close(resolve); }));
+  const tmp = path.join(root, "tmp");
+  await mkdir(tmp);
+  const run = (args, input = "") => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [helper, ...args], { cwd: root, stdio: ["pipe", "pipe", "pipe"], env: { PATH: process.env.PATH, TMPDIR: tmp,
+      VIBE64_TEST_PLAN_CONTROL: JSON.stringify({ socketPath, token: "token-1", sessionId: "session-1", generationId: "generation-1" }) } });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    child.once("error", reject);
+    child.once("close", (exitCode) => resolve({ exitCode, stdout, stderr }));
+    child.stdin.end(input);
+  });
+  return { run, tmp };
+}
+
+// A plan of real shape: 60 items, each with its technical details, quotes that print escaped included, 200 KB in all.
+// A first page's current.step names every ready item with its title.
+const DETAILED_PLAN = "# A detailed plan\n\n" + Array.from({ length: 60 }, (_, index) =>
+  `- [ ] ${index + 1}. Keep part ${index + 1} of the ledger in order\n  Depends on: none\n  Tests: \`tests/server/ledger.test.js\`\n`).join("") +
+  "\n## Technical details\n\n" + Array.from({ length: 60 }, (_, index) => `#### ${index + 1}. Part ${index + 1}\n\n` +
+  "- The ledger keeps each entry's amount, date and account, and a change \"re-checks\" the totals it touches.\n".repeat(36)).join("\n");
+
+test("a plan read's answer prints its revisions, paging and deep run counts before the text, and a default page prints under 30,000 characters", async (t) => {
+  const f = await agentPlanFixture(t, DETAILED_PLAN);
+  assert.ok(Buffer.byteLength((await readWorkPlan(f.context)).text) > 200 * 1024, "a 200 KB plan");
+  const { run } = await helperAgainst(t, f);
+  const result = await run(["read"]);
+  assert.equal(result.exitCode, 0, result.stderr);
+  const printed = result.stdout.trim();
+  // Claude shows 30,000 characters of a command's output; a 20 KB page of this plan prints about 25,800, quotes escaped
+  // and the first page's current.step included, and keeps at least 3,000 to spare.
+  const margin = 30_000 - printed.length;
+  assert.ok(margin >= 3_000, `a default page prints ${printed.length} characters, ${margin} under 30,000`);
+  const keys = Object.keys(JSON.parse(printed));
+  for (const name of ["revision", "progressRevision", "hasMore", "nextOffset", "deepRun"]) {
+    assert.ok(keys.includes(name), name);
+    assert.ok(keys.indexOf(name) < keys.indexOf("text"), `${name} comes before text`);
+    assert.ok(keys.indexOf(name) < keys.indexOf("progressText"), `${name} comes before progressText`);
+  }
+  // The last page proves the read went to the end: its readThrough comes before the text too.
+  const page = JSON.parse(printed);
+  const last = await run(["read", "--input"], JSON.stringify({ offset: page.totalCharacters - 10, expectedRevision: page.revision,
+    expectedProgressRevision: page.progressRevision }));
+  const lastKeys = Object.keys(JSON.parse(last.stdout));
+  assert.ok(lastKeys.indexOf("readThrough") >= 0 && lastKeys.indexOf("readThrough") < lastKeys.indexOf("text"), last.stdout);
+});
+
+test("plan read --all writes Plan and Progress as two files in the helper's TMPDIR, named so two reads never clash, and answers their paths", async (t) => {
+  const f = await agentPlanFixture(t, DETAILED_PLAN);
+  const plan = await readWorkPlan(f.context);
+  const progressText = "# Progress\n\n" + "- Part 1 is next, after the ledger's review.\n".repeat(400);
+  await f.agent({ operation: "progress-write", progressText, expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision });
+  const saved = await readWorkPlan(f.context);
+  const { run, tmp } = await helperAgainst(t, f);
+  const result = await run(["read", "--all"]);
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.ok(result.stdout.length < 30_000, `read --all prints ${result.stdout.length} characters`);
+  const answer = JSON.parse(result.stdout);
+  assert.deepEqual([answer.text, answer.progressText], [undefined, undefined], "the documents are in the files, not the answer");
+  assert.deepEqual([answer.revision, answer.progressRevision, answer.hasMore], [saved.revision, saved.progressRevision, false]);
+  assert.ok(answer.readThrough, "the whole read is read through");
+  for (const file of [answer.planFile, answer.progressFile]) assert.equal(path.dirname(path.dirname(file)), tmp, file);
+  assert.match(path.basename(answer.planFile), new RegExp(`^plan-${saved.revision.slice(0, 12)}`, "u"));
+  assert.match(path.basename(answer.progressFile), new RegExp(`^progress-${saved.progressRevision.slice(0, 12)}`, "u"));
+  assert.equal(await readFile(answer.planFile, "utf8"), saved.text);
+  assert.equal(await readFile(answer.progressFile, "utf8"), saved.progressText);
+  assert.equal((await readFile(answer.planFile, "utf8")) + (await readFile(answer.progressFile, "utf8")), saved.text + saved.progressText);
+  const again = JSON.parse((await run(["read", "--all"])).stdout);
+  assert.notEqual(again.planFile, answer.planFile, "a second read writes files of its own");
+  assert.notEqual(again.progressFile, answer.progressFile);
+  assert.equal(await readFile(answer.planFile, "utf8"), saved.text, "the first read's files stay as they were");
+});
+
+// A first page's current.step names every ready, waiting, working, blocked and unproven item: 165 characters an item
+// with a 141-character title, so 60 such items printed a 20 KB page as 32,117 characters, and 2,500 items as 201,250.
+// The helper's answer keeps each list's first 10 and counts the rest; the plan view and the API keep them all.
+const LONG_TITLE_PLAN = "# A detailed plan\n\n" + Array.from({ length: 60 }, (_, index) => `- [ ] ${index + 1}. Keep part ${index + 1} ` +
+  "of the ledger in order: each entry's amount, date and account stay \"as entered\", and a change re-checks every total it touches\n" +
+  "  Depends on: none\n  Tests: `tests/server/ledger.test.js`\n").join("") +
+  "\n## Technical details\n\n" + Array.from({ length: 60 }, (_, index) => `#### ${index + 1}. Part ${index + 1}\n\n` +
+  "- The ledger keeps each entry's amount, date and account, and a change \"re-checks\" the totals it touches.\n".repeat(36)).join("\n");
+
+test("the helper's printed first page lists 10 items of each current.step list and counts the rest, so it prints under 30,000 characters", async (t) => {
+  for (const [name, text, list, total] of [["60 long titles", LONG_TITLE_PLAN, "ready", 60], ["2,500 items", LONG_PLAN, "waiting", 2499]]) {
+    const f = await agentPlanFixture(t, text);
+    const full = await f.agent({ operation: "read" });
+    assert.equal(full.current.step[list].length, total, `${name}: the API keeps the whole ${list} list`);
+    const { run } = await helperAgainst(t, f);
+    const result = await run(["read"]);
+    assert.equal(result.exitCode, 0, result.stderr);
+    const printed = result.stdout.trim();
+    const margin = 30_000 - printed.length;
+    assert.ok(margin > 0, `${name}: a default page prints ${printed.length} characters, ${margin} under 30,000`);
+    const { step } = JSON.parse(printed).current;
+    assert.deepEqual(step[list], full.current.step[list].slice(0, 10), `${name}: the first 10 ${list} items`);
+    assert.equal(step[`${list}More`], total - 10, `${name}: the rest of ${list} counted`);
+    assert.equal(step.workingMore, undefined, `${name}: a list of 10 or fewer has no count`);
+  }
+});
+
+// A big deep run's first page: 300 parts of 18 unread files each, 40 archived plans and 60 item checks. The API keeps
+// them all (243 KB of file names alone); the helper prints each list's first few and counts the rest, so read, read --all
+// and a write each print whole.
+const BIG_ANSWER = {
+  deepRun: { request: "Review the whole ledger", scope: "src/", startedAt: "2026-12-20T10:00:00.000Z", inventory: 5400, unmeasured: [],
+    parts: Array.from({ length: 300 }, (_, index) => ({ item: index + 1, title: `Part ${index + 1}: the ledger's folder ${index + 1}`, mark: " ",
+      files: 18, ranges: false, readInFull: 0, missing: 18, key: "a".repeat(64), accepted: null,
+      missingFiles: Array.from({ length: 18 }, (_, file) => `src/features/ledger/part-${index + 1}/entry-${file + 1}-totals.js`) })) },
+  history: Array.from({ length: 40 }, (_, index) => ({ id: String(index).padStart(64, "0"), title: `Plan ${index + 1}: keep the ledger in order`,
+    status: "completed", archivedAt: "2026-12-01T00:00:00.000Z", total: 60, checked: 60 })),
+  itemChecks: Array.from({ length: 60 }, (_, index) => ({ item: index + 1, passed: true, reason: "", fix: "",
+    command: "npm run verify -- tests/server/ledger.test.js", counts: { tests: 12, pass: 12, fail: 0 }, exit: 0, runId: `run-${index + 1}`,
+    red: { exit: 1, command: "npm run verify -- tests/server/ledger.test.js" }, at: "2026-12-20T10:00:00.000Z" }))
+};
+
+test("every printed plan answer bounds its lists, deep run parts, history and item checks included, so read, read --all and a write print under 30,000 characters", async (t) => {
+  const f = await agentPlanFixture(t, DETAILED_PLAN);
+  const saved = await readWorkPlan(f.context);
+  const { run } = await helperAgainst(t, f, BIG_ANSWER);
+  const read = await run(["read"]);
+  assert.equal(read.exitCode, 0, read.stderr);
+  assert.ok(read.stdout.length < 30_000, `read prints ${read.stdout.length} characters`);
+  const page = JSON.parse(read.stdout);
+  assert.equal(page.deepRun.parts.length, 10, "the first 10 parts that still need reads");
+  assert.deepEqual([page.deepRun.partsMore, page.deepRun.partCount, page.deepRun.partsNeedingReads], [290, 300, 300]);
+  for (const part of page.deepRun.parts) assert.deepEqual([part.missingFiles.length, part.missingMore], [5, 13], `part ${part.item}`);
+  assert.deepEqual(page.deepRun.parts[0].missingFiles, BIG_ANSWER.deepRun.parts[0].missingFiles.slice(0, 5));
+  assert.deepEqual([page.history.length, page.historyMore], [3, 37]);
+  assert.deepEqual([page.itemChecks.length, page.itemChecksMore], [10, 50]);
+  // A page that would print too long ends sooner: its text is where the next page starts, and it is not read through.
+  assert.equal(page.text + page.progressText, (saved.text + saved.progressText).slice(0, page.nextOffset));
+  assert.deepEqual([page.hasMore, page.readThrough], [true, undefined]);
+
+  const all = await run(["read", "--all"]);
+  assert.equal(all.exitCode, 0, all.stderr);
+  assert.ok(all.stdout.length < 30_000, `read --all prints ${all.stdout.length} characters`);
+  assert.ok(all.stdout.indexOf("\"planFile\"") >= 0 && all.stdout.indexOf("\"planFile\"") < 2_000, "planFile comes first");
+  assert.deepEqual(Object.keys(JSON.parse(all.stdout)).slice(0, 5), ["planFile", "progressFile", "revision", "progressRevision", "readThrough"]);
+
+  const written = await run(["progress-write", "--input"], JSON.stringify({ progressText: "# Progress\n\nPart 1 is next.\n",
+    expectedRevision: saved.revision, expectedProgressRevision: saved.progressRevision }));
+  assert.equal(written.exitCode, 0, written.stderr);
+  assert.ok(written.stdout.length < 30_000, `a write prints ${written.stdout.length} characters`);
+  assert.deepEqual([JSON.parse(written.stdout).deepRun.parts.length, JSON.parse(written.stdout).historyMore], [10, 37]);
+});
+
+test("a write's printed answer gives its revisions and readThrough, never the Plan or Progress text", async (t) => {
+  const f = await agentPlanFixture(t, "# Ledger\n\n- [ ] 1. Keep the ledger in order\n  Tests: `tests/server/ledger.test.js`\n" +
+    "- [ ] 2. Prove the totals\n  Tests: `tests/server/totals.test.js`\n\n## Technical details\n\n" + "- The ledger keeps every entry.\n".repeat(200));
+  const saved = await readWorkPlan(f.context);
+  const { run } = await helperAgainst(t, f);
+  const written = await run(["progress-write", "--input"], JSON.stringify({ progressText: "# Progress\n\nPart 1 is next.\n",
+    expectedRevision: saved.revision, expectedProgressRevision: saved.progressRevision }));
+  assert.equal(written.exitCode, 0, written.stderr);
+  const answer = JSON.parse(written.stdout);
+  assert.deepEqual([answer.text, answer.progressText], [undefined, undefined], written.stdout.slice(0, 500));
+  assert.ok(answer.revision && answer.progressRevision && answer.readThrough, "the revisions and readThrough to write again");
+  assert.ok(written.stdout.length < 2_000, `a write prints ${written.stdout.length} characters`);
+});
+
+// 23 Dec 2026 (the plan's Review and Deslop): bounding printed answers cut `plan history` itself to 3 archived plans,
+// so an agent asked to read or reopen an older one could not find its archiveId.
+test("plan history prints every archived plan, and only a page bounds history", async (t) => {
+  const f = await agentPlanFixture(t, DETAILED_PLAN);
+  const history = Array.from({ length: 5 }, (_, index) => ({ archiveId: `archive-${index + 1}`, title: `Plan ${index + 1}` }));
+  const { run } = await helperAgainst(t, f, { history });
+  const answer = await run(["history"]);
+  assert.equal(answer.exitCode, 0, answer.stderr);
+  const printed = JSON.parse(answer.stdout);
+  assert.deepEqual(printed.history.map((entry) => entry.archiveId), history.map((entry) => entry.archiveId), "history lists every archived plan");
+  assert.equal(printed.historyMore, undefined);
+  const page = JSON.parse((await run(["read"])).stdout);
+  assert.deepEqual([page.history.length, page.historyMore], [3, 2], "a page still bounds history");
 });

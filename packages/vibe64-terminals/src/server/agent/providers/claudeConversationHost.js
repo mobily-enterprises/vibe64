@@ -108,7 +108,9 @@ function createClaudeConversationHost({
   agentPagesCommand,
   agentPreviewCommand,
   agentSessionCommand,
-  checkRunner
+  checkRunner,
+  // The quiet-wait watchdog (quietWaitWatchdog.js), which wakes a Main turn whose background tasks have all gone quiet.
+  quietWaits
 }) {
   const publishSessionChanged = publishMainConversationEvent.bind(
     null,
@@ -233,7 +235,8 @@ function createClaudeConversationHost({
     accountQueries,
     publishSessionChanged,
     trackShutdownWork,
-    logger
+    logger,
+    quietWaits
   });
   /**
    * The owner calls back into its accounts and turn events, which are built from it.

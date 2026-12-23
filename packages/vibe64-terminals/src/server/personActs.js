@@ -2,6 +2,7 @@ import { parseNumberedQuestionPrompt } from "@jskit-ai/assistant-core/shared/con
 import { latestAssistantQuestionsAwaitingUserReply } from "@local/vibe64-runtime/shared/conversationQuestions";
 import { personTyped } from "@local/vibe64-core/server/actionContext";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
+import { answerAcceptsParts, isAcceptQuestion, numberedAnswers, saysYes } from "./deepRunCoverage.js";
 import { messageWithMainChatNote } from "./mainChatNote.js";
 
 // The acts only the person does (the owner, 22 Dec 2026): Save the session's work (unless the person's own
@@ -50,10 +51,6 @@ const PERSON_ACTS = Object.freeze([
 // The Save act's actions, by their ids: Sessions requires this package, so it can't be imported.
 const INSPECT_SESSION_WORK = "vibe64.sessions.work.inspect";
 const SAVE_SESSION_WORK = "vibe64.sessions.work.save";
-// The person's yes: their answer starts with yes (a deep run's part also takes accept); anything else does nothing.
-const YES = /^(?:yes|accept(?:ed)?(?: it)?(?: as it is)?)\b/iu;
-const ANSWER_LINE = /^\s*\[(\d+)\]\s*(.*)$/u;
-const ACCEPT_ASKS = /^Accept\s+[“"][^”"]+[”"]\s+as it is\?/iu;
 
 /**
  * An action as the person whose context it carries: the nested action resolves that person's authority itself, so
@@ -79,13 +76,14 @@ const personActQuestion = ({ asks, about }) => `\`[1] ${asks} ${about}\``;
  */
 function personActsAnswered(asking, answer) {
   const questions = parseNumberedQuestionPrompt(asking).questions || [];
-  const answers = new Map(String(answer || "").split(/\r?\n/u).map((line) => ANSWER_LINE.exec(line)).filter(Boolean)
-    .map(([, number, value]) => [Number(number), value.trim()]));
-  if (!answers.size && questions.length === 1) answers.set(Number(questions[0].number), String(answer || "").trim());
+  const answers = numberedAnswers(questions, answer);
   return questions.flatMap((question) => {
     const label = String(question.label || "").trim();
-    const act = PERSON_ACTS.find((entry) => entry.act === "accept-part" ? ACCEPT_ASKS.test(label) : label.startsWith(entry.asks));
-    if (!act || !YES.test(answers.get(Number(question.number)) || "")) return [];
+    // An accept question's act is the acceptance (acceptParts), which reads the plan: a question naming no part by title
+    // does something only while a deep run is the plan (deepRunCoverage.js acceptanceByAnswer).
+    const act = PERSON_ACTS.find((entry) => entry.act === "accept-part" ? isAcceptQuestion(label) : label.startsWith(entry.asks));
+    // The person's yes: their answer starts with yes (or accept); anything else does nothing.
+    if (!act || !saysYes(answers.get(Number(question.number)))) return [];
     return [{ act, asked: act.act === "accept-part" ? label : label.slice(act.asks.length).trim() }];
   });
 }
@@ -115,19 +113,24 @@ async function saveAsPerson(executeAction, sessionId, context) {
  * @param {{ message?: string }} input the person's message
  * @param {object} options the message's send options
  * @param {object | null} personContext the person's own action context, or null
- * @returns {Promise<string[]>} what each act did
+ * @returns {Promise<(string | { acceptedNoPart: string })[]>} what each act did, and why a yes accepted no part
  */
 async function personActsFromAnswer({ assistantContext, executeAction, acceptParts }, sessionId, input, options, personContext) {
   if (!personTyped(personContext)) return [];
   const context = await assistantContext.assistantSessionOptions(sessionId, options);
   const asking = latestAssistantQuestionsAwaitingUserReply(await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 }));
   const answered = asking ? personActsAnswered(asking, input.message) : [];
+  // Every part the message accepts is read from it at once (acceptParts): an accept question's yes, the person's own
+  // words naming parts with no question before it, or a yes meant for an accept question that matched none, which says why.
+  const acts = answered.filter((entry) => entry.act.act !== "accept-part");
+  const accepting = answered.findIndex((entry) => entry.act.act === "accept-part");
+  if (accepting >= 0 || answerAcceptsParts(asking, input.message)) {
+    acts.splice(accepting >= 0 ? accepting : acts.length, 0, { act: PERSON_ACTS.find((entry) => entry.act === "accept-part"), asked: "" });
+  }
   const projectSlug = String(currentProjectRequestContext()?.slug || personContext.projectSlug || "");
   const asPerson = { ...personContext, projectSlug };
   const outcomes = [];
-  // Every part the answer accepts is read from it at once (acceptParts).
-  for (const { act, asked } of answered.filter((entry, index) => entry.act.act !== "accept-part" ||
-    answered.findIndex((other) => other.act.act === "accept-part") === index)) {
+  for (const { act, asked } of acts) {
     try {
       if (act.act === "save") {
         outcomes.push(await saveAsPerson(executeAction, sessionId, asPerson));
@@ -162,7 +165,12 @@ function answeringPersonActs(assistant, actsFromAnswer, logger) {
       return [];
     };
     const outcomes = await actsFromAnswer(sessionId, input, options, personContext).catch(unread);
-    const noted = outcomes.length ? messageWithMainChatNote(input, `[Vibe64: the person's answer did this: ${outcomes.join(" ")}]`) : null;
+    // What the acts did, and, for a yes that accepted no part, why: a note of its own.
+    const done = outcomes.filter((outcome) => typeof outcome === "string");
+    const notes = [done.length && `[Vibe64: the person's answer did this: ${done.join(" ")}]`,
+      ...outcomes.filter((outcome) => outcome?.acceptedNoPart).map(({ acceptedNoPart }) => `[Vibe64: your answer accepted no part: ${acceptedNoPart}.]`)]
+      .filter(Boolean);
+    const noted = notes.length ? messageWithMainChatNote(input, notes.join("\n")) : null;
     return assistant.sendAgentMessage(sessionId, noted || input, options);
   };
 }

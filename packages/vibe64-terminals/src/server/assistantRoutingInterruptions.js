@@ -7,6 +7,7 @@ import { planWaiting } from "../shared/planState.js";
 import { REQUEST_ENDED, moveRequest, requestReports } from "@local/vibe64-runtime/shared/assistantRequestState";
 import {
   INTERRUPTION_CAUSE,
+  helpersRunningLine,
   interruptionNotice,
   interruptionStop,
   recordInterruption,
@@ -69,7 +70,8 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
     if (["completed", "cancelled"].includes(String(run.state || ""))) return null;
     const key = `${activeMessage(state).messageId || state.messageId}:${state.turnId || ""}`;
     const ended = await serverRun.endOf(state.serverRunId || "");
-    if (ended) return { key, ...ended };
+    // The background items the run last showed, so the resumed turn's note names its helpers (helpersRunningLine).
+    if (ended) return { key, ...ended, ...(run.backgroundItems?.length ? { backgroundItems: run.backgroundItems } : {}) };
     const ending = turnEnding(run, { history: state.interruptions });
     return ending ? { key, ...ending, at: new Date().toISOString() } : null;
   }
@@ -124,7 +126,9 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
     state.interruptions = recordInterruption(state.interruptions, interruption, true).history;
     if (!unsent) {
       const restarted = await plannedRestart().resumeNote({ sessionId });
-      await records.prepareFollowup(context, state, state.stage ?? null, { resumeNote: restarted ? `[${restarted}]` : resumeNoteForAi(interruption) });
+      const helpers = helpersRunningLine(interruption.backgroundItems);
+      const resumeNote = restarted ? `[${restarted}${helpers ? ` ${helpers}` : ""}]` : resumeNoteForAi(interruption);
+      await records.prepareFollowup(context, state, state.stage ?? null, { resumeNote });
     }
     moveRequest(state, "resume");
     delete state.error;

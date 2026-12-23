@@ -14,6 +14,7 @@ import WorkPlanSections from "../../src/components/studio/vibe64-session/Vibe64W
 import DeepRunParts from "../../src/components/studio/vibe64-session/Vibe64DeepRunParts.vue";
 import { VIBE64_ASSISTANT_VIEWER_KEY, VIBE64_COLLEAGUE_PLAN_KEY } from "../../src/lib/vibe64AssistantHost.js";
 import { parseWorkPlanLines, workPlanStatusLine } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
+import { backgroundTasksLabel, quietWaitMinutes } from "../../src/lib/vibe64BackgroundWorkLabel.js";
 
 let app;
 afterEach(() => { app?.unmount(); mocks.request.mockReset(); mocks.report.mockReset(); });
@@ -284,17 +285,19 @@ it("makes an archive current only into an empty slot and leaves a failed restore
   expect(mocks.request).toHaveBeenCalledTimes(2);
 });
 
-it("reads every page at one revision and targets the selected archive", async () => {
+// 23 Dec 2026: the view read a 225 KB plan in pages of 16000 characters, 15 requests for each look at it.
+it("reads a 200 KB plan whole in one request and targets the selected archive", async () => {
   const f = mount(active);
   f.state().archiveId = "a".repeat(64);
-  mocks.request.mockResolvedValueOnce({ available: true, revision: "b".repeat(64), text: "First", hasMore: true, nextOffset: 5 })
-    .mockResolvedValueOnce({ text: " second", hasMore: false });
+  const text = "- [ ] Keep part of the ledger in order\n".repeat(5500);
+  expect(text.length).toBeGreaterThan(200 * 1024);
+  mocks.request.mockResolvedValueOnce({ available: true, revision: "b".repeat(64), text, progressText: "# Progress\n", hasMore: false });
   const result = await mocks.options.queryOptions.queryFn({ signal: new AbortController().signal });
-  expect(result.text).toBe("First second");
-  expect(mocks.request.mock.calls[0][0]).toContain("archiveId=" + "a".repeat(64));
-  expect(mocks.request.mock.calls[1][0]).toContain("expectedRevision=" + "b".repeat(64));
-  mocks.request.mockResolvedValueOnce({ revision: "b".repeat(64), text: "Old", hasMore: true, nextOffset: 3 })
-    .mockRejectedValueOnce(new Error("The plan changed"));
+  expect(mocks.request).toHaveBeenCalledOnce();
+  expect([result.text, result.progressText]).toEqual([text, "# Progress\n"]);
+  const query = new URLSearchParams(mocks.request.mock.calls[0][0].split("?")[1]);
+  expect(Object.fromEntries(query)).toEqual({ all: "true", archiveId: "a".repeat(64) });
+  mocks.request.mockRejectedValueOnce(new Error("The plan changed"));
   await expect(mocks.options.queryOptions.queryFn({ signal: new AbortController().signal })).rejects.toThrow("plan changed");
 });
 
@@ -378,20 +381,19 @@ it("publishes only its active lifetime and does not clear a replacement owner on
 });
 
 
-it("Plan and Progress select the same artifact and accumulate companion pages at exact paired revisions", async () => {
+it("Plan and Progress select the same artifact and read the pair whole in one request", async () => {
   const f = mount({ ...active, progressAvailable: true, progressRevision: "e".repeat(64), progressText: "# Progress\nVerified evidence" });
   expect(f.state().planDocument).toBe("plan");
   f.state().planDocument = "progress";
   await nextTick();
   expect(f.state().sections.flatMap(section => section.blocks)).not.toEqual([]);
   expect(f.state().archiveId).toBe("");
-  mocks.request.mockResolvedValueOnce({ ...active, revision: "b".repeat(64), progressRevision: "e".repeat(64), progressText: "", hasMore: true, nextOffset: 100 })
-    .mockResolvedValueOnce({ text: "", progressText: "Actual complete companion", hasMore: false });
+  mocks.request.mockResolvedValueOnce({ ...active, revision: "b".repeat(64), progressRevision: "e".repeat(64), progressText: "Actual complete companion", hasMore: false });
   const result = await mocks.options.queryOptions.queryFn({ signal: new AbortController().signal });
+  expect(mocks.request).toHaveBeenCalledOnce();
   expect(result.text).toBe(active.text);
   expect(result.progressText).toBe("Actual complete companion");
-  expect(mocks.request.mock.calls[1][0]).toContain("expectedProgressRevision=" + "e".repeat(64));
-  expect(mocks.request.mock.calls[1][0]).toContain("expectedRevision=" + "b".repeat(64));
+  expect(result.progressRevision).toBe("e".repeat(64));
 });
 
 it("keeps the summary and checklist visible while retaining the complete technical plan in a collapsed section", async () => {
@@ -562,7 +564,7 @@ it("shows each deep run part's files, read in full and missing, and who accepted
   const deepRunApp = createSSRApp(DeepRunParts, { deepRun });
   deepRunApp.use(createVuetify({ ssr: true }));
   const html = (await renderToString(deepRunApp)).replace(/<!--[\s\S]*?-->/gu, "");
-  expect(html).toContain("30 files in its inventory, without generated files, as .gitattributes marks them");
+  expect(html).toContain("30 files in its inventory, without generated or vendored files, as .gitattributes marks them");
   expect(html).toContain("8 not read in full");
   expect(html).toMatch(/Files 28<\/span>.*Read in full 20<\/span>.*Missing 8/su);
   expect(html).toContain("src/pages/home.vue");
@@ -613,4 +615,19 @@ it("a tested item whose check ran before the change on the session's dependencie
   expect(f.state().sections.filter((row) => row.status).map((row) => [row.status, row.detail])).toEqual([
     ["tested", "node --test tests/form.test.js. Before the change: base dependencies differ from the session's (package-lock.json)"]
   ]);
+});
+
+// A turn waiting only on its background tasks, all quiet for 10 minutes or more (the server's quiet-wait watchdog),
+// carries its quiet stretch with the turn overlay; the plan bar's working line says how long it has been quiet.
+it("a quiet stretch of 12 minutes shows how long the background tasks have been quiet on the working line", () => {
+  const nowMs = Date.parse("2026-12-23T10:12:30.000Z");
+  const quietWait = { since: "2026-12-23T10:00:00.000Z", items: 1 };
+  expect(quietWaitMinutes(quietWait, nowMs)).toBe(12);
+  expect(backgroundTasksLabel(1, { quietMinutes: quietWaitMinutes(quietWait, nowMs) })).toBe("Still working · waiting on 1 background task, quiet for 12 min…");
+  expect(backgroundTasksLabel(3, { quietMinutes: 15 })).toBe("Still working · waiting on 3 background tasks, quiet for 15 min…");
+  // No quiet stretch, or one the page can't read, leaves the line as it was.
+  expect(quietWaitMinutes(null, nowMs)).toBe(0);
+  expect(quietWaitMinutes({ since: "not a time" }, nowMs)).toBe(0);
+  expect(backgroundTasksLabel(1, { quietMinutes: 0 })).toBe("Still working · waiting on 1 background task…");
+  expect(backgroundTasksLabel(0, { quietMinutes: 12 })).toBe("Still working · waiting on background tasks…");
 });

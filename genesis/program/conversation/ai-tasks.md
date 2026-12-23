@@ -147,7 +147,15 @@ other phase clears it, so it only ever describes the check running now; it is no
 an Activity entry. `createAiTaskSave`'s `step` option reports Save's step only once
 Save really saves, never while it waits for the main chat's AI. A kind's problem
 receives the person starting the task (`vibe64User`), so a kind whose work only
-some people may do refuses everyone else before a task opens. A host page that can show outside a session's AI task host
+some people may do refuses everyone else before a task opens, and whether the
+person's own press started it (`byPerson`, `personTyped` of the start action's
+context, never its input: false for Colleague, an automation or another
+session), which a kind may count as their yes to what the task then does. A
+start for the problem a task already works on returns that task; when the
+person's own press starts it, the open task first takes what the kind reads of
+their press (`pressed` in `aiTaskMachine.js`, "You asked for this task too."),
+so a task Colleague or an automation opened counts their press too. Only a
+press does it, so nothing a press gave is taken back. A host page that can show outside a session's AI task host
 injects `VIBE64_AI_TASKS_KEY` with the named default `NO_AI_TASKS`
 (`client/aiTaskKey.js`) and leaves out its AI task buttons there.
 Input is untrusted text: a check hands it
@@ -263,7 +271,11 @@ open window, so a reload, a copied link and phone Back all behave as a person ex
 
 The app-bar tray is one chip, never a list, because a session has one task. It shows
 how the hidden task is going and reopens it. The Fix it with AI button follows the same
-task: **Opening…**, **Being fixed… →** and **See result →**. A task ending while its
+task: **Opening…**, **Being fixed… →** and **See result →**. Pressing **Being fixed… →** shows the task and, for a
+person who may start one, still sends their press (`Vibe64AiTaskButton.vue`); pressing **See result →** (`aiTaskEnded`)
+only shows the ended task and starts nothing, since a start would close it and begin a new one. A refused start always
+tells the person in a toast (`useAiTaskHost.js` `start`) unless the task window is open, which shows the task the
+refusal is about. A task ending while its
 window is hidden raises a toast with **See result**, and a person whose window someone
 else closes hears how the task ended. Each Fix it with AI entry checks the viewer's
 effective Fix it with AI access, independently of Main's mode or personal connection.

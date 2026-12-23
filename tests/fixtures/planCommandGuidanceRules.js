@@ -7,7 +7,7 @@ const PLAN_COMMAND_GUIDANCE_RULES = Object.freeze([
   ["the Plan's one name both ways", /a read returns the Plan as text and the Progress as progressText; new and write take the Plan as text/u],
   ["the Progress's one name both ways", /progress-write takes the whole new Progress as progressText, the name a read returns it under; text is always the Plan/u],
   ["the paired revisions", /Writes require expectedRevision and expectedProgressRevision from the latest paired read/u],
-  ["whole documents and readThrough", /write and progress-write replace the whole Plan or Progress, so build them from every page and pass readThrough/u],
+  ["whole documents, read at once", /write and progress-write replace the whole Plan or Progress, so build them from all of it: `vibe64-helper plan read --all` writes the whole Plan and Progress to two files and answers their paths \(planFile, progressFile\) first, with the revisions: Read both files in full, in line ranges where an engine shows less than 30,000 characters of an answer \(Codex shows 10 KiB\)\. readThrough is optional; one that is given must be the current one, and a progress-write without one that drops a ## heading of the current Progress is refused/u],
   ["the refusal", /A field an operation does not read, or a missing required one, is refused and changes nothing: correct the input as the refusal says/u],
   ["current over earlier wording", /These are the plan commands' current inputs; they replace any different ones earlier in this conversation/u],
   // 2026-11-30: a UI masterclass pass's skill said to keep its plan in a file in Git's own directory, this guidance

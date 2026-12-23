@@ -6,7 +6,7 @@ import path from "node:path";
 
 import test from "node:test";
 
-import { __testables, readPlanState, readWorkPlan, readWorkPlanPage, manageWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { __testables, readPlanState, readWorkPlan, readWorkPlanPage, manageWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 
 import { codexAuthMarkerPath } from "@local/vibe64-core/server/codexAuthState";
 
@@ -18,6 +18,7 @@ import { createCodexSessionAgentProvider } from "../fixtures/codexProviderAdapte
 import { createWritesWhileAssistantWorks } from "../../packages/vibe64-terminals/src/server/writesWhileAssistantWorks.js";
 import { fixture, planDocument, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { deepPassRuns } from "../fixtures/genesisPasses.js";
+import { runningMasterPass } from "../../packages/vibe64-terminals/src/server/masterPassRecord.js";
 import { eventually } from "./eventually.js";
 import { recordCodexSignInKind } from "../../packages/vibe64-core/src/server/codexAuthState.js";
 import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
@@ -85,7 +86,7 @@ test("working plan pages preserve full Unicode text and reject mixing revisions"
   const parts = [];
   while (true) {
     assert.equal(page.revision, revision);
-    assert.ok(Array.from(page.text).length <= 16000);
+    assert.ok(Array.from(page.text).length <= 32 * 1024);
     parts.push(page.text);
     if (!page.hasMore) break;
     page = await readWorkPlanPage(f.context, { offset: page.nextOffset, expectedRevision: revision });
@@ -102,7 +103,8 @@ test("working plan pages preserve full Unicode text and reject mixing revisions"
 });
 
 for (const mode of ["senior", "junior"]) {
-  for (const planState of ["absent", "active", "unreadable"]) {
+  // An unreadable plan refuses a direct request as Auto's (assistantRoutingPolicy.unit.test.js, the owner, 23 Dec 2026).
+  for (const planState of ["absent", "active"]) {
     test(`direct ${mode} ignores a ${planState} working plan and never starts automatic review`, async (t) => {
       const f = await fixture(t, { mode }, { readyPlan: false });
       const file = workPlanPath(f.context);
@@ -110,9 +112,6 @@ for (const mode of ["senior", "junior"]) {
         await mkdir(path.dirname(file), { recursive: true });
         await publishPlanFixture(f.context, planDocument("active"));
         delete f.metadata.assistant_routing_request;
-      } else if (planState === "unreadable") {
-        await mkdir(file, { recursive: true });
-        await assert.rejects(readWorkPlan(f.context), /regular Markdown file/);
       }
       const message = "What is the relation between Staff roster and /admin/contacts/1404572?";
       await f.service.send("session-1", { ...request, message }, f.context);
@@ -137,8 +136,7 @@ for (const mode of ["senior", "junior"]) {
       assert.equal(f.state().workPlan, null);
       assert.equal(f.state().error, undefined);
       if (planState === "absent") await assert.rejects(lstat(path.dirname(file)), { code: "ENOENT" });
-      else if (planState === "active") assert.equal((await readWorkPlan(f.context)).text, planDocument("active"));
-      else assert.ok((await lstat(file)).isDirectory());
+      else assert.equal((await readWorkPlan(f.context)).text, planDocument("active"));
     });
   }
   // 21 Dec 2026, mobilynet: a plan saved in a direct chat read "Plan ready: approve it" with no way to approve it.
@@ -158,11 +156,19 @@ for (const mode of ["senior", "junior"]) {
   });
 }
 
+// 23 Dec 2026: a request asked only to add an item reported "continue", then "complete", in two turns.
+test("a small request's outcome guidance says finished work reports complete or handoff at once, never continue first", async t => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
+  await f.service.send("session-1", { ...request, message: "Add an item to the list." }, f.context);
+  const message = f.sends[0].input.message;
+  assert.match(message, /Workflow stage: implementation\./u);
+  assert.match(message, /Work finished in this turn, with no plan or in the plan's Review and Deslop that completed it, reports at once: complete, or handoff when it changed files outside a Review and Deslop; never continue first, which is only for work that remains\./u);
+});
+
 for (const mode of ["senior", "junior"]) {
   test(`retrying direct ${mode} ignores a retained plan snapshot and review flag`, async t => {
     const f = await fixture(t, { mode }, { readyPlan: false });
     const file = workPlanPath(f.context);
-    await mkdir(file, { recursive: true });
     await assert.rejects(f.service.send("session-1", request, { ...f.context,
       onPromptSending: async () => { throw new Error("Interrupted before admission"); }
     }), /Interrupted before admission/);
@@ -229,7 +235,7 @@ for (const mode of ["senior", "auto"]) {
     await f.service.send("session-1", { ...request, message }, f.context);
     const prompt = f.sends[0].input.message;
     assert.match(prompt, /means save a Vibe64 checklist through vibe64-helper plan/);
-    assert.match(prompt, /Read all pages of BOTH current Plan and Progress first/);
+    assert.match(prompt, /Read the whole current Plan and Progress first \(vibe64-helper plan read --all and both its files\)/);
     assert.match(prompt, /ask whether to update it or archive it and start a new plan/);
     assert.match(prompt, /wait for their answer before replacing it/);
     assert.match(prompt, /explicit instruction to archive and replace already counts/);
@@ -1311,6 +1317,75 @@ test("in a lesson, Genesis's Master pass request runs in its own Senior turn, or
   assert.ok(f.sends[0].input.message.endsWith(`\n\n${message}`), f.sends[0].input.message);
 });
 
+// The operator, 23 Dec 2026: the person starts a Master pass from the screen. Passes' Run of every pass, or its Master
+// pass, sends Genesis's Master pass request with genesisTask master-pass, as Colleague does; typing "Master pass" in the
+// chat is the same request, with Genesis's own run request (since its last completed run when it has one). Any other
+// message that mentions "master" stays an ordinary request.
+test("Passes' Master pass and a typed Master pass are both Genesis's Master pass request, followed as one; other words about master are not", async (t) => {
+  const sinceRun = { id: "since-last", label: "Since last completed (abc1234, 2 commits)", commit: "abc1234", commitsSince: 2,
+    request: "Master pass: the changes since commit abc1234, judged against the whole app." };
+  const sent = async (input, setup = () => {}) => {
+    const f = await fixture(t, { mode: "senior" });
+    setup(f);
+    await f.service.send("session-1", { ...request, ...input }, f.context);
+    return f;
+  };
+  // Passes' Run, as Colleague sends it.
+  const fromPasses = await sent({ genesisTask: "master-pass", passRun: "whole", message: "Master pass the whole app." });
+  assert.equal(fromPasses.state().task, "master-pass");
+  assert.equal(runningMasterPass(fromPasses.state()), true);
+  assert.equal(fromPasses.sends[0].input.genesisTask, "master-pass");
+  assert.ok(fromPasses.sends[0].input.message.endsWith("\n\nMaster pass the whole app."), fromPasses.sends[0].input.message);
+  // Typed: the same request, the chat showing the person's own words.
+  for (const [message, expected, since] of [
+    ["Master pass", "Master pass the whole app.", false],
+    ["run a master pass.", "Master pass the whole app.", false],
+    ["/master-pass", "Master pass the whole app.", false],
+    ["Master pass", sinceRun.request, true],
+    ["Run the Master pass on the whole app", "Master pass the whole app.", true],
+    ["Master pass the whole app.", "Master pass the whole app.", true]
+  ]) {
+    const f = await sent({ message }, (fx) => {
+      if (since) fx.genesis.master = { ...fx.genesis.master, lastRun: "2026-12-20T10:00:00.000Z", runs: [...fx.genesis.master.runs, sinceRun] };
+    });
+    assert.equal(f.state().task, "master-pass", message);
+    assert.equal(runningMasterPass(f.state()), true, message);
+    assert.equal(f.state().input.genesisTask, "master-pass", message);
+    assert.equal(f.state().input.message, expected, message);
+    assert.equal(f.sends[0].input.genesisTask, "master-pass", message);
+    assert.equal(f.sends[0].input.displayMessage, message, message);
+    assert.ok(f.sends[0].input.message.endsWith(`\n\n${expected}`), f.sends[0].input.message);
+  }
+  // A typed Master pass the Genesis serving the project can't run is refused with Genesis's reason, unsent.
+  const reason = "This Genesis source (genesis-compiler 1.10.21) has no Master pass.";
+  const unavailable = await fixture(t, { mode: "senior" });
+  unavailable.genesis.master = { ...unavailable.genesis.master, unavailable: reason, passes: [], runs: [] };
+  await assert.rejects(unavailable.service.send("session-1", { ...request, message: "Master pass" }, unavailable.context), {
+    code: "vibe64_assistant_routing_pass_unavailable", delivery: "not-sent", message: reason
+  });
+  // Other words about master are an ordinary request.
+  for (const message of ["Is the master branch up to date?", "Explain the Master pass", "What does a master pass do?",
+    "Merge master pass fixes into the docs", "Master pass ideas for later: speed first"]) {
+    const f = await sent({ message });
+    assert.equal(f.state()?.task, undefined, message);
+    assert.equal(runningMasterPass(f.state()), false, message);
+    assert.equal(f.sends[0]?.input.genesisTask, undefined, message);
+  }
+});
+
+// A pass commits its own work as Genesis's deep run says (pass-deep.txt, the Master pass's SKILL.md), never pushing or
+// deploying; Deslop and the UI pass keep their own rule.
+test("a pass's Senior turn commits its own work, never pushing or deploying, and Deslop still does not commit", async (t) => {
+  const f = await lessonFixture(t, { mode: "junior", ...AUTO_SAVE_ON });
+  await f.service.send("session-1", { ...request, genesisTask: "master-pass", message: "Master pass (Security pass, Deslop) the whole app." }, f.context);
+  const commits = "Commit your own work as this pass's deep run says, in small commits of one item or concern each, and leave none of it uncommitted. Never push or deploy.";
+  assert.ok(f.sends[0].input.message.includes(commits), f.sends[0].input.message);
+  assert.doesNotMatch(f.sends[0].input.message, /Do not commit/u);
+  const deslop = await lessonFixture(t, { mode: "junior" });
+  await deslop.service.send("session-1", { ...request, genesisTask: "deslop", message: "Deslop the whole app." }, deslop.context);
+  assert.match(deslop.sends[0].input.message, /Do not commit, push or deploy\./u);
+});
+
 test("a pass is refused politely while a turn or goal runs, and a task Genesis does not list as a pass is never sent", async (t) => {
   const f = await fixture(t, { mode: "senior" });
   const input = { ...request, genesisTask: "quality-pass", message: "Quality pass the whole app." };
@@ -2199,3 +2274,25 @@ test("a retry whose attachment is gone ends failed with the refusal, never holdi
   assert.equal(assistantRoutingRequestIsUnresolved(saved, f.assignments.senior), false);
   assert.equal(f.sends.length, 1, "only the first, uncertain attempt was dispatched");
 });
+
+// The owner, 23 Dec 2026 (provisional): a lesson's plan is implemented whichever level the chat has, not only in Auto.
+// Implement plan starts it on the chat's own role, and the learner's message carries a building plan on there.
+for (const mode of ["senior", "junior"]) {
+  test(`in a lesson, a ${mode} chat implements its plan: Implement plan starts it, and the learner's message carries it on`, async (t) => {
+    const f = await lessonFixture(t, { mode });
+    const plan = await readWorkPlan(f.context);
+    await f.service.send("session-1", { ...request, planRevision: plan.revision }, f.context);
+    assert.equal(f.helperCalls(), 0, "no Router");
+    assert.deepEqual([f.sends.length, f.state().stage, f.state().planInvolved, f.state().resolvedMode, f.sends[0].selection.modelId],
+      [1, "implementation", true, mode, f.assignments[mode].modelId]);
+    assert.deepEqual(fields(await readPlanState(f.context), ["on", "phase"]), { on: true, phase: "building" });
+    await f.service.afterTurn("session-1", completion(), f.context);
+    const g = await lessonFixture(t, { mode }, { readyPlan: false });
+    await publishPlanFixture(g.context, "Status: active\n# Threads\n\n- [~] Store threads\n- [ ] Replies join\n");
+    await writePlanState(g.context, { on: true, phase: "building" });
+    await g.service.send("session-1", { messageId: "next-1", message: "Go on.", submissionKind: "send" }, g.context);
+    assert.deepEqual([g.sends.length, g.state().stage, g.state().planInvolved, g.state().resolvedMode],
+      [1, "implementation", true, mode]);
+    assert.match(g.sends[0].input.message, /Continue implementing the plan/u);
+  });
+}

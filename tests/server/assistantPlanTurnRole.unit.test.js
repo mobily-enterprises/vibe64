@@ -134,19 +134,58 @@ test("the plan command reads no pass list from Genesis: a plan has no Passes sec
   assert.deepEqual(listed, []);
 });
 
+// A Genesis pass the person started (Run in Passes, the Master pass among them) makes and builds its own plan as Senior,
+// as Genesis's deep run and Master pass have it do; Deslop and the UI pass keep their own rules and only tick.
+test("a Genesis pass's turn makes and changes its plan as Senior; a Deslop or UI pass turn still may not", async t => {
+  const f = await planCommand(t);
+  for (const task of ["security-pass", "master-pass"]) {
+    f.turn({ mode: "senior", resolvedMode: "senior", task, reason: "review", stage: "implementation", workflow: true });
+    await f.write("new", OTHER_PLAN);
+    assert.equal(await f.planText(), `Status: active\n${OTHER_PLAN}`, `${task} makes a plan`);
+    await f.write("write", `${OTHER_PLAN}- [ ] A new item\n`);
+    assert.equal(await f.planText(), `Status: active\n${OTHER_PLAN}- [ ] A new item\n`, `${task} changes its scope`);
+    await f.write("new", PLAN);
+  }
+  for (const task of ["deslop", "ui-pass"]) {
+    f.turn({ mode: "senior", resolvedMode: "senior", task, reason: "review", stage: null });
+    await assert.rejects(f.write("new", OTHER_PLAN), { code: "vibe64_work_plan_read_only" }, task);
+    assert.equal(await f.planText(), `Status: active\n${PLAN}`, `${task} made no plan`);
+  }
+});
+
+// The owner, 23 Dec 2026 (provisional): a level is only a model choice, so a Custom chat makes and changes plans as a
+// Senior or Junior chat does, and so does a pass the person types rather than Runs from Passes, which carries no task.
+test("a Custom chat's turn and a typed pass's turn make and change plans; Deslop in a Custom chat still may not", async t => {
+  const f = await planCommand(t);
+  for (const fields of [
+    { mode: "custom", resolvedMode: "custom", reason: "conversation", stage: null },
+    { mode: "custom", resolvedMode: "custom", reason: "", stage: "implementation", workflow: true, input: { message: "Security pass" } },
+    { mode: "junior", resolvedMode: "junior", reason: "", stage: "implementation", workflow: true, input: { message: "Security pass" } }
+  ]) {
+    f.turn(fields);
+    await f.write("new", OTHER_PLAN);
+    assert.equal(await f.planText(), `Status: active\n${OTHER_PLAN}`, `makes a plan: ${JSON.stringify(fields)}`);
+    await f.write("write", `${OTHER_PLAN}- [ ] A new item\n`);
+    assert.equal(await f.planText(), `Status: active\n${OTHER_PLAN}- [ ] A new item\n`, `changes its scope: ${JSON.stringify(fields)}`);
+    await f.write("new", PLAN);
+  }
+  f.turn({ mode: "custom", resolvedMode: "custom", task: "deslop", reason: "review", stage: null });
+  await assert.rejects(f.write("new", OTHER_PLAN), { code: "vibe64_work_plan_read_only" });
+  assert.equal(await f.planText(), `Status: active\n${PLAN}`);
+});
+
 // The owner, 25 Nov 2026 ("THIS IS DRIVING ME BANANAS!!"): no turn is ever refused a tick. Every turn of the AI updates
-// ticks, State lines and Progress, a pass the person started on its own, a Custom or repair chat and a turn whose
-// request has ended included; only making, reopening or archiving a plan, and its scope, stay a Senior or Junior turn's.
+// ticks, State lines and Progress, Deslop or the UI pass the person started on its own, a repair chat and a turn whose
+// request has ended included; only making, reopening or archiving a plan, and its scope, stay a Senior, Junior or Custom turn's.
 test("every turn saves ticks and Progress; a turn without plan rights is refused a new plan and a scope change, saying which turn it is", async t => {
   const f = await planCommand(t);
   const cases = [
     [{ mode: "senior", resolvedMode: "senior", task: "deslop", reason: "review", stage: null },
       /^This turn runs Deslop, which the person started on its own, outside the plan, so /u],
-    [{ mode: "senior", resolvedMode: "senior", task: "security-pass", reason: "review", stage: null },
-      /^This turn runs the pass security-pass, which the person started on its own, outside the plan, so /u],
+    [{ mode: "senior", resolvedMode: "senior", task: "ui-pass", reason: "review", stage: null },
+      /^This turn runs the UI pass, which the person started on its own, outside the plan, so /u],
     [{ mode: "senior", resolvedMode: "senior", status: "complete" }, /^This turn belongs to no running request of this chat, so /u],
     [{ mode: "senior", resolvedMode: "senior", status: "working", delivery: "uncertain" }, /^This turn belongs to no running request of this chat, so /u],
-    [{ mode: "custom", resolvedMode: "custom", stage: "implementation" }, /^This is a Custom chat, so /u],
     [{ mode: "fix", resolvedMode: "fix", stage: null }, /chat, so /u]
   ];
   for (const [fields, words] of cases) {

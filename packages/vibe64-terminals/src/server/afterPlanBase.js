@@ -5,16 +5,17 @@ import { sessionConnectedCopies } from "@local/vibe64-core/server/projectReposit
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { CONNECTIONS_LOCK_FILE } from "@local/vibe64-genesis/shared/connectedPackageTypes";
 import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
+import { runVibe64Command } from "@local/vibe64-execution/server";
+import { writeGitWorktreeTree } from "@local/vibe64-execution/server/gitTurnCheckpoint";
 
 const AFTER_PLAN_BASE_METADATA = "after_plan_base";
 // Each connected copy's HEAD as the plan's base was recorded, by the copy's name (JSON).
 const AFTER_PLAN_CONNECTED_METADATA = "after_plan_connected_bases";
 // The current plan's Review and Deslop snapshot: a commit of the session source's working tree on its HEAD as Vibe64 sent
 // that review (HEAD itself when nothing was uncommitted). A deep run's file read before the session's own changes up to
-// it, committed or not, changed it stays read (deepRunCoverage.js).
+// it, committed or not, changed it stays read (deepRunCoverage.js); before it, a fresh snapshot stands in (planOwnChanges).
 const PLAN_REVIEW_METADATA = "plan_review_commit";
-// Who the snapshot's commits are by (`stash create` makes commits too, and a daemon user may have no name Git takes): they
-// are no one's, and no ref names them.
+// Who the snapshot's commit is by (a daemon user may have no name Git takes): it is no one's, and no ref names it.
 const SNAPSHOT_IDENTITY = ["-c", "user.name=Vibe64", "-c", "user.email=vibe64@localhost"];
 // A full SHA-1 or SHA-256 commit id.
 const COMMIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
@@ -96,21 +97,45 @@ async function rememberAfterPlanBase(store, session, { onlyWhenUnset = false } =
 }
 
 /**
- * Records the plan's Review and Deslop snapshot as Vibe64 sends that review (assistantRoutingRecords.js
- * planReviewMessage): the working tree's tracked files as `git stash create` writes them, in a commit whose one parent is
- * HEAD, so the session's uncommitted changes are that commit's own; HEAD itself when there are none. It changes no ref,
- * file or index entry.
+ * A snapshot of the session source's working tree: its files, tracked and untracked but not ignored, written through a
+ * temporary index (writeGitWorktreeTree), in a commit whose one parent is HEAD, so the session's uncommitted changes are
+ * that commit's own; HEAD itself when there are none, and "" in a source with no commit. It changes no ref, file or index
+ * entry, and never takes the session's `index.lock` (23 Dec 2026: `git stash create` took it, so a commit beside a tick
+ * was refused, and a held lock left the snapshot HEAD without a word). A failure is thrown, never a silent HEAD.
+ * @param {string} sourceRoot
+ * @param {string} message the snapshot commit's message
+ */
+async function workingTreeSnapshot(sourceRoot, message) {
+  const head = await commitNamed(sourceRoot, "HEAD");
+  if (!head) return "";
+  const tree = await writeGitWorktreeTree({ baseCommit: head, runCommand: runVibe64Command, worktreePath: sourceRoot });
+  if (tree === (await sourceGit(sourceRoot, ["rev-parse", `${head}^{tree}`])).stdout.trim()) return head;
+  const snapshot = await sourceCommit(sourceRoot, [...SNAPSHOT_IDENTITY, "commit-tree", tree, "-p", head, "-m", message]);
+  if (!snapshot) throw new Error(`Git could not write the snapshot of the session's working tree (tree ${tree}).`);
+  return snapshot;
+}
+
+/**
+ * Records the plan's Review and Deslop snapshot (workingTreeSnapshot) as Vibe64 sends that review
+ * (assistantRoutingRecords.js planReviewMessage), and returns it ("" in a source with no commit).
  * @param {{ writeMetadataValue: Function }} store
  * @param {{ sessionId: string, metadata?: Record<string, string> }} session
+ * @param {string} [message] the snapshot commit's message
  */
-async function rememberPlanReviewCommit(store, session) {
-  const sourceRoot = sessionSourcePath(session);
-  const head = await commitNamed(sourceRoot, "HEAD");
-  if (!head) return;
-  const stash = await sourceCommit(sourceRoot, [...SNAPSHOT_IDENTITY, "stash", "create"]);
-  const snapshot = stash && await sourceCommit(sourceRoot, [...SNAPSHOT_IDENTITY, "commit-tree", `${stash}^{tree}`, "-p", head,
-    "-m", "The working tree as the plan's Review and Deslop was sent"]);
-  await store.writeMetadataValue(session.sessionId, PLAN_REVIEW_METADATA, snapshot || head);
+async function rememberPlanReviewCommit(store, session, message = "The working tree as the plan's Review and Deslop was sent") {
+  const snapshot = await workingTreeSnapshot(sessionSourcePath(session), message);
+  if (snapshot) await store.writeMetadataValue(session.sessionId, PLAN_REVIEW_METADATA, snapshot);
+  return snapshot;
+}
+
+/**
+ * Whether the current plan's Review and Deslop was sent: its snapshot is recorded, so a resumed or retried review goes
+ * on from it (assistantRoutingRecords.js prepareFollowup).
+ * @param {{ readMetadataValue: Function }} store
+ * @param {{ sessionId: string }} session
+ */
+async function planReviewSent(store, session) {
+  return COMMIT_ID.test(String(await store.readMetadataValue(session.sessionId, PLAN_REVIEW_METADATA) || ""));
 }
 
 /**
@@ -125,6 +150,71 @@ function planReviewedCommits(session) {
   const commit = String(metadata[PLAN_REVIEW_METADATA] || "");
   const canonical = String(metadata.canonical_commit || metadata.base_commit || "");
   return COMMIT_ID.test(commit) && COMMIT_ID.test(canonical) ? { commit, canonical } : { commit: "", canonical: "" };
+}
+
+/**
+ * The session's own changes a deep run's check judges reads through (deepRunCoverage.js ownChangeVersions): the plan's
+ * Review and Deslop's (planReviewedCommits) once it was sent; before it, the working tree as it is now, in a fresh
+ * snapshot that writes nothing, so a file read in full stays read through the pass's own fixes while it builds its plan.
+ * Empty strings when the session has no canonical history to start them from.
+ * @param {{ metadata?: Record<string, string> }} session
+ * @returns {Promise<{ commit: string, canonical: string }>}
+ */
+async function planOwnChanges(session) {
+  const reviewed = planReviewedCommits(session);
+  if (reviewed.commit) return reviewed;
+  const canonical = String(session.metadata?.canonical_commit || session.metadata?.base_commit || "");
+  if (!COMMIT_ID.test(canonical)) return { commit: "", canonical: "" };
+  const commit = await workingTreeSnapshot(sessionSourcePath(session), "The working tree as a deep run's check read it");
+  return commit ? { commit, canonical } : { commit: "", canonical: "" };
+}
+
+/**
+ * Where a deep run starting now has the session's own changes start: the canonical history its record names (its last
+ * Save or Update; its start before either). The run keeps it, so its own Saves after it stay its own changes
+ * (deepRunCoverage.js ownChangeVersions). "" when there is none.
+ * @param {{ metadata?: Record<string, string> }} session
+ */
+function planOwnChangesStart(session) {
+  const canonical = String(session.metadata?.canonical_commit || session.metadata?.base_commit || "");
+  return COMMIT_ID.test(canonical) ? canonical : "";
+}
+
+/**
+ * What the session's own changes are judged through, as the session's record names it, with no Git call: the plan's
+ * Review and Deslop snapshot and the canonical history (planOwnChanges takes a fresh snapshot without the first, which
+ * the working tree's state decides). A deep run's kept counts are keyed by it (deepRunCoverage.js countsKey).
+ * @param {{ metadata?: Record<string, string> }} session
+ */
+function planReviewKey(session) {
+  const metadata = session.metadata || {};
+  return `${String(metadata[PLAN_REVIEW_METADATA] || "")}\0${String(metadata.canonical_commit || metadata.base_commit || "")}`;
+}
+
+/**
+ * The session's own changes as the plan's Review and Deslop completes it: the snapshot taken again now, so the review's
+ * own edits count. It records nothing: keepPlanReviewCommit makes it the review's marker once the complete is accepted.
+ * Changes from outside (the canonical history moved, a merge on the line) still need a read. Empty strings when the
+ * session has no canonical history.
+ * @param {{ sessionId: string, metadata?: Record<string, string> }} session
+ * @returns {Promise<{ commit: string, canonical: string }>}
+ */
+async function retakePlanReviewCommit(session) {
+  const canonical = String(session.metadata?.canonical_commit || session.metadata?.base_commit || "");
+  if (!COMMIT_ID.test(canonical)) return { commit: "", canonical: "" };
+  const commit = await workingTreeSnapshot(sessionSourcePath(session), "The working tree as the plan's Review and Deslop completed it");
+  return commit ? { commit, canonical } : { commit: "", canonical: "" };
+}
+
+/**
+ * Records a snapshot retakePlanReviewCommit took as the plan's Review and Deslop's marker, once the complete it was taken
+ * for is accepted (deepRunCoverage.js gateDeepRunChange): a refused complete changes nothing. Nothing without a store.
+ * @param {{ writeMetadataValue: Function } | null} store
+ * @param {{ sessionId: string }} session
+ * @param {string} commit
+ */
+async function keepPlanReviewCommit(store, session, commit) {
+  if (store && COMMIT_ID.test(String(commit || ""))) await store.writeMetadataValue(session.sessionId, PLAN_REVIEW_METADATA, commit);
 }
 
 /** The session's connected copies from their record; none when it can't be read (Save and Update report that). */
@@ -177,10 +267,16 @@ async function planStartCopies(session, base) {
 export {
   afterPlanBase,
   commitNamed,
+  keepPlanReviewCommit,
+  planOwnChanges,
+  planOwnChangesStart,
+  planReviewKey,
+  planReviewSent,
   planStartCommit,
   planReviewedCommits,
   planStartCopies,
   rememberAfterPlanBase,
   rememberPlanReviewCommit,
+  retakePlanReviewCommit,
   sourceGit
 };

@@ -39,6 +39,7 @@ const PLAN_WAITS = {
 };
 const SAVE_UPDATE_REQUIRED = "vibe64_session_save_update_required";
 const SAVE_NO_CHANGES = "vibe64_session_save_no_changes";
+const MASTER_PASS_RUNNING = "vibe64_master_pass_running";
 // Save's own message says why; the AI needs no list of its codes to act on it.
 const FAILED_NEXT = `Read what it says. If something else is running, run ${SAVE_COMMAND} again in a moment. ` +
   "If the cause is in this session's files, fix it and run it again. Otherwise tell the person what it says.";
@@ -81,7 +82,7 @@ const CHAT_KIND_REFUSALS = {
  * Waiting for you or Paused. A temporary chat, an AI task or Fix it with AI at work alone ran the command itself; at
  * work beside the main chat, nothing tells which chat ran it.
  * @param {{ session: { agentRuns?: object[], metadata?: Record<string, string> }, conversations: object[],
- *   planWait?: { state: "checking" | "waiting" | "paused", plan: string } | null }} input the session as its records
+ *   planWait?: { state: "checking" | "waiting" | "paused" | "master-pass", plan: string } | null }} input the session as its records
  *   read now, its temporary chat and AI task records, and whether automatic saves wait for its plan (automaticSaveWait)
  */
 function agentSessionSaveRefusal({ session, conversations, planWait = null }) {
@@ -132,7 +133,10 @@ function agentSessionSaveRefusal({ session, conversations, planWait = null }) {
         "the person's own yes saves it."
     );
   }
-  if (planWait) return refusal("vibe64_agent_session_save_plan_unchecked", ...PLAN_WAITS[planWait.state](planWait.plan));
+  // A running Master pass's hold is Save's own refusal (vibe64_master_pass_running), which the answer passes through.
+  if (planWait && planWait.state !== "master-pass") {
+    return refusal("vibe64_agent_session_save_plan_unchecked", ...PLAN_WAITS[planWait.state](planWait.plan));
+  }
   return null;
 }
 
@@ -192,8 +196,8 @@ function afterSaveSteps(saved) {
 
 /**
  * The answer to `vibe64-helper session save`, from Save's own result: what it saved and what follows, or why it did
- * not save and what to do next. Nothing to save says so plainly and an Update needed first names the Update; every
- * other refusal or failure is Save's own message.
+ * not save and what to do next. Nothing to save says so plainly, an Update needed first names the Update, and a running
+ * Master pass leaves the save to its end; every other refusal or failure is Save's own message.
  * @param {object} result what the session's Save returned
  */
 function agentSessionSaveAnswer(result) {
@@ -206,6 +210,15 @@ function agentSessionSaveAnswer(result) {
         code,
         message: "Nothing to save: this session and its connected repositories have no unsaved work.",
         next: "Nothing to do: their saved versions already hold this work."
+      };
+    }
+    if (code === MASTER_PASS_RUNNING) {
+      return {
+        ok: false,
+        status: "held",
+        code,
+        message: `Not saved: ${normalizeText(result.error)}`,
+        next: `Don't run ${SAVE_COMMAND} again while the Master pass runs: Vibe64 saves its work when it ends.`
       };
     }
     return {

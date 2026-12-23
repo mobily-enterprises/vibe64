@@ -1,5 +1,7 @@
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 
+import { observeUpgrades } from "./upgradeObserver.js";
+
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 
 /**
@@ -8,7 +10,7 @@ import { logOperationalEvent } from "@local/vibe64-core/server/logging";
  * run, a host's sign-in check among them, which waits on its store. A peer that resets the connection meanwhile raises
  * an `error`, and an `error` nobody handles ends the whole editor (`read ECONNRESET`, "Unhandled 'error' event" on a
  * Socket). Every upgrade's connection gets this listener before any handler sees it, and the connection is destroyed
- * on any error.
+ * on any error. It observes every upgrade (upgradeObserver.js) rather than listening to them.
  *
  * The error is logged at warn while the editor has written nothing on the connection: no handshake and no refusal, so
  * no handler has answered it. That is the connection's own state. The other error listeners on it belong to libraries,
@@ -19,7 +21,7 @@ import { logOperationalEvent } from "@local/vibe64-core/server/logging";
  * @param {{ logger: RuntimeLogger }} options
  */
 function handleUpgradeSocketErrors(server, { logger }) {
-  server.prependListener("upgrade", (request, socket) => {
+  observeUpgrades(server, (request, socket) => {
     // The path only: a query can carry a key, and the address is never parsed here, so no address throws.
     const path = String(request.url || "").split("?")[0];
     socket.on("error", (error) => {

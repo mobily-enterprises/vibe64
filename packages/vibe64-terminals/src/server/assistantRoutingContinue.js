@@ -1,6 +1,7 @@
 import { REQUEST_OPEN, moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
-import { readWorkPlan } from "./assistantWorkPlan.js";
-import { endWithPlan, wasPlanStep } from "./assistantRoutingRequests.js";
+import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
+import { endWithPlan, fromAnotherSession, fromColleague, notSent, waitInMasterPass, wasPlanStep } from "./assistantRoutingRequests.js";
+import { runningMasterPass } from "./masterPassRecord.js";
 
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
 /** @typedef {import("./types.js").AssistantRoutingDecisions} AssistantRoutingDecisions */
@@ -16,6 +17,9 @@ const settled = (state) => ({ ok: true, delivered: false, messageId: state.messa
  * in its own record (shared/planState.js).
  */
 const continuable = (state) => state?.status !== REQUEST_OPEN && state?.delivery === "uncertain" && Boolean(state.followup || state.attemptedMessageId);
+
+// What the person's reply to a running Master pass that waits for them tells its next turn first (carryMasterPass).
+const PERSONS_MESSAGE_FIRST = "The person's message comes first: answer it or do what it asks, then carry on with the Master pass.";
 
 /**
  * The person's Continue (`reviewAction: "retry"`, assistantRoutingAdmission.js): Check delivery of a request's step whose
@@ -53,7 +57,47 @@ function createAssistantRoutingContinue({ records, decisions, delivery }) {
     }
   }
 
-  return Object.freeze({ continueRequest });
+  /**
+   * The person's own message to a running Master pass that waits for them (waitInMasterPass): it carries the Master
+   * pass on, as the request's next turn with their words first, keeping its task and its record; a plan of it that
+   * waited goes on. It joins the request as steering, as a message between a plan's turns does (admission's joinPlan).
+   * A delivery refused leaves the Master pass waiting, saying why. Another session's or Colleague's message, a pass or
+   * Implement plan waits for the Master pass's end; a reply carries no attachments. Called under the session's lock.
+   * @param {{ name: string, code: string } | null} explicit the pass or run the message starts (admission's explicitPass)
+   * @returns {Promise<object | null>} the message's receipt, or null when no Master pass waits for this message
+   */
+  async function carryMasterPass(sessionId, context, state, input, explicit) {
+    if (state?.messageId === input.messageId || !runningMasterPass(state) || state.awaitingAnswer !== true || state.stopped) return null;
+    if (explicit || fromAnotherSession(input) || fromColleague(input) || input.planRevision) {
+      throw notSent("A Master pass is running and waits for the person's reply: send this once it ends.", "vibe64_assistant_routing_master_pass_running");
+    }
+    if (input.attachmentIds?.length) {
+      throw notSent("A reply to the Master pass carries no attachments: send it without them.", "vibe64_assistant_routing_attachments_master_pass");
+    }
+    state.steering.push({ messageId: input.messageId, text: input.displayMessage || input.message, unanswered: true });
+    delete state.awaitingAnswer;
+    delete state.error;
+    const planRecord = await readPlanState(context).catch(() => null);
+    if (planRecord?.waiting) await records.recordPhase(context, planRecord.phase);
+    await records.save(context, state);
+    await records.writeMessage(context, state, input);
+    await records.prepareFollowup(context, state, state.stage ?? null);
+    state.followup.message = `[Vibe64: ${PERSONS_MESSAGE_FIRST}]\n\n${input.message}\n\n${state.followup.message}`;
+    await records.save(context, moveRequest(state, "continue"));
+    try {
+      await delivery.deliver(sessionId, context, state, true);
+    } catch (error) {
+      waitInMasterPass(state);
+      state.error = error.message;
+      await records.save(context, state);
+    }
+    return { ok: true, delivered: true, messageId: input.messageId };
+  }
+
+  return Object.freeze({
+    carryMasterPass,
+    continueRequest
+  });
 }
 
 export { continuable, createAssistantRoutingContinue };

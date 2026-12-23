@@ -4,16 +4,19 @@
 // FINAL canary's restart one open browser kept Fastify's close running past the 8-second stop deadline.
 // Every upgraded connection is kept here from its upgrade, so the stop's drain ends it with the rest.
 
+import { observeUpgrades } from "./upgradeObserver.js";
+
 const UPGRADED_SOCKETS = Symbol("vibe64.upgradedSockets");
 
 /**
- * Keeps each connection the server upgrades until it closes. Registered before any upgrade handler, so none is missed.
+ * Keeps each connection the server upgrades until it closes. It observes every upgrade before any upgrade handler
+ * (upgradeObserver.js), so none is missed.
  * @param {import("node:http").Server} server
  */
 function trackUpgradedSockets(server) {
   const sockets = new Set();
   Object.defineProperty(server, UPGRADED_SOCKETS, { value: sockets });
-  server.prependListener("upgrade", (request, socket) => {
+  observeUpgrades(server, (request, socket) => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
   });

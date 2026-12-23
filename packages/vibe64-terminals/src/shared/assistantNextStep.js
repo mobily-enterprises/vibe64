@@ -211,14 +211,19 @@ function assistantNextStep({
   if (!running && planNow?.state !== "paused" &&
       (questions > 0 && step && step.step !== "completed" || request?.awaitingAnswer && !request.stopped && own?.action?.kind !== "implement")) {
     const asked = questions > 0 ? `It asked ${questions} ${questions === 1 ? "question" : "questions"}. Answer below` : "It asked you something. Reply below";
-    // Nothing runs or waits but the person: their reply, or any message, goes on, so the card has no Stop.
+    // Nothing runs or waits but the person: their reply, or any message, goes on, so the card has no Stop, but for a
+    // Master pass waiting for them: it is still going on (Save and Update wait for its end), and Stop is how the person
+    // ends it without replying (the server's Stop of a request that asked, markStopped), which records and saves it.
+    const masterPass = request?.task === "master-pass" && request.status !== "complete" && !request.stopped ? STOP : null;
     if (planOn) {
-      return { ...facts("needs-you", "$info", `Waiting for you: ${waitsOn || work}`, `${asked}; your reply carries the plan on.`), secondary: pause("secondary") };
+      const waitingCard = facts("needs-you", "$info", `Waiting for you: ${waitsOn || work}`, `${asked}; your reply carries the plan on.`);
+      return { ...waitingCard, secondary: masterPass || pause("secondary") };
     }
     // A plan waiting for approval keeps Implement plan beside the question (every stop shows its action, 21 Dec 2026).
     return {
       ...facts("needs-you", "$info", request?.stage ? `Needs you: ${waitsOn || work}` : "The assistant needs you", `${asked}; your reply goes back to it.`),
-      primary: planControls && approvable(step, mode) ? hold("implement", "Implement plan", options) : null
+      primary: planControls && approvable(step, mode) ? hold("implement", "Implement plan", options) : null,
+      secondary: masterPass
     };
   }
   if (!running && own?.action?.kind === "implement") {

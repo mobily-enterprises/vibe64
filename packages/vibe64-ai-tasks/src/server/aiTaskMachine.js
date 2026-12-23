@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   AI_TASK_ACTIVE_PHASES,
   AI_TASK_CHECKERS,
@@ -354,6 +355,23 @@ function personMessage(task, event) {
 }
 
 /**
+ * The person's own press for the problem a task already works on (one Colleague or an automation may have opened):
+ * the task takes what the kind read of their press, and the reminder above each later message. Only a press
+ * reaches here, so nothing their press gave is taken back. A press that gives nothing new (equal facts, whatever
+ * objects carry them) changes nothing. A task whose own check refused it (check_stuck, as a check that waits for the
+ * person's press does) runs that check again, since the press may be what it waited for.
+ */
+function pressed(task, event) {
+  const facts = { ...task.problem.facts, ...event.facts };
+  if (isDeepStrictEqual(facts, task.problem.facts) && task.turn.context === event.context) return task;
+  const given = { ...task, problem: { ...task.problem, facts }, turn: { ...task.turn, context: event.context } };
+  if (task.phase === PHASES.NEEDS_YOU && task.reason === REASONS.CHECK_STUCK && task.check.by === AI_TASK_CHECKERS.VIBE64 && event.id) {
+    return checking({ ...given, log: [...task.log, { at: event.at, text: "You asked for this task too." }] }, event, "", true);
+  }
+  return moved(given, {}, event, "You asked for this task too.");
+}
+
+/**
  * The only way a task changes: a pure step from one saved state to the next.
  * An event that does not apply leaves the task as it is, so repeating one is harmless.
  * A transition that owes work carries it in `pending`, saved in the same write.
@@ -376,6 +394,7 @@ function step(task, event) {
   if (event.type === "archived") return notDone(task, REASONS.ARCHIVED, event, ARCHIVED_MESSAGE, ARCHIVED_MESSAGE);
   if (event.type === "cancel") return cancel(task, event);
   if (event.type === "person_message") return personMessage(task, event);
+  if (event.type === "pressed") return pressed(task, event);
   switch (task.phase) {
     case PHASES.STARTING:
       return fromTurn(task, event);

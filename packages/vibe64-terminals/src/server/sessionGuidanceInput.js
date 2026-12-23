@@ -8,6 +8,9 @@ import { runsBrowserChecksNow } from "./planItemChecks.js";
 // How long a session's guidance waits for the host's answer to whether a test machine takes its checks: one that
 // answers later is no, so a machines' listing that hangs costs a chat's guidance at most this.
 const TEST_MACHINES_ANSWER_MS = 2_000;
+// How long a request going out waits for the host's helper limit: one that answers later gives none, and the Work in
+// parallel line stays as it is.
+const HELPER_CONCURRENCY_ANSWER_MS = 2_000;
 
 /**
  * The engine-neutral Vibe64 guidance input of a session conversation. Codex,
@@ -94,4 +97,32 @@ function withTestMachineChecks(promptContext, checksOnTestMachines) {
   return { ...promptContext, session: checksOnTestMachines ? { ...session, checksOnTestMachines: true } : session };
 }
 
-export { readTestMachineChecks, reportGenesisGuidanceUnavailable, reportHostGuidanceCut, sessionGuidanceInput, withTestMachineChecks };
+/**
+ * How many helpers the host's machine runs at once, as its check runner answers (its helperConcurrency(), answering
+ * `{ atOnce: N }`, within `ms`): undefined without the method, or when it throws, answers later, or answers anything
+ * but a whole number of at least 1. Asked as each request goes out, since a machine's limits can change.
+ * @param {CheckRunner | null} checkRunner
+ * @param {number} [ms]
+ * @returns {Promise<number | undefined>}
+ */
+async function readHelperConcurrency(checkRunner, ms = HELPER_CONCURRENCY_ANSWER_MS) {
+  // readable-check: allow method-probe - optional operation: a host may know its machine's helper limit
+  if (typeof checkRunner?.helperConcurrency !== "function") return undefined;
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, ms, null);
+  });
+  try {
+    const answer = await Promise.race([Promise.resolve().then(() => checkRunner.helperConcurrency()), late]);
+    return Number.isSafeInteger(answer?.atOnce) && answer.atOnce >= 1 ? answer.atOnce : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export {
+  readHelperConcurrency, readTestMachineChecks, reportGenesisGuidanceUnavailable, reportHostGuidanceCut, sessionGuidanceInput,
+  withTestMachineChecks
+};

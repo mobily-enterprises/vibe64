@@ -5,7 +5,7 @@ import { rememberAfterPlanBase } from "./afterPlanBase.js";
 import { assistantAutoSaveNotice } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { automaticSaveWait } from "./automaticSaveWait.js";
 import { endWithPlan, noticeKey, read, savesAutomatically, wasPlanStep } from "./assistantRoutingRequests.js";
-import { endedMasterPass, MASTER_PASS_TASK, masterPassPageNote, masterPassRecordNote } from "./masterPassRecord.js";
+import { endedMasterPass, MASTER_PASS_TASK, masterPassPageNote, masterPassRecordNote, runningMasterPass } from "./masterPassRecord.js";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { pauseQueue } from "./assistantRoutingPlanQueue.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
@@ -89,8 +89,10 @@ function createAssistantRoutingPlanFinish({
       return false;
     }
     if (archived.archivedPlan?.queuedOrigin) archivedOrigins.set(state, archived.archivedPlan.queuedOrigin);
-    // The record commit names the person whose request the plan was, as their Save's commits do.
-    const finish = await finishPlanPass({ ...context, vibe64User: state.submittedBy || null }, archived.archivedPlan);
+    // The record commit names the person whose request the plan was, as their Save's commits do. Inside a running
+    // Master pass nothing is recorded: Genesis records the Master pass's passes itself at its end.
+    const finish = runningMasterPass(state) ? null
+      : await finishPlanPass({ ...context, vibe64User: state.submittedBy || null }, archived.archivedPlan);
     await records.writeNotice(context, state, {
       messageId: `assistant-plan-archived:${noticeKey(state)}`,
       text: `Completed plan archived: ${workPlanTitleInText(plan.title)}.${passFinishedNote(finish)}\n\n[View plan history](#vibe64-plan-history)`
@@ -108,13 +110,18 @@ function createAssistantRoutingPlanFinish({
    * The plan's Review and Deslop completed it (`plan`, completed): Vibe64 archives it, moves the next plan's base to the
    * session's HEAD, and saves the finished work when Automatically save changes is on. `saves` false: `state` is the
    * check's own request as it was, which a message has replaced since (E81), so it is never written over the message's.
+   * A pass plan inside a running Master pass is not saved: the Master pass's work is saved at its end. Nor does it end
+   * the request, which goes on to the Master pass's next pass (its caller sends that turn) and ends only when Genesis's
+   * Master pass reports its end: the request is no longer the plan's.
    */
   async function finishPlan(context, state, plan, { saves = true } = {}) {
+    const masterPass = runningMasterPass(state);
     if (!await archiveCompletedPlan(context, state, plan, saves)) return null;
     await rememberAfterPlanBase(context.runtime.store, context.session);
-    endWithPlan(state);
+    if (!masterPass) endWithPlan(state);
+    else Object.assign(state, { planReview: false, planInvolved: false, workPlan: null, planVerification: undefined });
     if (saves) await records.save(context, state);
-    return { context, state, save: savesAutomatically(context.session.metadata), planFinished: true, planTitle: plan.title };
+    return { context, state, save: !masterPass && savesAutomatically(context.session.metadata), planFinished: true, planTitle: plan.title };
   }
 
   /**
@@ -123,13 +130,15 @@ function createAssistantRoutingPlanFinish({
    * Stopped it saves nothing, whatever finished, and the chat says why instead (automaticSaveWait.js). A finished plan
    * (`planFinished`, finishPlan's) is followed by the queue: saved, or not saved because automatic save is off, its next
    * queued plan starts; a save that didn't run, or that waited, pauses the queue with why (followQueue).
+   * An ended Master pass's own save (`masterPass`) never waits for its own pass plan, which its end left waiting; a plan of
+   * the person's from before the Master pass still holds it (automaticSaveWait.js).
    * @param {string} sessionId
-   * @param {{ context: object, state: object, save?: boolean, planFinished?: boolean, planTitle?: string } | null} finished
+   * @param {{ context: object, state: object, save?: boolean, planFinished?: boolean, planTitle?: string, masterPass?: boolean } | null} finished
    */
   async function saveFinished(sessionId, finished) {
     if (!finished) return;
     const { context, state } = finished;
-    const waits = finished.save ? await automaticSaveWait(context) : null;
+    const waits = finished.save ? await automaticSaveWait(context, { masterPass: finished.masterPass === true ? state : null }) : null;
     let saving = { saved: false, note: "" };
     if (waits) {
       await records.writeNotice(context, state, { messageId: `assistant-plan-save-waits:${noticeKey(state)}`, text: waits.notice });
@@ -218,7 +227,11 @@ function createAssistantRoutingPlanFinish({
 
   /**
    * An ended Master pass request (endedMasterPass): Genesis records what it did in its passes, once, and the chat says
-   * what was recorded, or why not, with Retry when Genesis failed. Never fails its caller; a failure is logged.
+   * what was recorded, or why not, with Retry when Genesis failed. Then the Master pass's work is saved once, as
+   * automatic save saves a finished plan's (saveFinished: Update then Save when Save needs it), its pass plans having
+   * saved nothing: after the record, whose commit Save keeps, and with the request already saved as ended, so Save's
+   * own Master pass refusal no longer applies. A record that failed saves nothing (its Retry records, then saves), and
+   * a kept record answered again saves nothing more. Never fails its caller; a failure is logged.
    * @returns {Promise<object | null>} the finish, or null when another call is making it
    */
   async function masterPassEnded(context, state) {
@@ -232,6 +245,8 @@ function createAssistantRoutingPlanFinish({
           messageId: `assistant-master-pass-recorded:${noticeKey(state)}:${Date.now()}`,
           text: masterPassRecordNote(finish, state)
         });
+        const save = savesAutomatically(context.session.metadata);
+        if (!finish.error) await saveFinished(context.session.sessionId, { context, state, save, masterPass: true });
       }
       return finish;
     } catch (error) {

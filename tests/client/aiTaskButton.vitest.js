@@ -1,0 +1,139 @@
+import fs from "node:fs";
+import { compile } from "@vue/compiler-dom";
+import { compileScript, parse } from "@vue/compiler-sfc";
+import * as Vue from "vue";
+import { afterEach, expect, it, vi } from "vitest";
+
+vi.mock("@jskit-ai/realtime/client/composables/useRealtimeEvent", () => ({ useRealtimeEvent: () => {} }));
+
+import { VIBE64_AI_TASKS_KEY, useAiTaskHost } from "@local/vibe64-ai-tasks/client";
+import ButtonComponent from "../../packages/vibe64-ai-tasks/src/client/Vibe64AiTaskButton.vue";
+
+// Fix it with AI on a page whose problem already has an open task (one Colleague opened, say): the person's press shows
+// that task's window and still reaches the server, which counts their press for it.
+
+/** The component with its template compiled to resolve Vuetify's components by name, so v-btn stays a tag. */
+function byTag(component) {
+  const { descriptor } = parse(fs.readFileSync(component.__file, "utf8"), { filename: component.__file });
+  const { code } = compile(descriptor.template.content, {
+    bindingMetadata: compileScript(descriptor, { id: component.__file }).bindings,
+    mode: "function",
+    prefixIdentifiers: true
+  });
+  return { ...component, render: new Function("Vue", code)(Vue) };
+}
+const AiTaskButton = byTag(ButtonComponent);
+
+const TASK = {
+  id: "task-1", kind: "staging-publish", title: "Fix Publish to staging", noun: "fix", tray: "Fixing Publish to staging…",
+  steps: ["The AI fixes what stops Publish to staging", "Vibe64 publishes again"],
+  check: { by: "vibe64", label: "Publishing…", retryLimit: 3, output: "", unstoppable: "" },
+  revision: 1, phase: "working", active: true, reason: "", message: "", waiting: false, checkRunning: false,
+  problem: { key: "k", summary: "Build failed.", details: "" },
+  conflictReview: "", conflictPaths: [], startedBy: null, endedBy: null, attempt: 1, report: "", log: [], diagnostic: ""
+};
+
+const cleanups = [];
+afterEach(() => { while (cleanups.length) cleanups.pop()(); });
+const settle = async () => {
+  for (let round = 0; round < 10; round += 1) await new Promise((resolve) => setImmediate(resolve));
+};
+
+/**
+ * The button under a real task host whose session already has `task` open, mounted in a plain node tree; `refusal`, the
+ * words of a server that refuses every start.
+ */
+async function mounted({ allowed = true, task = TASK, refusal = "" } = {}) {
+  const posts = [];
+  const route = Vue.reactive({ path: "/app/project/demo", query: {}, hash: "" });
+  const router = {
+    async push(to) { Object.assign(route, to); },
+    async replace(to) { Object.assign(route, to); }
+  };
+  const node = (tag) => Object.defineProperty({ children: [], props: {}, tag }, "parent", { value: null, writable: true });
+  const renderer = Vue.createRenderer({
+    createComment: () => node("#comment"),
+    createElement: (tag) => node(tag),
+    createText: () => node("#text"),
+    insert(child, parent) { child.parent = parent; parent.children.push(child); },
+    nextSibling: () => null,
+    parentNode: (target) => target.parent,
+    patchProp(target, key, _previous, next) { target.props[key] = next; },
+    remove(target) { target.parent?.children.splice(target.parent.children.indexOf(target), 1); },
+    setElementText() {},
+    setText() {}
+  });
+  const shared = {};
+  const Page = Vue.defineComponent({
+    setup() {
+      shared.host = useAiTaskHost({
+        sessionId: "s1", sessionsApiPath: "/api/vibe64/sessions", projectSlug: "demo", enabled: true, active: true,
+        request: async (path, options = {}) => {
+          if (options.method === "POST") posts.push({ path, body: options.body });
+          if (options.method === "POST" && refusal) throw new Error(refusal);
+          return { tasks: [task], task, viewerId: "owner" };
+        },
+        route, router, openAiSetup() {}, reviewResolved() {}, fallbackFocus: () => null
+      });
+      Vue.provide(VIBE64_AI_TASKS_KEY, shared.host);
+      return () => Vue.h(AiTaskButton, { kind: "staging-publish", allowed, title: "Fix it with AI", input: { from: "page" } });
+    }
+  });
+  const root = node("#root");
+  const app = renderer.createApp(Page);
+  app.config.warnHandler = () => {};
+  app.provide(Vue.ssrContextKey, { modules: new Set() });
+  app.mount(root);
+  cleanups.push(() => app.unmount());
+  await settle();
+  const find = (target) => target.tag === "v-btn" ? target : target.children.map(find).find(Boolean);
+  return { button: find(root), host: shared.host, posts, route };
+}
+
+it("a press on the task already open for its problem posts a start, and shows its window", async () => {
+  const { button, host, posts } = await mounted();
+  expect(host.task?.id).toBe("task-1");
+  button.props.onClick({ currentTarget: null });
+  await settle();
+  expect(posts).toEqual([{ path: "/api/vibe64/sessions/s1/ai-tasks", body: { kind: "staging-publish", input: { from: "page" } } }]);
+  expect(host.open).toBe(true);
+  expect(host.toast).toBe(null);
+});
+
+it("a person who may not start one only looks at the open task", async () => {
+  const { button, host, posts } = await mounted({ allowed: false });
+  button.props.onClick({ currentTarget: null });
+  await settle();
+  expect(posts).toEqual([]);
+  expect(host.open).toBe(true);
+});
+
+// An ended task waits for Close, and its button reads See result: a press shows the result and starts nothing, or Close
+// would end it and the new fix would save and publish again from the owner's press.
+it("a press on See result of an ended task only shows its result, posting no start", async () => {
+  const { button, host, posts } = await mounted({ task: { ...TASK, phase: "not_done", active: false, reason: "stopped" } });
+  expect(host.projection.ended).toBe(true);
+  button.props.onClick({ currentTarget: null });
+  await settle();
+  expect(posts).toEqual([]);
+  expect(host.open).toBe(true);
+});
+
+// A page that starts a task itself (the Autopilot panel, onboarding) hears a refusal even while a task of that kind is
+// open, unless its window shows that task already.
+it("a refused start toasts its refusal while the task window is closed, even with a task of its kind open", async () => {
+  const { host, posts } = await mounted({ refusal: "Another fix runs in this session." });
+  expect([host.task?.kind, host.open]).toEqual(["staging-publish", false]);
+  expect(await host.start("staging-publish", null, {})).toBe(null);
+  expect(posts).toHaveLength(1);
+  expect(host.toast).toEqual({ text: "Another fix runs in this session.", action: false });
+});
+
+it("a refused press on the open task's button shows its window and toasts nothing over it", async () => {
+  const { button, host, posts } = await mounted({ refusal: "Another fix runs in this session." });
+  button.props.onClick({ currentTarget: null });
+  await settle();
+  expect(posts).toHaveLength(1);
+  expect(host.open).toBe(true);
+  expect(host.toast).toBe(null);
+});

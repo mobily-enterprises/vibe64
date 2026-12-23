@@ -2,6 +2,7 @@
 // Production and accept a deep run's part as it is, each done by the person's own typed yes to the AI's question, as
 // them; never by Colleague (in-app or MCP), another session, an automation or the AI itself.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +14,8 @@ import { measureNothing } from "../../packages/vibe64-sessions/src/server/conver
 import { createSessionMessages } from "../../packages/vibe64-sessions/src/server/sessionMessages.js";
 import { PERSON_ACTS_INSTRUCTION } from "../../packages/vibe64-genesis/src/server/promptContext.js";
 import { personTyped } from "@local/vibe64-core/server/actionContext";
+import { manageWorkPlan, readDeepRunStatus, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { createServiceAgentConversations } from "../../packages/vibe64-terminals/src/server/serviceAgentConversations.js";
 import {
   answeringPersonActs, PERSON_ACTS, personActQuestion, personActsAnswered, personActsFromAnswer
 } from "../../packages/vibe64-terminals/src/server/personActs.js";
@@ -57,6 +60,9 @@ test("each act's question is in the Main chat's instructions word for word, and 
   assert.deepEqual(personActsAnswered("[1] Publish to Staging? The saved commit abc1234.", "Yes, go")
     .map(({ act, asked }) => [act.act, asked]), [["publish-staging", "The saved commit abc1234."]]);
   assert.deepEqual(personActsAnswered("[1] Accept “Part 2: client” as it is? Generated.", "Yes").map(({ act }) => act.act), ["accept-part"]);
+  // Several parts in one question, as the instructions word it.
+  assert.ok(PERSON_ACTS_INSTRUCTION.includes("`[1] Accept these parts as they are? “<a part's title>”, “<another's>” "));
+  assert.deepEqual(personActsAnswered("[1] Accept these parts as they are? “A”, “B” Generated.", "Yes").map(({ act }) => act.act), ["accept-part"]);
 });
 
 test("only the person's own typed message is theirs: never Colleague's, an MCP client's, an automation's or Vibe64's own", () => {
@@ -126,4 +132,138 @@ test("the Main chat's send gives its person's own context only to the person's o
     await messages.sendMainChatMessage({ sessionId: "main", message: "[1] Yes" }, context);
   }
   assert.deepEqual(options, [PERSON, null, null, null]);
+});
+
+// A session with a deep run's plan of three parts, none read, and the Main chat's last reply `asking`: the person's own
+// answers go through personActsFromAnswer and the real acceptance (serviceAgentConversations.js acceptPartsFromAnswer).
+const DEEP_REQUEST = "Review the whole app deeply.";
+const DEEP_PLAN = [`# Review`, "", `Deep run: ${DEEP_REQUEST}`, "", "- [ ] Part 1: server", "  Files: `src/server.js`",
+  "- [ ] Part 2: client", "  Files: `src/client.js`", "- [ ] Part 3: docs", "  Files: `README.md`", ""].join("\n");
+
+async function deepRun(t, { plan = DEEP_PLAN } = {}) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "vibe64-person-acts-deep-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const sessionId = "deep-run-session";
+  const source = path.join(root, "sessions", "active", sessionId, "source");
+  for (const [name, text] of Object.entries({ "src/server.js": "export {};\n", "src/client.js": "export {};\n", "README.md": "# Shop\n" })) {
+    await fs.mkdir(path.dirname(path.join(source, name)), { recursive: true });
+    await fs.writeFile(path.join(source, name), text);
+  }
+  execFileSync("git", ["init", "-q", source]);
+  let asking = "";
+  const context = {
+    session: { sessionId, metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: source } },
+    runtime: { store: {
+      paths: () => ({ sessionRoot: path.join(root, sessionId), conversationsRoot: path.join(root, sessionId, "conversations") }),
+      readConversationTail: async () => [{ user: { messageId: "m-0", text: DEEP_REQUEST }, assistant: { messageId: "a-0", text: asking },
+        messages: [{ role: "user", messageId: "m-0", text: DEEP_REQUEST }, { role: "assistant", messageId: "a-0", text: asking }] }]
+    } }
+  };
+  const sources = { sourceRoot: source, connectedRoots: [], requestText: DEEP_REQUEST,
+    transcripts: async () => ({ main: [], helpers: [], unmeasured: [] }),
+    git: async (cwd, args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }) };
+  await manageWorkPlan(context, { operation: "new", text: plan }, "senior", { deepRun: async () => sources });
+  const notices = [];
+  const conversations = createServiceAgentConversations({
+    deepRunHomes: { claudeConfigRoot: () => path.join(root, "claude-home"), codexHome: path.join(root, "codex-home") },
+    assistantContext: { assistantSessionOptions: async () => context },
+    publishAgentSessionChanged: async (_id, event) => notices.push(event.payload.planNotice)
+  });
+  const owners = { assistantContext: { assistantSessionOptions: async () => context }, executeAction: async () => ({ ok: true }),
+    acceptParts: conversations.acceptPartsFromAnswer };
+  const sent = [];
+  const send = answeringPersonActs({ sendAgentMessage: async (_id, input) => sent.push(input) },
+    (id, input, options, personContext) => personActsFromAnswer(owners, id, input, options, personContext), silentLogger);
+  return {
+    context, notices, sent,
+    ask: (text) => { asking = text; },
+    answer: (message) => send(sessionId, { messageId: `m-${sent.length + 1}`, message }, { personContext: PERSON, vibe64User: { preferredName: "Ada" } }),
+    accepted: async () => (await readDeepRunStatus(context, async () => sources)).parts.map((part) => part.accepted?.by || null)
+  };
+}
+
+test("a yes to one question listing several parts accepts every one of them, in one Progress section", async (t) => {
+  const f = await deepRun(t);
+  f.ask("Three parts are generated.\n\n[1] Accept these parts as they are? “Part 1: server”, “Part 2: client” and “Part 3: docs” They are generated.");
+  await f.answer("Yes");
+  assert.deepEqual(await f.accepted(), ["Ada", "Ada", "Ada"]);
+  assert.deepEqual(f.notices, ["Accepted “Part 1: server”, “Part 2: client” and “Part 3: docs” as they are."]);
+  assert.equal((await readWorkPlan(f.context)).progressText.match(/## Accepted as is/gu).length, 1);
+});
+
+test("the person's own message naming parts accepts them, with no question before it", async (t) => {
+  const f = await deepRun(t);
+  f.ask("The server part is done.");
+  await f.answer("Accept “Part 1: server” and “Part 3: docs” as they are, the build writes them.");
+  assert.deepEqual(await f.accepted(), ["Ada", null, "Ada"]);
+  assert.match((await readWorkPlan(f.context)).progressText, /“Part 3: docs”: accepted as is by Ada .*Reason: the build writes them\./u);
+  assert.match(f.sent[0].message, /^\[Vibe64: the person's answer did this: Accepted “Part 1: server” and “Part 3: docs” as they are\.\]/u);
+});
+
+test("a yes that accepted no part says why, to the AI and the person: a wrong title, no active plan, or several questions without [N]", async (t) => {
+  const f = await deepRun(t);
+  const note = (why) => `[Vibe64: your answer accepted no part: ${why}.]`;
+  f.ask("[1] Accept “Part 9: nothing” as it is? Generated.");
+  await f.answer("Yes");
+  const wrong = "no part of the plan is titled “Part 9: nothing”";
+  assert.equal(f.sent.at(-1).message, `${note(wrong)}\n\nYes`);
+  assert.equal(f.sent.at(-1).displayMessage, "Yes", "the chat keeps the person's words");
+  assert.equal(f.notices.at(-1), `Your answer accepted no part: ${wrong}.`);
+  f.ask("[1] Accept “Part 2: client” as it is? Generated.\n[2] Go on with the cross-subsystem pass?");
+  await f.answer("Yes");
+  const unnumbered = "the AI asked 2 questions and your answer numbers none of them: answer each as `[N] Yes`";
+  assert.equal(f.sent.at(-1).message, `${note(unnumbered)}\n\nYes`);
+  assert.deepEqual(await f.accepted(), [null, null, null]);
+  const plan = await readWorkPlan(f.context);
+  await manageWorkPlan(f.context, { operation: "archive", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "user");
+  f.ask("[1] Accept “Part 2: client” as it is? Generated.");
+  await f.answer("Yes");
+  assert.equal(f.sent.at(-1).message, `${note("there is no active plan")}\n\nYes`);
+});
+
+// 23 Dec 2026 (the plan's review): a yes to an accept question listing parts without their quotes, and the person's own
+// words meant to accept that named no part as Vibe64 reads them, accepted nothing and said nothing.
+test("a yes to a list question naming no part by title, and own words naming none, say they accepted no part", async (t) => {
+  const f = await deepRun(t);
+  const note = (why) => `[Vibe64: your answer accepted no part: ${why}.]`;
+  f.ask("[1] Accept these parts as they are? Part 1: server and Part 2: client. They are generated.");
+  await f.answer("Yes");
+  assert.equal(f.sent.at(-1).message, `${note("the question named no part by title")}\n\nYes`);
+  f.ask("The server part is done.");
+  await f.answer("Accept Part 2 as it is, the build writes it.");
+  assert.equal(f.sent.at(-1).message, `${note("your words named no part: name each part by its title in quotes, as " +
+    "`Accept “<the part's title>” as it is`")}\n\nAccept Part 2 as it is, the build writes it.`);
+  assert.deepEqual(await f.accepted(), [null, null, null]);
+  assert.equal(f.notices.length, 2, "the person is told too");
+});
+
+// 23 Dec 2026, the plan's second review: a single-part accept question without the title's quotes was no accept question
+// to the person's acts, so its "Yes" accepted nothing and said nothing.
+test("a yes to a single-part accept question without quotes says it accepted no part, and why", async (t) => {
+  const f = await deepRun(t);
+  f.ask("[1] Accept Part 2: client as it is? Generated.");
+  assert.deepEqual(personActsAnswered("[1] Accept Part 2: client as it is? Generated.", "Yes").map((entry) => entry.act.act), ["accept-part"]);
+  await f.answer("Yes");
+  assert.equal(f.sent.at(-1).message, "[Vibe64: your answer accepted no part: the question named no part by title.]\n\nYes");
+  assert.deepEqual(await f.accepted(), [null, null, null]);
+  assert.deepEqual(f.notices, ["Your answer accepted no part: the question named no part by title."]);
+});
+
+// 23 Dec 2026, the plan's third review: any “Accept … as it is?” question was a deep run's accept question, so a yes to
+// one about anything else (artwork, with no plan or a plan that is no deep run) told the AI and the person that it
+// accepted no part.
+test("a yes to an untitled “Accept … as it is?” question outside a deep run is only the person's yes", async (t) => {
+  const asking = "[1] Accept the new empty-state artwork as it is? It follows the seed colour.";
+  const plain = await deepRun(t, { plan: ["# Artwork", "", "- [ ] Draw the empty state", ""].join("\n") });
+  plain.ask(asking);
+  await plain.answer("Yes");
+  assert.equal(plain.sent.at(-1).message, "Yes", "a plan that is no deep run");
+  assert.deepEqual(plain.notices, []);
+  const none = await deepRun(t);
+  const plan = await readWorkPlan(none.context);
+  await manageWorkPlan(none.context, { operation: "archive", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "user");
+  none.ask(asking);
+  await none.answer("Yes");
+  assert.equal(none.sent.at(-1).message, "Yes", "no plan");
+  assert.deepEqual(none.notices, []);
 });

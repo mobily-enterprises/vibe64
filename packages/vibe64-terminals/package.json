@@ -56,6 +56,7 @@
     "./server/planOnFlagUpgrade": "./src/server/planOnFlagUpgrade.js",
     "./server/archivedClosingChatsUpgrade": "./src/server/archivedClosingChatsUpgrade.js",
     "./server/sessionWorkTasks": "./src/server/sessionWorkTasks.js",
+    "./server/sessionRecords": "./src/server/serviceSessionRecords.js",
     "./server/sessionAuthorityMove": "./src/server/sessionAuthorityMove.js",
     "./server/sessionRenewalHandover": "./src/server/sessionRenewalHandover.js",
     "./server/problemReportHost": "./src/server/problemReport/problemReportHost.js",
@@ -139,7 +140,7 @@
     }
   },
   "dependencies": {
-    "@jskit-ai/jskit-catalog": "0.2.239",
+    "@jskit-ai/jskit-catalog": "0.2.242",
     "@jskit-ai/kernel": "0.2.62",
     "@jskit-ai/uploads-runtime": "0.2.62",
     "@local/vibe64-core": "0.1.0",
@@ -151,7 +152,7 @@
     "json-rest-schema": "^1.0.16",
     "strip-ansi": "^7.2.0",
     "@jskit-ai/assistant-core": "0.2.173",
-    "@jskit-ai/assistant-runtime": "0.2.200",
+    "@jskit-ai/assistant-runtime": "0.2.203",
     "@local/vibe64-usage-recording": "0.1.0"
   }
 }

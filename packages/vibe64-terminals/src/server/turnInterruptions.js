@@ -487,15 +487,36 @@ function interruptionNotice(interruption, outcome, { error = "", goal = false, r
   };
 }
 
+// The background item kinds that are helpers (Claude's subagents), which SendMessage resumes by id; the rest are
+// commands (Claude's `local_bash`, Codex's `command`), which are simply run again.
+const HELPER_KINDS = new Set(["local_agent"]);
+
 /**
- * The note that leads the resumed turn's message to the AI.
- * @param {{ cause: string, at: string, detail?: string, crashMessage?: string, unknownRun?: boolean }} interruption
+ * The line a resumed turn's note adds for the helpers its turn had running when it stopped, named by id and
+ * description, or "" when it had none: resumed by id, so a helper is not started again from scratch.
+ * @param {Array<{ id: string, kind: string, label: string }> | undefined} backgroundItems the stopped turn's
+ *   background items (backgroundItems.js)
+ */
+function helpersRunningLine(backgroundItems) {
+  const helpers = (Array.isArray(backgroundItems) ? backgroundItems : [])
+    .filter(item => item?.id && HELPER_KINDS.has(item.kind));
+  if (!helpers.length) return "";
+  const named = helpers.map(({ id, label }) => (label ? `${id} (${label})` : id)).join(", ");
+  return `These helpers were running: ${named}. Resume each by its id with SendMessage, keeping its "Deep run:" ` +
+    "line, rather than starting it again.";
+}
+
+/**
+ * The note that leads the resumed turn's message to the AI, naming the helpers its turn had running (helpersRunningLine).
+ * @param {{ cause: string, at: string, detail?: string, crashMessage?: string, unknownRun?: boolean,
+ *   backgroundItems?: Array<{ id: string, kind: string, label: string }> }} interruption
  */
 function resumeNoteForAi(interruption) {
   const headline = turnInterruptionHeadline(interruption, utcClock);
+  const helpers = helpersRunningLine(interruption.backgroundItems);
   return `[Vibe64 note: your previous turn was interrupted. ${headline} Vibe64 resumed this conversation. Your work ` +
     "so far is kept. Before repeating any step, check the state of what you were doing (files, Git, commands you " +
-    "started, anything half-done), then continue.]";
+    `started, anything half-done), then continue.${helpers ? ` ${helpers}` : ""}]`;
 }
 
 /**
@@ -598,6 +619,7 @@ export {
   TURN_RESUME_LOOP_WINDOW_MS,
   TURN_RESUME_PLANNED_LOOP_LIMIT,
   createServerRun,
+  helpersRunningLine,
   interruptionNotice,
   interruptionStop,
   nextTurnInterruptions,

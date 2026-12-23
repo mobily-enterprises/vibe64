@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
 import { requestView } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
@@ -56,6 +58,79 @@ test("a plan its implementing turn reports finished gets one Review and Deslop o
   assert.deepEqual(saves, [1], "saved once, after the archive");
   assert.equal(f.state().wholeChecks, undefined, "nothing asks the person after it");
   assert.ok(!noticeTexts(f).some((text) => /full test suite/u.test(text)));
+});
+
+// Inside a running Master pass, a pass plan's Review and Deslop is Genesis's one review of the run's changes, diff by
+// diff: no Deslop request and no promise to save, and its completion saves nothing, since Save waits for the Master
+// pass's end. Its final check follows the chat's "Run full test suite after plan" switch, as for any plan (the owner,
+// 23 Dec 2026: no special case for the Master pass).
+test("inside a running Master pass, a pass plan's Review and Deslop is one diff review, its final check follows the chat's switch, and it saves nothing", async (t) => {
+  const saves = [];
+  const checks = [];
+  const checkRunner = {
+    runWhole: async () => { checks.push("whole"); return { command: "npm run verify", counts: { passed: 1, failed: 0 }, exit: 0, runId: "whole-run" }; },
+    runNamedFiles: async ({ runArgv }) => { checks.push("named"); return { command: runArgv.join(" "), counts: { passed: 1, failed: 0 }, exit: 0, runId: "named-run" }; }
+  };
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true, checkRunner, onPlanCompleted: async () => {
+    saves.push("saved");
+    return "Saved.";
+  } });
+  await publishPlanFixture(f.context, planWith());
+  await f.service.send("session-1", request, f.context);
+  await startPlan(f);
+  await f.source.commit("Required-name validation");
+  // The request is the Master pass's, still running (masterPassRecord.js runningMasterPass).
+  f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), task: "master-pass" });
+  await finish(f, "handoff");
+  const review = f.sends.at(-1);
+  const base = await afterPlanBase(f.context.session);
+  assert.equal(requestOf(review), "The run's own changes are checked by one review: every change since the commit the run " +
+    `started from, diff by diff. That commit is ${base}: start from git diff ${base}.`);
+  assert.doesNotMatch(review.input.message, /Deslop: the changes since/u, "no Deslop request");
+  assert.doesNotMatch(review.input.message, /Review: the changes since/u, "no separate Review request");
+  assert.doesNotMatch(review.input.message, /saves the work|Whether to save/u, "no line about saving");
+  // Sent as Genesis's review task, the turn commits its own fixes as the pass's deep run does: nothing is left for a
+  // Save, which waits for the Master pass's end.
+  assert.ok(review.input.message.includes("Commit your own fixes as this pass's deep run says, in small commits; " +
+    "leave none uncommitted. Never push or deploy."), "the review commits its own fixes");
+  assert.match(review.input.message, /Vibe64 runs them once after this turn, as the plan's final check/u, "the switch is on: its final check runs");
+  await tickItems(f);
+  await completePlan(f);
+  await finish(f, "complete");
+  assert.equal(await readWorkPlan(f.context), null, "the completed plan is archived");
+  assert.deepEqual(checks, ["whole"], "the chat's switch is on, so the plan's final check runs, as for any plan");
+  assert.deepEqual(saves, [], "no automatic save inside the Master pass");
+});
+
+// Item 9: the same switch off. Inside a running Master pass, a pass plan's Review and Deslop promises no final check,
+// none runs (a host without a quick check), and the plan is Done without it, saving nothing.
+test("inside a running Master pass with the chat's full test suite off, a pass plan's Review and Deslop runs no final check", async (t) => {
+  const saves = [];
+  const checks = [];
+  const checkRunner = {
+    runWhole: async () => { checks.push("whole"); return { command: "npm run verify", counts: { passed: 1, failed: 0 }, exit: 0, runId: "whole-run" }; },
+    runNamedFiles: async ({ runArgv }) => { checks.push("named"); return { command: runArgv.join(" "), counts: { passed: 1, failed: 0 }, exit: 0, runId: "named-run" }; }
+  };
+  const f = await fixture(t, { mode: "auto", fullTestSuite: false }, { readyPlan: false, source: true, checkRunner, onPlanCompleted: async () => {
+    saves.push("saved");
+    return "Saved.";
+  } });
+  await publishPlanFixture(f.context, planWith());
+  await f.service.send("session-1", request, f.context);
+  await startPlan(f);
+  await f.source.commit("Required-name validation");
+  f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), task: "master-pass" });
+  await finish(f, "handoff");
+  const review = f.sends.at(-1);
+  assert.equal(review.input.genesisTask, "review");
+  assert.doesNotMatch(review.input.message, /as the plan's final check/u, "the switch is off: no final check is promised");
+  await tickItems(f);
+  await completePlan(f);
+  await finish(f, "complete");
+  assert.equal(await readWorkPlan(f.context), null, "the completed plan is archived");
+  assert.deepEqual(checks, [], "the chat's switch is off, so no final check runs");
+  assert.ok(noticeTexts(f).includes("The full test suite is off for this chat: the plan is Done without it."));
+  assert.deepEqual(saves, [], "no automatic save inside the Master pass");
 });
 
 // 11 Dec 2026: the owner saw "Why couldn't the final check run?" in their own bubble and asked who wrote it. A message
@@ -133,13 +208,14 @@ test("a lesson's Auto plan reported finished never starts its Review and Deslop 
   assert.deepEqual([f.state().stage, f.state().planReview, f.sends.length], ["review", true, 2]);
   assert.equal(f.sends[1].selection.modelId, f.assignments.senior.modelId);
   assert.equal(await planState(f), "working");
-  // Outside Auto, a lesson's plan isn't implemented: the learner's message there is refused, saying how to go on.
+  // Outside Auto, a lesson's plan is implemented too (the owner, 23 Dec 2026): the learner's message there carries it on.
   const g = await fixture(t, { mode: "junior" }, { readyPlan: false });
   g.context.runtime.learningScope = f.context.runtime.learningScope;
   await publishPlanFixture(g.context, openPlan);
   await writePlanState(g.context, { on: true, phase: "building",
     waiting: planWaiting({ kind: "ended", why: "you stopped the AI's turn", message: "Stopped at your request." }) });
-  await assert.rejects(g.service.send("session-1", goOn(), g.context), { code: "vibe64_assistant_routing_plan_requires_auto" });
+  await g.service.send("session-1", goOn(), g.context);
+  assert.deepEqual([g.state().stage, g.state().resolvedMode, g.state().reviewsPlan, g.sends.length], ["implementation", "junior", false, 1]);
 });
 
 test("a built plan's request that is not about the plan (no plan revisions reported) starts nothing at the turn's end", async (t) => {
@@ -226,6 +302,45 @@ test("a message between the plan's turns joins its Review and Deslop as accepted
   assert.match(reviewSends(f)[0].input.message,
     /Accepted steering: \[\{"messageId":"between-1","text":"Also check the surname\."\}\]/u);
   assert.equal(await planState(f), "working");
+});
+
+// The plan's review, second round (23 Dec 2026): a Review and Deslop that reports continue hears only to continue from
+// where it stopped, but a message that joined between its turns still reaches it, as accepted steering.
+test("a message between two Review and Deslop turns reaches the next one beside its continue", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  await implement(f);
+  assert.equal(reviewSends(f).length, 1);
+  await reportOutcome(f, "continue", { involved: true });
+  await f.service.send("session-1", { messageId: "between-1", message: "Also check the surname.", submissionKind: "send" }, f.context);
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: f.state().followup?.messageId, text: "Review" },
+    assistant: { text: "Half reviewed." }, messages: [{ role: "assistant", text: "Half reviewed." }] }];
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  const next = f.sends.at(-1).input.message;
+  assert.equal(f.sends.length, 3, "the review goes on in one more turn");
+  assert.match(next, /Continue the plan's Review and Deslop from where it stopped\./u);
+  assert.match(next, /Accepted steering: \[\{"messageId":"between-1","text":"Also check the surname\."\}\]/u);
+});
+
+// Item 10: a Review and Deslop the person's Continue carries on (its turn ended without saying where it got) hears
+// only to continue from where it stopped, never the whole brief again, and keeps the snapshot it was sent with.
+test("the person's Continue of a Review and Deslop sends only “continue” and keeps its snapshot", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  await implement(f);
+  assert.equal(reviewSends(f).length, 1);
+  const marker = f.metadata.plan_review_commit;
+  assert.match(marker, /^[a-f0-9]{40}$/u, "the review was sent with its snapshot");
+  // The review edits a file, then its turn ends without a report: a snapshot taken again would hold that edit.
+  await writeFile(path.join(f.source.source, "form.js"), "export const form = { reviewed: true };\n");
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: f.state().followup?.messageId, text: "Review" },
+    assistant: { text: "Half reviewed." }, messages: [{ role: "assistant", text: "Half reviewed." }] }];
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(requestView(f.state()), "unreported", "the turn ended without saying where it got");
+  await f.service.send("session-1", { messageId: f.state().messageId, reviewAction: "retry" }, f.context);
+  assert.equal(f.sends.length, 3, "Continue sends one more turn");
+  const continued = f.sends.at(-1).input.message;
+  assert.match(continued, /(?:^|\n\n)Continue the plan's Review and Deslop from where it stopped\.$/u);
+  assert.doesNotMatch(continued, /Original request:|Review: the changes since|Deslop: the changes since/u, "never the whole brief again");
+  assert.equal(f.metadata.plan_review_commit, marker, "its snapshot is kept");
 });
 
 // Item 31 (8 Dec 2026, the owner: "A plan continues when a person speaks"): until then the steer's turn end stopped

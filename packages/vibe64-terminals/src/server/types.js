@@ -2,6 +2,7 @@
 // and the types several of the package's files share.
 
 /** @typedef {ReturnType<typeof import("./service.js").createService>} TerminalsService */
+/** @typedef {ReturnType<typeof import("./quietWaitWatchdog.js").createQuietWaitWatchdog>} QuietWaitWatchdog */
 
 /** @typedef {ReturnType<typeof import("./agent/sessionAgentManagerState.js").createSessionAgentManagerState>} SessionAgentManagerState */
 /** @typedef {ReturnType<typeof import("./agent/sessionAgentBindings.js").createSessionAgentBindings>} SessionAgentBindings */
@@ -129,6 +130,10 @@
  * @property {() => Promise<boolean>} [runsBrowserChecks] answers true when it runs a Browser suite's test files that a
  *   Verification check runs (on a test machine) now: an item's check that names such files asks it once, and runs them
  *   as any file; without the method, or when it throws or answers after 10 s, they are refused
+ * @property {() => Promise<{ atOnce: number }>} [helperConcurrency] how many helpers the host's machine runs at once
+ *   (a host's, from its task and CPU limits): a request with Work in parallel on asks for up to that many at once;
+ *   without the method, or when it throws, answers after 2 s or with no whole number of at least 1, it asks for all at
+ *   once (sessionGuidanceInput.js's readHelperConcurrency)
  */
 /**
  * @typedef {{ command: string, counts?: object, exit: number, runId: string, output?: string } |

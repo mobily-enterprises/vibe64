@@ -38,7 +38,8 @@ const PERSON_ACTS_INSTRUCTION = "Only the person saves (unless your turn's instr
   "Colleague's does it. When one is due, end your reply with its numbered question, its opening word for word: " +
   "`[1] Save this session's work? <what it saves>`, `[1] Publish to Staging? <the saved work it publishes>`, " +
   "`[1] Publish the packages? <each package and its version>`, `[1] Deploy to Production? <the saved commit, and what it changes and costs>` " +
-  "or `[1] Accept “<the part's title>” as it is? <why it can't be read in full>`. The person's own yes does it, and their message " +
+  "or `[1] Accept “<the part's title>” as it is? <why it can't be read in full>`, several parts in one question as " +
+  "`[1] Accept these parts as they are? “<a part's title>”, “<another's>” <why they can't be read in full>`. The person's own yes does it, and their message " +
   "tells you how it went; never claim it done before then.";
 
 const QUESTION_CONTRACT = Object.freeze([
@@ -55,7 +56,7 @@ const QUESTION_CONTRACT = Object.freeze([
 // for Vibe64, in Progress, and also for a Genesis that still names a file for it.
 const VIBE64_PLAN_COMMAND_INSTRUCTIONS = "Plans: each `vibe64-helper plan` operation takes a JSON object on stdin with only the fields `vibe64-helper plan --help` gives it. " +
   "Each document has one name both ways: a read returns the Plan as text and the Progress as progressText; new and write take the Plan as text, and progress-write takes the whole new Progress as progressText, the name a read returns it under; text is always the Plan. " +
-  "Writes require expectedRevision and expectedProgressRevision from the latest paired read. write and progress-write replace the whole Plan or Progress, so build them from every page and pass readThrough: only the read's last page (hasMore false) returns it, and so does each write's answer. " +
+  "Writes require expectedRevision and expectedProgressRevision from the latest paired read, and need nothing else to prove it current. write and progress-write replace the whole Plan or Progress, so build them from all of it: `vibe64-helper plan read --all` writes the whole Plan and Progress to two files and answers their paths (planFile, progressFile) first, with the revisions: Read both files in full, in line ranges where an engine shows less than 30,000 characters of an answer (Codex shows 10 KiB). readThrough is optional; one that is given must be the current one, and a progress-write without one that drops a ## heading of the current Progress is refused. " +
   "A field an operation does not read, or a missing required one, is refused and changes nothing: correct the input as the refusal says. " +
   "These are the plan commands' current inputs; they replace any different ones earlier in this conversation. " +
   "A Genesis pass's checklist (a deep run's, or a UI masterclass pass's plan) is the plan it runs in, saved with `vibe64-helper plan` even where Genesis names a file for it, never as a second copy; the folder Genesis names in Git's own directory keeps only the pass's working files.";

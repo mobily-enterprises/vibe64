@@ -12,10 +12,10 @@
 //   they are the file's lines as it is when Vibe64 reads the transcript.
 // - A shell command whose output, as the model got it, is exactly what Vibe64 works out the command prints from the
 //   files as they are when it reads the transcript: `cat`, `cat -n` and `nl -ba` of files (globs included),
-//   `sed -n 'A,Bp'`, either piped into `sed -n 'A,Bp'`, and `for f in …; do …; done` loops of those and `echo`, after
-//   `cd <dir> &&`. In a command that does more (a ledger written first, a grep beside it), each such read counts when
-//   what it prints is in the output whole, line for line. Anything else, such as grep, rg, head or tail, is none, nor is
-//   output cut short.
+//   `sed -n 'A,Bp'`, either piped into `sed -n 'A,Bp'`, and `for f in …; do …; done` loops of those, `echo` and `cd`,
+//   after `cd <dir> &&` or `cd <dir>;`, each path resolved against the directory in effect where it runs. In a command
+//   that does more (a ledger written first, a grep beside it), each such read counts when what it prints is in the
+//   output whole, line for line. Anything else, such as grep, rg, head or tail, is none, nor is output cut short.
 // - Output too large for the conversation (Claude Code saves it as `tool-results/<id>.txt` and shows a preview) is
 //   read once the agent has Read that saved file to its end.
 // Each read is kept as its engine, time, line range, the file's line count and a hash of those lines.
@@ -174,7 +174,7 @@ const literal = (token) => isWord(token) && token.parts.every((part) => part.tex
 /**
  * A shell command as the reads it makes, or null for any other command: its directory after `cd … &&`, then a
  * pipeline (one command, optionally piped into `sed -n 'A,Bp'`) or a `for` loop over words whose body is such
- * commands and `echo`.
+ * commands, `echo` and `cd`, between `;`, newlines and `&&`.
  * @param {string} command
  * @param {string} cwd the directory it ran in
  */
@@ -198,13 +198,20 @@ function parsedRead(tokens, directory) {
     if (!name || !/^[A-Za-z_]\w*$/u.test(name) || literal(tokens[2]) !== "in" || doAt < 4 ||
         ![";", "\n"].includes(tokens[doAt - 1]) || literal(tokens.at(-1)) !== "done") return null;
     const words = tokens.slice(3, doAt - 1);
-    const body = split(tokens.slice(doAt + 1, -1), [";", "\n"]).filter((step) => step.length);
+    // A step that fails ends the reads that count (expectedOutput), so `&&` in the body joins steps as `;` does.
+    const body = split(tokens.slice(doAt + 1, -1), [";", "\n", "&&"]).filter((step) => step.length);
     if (!words.length || words.some((token) => !isWord(token)) || !body.length) return null;
-    const steps = body.map(pipeline);
+    const steps = body.map(loopStep);
     return steps.every(Boolean) ? { directory, loop: { name, words, steps } } : null;
   }
   const step = pipeline(tokens);
   return step ? { directory, steps: [step] } : null;
+}
+
+// A loop body's step: `cd <word>`, which moves the steps after it (in this iteration and the next), or a pipeline.
+function loopStep(tokens) {
+  if (literal(tokens[0]) !== "cd") return pipeline(tokens);
+  return tokens.length === 2 && isWord(tokens[1]) && !tokens[1].parts.some((part) => part.glob) ? { cd: tokens[1] } : null;
 }
 
 function split(tokens, operators) {
@@ -265,19 +272,28 @@ async function expand(word, directory, variables) {
 /**
  * What a parsed command prints from the files as they are now: its lines, each with the file line it shows (or none
  * for an `echo`) and the step that printed it (`block`), or null when it reads a file that is not there; with `partial`,
- * a step reading a file that is not there prints nothing and the others still count.
+ * a step reading a file that is not there prints nothing and the others still count. A loop's `cd` moves where its
+ * later steps read, and one into a folder that is not there makes the whole command none.
  * @param {object} read
  * @param {{ partial?: boolean }} [options]
  */
 async function expectedOutput(read, { partial = false } = {}) {
   const rows = [];
   let block = 0;
+  let directory = read.directory;
   const run = async (step, variables) => {
     block += 1;
+    if (step.cd) {
+      const [target, ...more] = await expand(step.cd, directory, variables) || [];
+      const next = target && !more.length ? path.resolve(directory, target) : null;
+      if (!next || !(await lstat(next).catch(() => null))?.isDirectory()) return null;
+      directory = next;
+      return true;
+    }
     if (step.echo) {
       const words = [];
       for (const word of step.echo) {
-        const values = await expand(word, read.directory, variables);
+        const values = await expand(word, directory, variables);
         if (!values) return false;
         for (const value of values) words.push(value);
       }
@@ -287,10 +303,10 @@ async function expectedOutput(read, { partial = false } = {}) {
     const stream = [];
     let endsWithNewline = true;
     for (const word of step.files) {
-      const names = await expand(word, read.directory, variables);
+      const names = await expand(word, directory, variables);
       if (!names) return false;
       for (const name of names) {
-        const file = path.resolve(read.directory, name);
+        const file = path.resolve(directory, name);
         const text = await readText(file);
         // A file whose last line has no newline runs into the next one: what that line shows is not one file's line.
         if (text === null || !endsWithNewline) return false;
@@ -311,7 +327,10 @@ async function expectedOutput(read, { partial = false } = {}) {
       const values = await expand(word, read.directory, {});
       if (!values) return null;
       for (const value of values) {
-        for (const step of read.loop.steps) if (!await run(step, { [read.loop.name]: value }) && !partial) return null;
+        for (const step of read.loop.steps) {
+          const ran = await run(step, { [read.loop.name]: value });
+          if (ran === null || (!ran && !partial)) return null;
+        }
       }
     }
   } else if (!await run(read.steps[0], {}) && !partial) {

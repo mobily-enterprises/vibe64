@@ -507,3 +507,24 @@ test("the bar while the engine runs is the plan's alone, and no line of it says 
   assert.equal(next({ step: plans["waiting (refused step)"], running: true, planControls: true }).headline,
     "Plan: working · the plan's next turn couldn't start");
 });
+
+// A Master pass waiting for the person (waitInMasterPass) is still going on: Save and Update wait for its end, so its
+// "Needs you" card offers Stop, which ends it without a reply (the plan's review, second round, 23 Dec 2026).
+test("a Master pass waiting for the person offers Stop beside the question", () => {
+  const waiting = { messageId: "master-1", task: "master-pass", status: "working", delivery: "accepted", awaitingAnswer: true };
+  const card = next({ request: waiting });
+  assert.deepEqual([card.state, card.secondary], ["needs-you", STOP]);
+  assert.equal(next({ request: { ...waiting, task: "review" } }).secondary, null, "another request's question has no Stop");
+});
+
+// The Master pass's review (23 Dec 2026): with its pass plan on and waiting for the person, the card is the plan's
+// "Waiting for you", and its Stop still comes before Pause: Stop is how the person ends the Master pass without replying.
+test("a Master pass waiting with its pass plan waiting offers Stop, not Pause", () => {
+  const waiting = { messageId: "master-1", task: "master-pass", status: "working", delivery: "accepted", awaitingAnswer: true };
+  const step = { ...implementing, planState: waits({ kind: "question", why: "a question" }) };
+  const card = next({ request: waiting, step, planControls: true });
+  assert.deepEqual([card.state, card.secondary], ["needs-you", STOP]);
+  assert.match(card.supporting, /your reply carries the plan on/u);
+  assert.deepEqual(next({ request: { ...waiting, task: "review" }, step, planControls: true }).secondary, PAUSE,
+    "another request's waiting plan keeps Pause");
+});

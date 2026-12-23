@@ -141,6 +141,7 @@ async function sessionWithPlans(t) {
     asked,
     base,
     context,
+    finish,
     metadata,
     notices,
     plan,
@@ -215,6 +216,24 @@ test("a completed plan that ran no pass makes no record commit", async (t) => {
     const { recorded, commit } = await readPlanFinish(f.context, archived.id);
     assert.deepEqual({ recorded, commit }, { recorded: [], commit: null });
   }
+});
+
+// Inside a running Master pass, Genesis records the Master pass's passes itself at its end (its run log's seen-through
+// commits), so archiving one of its pass plans declares nothing finished; outside one, the pass is recorded once.
+test("archiving a completed pass plan inside a running Master pass asks Genesis nothing", async (t) => {
+  const f = await sessionWithPlans(t);
+  const head = await f.head();
+  const masterPass = { messageId: "m1", task: "master-pass", status: "working", submittedBy: PERSON };
+
+  assert.equal(await f.finish.archiveCompletedPlan(f.context, masterPass, await f.plan(PASS_PLAN)), true);
+
+  assert.deepEqual(f.asked, []);
+  assert.equal(await f.head(), head, "no record commit");
+  assert.doesNotMatch(f.notices.at(-1), /Pass finished/u);
+  assert.equal(await readWorkPlan(f.context), null, "the plan is archived all the same");
+
+  await f.archiveCompleted(await f.plan(PASS_PLAN));
+  assert.deepEqual(f.asked.map(({ request }) => request), [SECURITY_REQUEST], "outside a Master pass, recorded once");
 });
 
 test("a pass plan waiting for the person that they close before it completes asks Genesis nothing", async (t) => {

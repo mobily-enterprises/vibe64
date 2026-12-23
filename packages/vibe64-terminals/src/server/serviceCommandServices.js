@@ -10,6 +10,9 @@ import { createAgentPagesCommandService, pageAuthor } from "./agentPagesCommand.
 import { createPassesCommandGroup, createPassRunPages } from "./passRunPage.js";
 import { createAgentPreviewCommandService } from "./agentPreviewCommand.js";
 import { createAgentSessionCommandService } from "./agentSessionCommand.js";
+import { createAgentCommandRepeats } from "./agentCommandRepeats.js";
+import { createQuietWaitWatchdog } from "./quietWaitWatchdog.js";
+import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
 import { createServicesCommandGroup } from "./agentServicesCommand.js";
 import { NO_HELPER_COMMAND_GROUPS } from "./helperCommandGroups.js";
 import { NO_SERVICE_CONTROL } from "./serviceControl.js";
@@ -32,6 +35,32 @@ import { sessionTerminalAdmissionFailure } from "./serviceSessionTerminals.js";
 /** @typedef {import("./types.js").ServiceState} ServiceState */
 /** @typedef {import("./types.js").ServiceWorkspacePreparation} ServiceWorkspacePreparation */
 /** @typedef {import("./types.js").TerminalSessionChangedPublishers} TerminalSessionChangedPublishers */
+
+/**
+ * What wakes a routed Main turn, both through one note, Vibe64's to Main chat for the person whose request the turn runs
+ * while they may still use the project: the quiet-wait watchdog (quietWaitWatchdog.js), for a turn waiting only on
+ * background tasks that have all gone quiet, and the repeated-command count (agentCommandRepeats.js), for a turn that
+ * runs one command again and again.
+ * @param {{ logger: RuntimeLogger | null, sessionAccess: ServiceSessionAccess, authorize: Function, noteMainChat: Function,
+ *   clock?: { now?: () => number, setTimer?: Function, clearTimer?: Function } }} dependencies clock: the watchdog's
+ *   clock and timers, the process's own unless a test gives its own
+ */
+function createRoutedTurnWakes({ logger, sessionAccess, authorize, noteMainChat, clock = {} }) {
+  const quietWaits = createQuietWaitWatchdog({
+    ...clock,
+    logger,
+    note: async (sessionId, message) => {
+      const { session } = await sessionAccess.sessionContext(sessionId);
+      const sender = assistantRoutingRequestForDisplay(session?.metadata || {})?.submittedBy || null;
+      const vibe64User = sender ? await authorize(sender, sessionAccess.projectRuntimeContext().projectSlug).catch(() => null) : null;
+      return noteMainChat(sessionId, { message }, vibe64User ? { vibe64User } : {});
+    }
+  });
+  return Object.freeze({
+    quietWaits,
+    commandRepeats: createAgentCommandRepeats({ wake: quietWaits.note })
+  });
+}
 
 /**
  * The command helpers a session's assistant runs (Git, Preview, Env, Database and Session) and the output target
@@ -150,6 +179,12 @@ function createServiceCommandServices({
   });
   const authorizeProjectMessage = (actor, slug) => state.assistantRuntime.authorizeProjectMessage(actor, slug);
   const assertProjectOpen = () => projectServices.assertOpen(sessionAccess.projectRuntimeContext());
+  const { quietWaits, commandRepeats } = createRoutedTurnWakes({
+    logger,
+    sessionAccess,
+    authorize: authorizeProjectMessage,
+    noteMainChat
+  });
 
   /**
    * Refuses a project message unless its destination session's assistant is usable and the session is still the
@@ -197,6 +232,8 @@ function createServiceCommandServices({
   const passesGroup = createPassesCommandGroup(passRunPages);
   const agentSessionCommand = createAgentSessionCommandService({
     deepRunHomes,
+    // A turn that runs one command again and again is woken through the quiet-wait watchdog's note.
+    commandRepeats,
     passRunPages,
     waitForWorkspaceSetup: sessionId => workspacePreparation.waitForWorkspaceSetup(sessionId),
     retryWorkspaceSetup: sessionId => workspacePreparation.prepareWorkspaceSetup(sessionId, {
@@ -296,10 +333,16 @@ function createServiceCommandServices({
     // machine takes the workspace's checks (sessionGuidanceInput.js).
     checkRunner,
     codexGitCommand,
-    outputTarget
+    // The repeated-command count the session command service counts Main turns' commands in, which wakes a looping
+    // turn through the quiet-wait watchdog's note.
+    commandRepeats,
+    outputTarget,
+    // The quiet-wait watchdog, which Claude's Main turns report their waits and chat events to.
+    quietWaits
   });
 }
 
 export {
+  createRoutedTurnWakes,
   createServiceCommandServices
 };

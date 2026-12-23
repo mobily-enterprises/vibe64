@@ -9,10 +9,10 @@ import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { readThroughOf, refuseUnprovenAgentWrite } from "./assistantWorkPlanAgentWrites.js";
-import { acceptDeepRunPart, deepRunStatus, gateDeepRunChange, removeRecord, writeRecord } from "./deepRunCoverage.js";
+import { acceptDeepRunParts, deepRunStatus, gateDeepRunChange, removeRecord, titleList, writeRecord } from "./deepRunCoverage.js";
 import { parseDeepRunPlan } from "./deepRunParts.js";
 import {
-  PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, readPlanFile, withPlanFileProblems, writePlan
+  PAGE_LIMIT, PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, readPlanFile, withPlanFileProblems, writePlan
 } from "./assistantWorkPlanFiles.js";
 import {
   addQueueEntry, moveQueueEntry, queueView, readQueue, readQueueEntry, readQueueHead, removeQueueEntry, writePaused, writeRunning
@@ -509,7 +509,8 @@ async function currentPlanSummary(context, current) {
 async function readWorkPlanPageUnlocked(context, options = {}) {
   const {
     offset = 0,
-    limit = 16000,
+    limit: givenLimit = PAGE_LIMIT,
+    all = false,
     expectedRevision = "",
     expectedProgressRevision = "",
     archiveId = "",
@@ -518,7 +519,7 @@ async function readWorkPlanPageUnlocked(context, options = {}) {
   } = options;
   // One queued plan, with its text: the queue's list leaves each plan's text out.
   if (queueId) {
-    if (archiveId || summaryOnly || offset || expectedRevision || expectedProgressRevision || options.limit !== undefined) {
+    if (archiveId || summaryOnly || offset || expectedRevision || expectedProgressRevision || options.limit !== undefined || all) {
       throw planError("Read a queued plan by its queueId alone.", "vibe64_work_plan_queue_read_invalid");
     }
     return { queued: await readQueueEntry(planDirectory(context), queueId) };
@@ -531,8 +532,13 @@ async function readWorkPlanPageUnlocked(context, options = {}) {
       available: Boolean(current), current: await currentPlanSummary(context, current), history, queue: queueView(queue)
     }, [...problems, ...queue.problems]);
   }
-  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 16000) {
-    throw planError("Invalid plan page bounds.", "vibe64_work_plan_page_bounds_invalid");
+  if (all !== false && (all !== true || offset || options.limit !== undefined)) {
+    throw planError("plan read takes all: true alone, without offset or limit: it reads the whole Plan and Progress.", "vibe64_work_plan_page_bounds_invalid");
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(givenLimit) || givenLimit < 1 || givenLimit > PLAN_LIMIT) {
+    const bounds = `A plan page's limit is 1 to ${PLAN_LIMIT} characters and its offset 0 or more, whole numbers; ` +
+      "to read the whole Plan and Progress at once, read with all: true (vibe64-helper plan read --all).";
+    throw planError(bounds, "vibe64_work_plan_page_bounds_invalid");
   }
   if (offset > 0 && !expectedRevision) {
     throw planError("Further plan pages require the revision from the first page.", "vibe64_work_plan_revision_required");
@@ -553,6 +559,8 @@ async function readWorkPlanPageUnlocked(context, options = {}) {
   const characters = Array.from(plan.text);
   const progress = Array.from(plan.progressText || "");
   const totalCharacters = characters.length + progress.length;
+  // A whole read is one page as long as Plan and Progress together.
+  const limit = all ? Math.max(1, totalCharacters) : givenLimit;
   if (offset > totalCharacters) throw planError("The plan page begins after the end of the document.", "vibe64_work_plan_offset_invalid");
   const nextOffset = Math.min(offset + limit, totalCharacters);
   // The item checks Vibe64 recorded for the current plan, for its view: each item's latest run, or why none could run.
@@ -574,23 +582,26 @@ async function readWorkPlanPageUnlocked(context, options = {}) {
       } : null,
       at: record.at || ""
     })) : undefined;
+  // The page's text comes after everything else, so an engine that shows only an answer's start still has its revisions
+  // and where the next page begins.
+  const { text: _plan, progressText: _progress, ...identity } = plan;
   return withPlanFileProblems({
-    ...plan,
+    ...identity,
     available: true,
     archiveId,
     current: summary,
     ...(history ? { history } : {}),
     ...queue,
-    text: characters.slice(offset, Math.min(nextOffset, characters.length)).join(""),
     progressRevision: plan.progressRevision || "",
     progressAvailable: plan.progressText !== null,
-    progressText: progress.slice(Math.max(0, offset - characters.length), Math.max(0, nextOffset - characters.length)).join(""),
     offset,
     nextOffset,
     totalCharacters,
     hasMore: nextOffset < totalCharacters,
     ...(itemChecks ? { itemChecks } : {}),
-    ...(nextOffset >= totalCharacters && !archiveId && plan.artifactRevision ? { readThrough: readThroughOf(plan) } : {})
+    ...(nextOffset >= totalCharacters && !archiveId && plan.artifactRevision ? { readThrough: readThroughOf(plan) } : {}),
+    text: characters.slice(offset, Math.min(nextOffset, characters.length)).join(""),
+    progressText: progress.slice(Math.max(0, offset - characters.length), Math.max(0, nextOffset - characters.length)).join("")
   }, problems);
 }
 
@@ -725,7 +736,7 @@ const MARKING_OPERATIONS = Object.freeze(["new", "write", "progress-write", "reo
 // ignored (refuseUnreadFields): a text sent under a name the operation does not read would otherwise keep nothing.
 const PAIRED = ["expectedRevision", "expectedProgressRevision"];
 const OPERATION_FIELDS = Object.freeze({
-  read: ["offset", "limit", ...PAIRED, "archiveId", "queueId"],
+  read: ["offset", "limit", "all", ...PAIRED, "archiveId", "queueId"],
   history: [],
   new: ["text", ...PAIRED, "archiveCurrent"],
   write: ["text", ...PAIRED, "readThrough"],
@@ -761,9 +772,10 @@ const READ_ONLY_PLAN = "This turn can update checklist ticks, State and Checked 
   "archive a plan or change its scope.";
 
 /**
- * The helper derives role from the admitted turn, never from command payloads. A Main chat turn, Senior's or Junior's
- * alike (the owner, 22 Dec 2026: a level is only a choice of model), makes, changes, reopens and archives the plan; only
- * the plan's Review and Deslop ("review") completes it. Any other turn (a pass, a Custom or repair chat, one with no
+ * The helper derives role from the admitted turn, never from command payloads. A Main chat turn, Senior's, Junior's or
+ * Custom's alike (the owner, 22 Dec 2026: a level is only a choice of model), makes, changes, reopens and archives the
+ * plan; only the plan's Review and Deslop ("review") completes it. Any other turn (Deslop or the UI pass, a repair chat,
+ * one with no
  * running request) changes only ticks, State and Checked lines and Progress. With `sourceState`, the AI's change
  * records the session's source as it is now as the plan's mark (MARKING_OPERATIONS); a plan replaced or archived drops
  * it. With `agent` (the agent's plan command), a change must prove what refuseUnprovenAgentWrite checks. With
@@ -1015,31 +1027,38 @@ function readDeepRunStatus(context, sources) {
 }
 
 /**
- * The person accepts a deep run's part as it is, from the plan: the record keeps it, so its tick goes through, and
- * Progress says so with the reason, on the plan and in its history. Only the person does this, never an agent.
+ * The person accepts deep run parts as they are, from their own answer: the record keeps each, so its tick goes
+ * through, and Progress says so with each reason, in one section, on the plan and in its history, with one publish.
+ * Only the person does this, never an agent. A part already read in full is refused by name (acceptDeepRunParts).
  * @param {object} context
- * @param {{ item: number, reason: string, expectedRevision: string, expectedProgressRevision: string }} input
- * @param {string} by who accepted it, as the plan shows
+ * @param {{ parts?: { item: number, reason: string }[], item?: number, reason?: string, expectedRevision: string,
+ *   expectedProgressRevision: string }} input the parts, or one part's item and reason
+ * @param {string} by who accepted them, as the plan shows
  * @param {() => Promise<import("./deepRunCoverage.js").DeepRunSources>} sources
  */
 function acceptDeepRunPartAsIs(context, input, by, sources) {
   return withWorkPlan(context, async () => {
-    const reason = String(input.reason || "").replace(/\s+/gu, " ").trim();
-    if (!reason) throw planError("Say why this part is accepted as it is: the plan shows the reason.", "vibe64_deep_run_reason_required");
-    if (reason.length > 500) throw planError("Keep the reason under 500 characters.", "vibe64_deep_run_reason_too_long");
+    const asked = (input.parts || [{ item: input.item, reason: input.reason }]).map(({ item, reason }) => {
+      const said = String(reason || "").replace(/\s+/gu, " ").trim();
+      if (!said) throw planError("Say why this part is accepted as it is: the plan shows the reason.", "vibe64_deep_run_reason_required");
+      if (said.length > 500) throw planError("Keep the reason under 500 characters.", "vibe64_deep_run_reason_too_long");
+      return { item, reason: said };
+    });
     const current = await readWorkPlanUnlocked(context);
     if (!current || current.status !== "active") throw planError("There is no active plan.", "vibe64_work_plan_missing");
     if (input.expectedRevision !== current.revision || input.expectedProgressRevision !== (current.progressRevision || "")) {
       throw planError("The plan changed. Look at it again before accepting the part.", "vibe64_work_plan_changed");
     }
-    const part = await acceptDeepRunPart(current, planDirectory(context), { item: input.item, reason, by }, sources);
+    const { accepted, refused } = await acceptDeepRunParts(current, planDirectory(context), { parts: asked, by }, sources);
     const heading = "## Accepted as is";
-    const line = `- “${part.title}”: accepted as is by ${by} on ${part.accepted.at.slice(0, 10)}, ` +
-      `${part.readInFull} of ${part.files} files read in full. Reason: ${reason}`;
+    const lines = accepted.map((part) => `- “${part.title}”: accepted as is by ${by} on ${part.accepted.at.slice(0, 10)}, ` +
+      `${part.readInFull} of ${part.files} files read in full. Reason: ${part.accepted.reason}`).join("\n");
     const progress = (current.progressText || "# Progress\n\n").replace(/\s*$/u, "");
-    const progressText = progress.includes(`\n${heading}\n`) ? `${progress}\n${line}\n` : `${progress}\n\n${heading}\n\n${line}\n`;
+    const progressText = progress.includes(`\n${heading}\n`) ? `${progress}\n${lines}\n` : `${progress}\n\n${heading}\n\n${lines}\n`;
     await publishPair(context, current.text, progressText);
-    return { ...await readWorkPlanPageUnlocked(context), notice: `Accepted “${part.title}” as it is.` };
+    const titles = titleList(accepted.map((part) => part.title));
+    const notice = `Accepted ${titles} as ${accepted.length > 1 ? "they are" : "it is"}.${refused ? ` ${refused}` : ""}`;
+    return { ...await readWorkPlanPageUnlocked(context), notice };
   });
 }
 

@@ -35,6 +35,13 @@ in the chat as Vibe64's message, never as yours. For example:
 It comes once per turn, however often the command runs again. If the turn has
 already ended, nothing is sent.
 
+A loop is noticed sooner: when one command, with the same text, has run 5
+times in a turn, however quickly, Vibe64 wakes the AI during the turn with a
+note naming the command and its count, asking it to say what it waits for and
+until when, and whether that was ever started, or else to stop repeating it
+and change approach. It comes once per command per turn, and not at all when
+that same run already brought the note above.
+
 ## What you see when the turn ends
 
 When a turn that crossed the line ends, Main chat shows a short summary from

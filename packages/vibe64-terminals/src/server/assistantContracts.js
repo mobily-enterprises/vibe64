@@ -1,5 +1,6 @@
 import { createSchema } from "@jskit-ai/kernel/shared/validators";
 import { assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
+import { PAGE_LIMIT, PLAN_LIMIT } from "./assistantWorkPlanFiles.js";
 
 const shortText = { type: "string", maxLength: 256, required: false };
 export const ACTION_PAUSE_MAIN_GOAL = "vibe64.terminals.main-goal.pause";
@@ -127,7 +128,7 @@ function workPlanTool() {
     sessionId: shortText,
     code: shortText,
     error: { type: "string", maxLength: 1000, required: false },
-    progressText: { type: "string", noTrim: true, maxLength: 16000, required: false },
+    progressText: { type: "string", noTrim: true, maxLength: PLAN_LIMIT, required: false },
     progressRevision: shortText,
     artifactRevision: shortText,
     progressAvailable: { type: "boolean", required: false },
@@ -155,14 +156,14 @@ function workPlanTool() {
     },
     status: shortText,
     revision: { type: "string", maxLength: 64, required: false },
-    text: { type: "string", noTrim: true, maxLength: 32000, required: false },
+    text: { type: "string", noTrim: true, maxLength: PLAN_LIMIT, required: false },
     offset: { type: "integer", min: 0, required: false },
     nextOffset: { type: "integer", min: 0, required: false },
     totalCharacters: { type: "integer", min: 0, required: false },
     hasMore: { type: "boolean", required: false }
   };
   return {
-    description: "Read Main chat's paired Plan and Progress without starting AI. Always finish BOTH text and progressText across every page before implementing, reviewing or claiming a complete read. Offset/limit count Unicode characters; pages contain at most 16000. Follow nextOffset while hasMore, passing the first page's revision and progressRevision as expectedRevision and expectedProgressRevision on every later page. If changed, restart the read. Never call a partial page the complete plan. Current and archived plans remain readable after completion. Use archiveId from history to read an archived snapshot. Checklist items are - [ ] not done yet, - [~] built or - [x] proven: total counts every item, built counts built and proven ones, checked counts proven ones. current.updatedAt says when the AI last updated the plan's marks or Progress (updatedHow updated) or checked it and found nothing to change (checked), or else when the plan was last saved (saved); an active plan's current.changedSince counts the session's files changed since then (more: there may be more), a fact to report as such, never a guess at what is done. Archive the current plan with work-plan.archive and make an archive current with work-plan.restore; execute, change or reopen it over a current plan through an explicit chat request; Auto routes by intent. Temporary chats do not support Auto plans.",
+    description: "Read Main chat's paired Plan and Progress without starting AI. Always finish BOTH text and progressText before implementing, reviewing or claiming a complete read: all: true reads the whole Plan and Progress in one answer; an engine that shows less than 30,000 characters of an answer (Codex shows 10 KiB) reads them with vibe64-helper plan read --all, which writes them to two files to read in line ranges; else read every page. Offset/limit count Unicode characters; a page is " + PAGE_LIMIT + " by default, and limit may be up to " + PLAN_LIMIT + ". The answer gives the revisions and paging before the text. Follow nextOffset while hasMore, passing the first page's revision and progressRevision as expectedRevision and expectedProgressRevision on every later page. If changed, restart the read. Never call a partial page the complete plan. Current and archived plans remain readable after completion. Use archiveId from history to read an archived snapshot. Checklist items are - [ ] not done yet, - [~] built or - [x] proven: total counts every item, built counts built and proven ones, checked counts proven ones. current.updatedAt says when the AI last updated the plan's marks or Progress (updatedHow updated) or checked it and found nothing to change (checked), or else when the plan was last saved (saved); an active plan's current.changedSince counts the session's files changed since then (more: there may be more), a fact to report as such, never a guess at what is done. Archive the current plan with work-plan.archive and make an archive current with work-plan.restore; execute, change or reopen it over a current plan through an explicit chat request; Auto routes by intent. Temporary chats do not support Auto plans.",
     output: { mode: "replace", schema: createSchema(fields) },
     transformResult(result = {}) {
       const picked = Object.fromEntries(Object.entries(result).filter(([key]) => Object.hasOwn(fields, key)));

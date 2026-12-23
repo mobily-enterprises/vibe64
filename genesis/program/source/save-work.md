@@ -37,6 +37,28 @@ a running Save or Update and before a stored failure. Save and Update are held
 with that reason as their hint. The AI task host re-reads the session's work
 when such a task starts or ends.
 
+While a Master pass request runs in the session (`runningMasterPass`, read
+through the injected `masterPassRunning`, Terminals' `sessionMasterPassRunning`
+in `serviceSessionRecords.js`: Main chat's request, or a temporary chat's in its
+own record, `temporaryChatRunsMasterPass`), `saveSessionWork` and
+`updateSessionWork` refuse with `vibe64_master_pass_running`
+(`refuseDuringMasterPass` in `sessionResults.js`): its passes keep commit ids a
+Save or Update would rewrite. It stays running, and both stay held, while it
+waits for the person, until their reply carries it on or their Stop ends it.
+One check covers the buttons, the actions and the AI's `session save` and
+`update`; the AI's Save and Update answers are both `held`, telling it not to
+run them again (`agentSessionSave.js`, `agentSessionUpdate.js`). Automatic save
+waits too (`automaticSaveWait.js`, whose `master-pass` wait comes first), and
+Vibe64 saves the Master pass's work once when it ends, however it ends
+(finished, stopped, cancelled, failed or replaced), after Genesis recorded its
+passes, or after a refused record (no run log, or another run's); a failed
+record saves nothing until its Retry records, then saves (Direct chat). That
+end save (`automaticSaveWait`'s `masterPass`) skips only the Master pass's own
+pass plan, the plan of the chat that ran it whose record changed since the
+request was made, which a Stop mid pass can leave waiting; a plan of the
+person's left waiting or paused before the Master pass started still holds the
+save, which then waits with its notice, saying so.
+
 **Repository needs help** comes from one shared reading of the stored Save and
 Update records, `sessionWorkProblem()` in the terminals package's shared code: a
 failed Save (other than a required Update) or a failed Update, the later one
@@ -133,6 +155,10 @@ Git commands.
 - `packages/vibe64-terminals/src/server/agentSessionCommandRun.js`
 - `packages/vibe64-terminals/src/server/agentSessionUpdate.js`
 - `packages/vibe64-terminals/src/server/agentSessionSave.js`
+- `packages/vibe64-terminals/src/server/automaticSaveWait.js`
+- `packages/vibe64-core/src/server/savedVersions.js`
+- `tests/server/automaticSaveWait.unit.test.js`
+- `tests/server/sessionMasterPassRunning.unit.test.js`
 - `packages/vibe64-terminals/src/server/serviceHostSlots.js`
 - `packages/vibe64-terminals/src/server/serviceCommandServices.js`
 - `packages/vibe64-terminals/src/server/sessionConnectedCopies.js`
@@ -271,6 +297,10 @@ the refusal name each version's session from it, by its current name. A version
 Save did not record, such as one saved outside Vibe64 or by Save recovery, and a
 record that cannot be read name nobody: the message keeps its time and file
 count, and Save and Update go on. The session is never guessed from commits.
+A deep run counts the commits this record names as one session's
+(`sessionSavedCommits`) as that session's own changes, every other commit on
+its canonical history since the run started as from outside (Direct chat's
+Deep run coverage).
 Sources: `tests/server/vibe64NewerSavedVersions.unit.test.js`,
 `tests/server/vibe64SavedVersionsLedger.unit.test.js`,
 `tests/server/vibe64SessionNewerSaved.unit.test.js` and

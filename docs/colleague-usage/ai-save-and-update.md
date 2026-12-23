@@ -131,14 +131,21 @@ or an open temporary chat's) is Checking, Waiting for you or Paused it refuses
 as well, as
 automatic save waits then: a plan's work is saved only once its final check has
 passed, so the AI tells you the work waits for that check to pass, or for you
-to choose **Save**.
+to choose **Save**. While a Master pass runs in the session, Save and Update
+are held for everyone, your buttons included, also while it waits for your
+reply: `session save` answers **Not saved: A Master pass is running in this
+session. …**, `session update` answers that it waits for the Master pass's end,
+and both tell the AI not to run them again, since Vibe64 saves the Master
+pass's work once, when it ends (see [A Master pass](passes.md#a-master-pass)).
 The same applies on desktop and mobile.
 
 ## Acts only you do, by your answer in the chat
 
 Some acts are yours alone: **Save** (unless **Automatically save changes** is
 on, which is your standing yes), **Publish to Staging**, publishing the
-packages, **Deploy to Production**, and accepting a deep run's part as it is.
+packages, **Deploy to Production**, and accepting a deep run's part as it is
+(one part, several listed in one question, or parts you name in your own
+words; see [Accept a part as it is](passes.md#accept-a-part-as-it-is)).
 No tool of the AI's or Colleague's does any of them. When one is due, the AI
 ends its reply with the act's numbered question, such as
 `[1] Save this session's work? The form's 3 files.`, and your own reply

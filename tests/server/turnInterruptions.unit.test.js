@@ -11,6 +11,7 @@ import {
   TURN_RESUME_LOOP_WINDOW_MS,
   TURN_RESUME_PLANNED_LOOP_LIMIT,
   createServerRun,
+  helpersRunningLine,
   interruptionNotice,
   nextTurnInterruptions,
   interruptionStop,
@@ -307,6 +308,28 @@ test("the red entry and the AI's note say what happened, with the time in UTC on
     "of what you were doing (files, Git, commands you started, anything half-done), then continue.]");
   assert.match(resumeNoteForAi({ key: "u", cause: "update", at: interruption.at }),
     /^\[Vibe64 note: your previous turn was interrupted\. Vibe64 was updated at 04:18 UTC, which stopped this turn\. Vibe64 resumed/u);
+});
+
+test("the resumed turn's note names the helpers that were running, to resume each by its id; shell commands are not helpers", () => {
+  const at = "2026-11-24T04:18:05.000Z";
+  const plain = "[Vibe64 note: your previous turn was interrupted. Vibe64 restarted at 04:18 UTC (it was stopped and " +
+    "started again). Vibe64 resumed this conversation. Your work so far is kept. Before repeating any step, check the " +
+    "state of what you were doing (files, Git, commands you started, anything half-done), then continue.]";
+  const backgroundItems = [
+    { id: "a1b2", kind: "local_agent", label: "Deslop the API", startedAt: at, status: "running" },
+    { id: "watch", kind: "local_bash", label: "Watches the build", startedAt: at, status: "running" },
+    { id: "c3d4", kind: "local_agent", label: "UI pass of Settings", startedAt: at, status: "stopping" },
+    { id: "cmd-1", kind: "command", label: "npm test", startedAt: at, status: "running" }
+  ];
+  const line = "These helpers were running: a1b2 (Deslop the API), c3d4 (UI pass of Settings). Resume each by its id " +
+    "with SendMessage, keeping its \"Deep run:\" line, rather than starting it again.";
+  assert.equal(helpersRunningLine(backgroundItems), line);
+  assert.equal(resumeNoteForAi({ key: "r", cause: "restart", at, backgroundItems }), `${plain.slice(0, -1)} ${line}]`);
+  // With no helper running, the note is as it was.
+  assert.equal(helpersRunningLine(backgroundItems.filter(item => item.kind !== "local_agent")), "");
+  assert.equal(helpersRunningLine(undefined), "");
+  assert.equal(resumeNoteForAi({ key: "r", cause: "restart", at, backgroundItems: [backgroundItems[1]] }), plain);
+  assert.equal(resumeNoteForAi({ key: "r", cause: "restart", at }), plain);
 });
 
 test("an AI account's usage limit in each engine's words, with when it resets, and Prompt is too long while it holds", () => {

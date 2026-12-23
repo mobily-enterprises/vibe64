@@ -1,13 +1,16 @@
 // What a session's deep run is checked against (deepRunCoverage's DeepRunSources): its source and connected copies,
 // the session's read coverage, which says what its agents received, and what the person asked for in the running
-// request, what a Review run leaves out, and the session's own changes its plan's Review and Deslop reviewed.
+// request, what a Review run leaves out, the session's own changes (its plan's Review and Deslop's, or before it the
+// working tree's now, back to the canonical commit as the run started, with the commits its Saves made), and Genesis's
+// Master pass run status, which names the commits a catch-up run starts from.
 import path from "node:path";
-import { listGenesisPasses, listGenesisProjectChanges, listGenesisProjectTests } from "@local/vibe64-genesis/server";
+import { inspectGenesisPassRun, listGenesisPasses, listGenesisProjectChanges, listGenesisProjectTests } from "@local/vibe64-genesis/server";
 import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { sessionReadCoverage, sessionTranscripts } from "./readCoverage/sessionReadCoverage.js";
 import { listSessionPasses } from "./planPasses.js";
-import { planReviewedCommits } from "./afterPlanBase.js";
+import { sessionSavedCommits } from "@local/vibe64-core/server/savedVersions";
+import { keepPlanReviewCommit, planOwnChanges, planOwnChangesStart, planReviewKey, retakePlanReviewCommit } from "./afterPlanBase.js";
 
 /**
  * Whether `request` is one of the Review pass's deep runs, as Genesis words them: a run it offers (the whole app, or
@@ -74,22 +77,34 @@ async function deepRunChanges({ session, request, scope, listPasses = listGenesi
 /**
  * @param {{ metadata?: Record<string, string> }} session the session, with its metadata
  * @param {{ claudeConfigRoot: () => string, codexHome: string }} homes where Claude Code and Codex keep conversations
- * @param {string} sessionRoot the session's own state folder
+ * @param {{ sessionRoot: string, stateRoot: string }} paths the session's own state folder, and the project's, where
+ *   Save records the commits it made (the session store's paths)
  * @param {object | null} [request] the running routing request, whose message names the run the person asked for
+ * @param {{ writeMetadataValue: Function } | null} [store] the session's store, where an accepted complete of the plan
+ *   records the Review and Deslop snapshot it took again; without it, the snapshot is taken and judged against, never
+ *   recorded
  * @returns {import("./deepRunCoverage.js").DeepRunSources}
  */
-function deepRunSources(session, homes, sessionRoot, request = null) {
+function deepRunSources(session, homes, { sessionRoot, stateRoot }, request = null, store = null) {
   const sourceRoot = sessionSourcePath(session);
   const connectedRoots = sessionConnectedRoots(session);
+  const requestTexts = [request?.input?.displayMessage, request?.input?.message, ...(request?.steering || []).map((entry) => entry?.text)]
+    .filter((text) => typeof text === "string");
   return {
     sourceRoot,
     connectedRoots,
     leavesOut: (request, scope) => deepRunLeavesOut({ session, request, scope }),
     changes: (request, scope) => deepRunChanges({ session, request, scope }),
-    requestText: [request?.input?.displayMessage, request?.input?.message, ...(request?.steering || []).map((entry) => entry?.text)]
-      .filter((text) => typeof text === "string").join("\n"),
+    requestText: requestTexts.join("\n"),
+    requestTexts,
     transcripts: () => sessionTranscripts(session, homes),
-    reviewed: planReviewedCommits(session),
+    reviewed: () => planOwnChanges(session),
+    reviewKey: () => planReviewKey(session),
+    ownChangesStart: () => planOwnChangesStart(session),
+    savedCommits: () => sessionSavedCommits({ projectRuntimeRoot: stateRoot, sessionId: session.sessionId }),
+    reviewedNow: () => retakePlanReviewCommit(session),
+    keepReviewed: (commit) => keepPlanReviewCommit(store, session, commit),
+    runLog: () => inspectGenesisPassRun({ projectRoot: sourceRoot, run: "master-pass" }),
     coverage: sessionReadCoverage({ session, sessionRoot, homes })
   };
 }

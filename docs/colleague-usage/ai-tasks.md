@@ -27,7 +27,9 @@ open it too, and so do **Create with AI**, **Review with AI** and **Review N ung
 tables** in the Database's Overview ([Browse a project's Database](database.md)).
 The button says **Opening…** while it starts, **Being fixed… →** while
 a fix is running, and **See result →** when a fix has ended and waits for you. In
-those last two states it opens the same window again; it never starts a second fix.
+those last two states it opens the same window again; it never starts a second fix,
+and **See result →** only shows the result. When a start is refused, a message says
+why, unless the fix's window is open, where you already see it.
 While Fix Save or Fix Update runs, the session's tab reads **Being fixed with AI**
 and **Save** and **Update** are unavailable, their hint saying which fix they wait for.
 

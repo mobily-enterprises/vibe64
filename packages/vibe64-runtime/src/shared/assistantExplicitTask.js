@@ -1,5 +1,5 @@
 // The pass a person's message starts by itself: the Genesis task its sender
-// named, "Deslop" alone, or a typed UI pass message, and the Senior purpose
+// named, "Deslop" alone, a typed UI pass or Master pass message, and the Senior purpose
 // each such pass runs under. In a chat whose passes live in its plan (main
 // chat's own requests) such a message adds the pass to the plan instead.
 
@@ -36,6 +36,22 @@ function uiPassRequest(message) {
   return `Run the UI pass on this section of the app: ${named.section}.`;
 }
 
+// A typed Master pass: "Master pass", "Run a Master pass", "/master-pass", optionally "on the whole app" (or "the full
+// codebase"); nothing else, so a message that only mentions the Master pass, or master, is ordinary.
+const MASTER_PASS_MESSAGE = /^\s*(?:\/master-pass|(?:(?:please\s+)?(?:run|start|do)\s+(?:a|the)\s+)?master[\s-]pass(?:\s+(?:(?:on|over)\s+)?(?:the\s+)?(whole\s+app|full\s+codebase))?)\s*[.!]?\s*$/iu;
+
+/**
+ * The run a typed Master pass message asks for: the whole app when it says so, otherwise since its last completed run
+ * (the whole app when it has none), as the Passes list's Run defaults.
+ * @param {string} message
+ * @returns {"whole" | "since-last" | null} null for any other message
+ */
+function masterPassScope(message) {
+  const match = MASTER_PASS_MESSAGE.exec(String(message || ""));
+  if (!match) return null;
+  return match[1] ? "whole" : "since-last";
+}
+
 // The purposes of the passes a person starts in their own Senior turn: Deslop and the UI pass have
 // their own, and every other pass is a "pass" (admission accepts only a pass Genesis lists).
 const ASSISTANT_TASK_PURPOSES = Object.freeze({ deslop: "deslop", "ui-pass": "ui_pass" });
@@ -43,11 +59,12 @@ const assistantTaskPurpose = (task) => !task ? "" : Object.hasOwn(ASSISTANT_TASK
 
 /**
  * The pass a message starts explicitly: the Genesis task its sender named,
- * "Deslop" alone, or a UI pass message.
+ * "Deslop" alone, a Master pass message or a UI pass message.
  */
 function assistantExplicitTask(input = {}) {
   if (typeof input.genesisTask === "string" && input.genesisTask.trim()) return input.genesisTask.trim();
   if (/^\s*deslop[.!]?\s*$/iu.test(String(input.message || ""))) return "deslop";
+  if (masterPassScope(input.message)) return "master-pass";
   return uiPassRequest(input.message) ? "ui-pass" : "";
 }
 
@@ -55,6 +72,7 @@ export {
   ASSISTANT_TASK_PURPOSES,
   assistantExplicitTask,
   assistantTaskPurpose,
+  masterPassScope,
   uiPassRequest,
   uiPassScope
 };

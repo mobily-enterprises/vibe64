@@ -38,7 +38,7 @@ async function saveIdentities(f, input) {
 }
 
 const OPERATIONS = [
-  { name: "plan read", fields: ["offset", "limit", ...PAIRED, "archiveId", "queueId"], send: plan("read") },
+  { name: "plan read", fields: ["offset", "limit", "all", ...PAIRED, "archiveId", "queueId"], send: plan("read") },
   { name: "plan history", fields: [], send: plan("history") },
   { name: "plan new", fields: ["text", ...PAIRED, "archiveCurrent"], base: { text: PLAN }, send: plan("new"),
     missing: ["text", "vibe64_work_plan_text_required", "plan new takes the whole new Plan as text, a string that is not empty: nothing changed."] },

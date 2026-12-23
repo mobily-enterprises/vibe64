@@ -289,6 +289,46 @@ it("several selected passes run one after another in Genesis's order; the dialog
   expect(send).not.toHaveBeenCalled();
 });
 
+// The operator, 23 Dec 2026: every pass selected is the Master pass, and Run sends Genesis's Master pass request with
+// genesisTask master-pass, exactly as Colleague sends it, so Vibe64 follows it as a Master pass.
+it("every pass selected runs as Genesis's Master pass: Run sends its request with genesisTask master-pass, as Colleague does", async () => {
+  const since = { id: "since-last", label: "Since last completed (abc1234, 2 commits)", commit: "abc1234", commitsSince: 2,
+    request: "Master pass: the changes since commit abc1234, judged against the whole app." };
+  mocks.resource.data.value.master = { ...GENESIS_MASTER_PASS };
+  const { state, send } = passes();
+  const menu = mount(Vibe64PassesMenu, { passes: state });
+  menu.toggleAll();
+  menu.opened = true;
+  menu.openRun();
+  expect(menu.runTitle).toBe("Run Master pass");
+  expect(menu.runSubtitle).toBe("Review, Test pass, Security pass, Data pass, Quality pass, Speed pass, User experience pass, UI pass and Deslop, one after another.");
+  expect(menu.sinceLastNote).toBe("It has never run here, so this covers the full codebase.");
+  await menu.runChosen();
+  expect(send).toHaveBeenLastCalledWith({ message: "Master pass the whole app.", genesisTask: "master-pass", passRun: "whole", submissionKind: "send" });
+  expect([menu.opened, menu.choosing, menu.selected]).toEqual([false, false, []]);
+  // Since its last completed run, once it has one.
+  mocks.resource.data.value.master = { ...GENESIS_MASTER_PASS, lastRun: new Date().toISOString(), runs: [...GENESIS_MASTER_PASS.runs, since] };
+  menu.toggleAll();
+  menu.openRun();
+  await menu.runChosen();
+  expect(send).toHaveBeenLastCalledWith({ message: since.request, genesisTask: "master-pass", passRun: "since-last", submissionKind: "send" });
+  // Fewer than every pass stays a series.
+  menu.toggleAll();
+  menu.selected = menu.selected.filter((id) => id !== "deslop");
+  menu.openRun();
+  expect(menu.runTitle).toBe("Run 8 passes");
+  await menu.runChosen();
+  expect(send.mock.lastCall[0].genesisTask).toBeUndefined();
+  expect(send.mock.lastCall[0].passes).toHaveLength(8);
+  // A Genesis with no Master pass to run: every pass runs as a series, as before.
+  mocks.resource.data.value.master = { passes: GENESIS_MASTER_PASS.passes };
+  menu.toggleAll();
+  menu.openRun();
+  expect(menu.runTitle).toBe("Run 9 passes");
+  await menu.runChosen();
+  expect(send.mock.lastCall[0]).toEqual(expect.objectContaining({ passes: GENESIS_MASTER_PASS.passes, passRun: "since-last" }));
+});
+
 // The owner (6 Dec 2026): the passes Genesis runs only on request are a different kind, so they get a place of their own,
 // and the regular rows show in the order they run (they showed in Genesis's listing order: Deslop, UI pass, Visual
 // identity, Quality pass, …).
@@ -461,6 +501,25 @@ it("Run's dialog is named for what it runs", async () => {
   const dialog = menu.find((node) => node.props.role === "dialog");
   expect(menu.text(dialog)).toContain("Since it last ran");
   expect(dialog.props["aria-label"]).toBe("Run Quality pass");
+});
+
+// The plan's review (23 Dec 2026, its screenshot at 400 px): Run Master pass's dialog cut its list of passes with an
+// ellipsis in the card's one-line subtitle, and listed every selected pass, not the passes the Master pass runs.
+it("Run Master pass's dialog lists the Master pass's own passes, whole, in text that wraps", async () => {
+  const runs = GENESIS_MASTER_PASS.passes.filter((id) => id !== "ux-pass");
+  mocks.resource.data.value.master = { ...GENESIS_MASTER_PASS, passes: runs };
+  const { state } = passes();
+  const menu = renderedMenu(state);
+  await nextTick();
+  await menu.click(menu.find((node) => node.tag === "input" && node.props["aria-label"] === "Select all passes"));
+  menu.find((node) => node.tag === "div" && node.props.color === "primary" && menu.text(node) === "Run").props.onClick({ stopPropagation() {} });
+  await nextTick();
+  const dialog = menu.find((node) => node.props.role === "dialog");
+  expect(dialog.props["aria-label"]).toBe("Run Master pass");
+  const card = dialog.children.find((node) => node.props.rounded === "lg");
+  expect(card.props.subtitle, "never the card's one-line subtitle, which Vuetify cuts with an ellipsis").toBeFalsy();
+  const listed = "Review, Test pass, Security pass, Data pass, Quality pass, Speed pass, UI pass and Deslop, one after another.";
+  expect(menu.text(menu.find((node) => node.props.class === "text-body-medium vibe64-passes__run-list"))).toBe(listed);
 });
 
 // The full test suite's reminder (the reserved id full-test-suite): not a Genesis pass, so its own title and no runs;

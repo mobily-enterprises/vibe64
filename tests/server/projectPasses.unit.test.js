@@ -118,7 +118,9 @@ test("the Passes list is Genesis's passes, each with its last completed run from
   assert.equal(result.unavailable, null, "the Genesis serving the project runs passes");
   assert.deepEqual(result.byId.deslop.runs, deepPassRuns(GENESIS_PASSES[0]), "each pass carries the runs Genesis offers");
   assert.deepEqual(result.byId["quality-pass"].runs.map(({ id }) => id), ["whole", "since-last"]);
-  assert.deepEqual(result.master, { passes: GENESIS_MASTER_PASS.passes }, "Genesis's Master pass gives only the order several passes run in");
+  // Genesis's Master pass gives the order several passes run in, and its runs, which Run sends when every pass is
+  // selected (it gave only the order before the person could start a Master pass from Passes, 23 Dec 2026).
+  assert.deepEqual(result.master, { ...GENESIS_MASTER_PASS }, "Genesis's Master pass, with its order and its runs");
   assert.equal(result.plan, undefined, "a plan has no passes to list");
 });
 

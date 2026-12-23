@@ -7,6 +7,7 @@
 // beside the plan's archive (assistantWorkPlan.js's plan finish), keyed by the request, so it is recorded once; a
 // failure is kept too, and Retry records it again.
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
+import { assistantRoutingRequestFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
 
 const MASTER_PASS_TASK = "master-pass";
 
@@ -16,6 +17,25 @@ const masterPassFinishId = (messageId) => sha256Hex(`vibe64-master-pass-record\0
 /** Whether a routing request is a Master pass that has ended. @param {object | null} state */
 function endedMasterPass(state) {
   return state?.task === MASTER_PASS_TASK && state.status === "complete" && Boolean(state.messageId);
+}
+
+/**
+ * Whether a routing request is a Master pass still going on: Save, Update, automatic saves and the per-plan finish wait
+ * for its end, since its passes keep commit ids those would rewrite. @param {object | null} state
+ */
+function runningMasterPass(state) {
+  return state?.task === MASTER_PASS_TASK && Boolean(state.messageId) && state.status !== "complete";
+}
+
+/**
+ * Whether one of the session's temporary chats runs a Master pass: a chat keeps its request in its own record
+ * (temporaryConversationTurns.js routingContext), and its passes keep commit ids as Main chat's do. A closing chat's run
+ * is being stopped. @param {{ listSessionConversations: (sessionId: string) => Promise<object[]> }} store
+ * @param {string} sessionId
+ */
+async function temporaryChatRunsMasterPass(store, sessionId) {
+  return (await store.listSessionConversations(sessionId)).some((record) => record.state !== "closing" &&
+    runningMasterPass(assistantRoutingRequestFromMetadata(record.routingMetadata)));
 }
 
 /**
@@ -69,4 +89,7 @@ function masterPassPageNote(page) {
   return `Master pass started. Its live page, which Vibe64 keeps current from Genesis's run status: [${page.title}](${page.link})${kept}`;
 }
 
-export { endedMasterPass, MASTER_PASS_TASK, masterPassFinishId, masterPassPageNote, masterPassRecordNote, recordMasterPass };
+export {
+  endedMasterPass, MASTER_PASS_TASK, masterPassFinishId, masterPassPageNote, masterPassRecordNote, recordMasterPass, runningMasterPass,
+  temporaryChatRunsMasterPass
+};

@@ -16,13 +16,14 @@ import { planWaiting } from "../../packages/vibe64-terminals/src/shared/planStat
 const AT = "2026-12-09T07:00:00.000Z";
 
 /** A session whose temporary chats and AI tasks are `conversations`, as its store lists them. */
-async function session(t, conversations = []) {
+async function session(t, conversations = [], metadata = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-automatic-save-wait-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   const sessionRoot = path.join(root, "session-1");
   const store = {
     paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") }),
-    listSessionConversations: async () => conversations
+    listSessionConversations: async () => conversations,
+    readMetadataValue: async (_sessionId, name) => metadata[name] || ""
   };
   return { runtime: { store }, session: { sessionId: "session-1" } };
 }
@@ -115,4 +116,25 @@ test("an open temporary chat's plan Checking, Waiting or Paused holds automatic 
   await writePlanState(chat(context, "chat-2"), waiting);
   await writePlanState(context, { on: true, phase: "checking", at: AT });
   assert.equal((await automaticSaveWait(context)).plan, "the plan");
+});
+
+// A Master pass's passes keep commit ids a save would rewrite (the owner, 22 Dec 2026): while the session's Master pass
+// request runs, automatic saves wait, and Vibe64 saves its work once, when it ends (assistantRoutingPlanFinish.js).
+const MASTER_PASS_NOTICE = {
+  state: "master-pass",
+  plan: "the Master pass",
+  notice: "Automatic save waits: the Master pass is running. Vibe64 saves its work once, when it ends."
+};
+test("automatic saves wait while the session's Master pass request runs, and run once it has ended", async (t) => {
+  const request = (status) => ({ assistant_routing_request: JSON.stringify({ messageId: "m1", status, task: "master-pass" }) });
+  for (const status of ["routing", "working", "finish"]) {
+    assert.deepEqual(await automaticSaveWait(await session(t, [], request(status))), MASTER_PASS_NOTICE, status);
+  }
+  assert.equal(await automaticSaveWait(await session(t, [], request("complete"))), null, "ended");
+  const review = { assistant_routing_request: JSON.stringify({ messageId: "m1", status: "working", task: "review" }) };
+  assert.equal(await automaticSaveWait(await session(t, [], review)), null, "another request");
+  // A temporary chat keeps its request in its own record: its Master pass holds the session's automatic saves too.
+  const inChat = (status) => [{ conversationId: "chat-1", state: "open", routingMetadata: request(status) }];
+  assert.deepEqual(await automaticSaveWait(await session(t, inChat("working"))), MASTER_PASS_NOTICE, "a temporary chat's");
+  assert.equal(await automaticSaveWait(await session(t, inChat("complete"))), null, "a temporary chat's, ended");
 });

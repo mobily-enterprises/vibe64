@@ -8,8 +8,9 @@ import test from "node:test";
 import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 import { promisify } from "node:util";
 import { __testables as assistantWorkPlanTestables, manageWorkPlan, readWorkPlan, readWorkPlanPage, planProgressUpgradeChanges, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
-import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { QUEUED_START_INSTRUCTIONS, workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
+import { PLAN_ITEMS_TOGETHER, assistantPlanReviewMessage } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { assistantWorkflowInstructions } from "@local/vibe64-runtime/shared/assistantRouting";
 import { parseWorkPlanLines, workPlanScope } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { createAgentSessionCommandService, prepareAgentSessionCommand } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import { upgradePlanProgress } from "../../packages/vibe64-terminals/src/server/assistantPlanProgressUpgrade.js";
@@ -360,7 +361,8 @@ test("the installed plan command uses the admitted role, emits live changes and 
   const ticked = await command("progress-write", { progressText: checkedText, expectedRevision: first.revision, expectedProgressRevision: first.progressRevision,
     readThrough: first.readThrough });
   assert.equal(ticked.checked, 0);
-  assert.equal(ticked.progressText, checkedText);
+  // A write's printed answer gives its revisions and readThrough, never the text: the read below shows what it saved.
+  assert.equal(ticked.progressText, undefined);
   const proven = await command("write", { text: handProvenText, expectedRevision: ticked.revision, expectedProgressRevision: ticked.progressRevision,
     readThrough: ticked.readThrough });
   assert.equal(proven.checked, 2);
@@ -408,12 +410,16 @@ test("the installed plan command uses the admitted role, emits live changes and 
     page = await command("read", { offset: page.nextOffset, expectedRevision: readRevision, expectedProgressRevision: progressRevision });
     allPlan += page.text; allProgress += page.progressText;
   }
-  assert.equal(allPlan, reopened.text);
+  assert.equal(allPlan, (await readWorkPlan(f.context)).text);
   assert.equal(allProgress, expectedProgress, "The actual helper supplies companion beyond the first page before work/review");
-  // A Progress rewritten from the first page alone would cut the tail: the installed helper refuses it, naming the fix.
-  const firstPage = await command("read");
-  await assert.rejects(command("progress-write", { progressText: `${firstPage.progressText}Security found nothing.\n`, expectedRevision: readRevision,
-    expectedProgressRevision: progressRevision }), /plan progress-write replaces the whole Progress, so it needs readThrough/u);
+  // A whole read gives the pair in one answer; a readThrough of an earlier pair is refused, naming the fix (23 Dec 2026:
+  // a write needs only the current revisions, and a readThrough that is given is still checked).
+  // all: true given as input reads as --all does: the pair in two files, their paths in the answer.
+  const whole = await command("read", { all: true });
+  assert.deepEqual([await readFile(whole.planFile, "utf8"), await readFile(whole.progressFile, "utf8"), whole.hasMore, whole.readThrough],
+    [allPlan, allProgress, false, page.readThrough]);
+  await assert.rejects(command("progress-write", { progressText: `${allProgress}Security found nothing.\n`, expectedRevision: readRevision,
+    expectedProgressRevision: progressRevision, readThrough: reopened.readThrough }), /plan progress-write replaces the whole Progress, and its readThrough is not the current one's/u);
   await command("progress-write", { progressText: `${allProgress}Security found nothing.\n`, expectedRevision: readRevision,
     expectedProgressRevision: progressRevision, readThrough: page.readThrough });
   assert.equal((await readWorkPlan(f.context)).progressText, `${expectedProgress}Security found nothing.\n`, "read through, nothing is cut");
@@ -520,7 +526,7 @@ test("a plan write whose text is missing, empty or under a name the operation do
     });
   }
   await assert.rejects(manageWorkPlan(f.context, { operation: "read", progressOffset: 10 }, "junior"),
-    { code: "vibe64_command_input_unread", message: /^plan read does not read progressOffset: nothing changed\. It takes offset, limit, expectedRevision, expectedProgressRevision, archiveId, queueId\.$/u });
+    { code: "vibe64_command_input_unread", message: /^plan read does not read progressOffset: nothing changed\. It takes offset, limit, all, expectedRevision, expectedProgressRevision, archiveId, queueId\.$/u });
   const after = await readWorkPlan(f.context);
   assert.deepEqual([after.text, after.progressText, after.progressRevision], [before.text, before.progressText, before.progressRevision]);
   assert.notEqual(after.progressRevision, createHash("sha256").update("").digest("hex"), "never the empty Progress");
@@ -576,13 +582,13 @@ test("full paired agent reads retain detailed implementation instructions beyond
   await f.change("new", "senior", { text });
   await f.change("progress-write", "junior", { progressText: "# Progress\nAcceptance remains open." });
   const expected = await readWorkPlan(f.context);
-  let page = await readWorkPlanPage(f.context);
+  let page = await readWorkPlanPage(f.context, { limit: 16000 });
   const first = page;
   assert.equal(page.hasMore, true);
   assert.equal(page.text.includes("Final implementation constraint"), false);
   let plan = page.text; let progress = page.progressText;
   while (page.hasMore) {
-    page = await readWorkPlanPage(f.context, { offset: page.nextOffset,
+    page = await readWorkPlanPage(f.context, { offset: page.nextOffset, limit: 16000,
       expectedRevision: first.revision, expectedProgressRevision: first.progressRevision });
     plan += page.text; progress += page.progressText;
   }
@@ -591,7 +597,7 @@ test("full paired agent reads retain detailed implementation instructions beyond
   assert.match(plan, /Final implementation constraint: never bypass account isolation\./);
   assert.deepEqual(await readWorkPlan(f.context), expected, "Presentation/read changes never rewrite Plan");
   assert.match(workPlanInstructions(), /MUST read and follow the complete technical section/);
-  assert.match(workPlanInstructions(), /Read every page of BOTH text and progressText/);
+  assert.match(workPlanInstructions(), /Read BOTH text and progressText whole before working \(vibe64-helper plan read --all and both its files, or every page\)/);
   assert.match(workPlanInstructions(), /Update checklist ticks with write as you go/);
   assert.doesNotMatch(workPlanInstructions(), /Do not tick it/);
 });
@@ -862,4 +868,20 @@ test("a current plan Vibe64 cannot read is refused with its file named and what 
   assert.match(refused.message, /not allowed to read it/);
   assert.equal(refused.params?.path, current);
   assert.deepEqual((await planHistory(f.context)).map(item => item.title), ["Reporting tree"], "History still works");
+});
+
+// A whole read is one command: every guidance that says to read all of Plan and Progress names plan read --all, never
+// only "every page" (a 225 KB plan took 377 page reads).
+test("every guidance that asks for the whole Plan and Progress names vibe64-helper plan read --all", () => {
+  const guidance = {
+    "plan guidance": workPlanInstructions(),
+    "a queued plan's start": QUEUED_START_INSTRUCTIONS,
+    "the plan's Review and Deslop": assistantPlanReviewMessage(),
+    "the Master pass's review": assistantPlanReviewMessage({ masterPass: true }),
+    "the workflow": assistantWorkflowInstructions({ stage: "implementation", status: "working" })
+  };
+  for (const [name, text] of Object.entries(guidance)) {
+    assert.match(text, /vibe64-helper plan read --all/u, name);
+    assert.doesNotMatch(text, /Read (every page|all pages) of BOTH/u, name);
+  }
 });

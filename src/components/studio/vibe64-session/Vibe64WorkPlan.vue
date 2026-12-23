@@ -59,21 +59,11 @@ const resource = useEndpointResource({
   queryOptions: {
     meta: { jskit: { requestRecovery: false } }, retry: false,
     refetchOnMount: "always", refetchOnWindowFocus: false,
+    // The whole Plan and Progress in one request (23 Dec 2026: pages of 16000 characters took a 225 KB plan 15).
     queryFn: async ({ signal }) => {
-      const selectedArchive = archiveId.value;
-      const path = endpoint.value;
-      const read = (query) => getHttpWebClient().request(path + "?" + new URLSearchParams(query), { signal });
-      const first = await read({ limit: "16000", ...(selectedArchive ? { archiveId: selectedArchive } : {}) });
-      let page = first;
-      let text = first.text || "";
-      let progressText = first.progressText || "";
-      while (page.hasMore) {
-        page = await read({ limit: "16000", offset: String(page.nextOffset), expectedRevision: first.revision, expectedProgressRevision: first.progressRevision || "",
-          ...(selectedArchive ? { archiveId: selectedArchive } : {}) });
-        text += page.text;
-        progressText += page.progressText || "";
-      }
-      return { ...first, text, progressText };
+      const query = new URLSearchParams({ all: "true", ...(archiveId.value ? { archiveId: archiveId.value } : {}) });
+      const plan = await getHttpWebClient().request(endpoint.value + "?" + query, { signal });
+      return { ...plan, text: plan.text || "", progressText: plan.progressText || "" };
     }
   }
 });

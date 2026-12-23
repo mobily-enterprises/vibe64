@@ -14,8 +14,14 @@ import {
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { claudeTranscripts, codexTranscripts } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverageReads.js";
 import { deepRunLeavesOut } from "../../packages/vibe64-terminals/src/server/deepRunSources.js";
-import { answerMayAccept, partsAcceptedByAnswer } from "../../packages/vibe64-terminals/src/server/deepRunCoverage.js";
-import { planReviewedCommits, rememberAfterPlanBase, rememberPlanReviewCommit } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
+import { OWN_CHANGES_RULE, answerMayAccept, partsAcceptedByAnswer } from "../../packages/vibe64-terminals/src/server/deepRunCoverage.js";
+import {
+  keepPlanReviewCommit, planOwnChanges, planReviewedCommits, rememberAfterPlanBase, rememberPlanReviewCommit, retakePlanReviewCommit
+} from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
+import { createAssistantRoutingRecords } from "../../packages/vibe64-terminals/src/server/assistantRoutingRecords.js";
+import { planCommandSource } from "../../packages/vibe64-terminals/src/server/agentPlanCommand.js";
+import { createReadCoverage } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverage.js";
+import { recordSavedVersions, sessionSavedCommits } from "../../packages/vibe64-core/src/server/savedVersions.js";
 import { createServiceAgentConversations } from "../../packages/vibe64-terminals/src/server/serviceAgentConversations.js";
 
 // Live, 5 Dec 2026: in a "run all passes" deep run, helper agents only searched a part's 28 screen files (~4,400 lines),
@@ -51,8 +57,10 @@ const git = async (root, args, { input } = {}) => execFileSync("git", ["-C", roo
 
 // leavesOut: the session's real choice of what a run leaves out, asked of Genesis (deepRunSources.js).
 // committed: the source's files are its first commit, as a session's are, before the run starts.
+// sources: more of the run's sources, such as Genesis's Master pass run status (`runLog`), or a function of the source's
+// path that gives them.
 async function fixture(t, { files = FILES, unmeasured = [], plan = PLAN, leavesOut = false, requestText = "Run every pass deeply.", changes = null,
-  committed = false } = {}) {
+  committed = false, sources: extra = {} } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-deep-run-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const sessionId = "deep-run-session";
@@ -82,6 +90,7 @@ async function fixture(t, { files = FILES, unmeasured = [], plan = PLAN, leavesO
     requestText,
     git,
     ...(changes ? { changes: async () => changes } : {}),
+    ...typeof extra === "function" ? extra(source) : extra,
     ...(leavesOut ? { leavesOut: (request, scope) => deepRunLeavesOut({
       session: { sessionId, metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: source } },
       request,
@@ -410,6 +419,45 @@ test("the person's own yes accepts the part with their name and reason, busy AI 
   assert.equal(typeof conversations.acceptSessionDeepRunPart, "undefined", "no operation of its own accepts a part");
 });
 
+// 23 Dec 2026 (the owner): one accept question may list several parts, and their acceptance is one coverage query over
+// only those parts' files, one Progress section and one publish, never a whole-inventory query per part.
+const THREE_PARTS = deepPlan(REQUEST, ["- [ ] Part 1: server", "  Files: `src/server/`", "- [ ] Part 2: client", "  Files: `src/client/`",
+  "- [ ] Part 3: docs", "  Files: `README.md`"]);
+
+test("one question lists several parts, and a yes to it accepts every listed part that is one", () => {
+  const asking = "[1] Accept these parts as they are? “Part 1: server”, “Part 2: client” and “Part 3: docs” Generated code.";
+  assert.deepEqual(partsAcceptedByAnswer(asking, "Yes", THREE_PARTS),
+    [0, 1, 2].map((item) => ({ item, reason: "Generated code." })));
+  assert.deepEqual(partsAcceptedByAnswer("[1] Accept these parts as they are? “Part 2: client”, “Part 9: none”", "[1] Yes, vendored", THREE_PARTS),
+    [{ item: 1, reason: "vendored" }], "a listed title no part has accepts nothing");
+});
+
+test("several parts are accepted with one coverage query, one Progress section and one publish", async (t) => {
+  const f = await fixture(t, { plan: THREE_PARTS });
+  const queries = countQueries(f);
+  const parts = [0, 1, 2].map((item) => ({ item, reason: "Generated code; the person reviewed it." }));
+  const accepted = await acceptDeepRunPartAsIs(f.context, { parts, ...await revisions(f.context) }, "Ada", async () => f.sources);
+  assert.equal(queries.reads, 1, "one coverage query for the three parts");
+  assert.equal(accepted.notice, "Accepted “Part 1: server”, “Part 2: client” and “Part 3: docs” as they are.");
+  assert.equal(accepted.progressText.match(/## Accepted as is/gu).length, 1);
+  assert.equal(accepted.progressText.match(/accepted as is by Ada/gu).length, 3);
+  assert.equal((await readWorkPlanPage(f.context)).progressRevision, accepted.progressRevision, "one publish");
+  assert.deepEqual((await f.status()).parts.map((part) => part.accepted?.by), ["Ada", "Ada", "Ada"]);
+  assert.equal(queries.reads, 1, "the kept counts carry the acceptance: the plan view needs no new query");
+});
+
+test("a fully read part in an accepted list is refused by name; the others are accepted", async (t) => {
+  const f = await fixture(t, { plan: THREE_PARTS });
+  await f.read("README.md");
+  const parts = [{ item: 1, reason: "Generated." }, { item: 2, reason: "Generated." }];
+  const accepted = await acceptDeepRunPartAsIs(f.context, { parts, ...await revisions(f.context) }, "Ada", async () => f.sources);
+  assert.equal(accepted.notice, "Accepted “Part 2: client” as it is. “Part 3: docs” was not accepted: every one of its 1 file(s) is read in full, " +
+    "so it needs no acceptance: tick it.");
+  assert.deepEqual((await f.status()).parts.map((part) => Boolean(part.accepted)), [false, true, false]);
+  await assert.rejects(acceptDeepRunPartAsIs(f.context, { parts: [parts[1]], ...await revisions(f.context) }, "Ada", async () => f.sources),
+    (error) => error.code === "vibe64_deep_run_part_read" && /“Part 3: docs” was not accepted/u.test(error.message));
+});
+
 test("an engine whose reads Vibe64 cannot measure is refused, saying so", async (t) => {
   const f = await fixture(t, { unmeasured: ["OpenCode"] });
   await assert.rejects(f.tick(1), /Vibe64 cannot measure what OpenCode reads, so it cannot prove any read in this conversation\./u);
@@ -628,7 +676,8 @@ test("a file read in full stays read after the session's own commits the plan's 
   commitAll(f, "Fix orders");
   await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS("1, 2"));
   commitAll(f, "Fix orders again");
-  // Before the plan's Review and Deslop, the run's own fixes are not reviewed yet: the file is read again.
+  // A caller that gives no session's own changes (no `reviewed`, as this fixture's sources) judges every change as one
+  // from outside: the file is read again. A session's sources give them at every tick (planOwnChanges, below).
   assert.deepEqual(await serverMissing(f), ["src/server/orders.js"]);
   // Vibe64 sends the Review and Deslop: it records the session's HEAD, which the next plan's base clears.
   const session = { sessionId: "deep-run-session",
@@ -636,8 +685,9 @@ test("a file read in full stays read after the session's own commits the plan's 
   const written = {};
   const store = { writeMetadataValue: async (id, name, value) => { written[name] = value; }, readMetadataValue: async (id, name) => written[name] || "" };
   await rememberPlanReviewCommit(store, session);
-  f.sources.reviewed = planReviewedCommits({ metadata: { ...session.metadata, ...written } });
-  assert.deepEqual(f.sources.reviewed, { commit: head(f), canonical });
+  const reviewed = planReviewedCommits({ metadata: { ...session.metadata, ...written } });
+  f.sources.reviewed = async () => reviewed;
+  assert.deepEqual(reviewed, { commit: head(f), canonical });
   assert.deepEqual(await serverMissing(f), []);
   await f.tick(1);
   await rememberAfterPlanBase(store, session);
@@ -649,15 +699,19 @@ test("an own change after the reviewed commit, or not committed, still needs a n
   const canonical = head(f);
   await readServer(f);
   await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
-  f.sources.reviewed = { commit: commitAll(f, "Fix orders"), canonical };
+  const fixed = commitAll(f, "Fix orders");
+  f.sources.reviewed = async () => ({ commit: fixed, canonical });
   assert.deepEqual(await serverMissing(f), []);
   // A commit after the one the Review and Deslop started at.
   await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(2));
   commitAll(f, "A later fix");
   assert.deepEqual(await serverMissing(f), ["src/server/orders.js"]);
   await assert.rejects(f.tick(1), /1 of 3 file\(s\) not read in full: `src\/server\/orders\.js`/u);
-  // Reviewed through it, then an edit not committed.
-  f.sources.reviewed = { commit: head(f), canonical };
+  // Reviewed through it, then an edit not committed. The marker stands for the plan's Review and Deslop snapshot, so this
+  // edit is one made after the snapshot, which still needs a new read (before any review, a tick's own fresh snapshot
+  // would hold it: planOwnChanges, below).
+  const through = head(f);
+  f.sources.reviewed = async () => ({ commit: through, canonical });
   assert.deepEqual(await serverMissing(f), []);
   await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(3));
   assert.deepEqual(await serverMissing(f), ["src/server/orders.js"]);
@@ -679,7 +733,8 @@ test("a change from outside, main's commit an Update brought in or a merged bran
   await writeFile(path.join(f.source, "README.md"), "# Shop\n\nFrom another branch, fixed.\n");
   commitAll(f, "Fix the readme");
   await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
-  f.sources.reviewed = { commit: commitAll(f, "Fix orders"), canonical };
+  const fixed = commitAll(f, "Fix orders");
+  f.sources.reviewed = async () => ({ commit: fixed, canonical });
   // Only the session's own fix stays read.
   assert.deepEqual(await serverMissing(f), ["README.md", "src/server/users.js"]);
 });
@@ -692,8 +747,9 @@ async function sendReview(f, canonical) {
     metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: f.source, canonical_commit: canonical } };
   const written = {};
   await rememberPlanReviewCommit({ writeMetadataValue: async (id, name, value) => { written[name] = value; } }, session);
-  f.sources.reviewed = planReviewedCommits({ metadata: { ...session.metadata, ...written } });
-  return f.sources.reviewed.commit;
+  const reviewed = planReviewedCommits({ metadata: { ...session.metadata, ...written } });
+  f.sources.reviewed = async () => reviewed;
+  return reviewed.commit;
 }
 
 test("an uncommitted fix after a read stays read in the Review and Deslop's snapshot; an edit after it needs a new read", async (t) => {
@@ -781,4 +837,478 @@ test("a plan read asks Git for no earlier version of a file that is read in full
   };
   assert.deepEqual(await serverMissing(f), []);
   assert.deepEqual(calls.filter((call) => /^(cat-file|ls-tree|rev-parse)/u.test(call)), []);
+});
+
+// Before the plan's Review and Deslop (a hosted Master pass, 23 Dec 2026), every own fix a pass made while building its
+// plan un-read its file, so each fix asked for another read. With no snapshot yet, each tick judges the session's own
+// changes against a fresh snapshot of the working tree, which writes nothing; changes from outside still need a read.
+const sessionOf = (f, canonical) => ({ sessionId: "deep-run-session",
+  metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: f.source, canonical_commit: canonical } });
+const gitOut = (f, ...args) => execFileSync("git", ["-C", f.source, ...args], { encoding: "utf8" });
+
+test("with no Review and Deslop sent, a file read in full stays read through the session's own fixes, committed or not", async (t) => {
+  const f = await fixture(t, { committed: true });
+  const canonical = head(f);
+  f.sources.reviewed = () => planOwnChanges(sessionOf(f, canonical));
+  await readServer(f);
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
+  commitAll(f, "Fix orders");
+  assert.deepEqual(await serverMissing(f), []);
+  await writeFile(path.join(f.source, "src/server/users.js"), "export const users = [\"fixed\"];\n");
+  assert.deepEqual(await serverMissing(f), []);
+  await f.tick(1);
+  // The snapshot is no one's: HEAD, the index, the stash and the files are as they were.
+  const committedHead = gitOut(f, "rev-parse", "HEAD").trim();
+  await f.status();
+  assert.equal(gitOut(f, "rev-parse", "HEAD").trim(), committedHead);
+  assert.equal(gitOut(f, "status", "--porcelain"), " M src/server/users.js\n");
+  assert.equal(gitOut(f, "stash", "list"), "");
+});
+
+test("with no Review and Deslop sent, a change an Update brought in still needs a new read", async (t) => {
+  const f = await fixture(t, { committed: true });
+  await readServer(f);
+  await writeFile(path.join(f.source, "src/server/users.js"), "export const users = [\"main\"];\n");
+  const canonical = commitAll(f, "Main's change, brought in by an Update");
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
+  f.sources.reviewed = () => planOwnChanges(sessionOf(f, canonical));
+  assert.deepEqual(await serverMissing(f), ["src/server/users.js"]);
+  await assert.rejects(f.tick(1), /1 of 3 file\(s\) not read in full: `src\/server\/users\.js`/u);
+});
+
+// A Master pass's catch-up round (Genesis 1.10.65) runs a settled pass again over the changes since the commit it had
+// seen through: its request is the Master pass's, which names no commit, and Genesis's run log records the commit.
+const SINCE_FULL = SINCE.padEnd(40, "0");
+const masterRun = (seenThrough, request = "Run every pass.") => async () => ({ state: "running", request,
+  passes: [{ id: "review", title: "Review", state: "catching-up", seenThrough: { id: seenThrough, short: seenThrough.slice(0, 7) } },
+    { id: "security", title: "Security pass", state: "to-do", seenThrough: null }] });
+const catchUp = (sources) => ({ plan: sincePlan("`src/client/app.js:1-12`, `src/client/app.js:30-40`"), requestText: "Run every pass.",
+  changes: SINCE_CHANGES, sources });
+
+test("a catch-up run since a commit is accepted when the Master pass's run log has a pass settled through that commit", async (t) => {
+  const f = await fixture(t, catchUp({ runLog: masterRun(SINCE_FULL) }));
+  assert.deepEqual((await f.status()).scope, { kind: "since", commit: SINCE });
+});
+
+test("a run since a commit neither the request nor the Master pass's run log names is refused, and nothing is planned", async (t) => {
+  const unasked = (error) => error.code === "vibe64_deep_run_scope_unasked" && /does not name that commit/u.test(error.message);
+  await assert.rejects(fixture(t, catchUp({})), unasked);
+  await assert.rejects(fixture(t, catchUp({ runLog: masterRun("f".repeat(40)) })), unasked);
+  // Another Master pass's log, or none, vouches for nothing.
+  await assert.rejects(fixture(t, catchUp({ runLog: masterRun(SINCE_FULL, "Run the security and review passes.") })), unasked);
+  await assert.rejects(fixture(t, catchUp({ runLog: async () => ({ state: "none" }) })), unasked);
+});
+
+// A hosted Master pass, 23 Dec 2026: one folder's parts listed every one of 3,112 paths and the plan was refused for size.
+const GLOB_PLAN = [
+  "# Review deeply", "", `Deep run: ${REQUEST}`, "",
+  "- [ ] Part 1: server", "  Files: `src/server/*.js`, `README.md`",
+  "- [ ] Part 2: client", "  Files: `src/client/`",
+  "- [ ] Part 3: the big client file", "  Files: `src/client/b*.js`",
+  "- [ ] Cross-subsystem pass", ""
+].join("\n");
+
+test("a plan whose parts name folders and globs covers the inventory, and its ticks count each part's expanded files", async (t) => {
+  const f = await fixture(t, { plan: GLOB_PLAN });
+  await f.read("src/client/app.js");
+  await f.tick(2);
+  await f.read("src/server/orders.js");
+  await f.read("README.md");
+  await assert.rejects(f.tick(1), /1 of 3 file\(s\) not read in full: `src\/server\/users\.js`/u);
+  const counts = (await f.status()).parts.map((part) => [part.files, part.readInFull]);
+  assert.deepEqual(counts, [[3, 2], [1, 1], [1, 0]]);
+});
+
+test("the refusal asking for parts says to name folders and globs, and names both entries of a tie", async (t) => {
+  const missing = GLOB_PLAN.replace("`src/client/b*.js`", "`src/client/big.js`").replace("`README.md`", "`src/server/users.js`");
+  await assert.rejects(fixture(t, { plan: missing }), (error) => {
+    assert.equal(error.code, "vibe64_deep_run_inventory_mismatch");
+    assert.match(error.message, /no part names 1 inventory file\(s\): `README\.md`/u);
+    assert.match(error.message, /name folders \(`dir\/`\) and globs \(`dir\/\*\*\/\*\.test\.js`\) rather than every file; list a file alone only to split it out of its folder/u);
+    return true;
+  });
+  // `src/client/b*.js` and `src/client/*g.js`: the same literal prefix and as many literal characters.
+  const tied = GLOB_PLAN.replace("`src/client/b*.js`", "`src/client/*g.js`").replace("`src/client/`", "`src/client/*p.js`, `src/client/b*.js`");
+  await assert.rejects(fixture(t, { plan: tied }), (error) => {
+    assert.match(error.message, /two parts name 1 file\(s\) equally: `src\/client\/big\.js` \(`src\/client\/b\*\.js` in “Part 2: client”, `src\/client\/\*g\.js` in “Part 3: the big client file”\)/u);
+    return true;
+  });
+  // A run since a commit names its changed ranges, never a glob.
+  await assert.rejects(fixture(t, { plan: sincePlan("`src/client/*.js`"), requestText: `Run ${SINCE_REQUEST}`, changes: SINCE_CHANGES }),
+    (error) => error.code === "vibe64_deep_run_inventory_mismatch" && /`path:start-end`/u.test(error.message) && /`src\/client\/\*\.js`/u.test(error.message));
+});
+
+// Completing the plan is its Review and Deslop's last act: Vibe64 takes the snapshot again as that review completes and
+// judges against it, so the review's own edits count; changes from outside, and an edit after that snapshot, still need
+// a read.
+const readAll = async (f) => {
+  await readServer(f);
+  await f.read("src/client/app.js");
+  await f.read("src/client/big.js", { limit: 2000 });
+  await f.read("src/client/big.js", { start: 2001, limit: 2000 });
+};
+const PROVEN = PLAN.replaceAll("- [ ] ", "- [x] ").replace("- [x] Cross-subsystem pass",
+  "- [x] Cross-subsystem pass\n  Checked: by hand — a reading across the parts, which no automated check covers: read where the client calls the server");
+
+/** A session whose metadata the review's marker is written to, and its own changes as deepRunSources gives them. */
+function reviewSession(f, canonical) {
+  const written = { canonical };
+  const session = () => ({ sessionId: "deep-run-session", metadata: { ...sessionOf(f, written.canonical).metadata,
+    ...(written.plan_review_commit ? { plan_review_commit: written.plan_review_commit } : {}) } });
+  const store = { writeMetadataValue: async (id, name, value) => { written[name] = value; } };
+  f.sources.reviewed = () => planOwnChanges(session());
+  f.sources.reviewedNow = () => retakePlanReviewCommit(session());
+  f.sources.keepReviewed = (commit) => keepPlanReviewCommit(store, session(), commit);
+  return { written, session, store };
+}
+
+test("completing the plan judges against the snapshot taken again as its Review and Deslop completes: the review's own edits count", async (t) => {
+  const f = await fixture(t, { committed: true });
+  const review = reviewSession(f, head(f));
+  await readAll(f);
+  await rememberPlanReviewCommit(review.store, review.session());
+  const sent = review.written.plan_review_commit;
+  assert.match(sent, /^[a-f0-9]{40}$/u);
+  await f.agent("write", "review", { text: PROVEN });
+  // The review fixes a file it had read: an edit after the snapshot it was sent with.
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
+  assert.deepEqual(await serverMissing(f), ["src/server/orders.js"]);
+  await f.agent("complete", "review");
+  assert.equal((await readWorkPlan(f.context)).status, "completed");
+  // The snapshot taken as it completed is the review's marker now, and holds its edit.
+  assert.notEqual(review.written.plan_review_commit, sent);
+  assert.equal(gitOut(f, "show", `${review.written.plan_review_commit}:src/server/orders.js`), ORDERS(1));
+});
+
+test("an Update between the review's start and its complete, or an edit after the snapshot taken then, still needs a read", async (t) => {
+  const f = await fixture(t, { committed: true });
+  const review = reviewSession(f, head(f));
+  await readAll(f);
+  await rememberPlanReviewCommit(review.store, review.session());
+  const sent = review.written.plan_review_commit;
+  await f.agent("write", "review", { text: PROVEN });
+  // An Update brings main's change to users.js in: the canonical history the session last saw moves to it.
+  await writeFile(path.join(f.source, "src/server/users.js"), "export const users = [\"main\"];\n");
+  review.written.canonical = commitAll(f, "Main's change, brought in by an Update");
+  // A fix of the review's own, after its snapshot: a refused complete leaves the snapshot it was sent with as its marker.
+  await writeFile(path.join(f.source, "README.md"), "# Shop\n\nFixed.\n");
+  await assert.rejects(f.agent("complete", "review"), /1 of 3 file\(s\) not read in full: `src\/server\/users\.js`/u);
+  assert.equal(review.written.plan_review_commit, sent, "a refused complete keeps the review's marker: nothing changed");
+  await f.read("src/server/users.js");
+  // An edit between the snapshot taken at complete and its judgement.
+  f.sources.reviewedNow = async () => {
+    const taken = await retakePlanReviewCommit(review.session());
+    await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(5));
+    return taken;
+  };
+  await assert.rejects(f.agent("complete", "review"), /1 of 3 file\(s\) not read in full: `src\/server\/orders\.js`/u);
+  assert.equal(review.written.plan_review_commit, sent, "a refused complete keeps the review's marker: nothing changed");
+  assert.equal((await readWorkPlan(f.context)).status, "active");
+});
+
+// The refusal once said "never read a file again for them" and then named when a file needs one: one rule, in one
+// constant the refusal and the plan command's help both say.
+test("the refusal and the plan command's help say one rule about when a file needs a new read", async (t) => {
+  assert.equal(OWN_CHANGES_RULE, "A file read in full stays read through the session's own changes, committed or not. It needs a " +
+    "new read only after a change from outside (main's commits an Update or Save brought in, a merge) or an edit made after " +
+    "Vibe64's last snapshot.");
+  const f = await fixture(t);
+  await assert.rejects(f.tick(1), (error) => {
+    assert.equal(error.code, "vibe64_deep_run_unread");
+    assert.doesNotMatch(error.message, /never read a file again/u);
+    assert.ok(error.message.includes(OWN_CHANGES_RULE), error.message);
+    return true;
+  });
+  const help = planCommandSource("VIBE64_CONTROL", "/control.json");
+  assert.doesNotMatch(help, /never read a file again/u);
+  assert.ok(help.includes(JSON.stringify(OWN_CHANGES_RULE)));
+});
+
+// 23 Dec 2026: every plan read, tick and plan view ran a coverage query over the whole inventory and wrote deep-run.json.
+// Counts are kept with their key (the plan, the source's state, and the coverage index's generation) and reused.
+function countQueries(f) {
+  const inner = createReadCoverage({ sourceRoot: f.source, transcripts: f.sources.transcripts,
+    stateDirectory: path.join(f.root, "deep-run-session", "plans", "read-coverage"), resolveTurn: async () => null, git: f.sources.git });
+  const counted = { reads: 0 };
+  f.sources.coverage = { ...inner, read: (query) => {
+    counted.reads += 1;
+    return inner.read(query);
+  } };
+  return counted;
+}
+
+test("two plan reads with nothing changed make one coverage query; new reads, a changed file or a tick make another", async (t) => {
+  const f = await fixture(t, { committed: true });
+  const queries = countQueries(f);
+  const record = path.join(f.root, "deep-run-session", "plans", "deep-run.json");
+  await f.read("src/client/app.js");
+  const first = await f.status();
+  const written = await readFile(record, "utf8");
+  assert.deepEqual(await f.status(), first);
+  assert.equal(queries.reads, 1);
+  // Nothing changed: deep-run.json is left as it was.
+  assert.equal(await readFile(record, "utf8"), written);
+  await f.read("src/server/orders.js");
+  assert.equal((await f.status()).parts[0].readInFull, 1);
+  assert.equal(queries.reads, 2);
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
+  assert.equal((await f.status()).parts[0].readInFull, 0);
+  assert.equal(queries.reads, 3);
+  // A tick recomputes the parts it ticks.
+  await f.read("src/client/big.js", { limit: 2000 });
+  await f.read("src/client/big.js", { start: 2001, limit: 2000 });
+  await f.tick(2);
+  assert.equal(queries.reads, 4);
+  // Its counts are kept for the plan as ticked, so the next read makes no query.
+  assert.equal((await f.status()).parts[1].mark, 1);
+  assert.equal(queries.reads, 4);
+});
+
+// whs2, 23 Dec 2026: 609 of 1,527 files read again after 9 Saves. Each Save made a commit on the saved version and moved
+// the canonical commit, so the session's own changes started again there, and every fix saved before then un-read its
+// file. Own changes now run from the canonical commit as the deep run started; only main's commits an Update brought in,
+// which are no Save of this session's, are from outside.
+test("a file read, fixed by the session and saved twice stays read; a change an Update brought in between the Saves needs a read", async (t) => {
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-deep-run-state-"));
+  t.after(() => rm(stateRoot, { recursive: true, force: true }));
+  const sessionId = "deep-run-session";
+  const saved = (commit, by = sessionId) => recordSavedVersions({ projectRuntimeRoot: stateRoot,
+    saves: [{ commit, repository: "", savedAt: new Date().toISOString(), sessionId: by }] });
+  const state = { canonical: "" };
+  const f = await fixture(t, { committed: true, sources: (source) => ({
+    // The canonical commit the session's record names as the run starts: its source's first commit here.
+    ownChangesStart: () => state.canonical || execFileSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+    savedCommits: () => sessionSavedCommits({ projectRuntimeRoot: stateRoot, sessionId }),
+    reviewKey: () => state.canonical
+  }) });
+  state.canonical = head(f);
+  f.sources.reviewed = () => planOwnChanges(sessionOf(f, state.canonical));
+  await readServer(f);
+  // The first Save: the session's fix, a commit on the saved version, which the canonical commit moves to.
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
+  state.canonical = commitAll(f, "Save: fix orders");
+  // Save moves the canonical commit before it records its commits: until then the commit is no Save of this session's.
+  assert.deepEqual(await serverMissing(f), ["src/server/orders.js"]);
+  await saved(state.canonical);
+  assert.deepEqual(await serverMissing(f), []);
+  // An Update brings in another session's Save, which changed users.js.
+  await writeFile(path.join(f.source, "src/server/users.js"), "export const users = [\"main\"];\n");
+  state.canonical = commitAll(f, "Another session's Save");
+  await saved(state.canonical, "another-session");
+  // The second Save, of a fix on top of it.
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS("1, 2"));
+  state.canonical = commitAll(f, "Save: fix orders again");
+  await saved(state.canonical);
+  assert.deepEqual(await serverMissing(f), ["src/server/users.js"]);
+  await assert.rejects(f.tick(1), /1 of 3 file\(s\) not read in full: `src\/server\/users\.js`/u);
+  await f.read("src/server/users.js");
+  // An uncommitted fix after the Saves is the session's own too.
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(3));
+  assert.deepEqual(await serverMissing(f), []);
+  await f.tick(1);
+});
+
+// A Save brings main's commits in too: it puts the session's commit on top of main, so the canonical history it moves to
+// holds a commit from main under the session's own. Only the commit Save recorded as the session's is its own.
+test("a change from main a Save brought in under the session's own saved commit needs a read; the session's own change stays read", async (t) => {
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-deep-run-state-"));
+  t.after(() => rm(stateRoot, { recursive: true, force: true }));
+  const sessionId = "deep-run-session";
+  const state = { canonical: "" };
+  const f = await fixture(t, { committed: true, sources: (source) => ({
+    ownChangesStart: () => state.canonical || execFileSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+    savedCommits: () => sessionSavedCommits({ projectRuntimeRoot: stateRoot, sessionId }),
+    reviewKey: () => state.canonical
+  }) });
+  state.canonical = head(f);
+  f.sources.reviewed = () => planOwnChanges(sessionOf(f, state.canonical));
+  await readServer(f);
+  // The Save: main's commit, which changed users.js, then the session's fix of orders.js on top of it, which the
+  // canonical commit moves to and Save records as the session's.
+  await writeFile(path.join(f.source, "src/server/users.js"), "export const users = [\"main\"];\n");
+  commitAll(f, "Main's change, brought in by the Save");
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
+  state.canonical = commitAll(f, "Save: fix orders");
+  await recordSavedVersions({ projectRuntimeRoot: stateRoot,
+    saves: [{ commit: state.canonical, repository: "", savedAt: new Date().toISOString(), sessionId }] });
+  assert.deepEqual(await serverMissing(f), ["src/server/users.js"]);
+  await assert.rejects(f.tick(1), /1 of 3 file\(s\) not read in full: `src\/server\/users\.js`/u);
+  await f.read("src/server/users.js");
+  assert.deepEqual(await serverMissing(f), []);
+  await f.tick(1);
+});
+
+// 23 Dec 2026 (the plan's review): an acceptance worked out its counts' key again before it stored them, so a file
+// edited after the counts were read was stored as read under the newer key, and the plan view kept the stale counts.
+test("an acceptance stores its counts under the key it read them for: a file edited meanwhile needs a new read", async (t) => {
+  const f = await fixture(t, { committed: true });
+  countQueries(f);
+  for (const name of ["src/server/orders.js", "src/server/users.js", "README.md"]) await f.read(name);
+  assert.equal((await f.status()).parts[0].readInFull, 3);
+  // The person's acceptance of the client part, and an edit of a read server file while it runs, after its counts' key
+  // was first read.
+  const { generation } = f.sources.coverage;
+  let edited = false;
+  f.sources.coverage.generation = async () => {
+    const answer = await generation();
+    if (!edited) {
+      edited = true;
+      await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS("\"edited\""));
+    }
+    return answer;
+  };
+  await acceptDeepRunPartAsIs(f.context, { parts: [{ item: 1, reason: "Generated." }], ...await revisions(f.context) }, "Ada", async () => f.sources);
+  assert.ok(edited);
+  f.sources.coverage.generation = generation;
+  const parts = (await f.status()).parts;
+  assert.equal(parts[1].accepted?.by, "Ada");
+  assert.equal(parts[0].readInFull, 2, "the edited file needs a new read");
+});
+
+// 23 Dec 2026, the plan's Review: the own-changes snapshot was `git stash create`, which writes the session's index under
+// `index.lock`: a pass's own `git commit` beside a tick was refused, and with the lock held the snapshot fell back to HEAD
+// without a word, so every uncommitted fix un-read its file. It left untracked files out too, though the inventory has
+// them. The snapshot now writes a temporary index of its own.
+test("a tick's own-changes snapshot takes no index lock: with the session's index locked, an uncommitted fix after a full read stays read", async (t) => {
+  const f = await fixture(t, { committed: true });
+  f.sources.reviewed = () => planOwnChanges(sessionOf(f, head(f)));
+  await readServer(f);
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
+  // A commit of the session's own is running: it holds the lock.
+  const lock = path.join(f.source, ".git", "index.lock");
+  await writeFile(lock, "a commit running beside the tick");
+  const index = await readFile(path.join(f.source, ".git", "index"));
+  assert.deepEqual(await serverMissing(f), []);
+  assert.equal(await readFile(lock, "utf8"), "a commit running beside the tick", "the lock is the commit's, untouched");
+  assert.deepEqual(await readFile(path.join(f.source, ".git", "index")), index, "the session's index is untouched");
+});
+
+test("the own-changes snapshot holds the session's untracked inventory files, and leaves its index and files as they were", async (t) => {
+  const f = await fixture(t, { committed: true, files: { ...FILES, "src/server/added.js": "export const added = 1;\n" } });
+  // The session made the file and never committed it.
+  execFileSync("git", ["-C", f.source, "rm", "-q", "--cached", "src/server/added.js"]);
+  const canonical = commitAll(f, "Leave the session's new file untracked");
+  const index = await readFile(path.join(f.source, ".git", "index"));
+  const { commit } = await planOwnChanges(sessionOf(f, canonical));
+  assert.notEqual(commit, canonical, "the untracked file is an own change of the snapshot's");
+  assert.equal(gitOut(f, "show", `${commit}:src/server/added.js`), "export const added = 1;\n");
+  assert.equal(gitOut(f, "rev-parse", `${commit}^`).trim(), canonical);
+  assert.equal(gitOut(f, "status", "--porcelain"), "?? src/server/added.js\n", "the file stays the session's untracked file");
+  assert.deepEqual(await readFile(path.join(f.source, ".git", "index")), index, "the session's index is untouched");
+});
+
+// A file the canonical history doesn't have is the session's own from its first line: a read of it in full, at any of its
+// versions, stays read through the session's own changes up to the snapshot, and an edit after the snapshot needs a read.
+const untrackedFixture = async (t) => {
+  const f = await fixture(t, { committed: true, files: { ...FILES, "src/server/added.js": "export const added = 1;\n" } });
+  // The session made the file and never committed it.
+  execFileSync("git", ["-C", f.source, "rm", "-q", "--cached", "src/server/added.js"]);
+  return { f, canonical: commitAll(f, "Leave the session's new file untracked") };
+};
+
+test("an untracked inventory file read in full and then edited stays read", async (t) => {
+  const { f, canonical } = await untrackedFixture(t);
+  f.sources.reviewed = () => planOwnChanges(sessionOf(f, canonical));
+  await readServer(f);
+  await f.read("src/server/added.js");
+  await writeFile(path.join(f.source, "src/server/added.js"), "export const added = 2;\n");
+  assert.deepEqual(await serverMissing(f), []);
+  // Committed by the session's own commit, and edited again, it is still the session's own.
+  execFileSync("git", ["-C", f.source, "add", "src/server/added.js"]);
+  commitAll(f, "Add the session's new file");
+  await writeFile(path.join(f.source, "src/server/added.js"), "export const added = 3;\n");
+  assert.deepEqual(await serverMissing(f), []);
+});
+
+// 23 Dec 2026, the plan's third review: a file judged at any version counted only full reads that saw its line count
+// now, so the session's own new file, read in full and then fixed to more lines, was refused as unread.
+test("an untracked inventory file read in full and then given two more lines stays read", async (t) => {
+  const { f, canonical } = await untrackedFixture(t);
+  f.sources.reviewed = () => planOwnChanges(sessionOf(f, canonical));
+  await readServer(f);
+  await f.read("src/server/added.js");
+  await writeFile(path.join(f.source, "src/server/added.js"), "export const added = 1;\nexport const more = 2;\nexport const most = 3;\n");
+  assert.deepEqual(await serverMissing(f), []);
+});
+
+test("an untracked file read in full and edited after the Review and Deslop's snapshot needs a new read", async (t) => {
+  const { f, canonical } = await untrackedFixture(t);
+  await readServer(f);
+  await f.read("src/server/added.js");
+  await writeFile(path.join(f.source, "src/server/added.js"), "export const added = 2;\n");
+  await sendReview(f, canonical);
+  assert.deepEqual(await serverMissing(f), []);
+  await writeFile(path.join(f.source, "src/server/added.js"), "export const added = 3;\n");
+  assert.deepEqual(await serverMissing(f), ["src/server/added.js"]);
+});
+
+// 23 Dec 2026, the plan's Review: any pass's seen-through commit vouched for a catch-up, from a log entry whose request the
+// running request merely contained. Only the pass the run belongs to, in this run's own entry, vouches now.
+const SECURITY_SINCE = `Security pass: the changes since commit ${SINCE}, judged against the whole app.`;
+const securityCatchUp = (sources, requestText = "Run every pass.") => ({ ...catchUp(sources), requestText,
+  plan: sincePlan("`src/client/app.js:1-12`, `src/client/app.js:30-40`").replace(`Deep run: ${SINCE_REQUEST}`, `Deep run: ${SECURITY_SINCE}`) });
+const settledRun = (settled, request = "Run every pass.") => async () => ({ state: "running", request, passes: [
+  { id: "review", title: "Review", state: "settled", seenThrough: settled.review ? { id: settled.review, short: settled.review.slice(0, 7) } : null },
+  { id: "security", title: "Security pass", state: "catching-up",
+    seenThrough: settled.security ? { id: settled.security, short: settled.security.slice(0, 7) } : null }] });
+
+test("a catch-up is vouched for only by its own pass's seen-through commit, in this run's own log entry", async (t) => {
+  const unasked = (error) => error.code === "vibe64_deep_run_scope_unasked";
+  // Only Review settled through the commit: the Security catch-up from it is no run the request asked for.
+  await assert.rejects(fixture(t, securityCatchUp({ runLog: settledRun({ review: SINCE_FULL }) })), unasked);
+  const f = await fixture(t, securityCatchUp({ runLog: settledRun({ security: SINCE_FULL }) }));
+  assert.deepEqual((await f.status()).scope, { kind: "since", commit: SINCE });
+  // A request that only contains the log entry's is another run's: the refusal says the log has no entry for it.
+  await assert.rejects(fixture(t, securityCatchUp({ runLog: settledRun({ security: SINCE_FULL }) },
+    "Run every pass.\nThen tell me which passes found nothing.")), (error) => unasked(error) &&
+    /the Master pass's run log has no entry for this request\./u.test(error.message) && !/settled through it/u.test(error.message));
+});
+
+// 23 Dec 2026, the plan's second review: the own-changes snapshot throws when it can't be written (the checkpoint disk
+// budget refuses the session's untracked files), and that throw failed the whole plan view and the review's handoff.
+// The view and the review go on: the counts are unavailable with the reason, a tick says it, and no marker is recorded.
+test("a snapshot that can't be taken leaves the plan view and the review working, saying why, and records no marker", async (t) => {
+  const { f, canonical } = await untrackedFixture(t);
+  f.sources.reviewed = () => planOwnChanges(sessionOf(f, canonical));
+  await readServer(f);
+  const budget = process.env.VIBE64_CHECKPOINT_TEMPORARY_DISK_BUDGET_BYTES;
+  process.env.VIBE64_CHECKPOINT_TEMPORARY_DISK_BUDGET_BYTES = "1";
+  t.after(() => {
+    if (budget === undefined) delete process.env.VIBE64_CHECKPOINT_TEMPORARY_DISK_BUDGET_BYTES;
+    else process.env.VIBE64_CHECKPOINT_TEMPORARY_DISK_BUDGET_BYTES = budget;
+  });
+  const reason = /Vibe64 could not take its snapshot of the session's working tree.*refused this checkpoint/su;
+  const status = await f.status();
+  assert.equal(status.request, REQUEST);
+  assert.equal(status.inventory > 0, true, "the rest of the deep run's view is there");
+  assert.deepEqual(status.parts, []);
+  assert.match(status.problem, reason);
+  assert.match((await readWorkPlan(f.context)).text, /Deep run: /u, "the plan itself reads");
+  await assert.rejects(f.tick(1), (error) => error.code === "vibe64_deep_run_snapshot_unavailable" && reason.test(error.message));
+  // The review is sent: its message says the snapshot couldn't be taken and why, and no marker is recorded.
+  const records = createAssistantRoutingRecords({ routingState: { timings: new Map(), cancelling: new Set(), stopping: new Set() },
+    agent: {}, publish: async () => {}, listPasses: async () => { throw new Error("No Genesis here."); } });
+  const written = {};
+  const context = { session: sessionOf(f, canonical), runtime: { store: { writeMetadataValue: async (id, name, value) => { written[name] = value; } } } };
+  const message = await records.planReviewMessage(context, { input: { message: "Build it." } });
+  assert.equal(written.plan_review_commit, undefined, "no marker");
+  assert.match(message, /\[Vibe64: the deep run's snapshot of the session's working tree couldn't be taken, so none is recorded for this review: Vibe64 refused this checkpoint/u);
+});
+
+// The session's own new file stays read through its own changes only while nothing from outside changed it: an Update's
+// commit from main that changes it needs a new read (ownChangeVersions' created-file rule).
+test("a file the session made and read, which an Update's commit from main then changed, needs a new read", async (t) => {
+  const { f, canonical: base } = await untrackedFixture(t);
+  // The run's own changes start where the session's work did, before it made the file.
+  const recordFile = path.join(f.root, "deep-run-session", "plans", "deep-run.json");
+  await writeFile(recordFile, JSON.stringify({ ...JSON.parse(await readFile(recordFile, "utf8")), ownChangesFrom: base }) + "\n");
+  execFileSync("git", ["-C", f.source, "add", "src/server/added.js"]);
+  const own = commitAll(f, "Add the session's new file");
+  f.sources.savedCommits = async () => [own];
+  await readServer(f);
+  await f.read("src/server/added.js");
+  await writeFile(path.join(f.source, "src/server/added.js"), "export const added = \"main\";\n");
+  const canonical = commitAll(f, "Main's change, brought in by an Update");
+  f.sources.reviewed = () => planOwnChanges(sessionOf(f, canonical));
+  assert.deepEqual(await serverMissing(f), ["src/server/added.js"]);
 });

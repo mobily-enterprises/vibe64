@@ -43,8 +43,9 @@ function createAssistantRoutingHandoffs({ records, agent, exclusiveAfterWrites, 
           !native?.turn?.active || native.turn.id && native.turn.id !== state.turnId) {
         throw failure("Only the running request's turn starts the plan: nothing changed.", "vibe64_assistant_plan_start_turn_inactive");
       }
-      if (assistantTaskPurpose(state.task)) {
-        throw failure("A pass started on its own, a Custom or repair chat does not start the plan: nothing changed.", "vibe64_assistant_plan_start_task");
+      // A Genesis pass builds its own plan (assistantPlanRole); Deslop and the UI pass stay outside the plan.
+      if (assistantTaskPurpose(state.task) && assistantTaskPurpose(state.task) !== "pass") {
+        throw failure("Deslop or the UI pass started on its own does not start the plan: nothing changed.", "vibe64_assistant_plan_start_task");
       }
       const plan = await readWorkPlan(context);
       if (plan?.status !== "active") throw failure("There is no active plan to start: nothing changed.", "vibe64_assistant_plan_start_no_plan");
@@ -52,8 +53,9 @@ function createAssistantRoutingHandoffs({ records, agent, exclusiveAfterWrites, 
       if (planRunState(current) === "paused") throw failure(PLAN_PAUSED_REFUSAL, "vibe64_assistant_plan_start_paused");
       // Building, the chat's request is the plan's (worksPlan): Stop, a turn that ends unfinished and Pause act on the
       // plan the same way, however it started. It stays the plan's once the person pauses it, so its report still goes
-      // through and its end starts nothing.
-      if (!current) await records.recordPlanState(context, { on: true, phase: "building" });
+      // through and its end starts nothing. A Master pass's pass plan (startPassPlan's `masterPass`) names its request on
+      // its record, so the request's end saves it (automaticSaveWait.js).
+      if (!current) await records.recordPlanState(context, { on: true, phase: "building", ...(input.masterPass ? { masterPass: state.messageId } : {}) });
       if (!state.planInvolved) {
         state.planInvolved = true;
         await records.save(context, state);

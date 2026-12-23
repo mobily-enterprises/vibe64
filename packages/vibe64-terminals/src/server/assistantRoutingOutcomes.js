@@ -1,6 +1,7 @@
 import { PLAN_PROOF_HOW, workPlanItemList, workPlanItemsKey, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { planRunState, planWaiting } from "../shared/planState.js";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
+import { runningMasterPass } from "./masterPassRecord.js";
 import { turnChangedFiles } from "./planSourceChanges.js";
 import {
   assistantGoalIsActive,
@@ -17,7 +18,8 @@ import {
   receiptTurnId,
   worksPlan,
   savesAutomatically,
-  usesWorkPlan
+  usesWorkPlan,
+  waitInMasterPass
 } from "./assistantRoutingRequests.js";
 import { queuedPlanBuilds } from "./assistantRoutingPlanQueue.js";
 import { createAssistantRoutingHandoffs } from "./assistantRoutingHandoffs.js";
@@ -699,6 +701,20 @@ function createAssistantRoutingOutcomes({
       // Decision point 2 (15 Dec 2026): Vibe64 goes on with a plan only while the person has it on (endPlanRequest); a
       // question the AI asked is still recorded.
       const paused = works && (await readPlanState(context).catch(() => null))?.on === false;
+      // A running Master pass whose plan waits for the person (its failed final check's report turn, say) waits with it,
+      // still the Master pass: the person's reply carries both on (waitInMasterPass). A turn that reported the Master
+      // pass complete, or handed it on, is honoured below instead: its report, not the plan's wait, says where it got.
+      // The report turn itself (`followup.reportsCheck`, the plan checks' reportFailure) only explains the failed check:
+      // it waits, and a complete or handoff it reported, which its message told it not to, is a wait too.
+      const reportTurn = state.followup?.reportsCheck === true;
+      // What the AI reported for this turn, once the turn completed: its one word on where the request got.
+      const reported = !state.stopped && run.state === "completed" && state.outcome?.turnId === state.turnId ? state.outcome : null;
+      const ends = !reportTurn && ["complete", "handoff"].includes(reported?.decision);
+      if (!works && !ends && runningMasterPass(state) && (reportTurn || (await readPlanState(context).catch(() => null))?.waiting) &&
+          waitInMasterPass(state)) {
+        await records.save(context, state);
+        return;
+      }
       // A request that asks only for a reply ends with the AI's final reply (REQUEST_MOVES.reply).
       if (!state.workflow && !works) {
         moveRequest(state, "reply");
@@ -715,8 +731,9 @@ function createAssistantRoutingOutcomes({
           await planChecks.waitWithRequest(context, state, planWaiting({ kind: "question", message: NEEDS_ANSWER }));
           return;
         }
-        // Ended, its AI's question is the person's to answer: the session needs them (sessionWaitsForPerson).
-        Object.assign(moveRequest(state, "ask"), { awaitingAnswer: true });
+        // Ended, its AI's question is the person's to answer: the session needs them (sessionWaitsForPerson). A running
+        // Master pass waits for it instead, still the Master pass (waitInMasterPass).
+        if (!waitInMasterPass(state)) Object.assign(moveRequest(state, "ask"), { awaitingAnswer: true });
         await records.save(context, state);
         return;
       }
@@ -725,8 +742,6 @@ function createAssistantRoutingOutcomes({
         if (run.state === "completed") checking = await checkAfterAnswer({ planChecks, records }, context, state, paused);
         return;
       }
-      // What the AI reported for this turn, once the turn completed: its one word on where the request got.
-      const reported = !state.stopped && run.state === "completed" && state.outcome?.turnId === state.turnId ? state.outcome : null;
       // The AI's turn that ran the plan's final check, without a host runner: its report is the check's result.
       if (assistantRunsWholeChecks(state) && works) {
         completed = await planChecks.checkTurnEnded(context, state, reported);
@@ -778,11 +793,12 @@ function createAssistantRoutingOutcomes({
       }
       // The AI's "wait" ends its request: its reply says what it needs, and the person's next message goes on. Nothing
       // waits for a Continue that would only bring the same answer (whs2, 10 Dec 2026: "Waits for you: changing the
-      // plan", Continue, the same reply, again).
+      // plan", Continue, the same reply, again). A running Master pass waits instead, still the Master pass.
       if (outcome.decision === "wait") {
-        moveRequest(state, "finish");
+        const notice = assistantRoutingOutcomeNotice(state);
+        if (!waitInMasterPass(state)) moveRequest(state, "finish");
         await records.save(context, state);
-        await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
+        await records.writeNotice(context, state, notice);
         return;
       }
       state.stalledTurns = outcome.progress ? 0 : (state.stalledTurns || 0) + 1;
@@ -802,7 +818,7 @@ function createAssistantRoutingOutcomes({
         return;
       }
       if (stalled) {
-        moveRequest(state, "finish");
+        if (!waitInMasterPass(state)) moveRequest(state, "finish");
         state.error = stalled;
         await records.save(context, state);
         return;
@@ -949,11 +965,14 @@ function createAssistantRoutingOutcomes({
         const native = await agent.sessionState(sessionId, context).catch(() => null);
         const turn = native?.turn;
         if (!native || native.ok === false || turn?.active === true) return;
+        // The background items the stored run last showed, which a turn cut off still had running: the resumed turn's
+        // note names its helpers (assistantRoutingInterruptions.js interruptionOf).
+        const running = run?.backgroundItems?.length ? { backgroundItems: run.backgroundItems } : {};
         if (state.turnId && turn?.id === state.turnId) {
-          outcome = { active: false, state: turn.runState || turn.state || turn.status, providerTurnId: turn.id };
+          outcome = { active: false, state: turn.runState || turn.state || turn.status, providerTurnId: turn.id, ...running };
         } else if (state.turnId && (state.serverRunId || "") !== serverRun.id) {
           // A turn an earlier run sent that nothing runs now ended with that run, without reporting its end.
-          outcome = { active: false, state: "interrupted", providerTurnId: state.turnId };
+          outcome = { active: false, state: "interrupted", providerTurnId: state.turnId, ...running };
         } else if (!requestReports(state, await worksPlan(context, state))) {
           // A reply nothing runs for ended; a request that reports stays open, for Continue (requestView).
           moveRequest(state, "reply");

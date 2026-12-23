@@ -7,6 +7,7 @@ import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { backgroundItemsFrom, backgroundItemsKey, withShownBackgroundItems } from "./backgroundItems.js";
+import { NO_QUIET_WAIT_WATCHDOG } from "./quietWaitWatchdog.js";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 /** @typedef {ReturnType<typeof import("./claudeConversationStorage.js").createClaudeConversationStorage>} ClaudeConversationStorage */
@@ -18,6 +19,25 @@ import { backgroundItemsFrom, backgroundItemsKey, withShownBackgroundItems } fro
 
 const ENGINE = VIBE64_ASSISTANT_ENGINE_IDS.CLAUDE;
 const TRANSPORT = VIBE64_ASSISTANT_TRANSPORT_IDS.CLAUDE_STREAM_JSON;
+// The turn's events the chat shows, each of which ends a quiet wait's stretch (quietWaitWatchdog.js), unless it is the
+// watchdog's own note's: its admission, or the AI's reply to it. The admission of a message into the turn is someone's.
+const QUIET_WAIT_ACTIVITY = new Set(["state", "message", "message-complete", "text", "thinking", "admitted", "admit-message", "goal-updated"]);
+const ADMISSIONS = new Set(["admitted", "admit-message"]);
+// Claude's frames about one background task's own progress, which JSKIT forwards as they come (provider-event):
+// `task_progress` (a helper's usage so far, its last tool, sometimes a summary) and `task_updated` (a change of its state).
+const TASK_PROGRESS = new Set(["task_progress", "task_updated"]);
+// A turn that ended this way keeps no background items in its run; one cut off keeps what it was running.
+const ENDED_CLEANLY = new Set([VIBE64_AGENT_RUN_STATE.COMPLETED, VIBE64_AGENT_RUN_STATE.CANCELLED]);
+
+/**
+ * The background task a native frame reports progress of, with the summary it carries, if any; or null.
+ * @param {Record<string, any> | null | undefined} frame
+ */
+function taskProgress(frame) {
+  const id = toText(frame?.task_id);
+  if (frame?.type !== "system" || !TASK_PROGRESS.has(frame.subtype) || !id) return null;
+  return { id, output: toText(frame.summary) };
+}
 
 /**
  * The native owner emits once; Vibe64 persists and publishes its existing effects.
@@ -30,6 +50,8 @@ const TRANSPORT = VIBE64_ASSISTANT_TRANSPORT_IDS.CLAUDE_STREAM_JSON;
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {TrackShutdownWork} dependencies.trackShutdownWork
  * @param {RuntimeLogger} dependencies.logger
+ * @param {import("./types.js").QuietWaitWatchdog} [dependencies.quietWaits] the
+ *   watchdog that wakes a Main turn waiting on background tasks that have all gone quiet
  */
 function createClaudeConversationEvents({
   project,
@@ -39,7 +61,8 @@ function createClaudeConversationEvents({
   accountQueries,
   publishSessionChanged,
   trackShutdownWork,
-  logger
+  logger,
+  quietWaits = NO_QUIET_WAIT_WATCHDOG
 }) {
   const { save } = storage;
   const { snapshot } = owner;
@@ -47,9 +70,34 @@ function createClaudeConversationEvents({
    * Each session's active Main turn as its working line last showed it: its id and its background tasks. The session's
    * read carries them too (withBackgroundItems), as a page that reads the session again (after a stop of one task, say)
    * shows that read in place of the last published turn.
-   * @type {Map<string, { turnId: string, backgroundTasks: number, backgroundItems: ReturnType<typeof backgroundItemsFrom> }>}
+   * @type {Map<string, { turnId: string, backgroundTasks: number, backgroundItems: ReturnType<typeof backgroundItemsFrom>,
+   *   quietWait: { since: string, items: number } | null }>}
    */
   const shownBackground = new Map();
+
+  /**
+   * Keeps the watchdog on the Main turn while its reply is written and it waits only on its background tasks
+   * (quietWaitWatchdog.js); once they have all been quiet, and again once that quiet stretch ends, the turn's working
+   * line is published again with its quiet stretch or without it. A turn that works again beside its tasks has left the
+   * wait (away), which after the watchdog's note is the AI answering it.
+   */
+  function followQuietWait(entry) {
+    const sessionId = entry.context.sessionId;
+    const native = entry.nativeTurn?.read();
+    if (!entry.turn?.active || !(native?.backgroundTasks > 0)) {
+      quietWaits.stop(sessionId);
+      return;
+    }
+    if (native.phase !== "background") {
+      quietWaits.away(sessionId);
+      return;
+    }
+    quietWaits.watch(sessionId, {
+      turnId: entry.turn.id,
+      items: backgroundItemsFrom(native.tasks),
+      onShown: () => entry.turn?.active && publishRun(entry, { state: entry.turn.state, active: true, message: "" })
+    });
+  }
 
   async function publishRun(entry, { state, active, message }) {
     if (!entry.main || entry.renewal) {
@@ -70,8 +118,14 @@ function createClaudeConversationEvents({
     const native = entry.nativeTurn?.read();
     const backgroundTasks = native?.backgroundTasks || 0;
     const backgroundItems = backgroundItemsFrom(native?.tasks);
-    if (active) shownBackground.set(sessionId, { turnId: entry.turn.id, backgroundTasks, backgroundItems });
-    else shownBackground.delete(sessionId);
+    // Only while the watchdog finds the wait quiet; null otherwise, so the page drops a stretch that ended.
+    const quietWait = active ? quietWaits.read(sessionId, entry.turn.id) : null;
+    if (active) {
+      shownBackground.set(sessionId, { turnId: entry.turn.id, backgroundTasks, backgroundItems, quietWait });
+    } else {
+      shownBackground.delete(sessionId);
+      quietWaits.stop(sessionId);
+    }
     // The client applies a turn overlay only with the session revision this
     // write produced; without it the working state waits for a later refresh.
     const { run, revision } = await runtime.store.mutateSession(sessionId, async () => ({
@@ -90,6 +144,9 @@ function createClaudeConversationEvents({
           turnId: entry.turn.id,
           startedAt: entry.turn.startedAt,
           finishedAt: active ? "" : isoNow(),
+          // Kept with the run, so a turn a restart cut off names the helpers it had running (turnInterruptions.js): an
+          // end that cut the turn off writes none over them.
+          ...(active ? { backgroundItems } : ENDED_CLEANLY.has(state) ? { backgroundItems: [] } : {}),
           updatedAt: isoNow()
         }
       })
@@ -116,7 +173,7 @@ function createClaudeConversationEvents({
           thread: { id: entry.id },
           // A turn whose reply is written stays open while commands it started in the background run; the chat
           // says how many, and its working line shows each of them, with its own Stop.
-          turn: { ...snapshot(entry), backgroundTasks, backgroundItems, runState: state, state: active ? "active" : "idle" }
+          turn: { ...snapshot(entry), backgroundTasks, backgroundItems, quietWait, runState: state, state: active ? "active" : "idle" }
         }
       }
     });
@@ -182,6 +239,17 @@ function createClaudeConversationEvents({
       } catch { /* Diagnostic sinks cannot interrupt native work. */ }
     }
     if (event.type === "save") return save(entry);
+    if (entry.main && !entry.renewal) {
+      // Whether the turn waits first, so the AI's reply to the watchdog's note is known as such. Then what the chat
+      // shows, or a task's own change or progress, starts a new quiet stretch; usage and other diagnostics don't.
+      followQuietWait(entry);
+      const sessionId = entry.context.sessionId;
+      const progress = event.type === "provider-event" ? taskProgress(event.event) : null;
+      if (progress) quietWaits.taskActivity(sessionId, progress.id, progress.output);
+      if (QUIET_WAIT_ACTIVITY.has(event.type) || event.type === "diagnostic" && event.stage === "background_tasks") {
+        quietWaits.activity(sessionId, { admitted: ADMISSIONS.has(event.type) });
+      }
+    }
     if (event.type === "state") return publishRun(entry, event);
     // The working line follows the turn's background items, whether its reply is written or it still works: a new or
     // ended item, or one whose stop was asked for.

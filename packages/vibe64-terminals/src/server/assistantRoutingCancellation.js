@@ -279,7 +279,7 @@ function createAssistantRoutingCancellation({
       await store.writeMetadataValue(sessionId, STATE_KEY, JSON.stringify(state));
     });
     if (!state) return false;
-    await records.announce(context, state);
+    await records.saved(context, state);
     const checkRuns = records.checkRunning(context);
     const stoppedPlan = (bound || checkRuns) && await records.waitForPerson(context, stoppedWaiting(checkRuns));
     if (bound || checkRuns) await pausePlanQueue(context, stoppedPlanDoing(state.stoppedBy));
@@ -324,7 +324,7 @@ function createAssistantRoutingCancellation({
       if (unsent) delete route.error;
       await store.writeMetadataValue(sessionId, STATE_KEY, JSON.stringify(route));
     });
-    if (route) await records.announce(context, route);
+    if (route) await records.saved(context, route);
     const task = routingState.running.get(key);
     if (task?.messageId === messageId) {
       task.cancelled = true;

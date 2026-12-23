@@ -126,6 +126,11 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     const several = passes.value.filter((pass) => !passRunsOnlyWhenNamed(pass)).map(({ id }) => id);
     return [...ids.filter((id) => several.includes(id)), ...several.filter((id) => !ids.includes(id))];
   });
+  // Genesis's Master pass, when it can run here: Run sends it when every pass in `order` is selected.
+  const master = computed(() => {
+    const listed = resource.data.value?.master;
+    return listed?.id && !listed.unavailable && listed.runs?.length ? listed : null;
+  });
   const starting = ref("");
   const changing = ref("");
   const error = ref("");
@@ -156,7 +161,8 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   }
 
   /**
-   * Runs one of a pass's runs as a request of its own, with the request Genesis wrote for it as the message.
+   * Runs one of a pass's runs as a request of its own, with the request Genesis wrote for it as the message. The Master
+   * pass runs this way too, exactly as Colleague sends it (genesisTask master-pass).
    * @param {Vibe64Pass} pass
    * @param {Vibe64PassRun} passRun
    */
@@ -237,6 +243,7 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     unavailable,
     recommendation,
     order,
+    master,
     fullTestSuite,
     loading: resource.isLoading,
     loadError: resource.loadError,

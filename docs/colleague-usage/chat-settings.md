@@ -117,7 +117,11 @@ When a turn implements a plan, at any level, the work is not finished when that
 turn stops: the plan's Review and Deslop comes next. So the turn ends by saying what it
 changed and what it checked. It does not ask you to try or publish the work,
 and it offers no next steps. It may still say **Ready to try** while its checks
-run, so you can try the change early. Every other turn ends normally. A
+run, so you can try the change early. Every other turn ends normally. Work
+finished in the turn (a small request such as adding an item to the plan, or a
+plan its Review and Deslop just completed) is reported to Vibe64 as done at
+once, never as "go on" first, so the request ends in that turn instead of
+taking a second one to say it is finished. A
 question the agent only answers ends without a note about saving, since nothing
 changed. You see only the agent's final message, never its reasoning or the
 outcome it reports to Vibe64, so its whole reply, including any question for
@@ -206,7 +210,13 @@ messages and questions, fixes, reviews, every workflow and plan step, passes
 starts, the agent splits everything there is to do into its smallest
 independent pieces (reading and research by area, each part of the change, each
 test file or suite, each review lens, each proof) and gives each piece its own
-helper or subagent, all at once; it only splits, joins and checks. Pieces that
+helper or subagent, all at once; it only splits, joins and checks. Where the
+host knows how many helpers its machine can run at once, the line says **up to
+N at once (this machine's limit), the rest as earlier ones finish** instead,
+asked afresh as each request goes out; where it doesn't, the line stays as
+above. The line also tells the agent never to wait on a notification from
+something it hasn't started, and, when it waits, to say for what and until
+when. Pieces that
 share files, a database or test database, or a Preview or browser target, or
 that need another piece's result, still run one after another, or in their own
 worktree where the source allows. Every required check still runs, each test

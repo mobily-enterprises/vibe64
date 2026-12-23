@@ -153,8 +153,10 @@
     </v-card>
     <!-- Run asks one thing: since each pass last ran (the default), or the full codebase. Named for what it runs. -->
     <v-dialog v-model="choosing" :aria-label="runTitle" max-width="400">
-      <v-card :title="runTitle" :subtitle="runSubtitle" rounded="lg">
+      <v-card :title="runTitle" rounded="lg">
         <v-card-text class="pt-2">
+          <!-- The passes it runs, whole: supporting text wraps, where the card's one-line subtitle is cut short. -->
+          <p v-if="runSubtitle" class="text-body-medium vibe64-passes__run-list">{{ runSubtitle }}</p>
           <v-radio-group v-model="scope" class="vibe64-passes__scope" density="compact" hide-details>
             <v-radio value="since-last">
               <template #label>
@@ -249,15 +251,22 @@ const allSelected = computed(() => runnable.value.length > 0 && runnable.value.e
 const selectedPasses = computed(() => list.value.filter((pass) => selected.value.includes(pass.id)));
 // The one-off pass whose row's Run opened the dialog; null when the dialog runs the selection.
 const oneOff = ref(/** @type {import("@/composables/useVibe64Passes.js").Vibe64Pass | null} */ (null));
-// What Run's dialog runs: the one-off pass alone, or the selected passes.
-const runPasses = computed(() => (oneOff.value ? [oneOff.value] : selectedPasses.value));
+// Every pass selected is Genesis's Master pass, when it can run here: Run sends its request, as Colleague does.
+const masterRun = computed(() => (!oneOff.value && allSelected.value && runnable.value.length === props.passes.order.value.length
+  ? props.passes.master.value : null));
+// What Run's dialog runs: the one-off pass alone, the Master pass, or the selected passes.
+const runPasses = computed(() => (oneOff.value ? [oneOff.value] : masterRun.value ? [masterRun.value] : selectedPasses.value));
 // Run's dialog: open, and what the run covers, since each pass last ran unless the person picks the full codebase.
 const choosing = ref(false);
 const scope = ref(/** @type {"since-last" | "whole"} */ ("since-last"));
 const neverRun = computed(() => ordered(runPasses.value).filter((pass) => !pass.lastRun));
 const runTitle = computed(() => (runPasses.value.length === 1 ? `Run ${runPasses.value[0].title}` : `Run ${runPasses.value.length} passes`));
-const runSubtitle = computed(() => (runPasses.value.length > 1
-  ? `${titleList(ordered(runPasses.value).map(({ title }) => title))}, one after another.` : ""));
+// The passes Run runs, in order: the Master pass's own (Genesis's list), or the selected passes.
+const runSeries = computed(() => (masterRun.value
+  ? masterRun.value.passes.map((id) => list.value.find((pass) => pass.id === id)).filter(Boolean)
+  : ordered(runPasses.value)));
+const runSubtitle = computed(() => (runPasses.value.length > 1 || masterRun.value
+  ? `${titleList(runSeries.value.map(({ title }) => title))}, one after another.` : ""));
 // What Since it last ran covers: a pass that never ran covers the full codebase, and says so.
 const sinceLastNote = computed(() => {
   if (runPasses.value.length === 1) {
@@ -285,7 +294,8 @@ function openRun(pass = null) {
 
 /**
  * Runs the selected passes over what the dialog chose. One pass runs Genesis's own request for it: since its last run, or
- * the whole app when it never ran or the full codebase is chosen. Several run one after another in one request.
+ * the whole app when it never ran or the full codebase is chosen; every pass selected runs Genesis's Master pass so too.
+ * Several run one after another in one request.
  */
 async function runChosen() {
   if (runPasses.value.length > 1) return startSeries(scope.value);
@@ -367,6 +377,11 @@ async function startSeries(runId) {
 .vibe64-passes__group {
   color: rgb(var(--v-theme-on-surface-variant));
   margin: 0.75rem 0 0.25rem 0.25rem;
+}
+
+.vibe64-passes__run-list {
+  color: rgb(var(--v-theme-on-surface-variant));
+  margin-bottom: 0.5rem;
 }
 
 .vibe64-passes__note {

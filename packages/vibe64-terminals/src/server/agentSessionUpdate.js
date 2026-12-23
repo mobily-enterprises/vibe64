@@ -10,6 +10,9 @@ const UPDATE_COMMAND = "vibe64-helper session update";
 // Update's own message says why; the AI needs no list of its codes to act on it.
 const FAILED_NEXT = `Read what it says. If something else is running, run ${UPDATE_COMMAND} again in a moment. ` +
   "If the cause is in this session's files, fix it and run it again. Otherwise tell the person what it says.";
+// A running Master pass holds Update as it holds Save (Save's `held` answer): it never frees up in a moment.
+const MASTER_PASS_RUNNING = "vibe64_master_pass_running";
+const HELD_NEXT = `Update waits for the Master pass's end, and Vibe64 saves its work then: don't run ${UPDATE_COMMAND} again while it runs.`;
 
 const fileCount = count => `${count} ${count === 1 ? "file" : "files"}`;
 
@@ -113,15 +116,17 @@ function failedUpdateAnswer(result, after) {
   const conflict = recovery?.reviewId
     ? conflictFor(recovery, normalizeText(details.connectedRepository || recovery.connectedRepository))
     : null;
+  const code = normalizeText(result.code);
+  const held = !conflict && code === MASTER_PASS_RUNNING;
   return {
     ok: false,
-    status: conflict ? "conflict" : "failed",
-    code: normalizeText(result.code),
+    status: conflict ? "conflict" : held ? "held" : "failed",
+    code,
     message: [
       conflict ? conflictLine(conflict) : normalizeText(result.error) || "Update did not finish.",
       moved.repositories.length ? `Meanwhile ${movedLines(moved)}` : ""
     ].filter(Boolean).join(" "),
-    next: [conflict ? conflictSteps(conflict) : FAILED_NEXT, afterUpdateSteps(moved, after.setupRunning)]
+    next: [conflict ? conflictSteps(conflict) : held ? HELD_NEXT : FAILED_NEXT, afterUpdateSteps(moved, after.setupRunning)]
       .filter(Boolean).join(" "),
     ...(conflict ? { conflict } : {}),
     ...(moved.repositories.length ? moved : {})

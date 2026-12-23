@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -63,6 +63,8 @@ import { curatedCodexModel } from "@local/vibe64-core/shared/curatedCodexProvide
 import routingScores from "../../packages/vibe64-runtime/src/shared/assistantRoutingScores.json" with { type: "json" };
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
+import { __testables as workPlanTestables } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { fixture as routingServiceFixture } from "../fixtures/assistantRouting.js";
 
 const { MAIN_CHAT_PURPOSES } = __testables;
 const { routingModelScore } = routingAssignmentsTestables;
@@ -977,8 +979,8 @@ test("capability requirements are checked on effective models without changing d
   const owner = { actor: { role: "owner" } };
   assert.equal(f.resolve("senior", { ...owner, requirements: { capabilities: ["images"] } }).available, false);
   assert.equal(f.resolve("junior", { ...owner, reviewEnabled: true, requirements: { review: ["images"] } }).available, false);
-  assert.equal(f.resolve("auto", { ...owner, reviewEnabled: false, requirements: { review: ["images"] } }).available, false,
-    "Auto must validate the mandatory reviewer even when optional cleanup is disabled");
+  assert.equal(f.resolve("auto", { ...owner, reviewEnabled: false, requirements: { review: ["images"] } }).available, true,
+    "Auto no longer validates Senior's review model before it routes (the owner, 23 Dec 2026)");
   const result = f.resolve("colleague", { requirements: { capabilities: ["toolcall"] } });
   assert.equal(result.available, true, result.message);
   assert.equal(result.effectiveSelection.modelId, "zen-model");
@@ -1196,4 +1198,42 @@ test("no plan instruction or tool description says the final check stops at its 
   const contracts = readFileSync(new URL("../../packages/vibe64-sessions/src/server/assistantContracts.js", import.meta.url), "utf8");
   assert.doesNotMatch(contracts, /stopping at the first failing part/u);
   assert.match(contracts, /every part, stopping early only once 20 tests have failed/u);
+});
+
+// The owner, 23 Dec 2026 (provisional): Auto picks only the model, so it no longer checks Senior's review model before
+// it routes; the request's own turn is resolved on its own role (assistantRoutingDecisions.js resolve).
+test("Auto routes without checking Senior's review model", () => {
+  const f = routingFixture();
+  const owner = { actor: { role: "owner" } };
+  const auto = f.resolve("auto", { ...owner, requirements: { review: ["images"] } });
+  assert.equal(auto.available, true, auto.message);
+  assert.equal(auto.seniorJuniorPair.senior.effectiveSelection.modelId, "gpt-6-astra");
+});
+
+// The owner, 23 Dec 2026 (provisional): a plan that can't be read refuses a direct request (Senior, Junior, Custom) with
+// the refusal and code Auto's request gets, never going on as if there were no plan: also one that never reports a plan
+// finished (a lesson's message, a Deslop or UI pass sent in Senior, another session's message).
+test("an unreadable plan refuses a direct request as it refuses an Auto request", async (t) => {
+  const refusals = [];
+  const fromOther = { turnMetadata: { projectMessage: { sourceProject: "shop", sourceSession: "other", messageId: "request-1",
+    body: "Fix the footer's typo.", direction: "received" } } };
+  const requests = [["auto"], ["senior"], ["junior"], ["custom"], ["junior lesson", "junior", {}, true],
+    ["senior Deslop", "senior", { message: "Deslop" }], ["senior UI pass", "senior", { message: "UI pass" }],
+    ["another session's message", "senior", fromOther]];
+  for (const [name, mode = name, extra = {}, lesson = false] of requests) {
+    const f = await routingServiceFixture(t, { mode: mode === "custom" ? "senior" : mode }, { readyPlan: false });
+    if (mode === "custom") f.metadata.assistant_routing = JSON.stringify({ mode: "custom", override: f.assignments.senior });
+    if (lesson) f.context.runtime.learningScope = { learnerId: "learner-1", attemptId: "attempt-1", noExercise: false };
+    const file = workPlanTestables.workPlanPath(f.context);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "# Missing status\n- [x] Work");
+    const refused = await f.service.send("session-1", { messageId: "request-1", message: "Fix the footer's typo.", submissionKind: "send",
+      ...extra }, f.context).then(() => null, (error) => error);
+    assert.ok(refused, `${name} was refused`);
+    refusals.push([name, refused.code, refused.message.replace(file, "<plan>")]);
+    assert.equal(f.sends.length, 0, name);
+  }
+  const [, code, message] = refusals[0];
+  assert.equal(code, "vibe64_work_plan_upgrade_required");
+  for (const [mode, ...refusal] of refusals.slice(1)) assert.deepEqual(refusal, [code, message], mode);
 });

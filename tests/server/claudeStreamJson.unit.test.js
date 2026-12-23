@@ -244,7 +244,7 @@ process.once("exit", () => {
   for (const root of fixtureRoots) rmSync(root, { recursive: true, force: true });
 });
 
-async function fixture(t, { scopedConversations = false, afterCompaction } = {}) {
+async function fixture(t, { scopedConversations = false, afterCompaction, quietWaits } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-claude-provider-test-"));
   fixtureRoots.add(root);
   const owners = [];
@@ -321,6 +321,7 @@ async function fixture(t, { scopedConversations = false, afterCompaction } = {})
     accountStatus: async () => behavior.account,
     credentialHome: { home: root }, recordGitActor: async () => ({ ok: true }), connectionStatus: async () => true,
     ...(afterCompaction ? { afterCompaction } : {}),
+    ...(quietWaits ? { quietWaits } : {}),
     createProcess: async (options) => {
       // interrupts: Claude's interrupt controls the process received (a person's Stop ends the turn
       // with one and keeps the process; stopped says whether the process itself was stopped).
@@ -1156,6 +1157,33 @@ test("Claude command admission is distinct from user tool-result frames and wait
   await event({ type: "result", subtype: "success", result: "Task checked", uuid: "after-task" });
   await (await f.open()).wait();
   assert.equal((await f.provider.sessionState(f.context)).turn.active, false);
+});
+
+// The host gives its Main turns' events to the quiet-wait watchdog it is given: the background phase is watched, and a
+// helper's progress frame, as Claude sends it and JSKIT forwards it, is that helper's activity, with its summary.
+test("a Claude Main turn's background wait and its helper's progress frames reach the host's quiet-wait watchdog", async t => {
+  const calls = [];
+  const quietWaits = {
+    activity: (sessionId) => calls.push(["activity", sessionId]),
+    away: (sessionId) => calls.push(["away", sessionId]),
+    note: async () => null,
+    read: () => null,
+    stop: (sessionId) => calls.push(["stop", sessionId]),
+    taskActivity: (sessionId, taskId, output) => calls.push(["taskActivity", sessionId, taskId, output]),
+    watch: (sessionId, { turnId, items }) => calls.push(["watch", sessionId, Boolean(turnId), items.map(({ id }) => id)])
+  };
+  const f = await fixture(t, { quietWaits });
+  await f.provider.sendMessage(f.context, { message: "Go", messageId: "go" });
+  const event = f.processes[0].options.onEvent;
+  await event({ type: "system", subtype: "task_started", task_id: "agent-1", task_type: "local_agent", description: "Item 2" });
+  await event({ type: "result", subtype: "success", result: "Started item 2's helper.", uuid: "done" });
+  const sessionId = f.context.sessionId;
+  assert.deepEqual(calls.filter(([kind]) => kind === "watch").at(-1), ["watch", sessionId, true, ["agent-1"]],
+    "the background wait is watched");
+  await event({ type: "system", subtype: "task_progress", task_id: "agent-1", tool_use_id: "toolu_1", description: "Item 2",
+    subagent_type: "general-purpose", usage: { total_tokens: 1200, tool_uses: 3, duration_ms: 40_000 }, last_tool_name: "Read",
+    summary: "Reading the schema" });
+  assert.deepEqual(calls.filter(([kind]) => kind === "taskActivity"), [["taskActivity", sessionId, "agent-1", "Reading the schema"]]);
 });
 
 test("a Claude Main turn shows each background item, and the person's stop of one stops only it and leaves the turn completed", async t => {

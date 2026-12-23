@@ -397,7 +397,23 @@ without compromising quality, to split everything first into its smallest
 independent pieces and give each its own helper or subagent at once, keeping in
 turn the pieces that share state or need another's result; it applies from the next request, and
 chats without Chat settings (temporary chats, AI tasks, Fix it with AI and
-lessons) always carry it. Under that, Run full test suite after plan, on for
+lessons) always carry it. Where the host has measured how many helpers its
+machine can run at once, the line asks for up to that many at once, the rest
+as earlier ones finish; until it has, no limit is shown and the line asks for
+all at once. The line also tells the agent never to wait on a notification
+from something it has not started, and to say for what and until when it waits.
+When a turn's reply is written and it waits only on background work that has
+all gone quiet for ten minutes, with nothing else happening in the chat,
+Vibe64 wakes the agent once with a note of its own asking whether each piece
+still works, and the working line says how long it has been quiet ("quiet for
+12 min"). A helper agent that keeps working reports progress, so it is
+normally not woken; a helper busy in one long step sends no progress meanwhile,
+so it can be, and so can a long background command, which reports none, once
+per quiet stretch. Neither the note nor the agent's reply to it starts a new
+quiet stretch; a message or progress that arrives while the agent answers the
+note ends the wait, and the next wait starts afresh. A turn that runs the same command again and again is woken once for
+that command, asked what it waits for or to change approach; nothing is
+stopped or slowed. Under that, Run full test suite after plan, on for
 new chats and for chats from before it existed, runs the project's full test
 suite once after a plan's Review and Deslop completes it. A project whose suite
 takes too long can turn it off for a chat, after a confirmation in the same
@@ -476,8 +492,11 @@ model to its end. A level is only a choice of model, never of what the AI may
 do (the owner, 22 Dec 2026): Senior and Junior make, change, reopen and archive
 a plan alike, in any chat mode and in a turn that only answers a question, any
 turn acts on what it is asked at once, and nothing hands a request or a plan
-change on to another turn. Making a plan never authorises building it. A turn that may only tick the plan (a pass started outside the plan, a
-Custom chat) says so when it tries a change, and how the person gets it.
+change on to another turn. Making a plan never authorises building it. A Custom
+chat makes and changes plans too, but its one model never builds one. A turn
+that may only tick the plan (Deslop or the UI pass started on its own, Fix it
+with AI, a turn with no running request) says so when it tries a change, and
+how the person gets it.
 Routing progress appears with the message, without a duplicate banner above the
 composer.
 A plan's steps are Implementation, Review and Deslop, and Completed, and once
@@ -602,7 +621,10 @@ found, Vibe64 records neither, and a pass's record moves only when a run of the 
 itself is finished: Vibe64 archives that run's completed plan, after its final check
 or as the person closes it, and Genesis, given the plan's own request, records the
 pass in a commit of its own, which Save and Update keep, with the pass's work, as a
-commit of its own. Saving partway through a pass records nothing. An item that
+commit of its own. Saving partway through a pass records nothing. Inside a Master
+pass no pass plan is recorded on its own: however the Master pass ends, Genesis
+records each pass it settled, at the commit that pass had seen through, from the
+Master pass's own run log only. An item that
 names the whole run, in a plan made before this rule, is never ticked on focused
 tests: the plan's Review and Deslop rewrites it into what the review proves and
 records in Progress that the plan's final check runs the whole suite after it. Chat links to that session's plan
@@ -631,7 +653,10 @@ proven in the session becomes the review's Needs you question, numbered with a
 recommended answer. Vibe64 states only these facts and never
 judges which item a change built. Unfinished, interrupted,
 replaced and unrelated plans stay current; a new planning discussion does not
-silently replace them.
+silently replace them. A lesson's plan is built at every level, as main chat's
+is, not only in Auto. A plan file that can't be read refuses every main chat
+request, at every level and in a lesson or a pass alike, saying which file and
+how to fix it; Fix it with AI and temporary chats go on.
 A plan the person asks for while another is building, checking or waiting
 never replaces it: it joins the session's plan queue, and Vibe64 itself, not
 the AI, says in the chat where the plan stands; the AI repeats only that line.
@@ -1625,7 +1650,8 @@ turn that starts in the window is told first; for the chats the notice is
 information only, holding back no step and starting none. Helper turns such as
 prompt suggestions are not told and end with the restart. Once the editor is
 back, the turns that were running continue on their own, once, with what the
-restart stopped, and each open editor shows one calm green message, **Restarted
+restart stopped and the helpers they had running, by name, to resume rather
+than start again, and each open editor shows one calm green message, **Restarted
 for an update at HH:MM. Nothing was lost.**, with **Reload** only when the
 editor's page itself changed. A chat whose turn had ended before the restart
 stays as it was. A notice withdrawn before its time tells the chats the restart
@@ -1754,8 +1780,8 @@ Routine checks of an established assistant connection leave attachment uploads
 available. Starting or restoring an assistant still respects session renewal
 and cleanup.
 Save and Update wait for active assistant preparation to finish. Update and Save
-can run while the AI works; Save asks first because it includes unfinished
-changes. Nothing written while either runs is lost: a file changed meanwhile
+can run while the AI works, except during a Master pass, which holds them until
+it ends; Save asks first because it includes unfinished changes. Nothing written while either runs is lost: a file changed meanwhile
 stays as unsaved work, or Update stops, keeps every change and says to try again.
 Afterwards the main chat's AI is told which files Update changed so it re-reads
 them, and a working turn learns its work so far was saved. While Automatically
@@ -1978,9 +2004,29 @@ clears them all, and one Run for those selected. Run asks one thing: since each
 pass last ran, chosen by default, where a pass that never ran covers the full
 codebase and says so, or the full codebase. One pass sends Genesis's own request
 for it as the person's message; several run one after another, in Genesis's
-order, in one request. Either is an ordinary request of its own that never joins
-a plan, on Senior (a Custom chat's on its Custom model, Fix it with AI's on its
-own); it does not change the selected chat mode. The list offers no Deep run.
+order, in one request. Either is a request of its own on Senior (a Custom chat's
+on its Custom model, Fix it with AI's on its own); it does not change the
+selected chat mode. A Genesis pass makes and builds its own plan, as its deep
+run says, and commits its own work in small commits, never pushing or deploying;
+Deslop and the UI pass on their own make no plan and commit nothing. The list
+offers no Deep run.
+
+A Master pass runs Genesis's passes one after another in one request, each as
+its own plan. The person starts it from Passes, with every pass selected and
+Run, when Genesis's Master pass and every pass in its order can run here, or by
+typing "Master pass" alone in main chat; Colleague can send it too. Vibe64 never
+guesses one from other words. Its passes commit their work, so their commit ids
+must stay as they are: while it runs, in main chat or a temporary chat, Save and
+Update are held for everyone, buttons, actions and the AI's own commands alike,
+and automatic save waits. It keeps running while it waits for the person, whose
+reply carries it on; while it waits, Stop takes Pause's place, since stopping
+is how the person ends it without replying. Each pass plan ends with one review
+of its own changes and no Deslop, and the next pass starts by itself. When it
+ends, however it ends (finished, stopped, cancelled or failed), Genesis records
+its passes and then Vibe64 saves its work once, with Automatically save changes
+on. A record refused because the Master pass left no run log of its own still
+saves the work, unrecorded; a record that failed saves nothing until its Retry
+records it, then saves.
 Genesis records each pass's last completed run in the project, and only its own
 runs count. A project whose own Genesis is too old to run a pass sees why and
 the update that fixes it, instead of that pass's runs. A pass Genesis runs only
@@ -1997,13 +2043,17 @@ files. A part is ticked only on Vibe64's proof that every one of its files was
 read in full, computed from the tool calls the session agent and the run's
 helper agents actually made, in Claude Code and Codex alike: what the agent was
 shown must be every line of the file as it is now. Searches, head and tail and
-output cut short never count, a file changed since its read is read again
-unless every change since is the session's own, committed or not, up to the
-plan's Review and Deslop snapshot (it judges the pass's own fixes through their
-diffs), and
-an engine Vibe64 cannot measure has its ticks refused. The plan shows each
+output cut short never count, and a file changed since its read is read again
+unless every change since is the session's own: the pass's own fixes, committed
+or not, its commits and the session's own Saves keep a file read in full as
+read, at every tick, so fixing or saving never un-reads it; a change from
+outside (main's work an Update or Save brought in, a merge) or an edit after
+Vibe64's last snapshot of the working tree needs a new read. Taking that
+snapshot never blocks the AI's own commits. An
+engine Vibe64 cannot measure has its ticks refused. The plan shows each
 part's files, read in full and missing. Only the person can accept a part as it
-is, from the plan, with a reason the plan shows.
+is, by their own answer or message, with a reason the plan shows; an answer that
+accepts no part is told why.
 
 That proof is read coverage, which Vibe64 offers on its own: for any of a
 session's files and globs, which its agents received in full, partly or not at

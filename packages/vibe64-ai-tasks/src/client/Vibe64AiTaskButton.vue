@@ -20,7 +20,7 @@
 import { computed, inject, watch } from "vue";
 import { AI_TASK_MESSAGES as WORDS } from "./aiTaskMessages.js";
 import { VIBE64_AI_TASKS_KEY } from "./aiTaskKey.js";
-import { AI_TASK_PHASES } from "../shared/aiTaskPhases.js";
+import { AI_TASK_PHASES, aiTaskEnded } from "../shared/aiTaskPhases.js";
 
 const props = defineProps({
   kind: {
@@ -59,11 +59,16 @@ watch(() => own.value?.phase === AI_TASK_PHASES.DONE ? own.value.id : "", (doneI
   if (doneId) emit("done");
 });
 
-/** @param {MouseEvent} event */
+/**
+ * The open task of this kind shows at once; a person who may start one still sends their press while it runs, which the
+ * server counts for the open task (one Colleague opened, say) and answers with it. An ended task's press (See result)
+ * only shows it: a start would close it and begin a new fix, which saves and publishes again.
+ * @param {MouseEvent} event
+ */
 function activate(event) {
   const opener = /** @type {HTMLElement} */ (event.currentTarget);
-  if (own.value) tasks.show(opener);
-  else void tasks.start(props.kind, opener, props.input);
+  if (own.value) void tasks.show(opener);
+  if (!own.value || (props.allowed && !aiTaskEnded(own.value))) void tasks.start(props.kind, opener, props.input);
 }
 </script>
 

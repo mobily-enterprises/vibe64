@@ -115,6 +115,21 @@ test("an orderly restart and an update are named as such", async t => {
   assert.match(updated.f.sends[1].input.message, /Vibe64 was updated at/u);
 });
 
+// A restart cuts the turn off while its run is still stored active: the run the next server settles is that stored run,
+// so the helpers it had running reach the resumed turn's note, to be resumed by their ids rather than started again.
+test("a turn a planned restart cut off names the helpers its stored run had running in its resume note", async t => {
+  const h = await runningTurn(t);
+  h.f.context.session.agentRuns = [{ providerTurnId: h.f.state().turnId, state: "active", backgroundItems: [
+    { id: "agent-7f3", kind: "local_agent", label: "Review the data layer", status: "running" },
+    { id: "watch-1", kind: "local_bash", label: "Watches the build", status: "running" }
+  ] }];
+  await h.first.recordPlannedStop("server-shutdown");
+  await (await h.next()).routing.reconcile("session-1", h.f.context);
+  assert.equal(h.f.sends.length, 2, "the turn is resumed once");
+  assert.ok(h.f.sends[1].input.message.includes("These helpers were running: agent-7f3 (Review the data layer). Resume " +
+    "each by its id with SendMessage, keeping its \"Deep run:\" line, rather than starting it again."), h.f.sends[1].input.message);
+});
+
 // A server's stop that catches a message while it is being sent leaves its request as the sending leaves it: the turn
 // it started is resumed by the next server, as after a crash, never stopped as the person's Stop would stop it.
 test("a turn whose message an orderly stop catches while it is sent is resumed once by the next server", async t => {
@@ -374,6 +389,32 @@ test("a restart resumes a working turn once; a resume that can't be sent ends it
   await next.routing.send("session-1", { ...request, messageId: "request-2" }, refused.f.context);
   assert.equal(refused.f.sends.length, 2);
   assert.deepEqual([refused.f.state().messageId, refused.f.state().status], ["request-2", "working"]);
+});
+
+// A resumed or retried Review and Deslop goes on from where it stopped: it hears "continue", never the whole brief again,
+// and keeps the snapshot it was sent with, so a file it read stays judged against that snapshot.
+test("a restart resumes the plan's Review and Deslop with “continue” and keeps its snapshot", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-turn-resume-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = createServerRun({ systemRoot: root });
+  await first.started;
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, serverRun: first, source: true });
+  await publishPlanFixture(f.context, planDocument());
+  await resumeReview(f);
+  const marker = f.metadata.plan_review_commit;
+  assert.match(marker, /^[a-f0-9]{40}$/u, "the review was sent with its snapshot");
+  assert.equal(f.state().stage, "review");
+  // The review edits a file before the restart: a snapshot taken again would hold it.
+  await writeFile(path.join(f.source.source, "form.js"), "export const form = { reviewed: true };\n");
+  await first.recordPlannedStop("server-shutdown");
+  const run = createServerRun({ systemRoot: root });
+  await run.started;
+  await f.restart({ serverRun: run }).reconcile("session-1", f.context);
+  assert.equal(f.sends.length, 2, "resumed with exactly one message");
+  const resumed = f.sends[1].input.message;
+  assert.match(resumed, /\n\n\[[^\n]*\]\n\nContinue the plan's Review and Deslop from where it stopped\.$/u);
+  assert.doesNotMatch(resumed, /Original request:/u);
+  assert.equal(f.metadata.plan_review_commit, marker);
 });
 
 /** A native turn's end, as its engine reports it. */

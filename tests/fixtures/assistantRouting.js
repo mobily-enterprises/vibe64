@@ -326,16 +326,17 @@ export { fixture, planDocument, publishPlanFixture };
  * the host's plan queue into another session of the project, for the tests that give one.
  */
 async function planCommands(f, {
-  checkRunner, planCheckStack, planCheckAnswerBy, planCheckBrowserChecksMs, queuePlanInSession, publishSessionChanged = async () => {}
+  checkRunner, planCheckStack, planCheckAnswerBy, planCheckBrowserChecksMs, queuePlanInSession, publishSessionChanged = async () => {},
+  logger = silentLogger, startPlan = (id, input) => f.service.startPlan(id, input, f.context)
 } = {}) {
   f.context.runtime.store.readSessionSourceDescriptor = async () => ({ sessionId: "session-1", metadata: f.source?.metadata ||
     { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: `${f.context.runtime.stateRoot}/sessions/active/session-1/source` } });
-  const commands = createAgentSessionCommandService({ logger: silentLogger, publishSessionChanged, project: {
+  const commands = createAgentSessionCommandService({ logger, publishSessionChanged, project: {
     readCurrentProject: async () => ({ slug: "fixture", projectRoot: f.context.runtime.stateRoot }),
     createSessionStore: async () => f.context.runtime.store,
     runInProjectContext: async (_slug, operation) => operation()
   }, waitForWorkspaceSetup: () => null, reportWorkflowOutcome: (id, input) => f.service.recordOutcome(id, input, f.context),
-  startPlan: (id, input) => f.service.startPlan(id, input, f.context),
+  startPlan,
   queuePlan: (id, input) => f.service.queuePlan(id, input, f.context),
   ...(queuePlanInSession ? { queuePlanInSession } : {}),
   ...(checkRunner ? { checkRunner } : {}), ...(planCheckStack ? { planCheckStack } : {}), ...(planCheckAnswerBy ? { planCheckAnswerBy } : {}),

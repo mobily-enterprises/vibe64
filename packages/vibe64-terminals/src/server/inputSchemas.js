@@ -3,6 +3,7 @@ import { deepFreeze } from "@jskit-ai/kernel/shared/support/deepFreeze";
 import { assistantConversationGoalBodyValidator } from "@jskit-ai/assistant-runtime/server";
 import { VIBE64_ASSISTANT_ENGINE_IDS, VIBE64_PROMPT_HINT_DRAFT_MAX_CHARACTERS } from "@local/vibe64-runtime/shared";
 import { ASSISTANT_MODES } from "@local/vibe64-runtime/shared/assistantRouting";
+import { PLAN_LIMIT } from "./assistantWorkPlanFiles.js";
 
 const optionalText = {
   type: "string",
@@ -258,7 +259,9 @@ const workPlanReadInputValidator = validator({
   sessionId: sessionIdField,
   archiveId: { ...optionalText, minLength: 64, maxLength: 64 },
   offset: { type: "integer", min: 0, required: false },
-  limit: { type: "integer", min: 1, max: 16000, required: false },
+  limit: { type: "integer", min: 1, max: PLAN_LIMIT, required: false },
+  // The whole Plan and Progress in one answer, without offset or limit: the person's plan view reads it so.
+  all: { type: "boolean", required: false },
   expectedRevision: { ...optionalText, minLength: 64, maxLength: 64 },
   expectedProgressRevision: { ...workPlanProgressRevision, required: false },
   // Only whether there is a current plan, its status and the history list:

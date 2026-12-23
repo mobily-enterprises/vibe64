@@ -17,6 +17,7 @@ import { NO_WRITES_WHILE_ASSISTANT_WORKS } from "./writesWhileAssistantWorks.js"
 import { NO_SERVER_RUN } from "./turnInterruptions.js";
 import { compactionOutcomeInstructions, read, worksInParallel } from "./assistantRoutingRequests.js";
 import { withSteerReplyRequest } from "./steerReplies.js";
+import { readHelperConcurrency } from "./sessionGuidanceInput.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -48,6 +49,36 @@ async function finishNoPlanPass() {
  */
 async function chooseNoSessionStart() {
   return null;
+}
+
+/**
+ * Every request a chat sends goes out here, the person's and Vibe64's alike (a workflow's or plan's step, a pass, the
+ * plan's Review and Deslop), so the chat's Work in parallel choice is read here, once, as each one is sent: the engine
+ * ends a new turn's prompt with its line (withParallelWork). A person's steer gains its reply line here too, the same for
+ * every engine (withSteerReplyRequest).
+ * With it on, a request that gets the line (not a steer, which joins a turn that keeps its own, nor a slash command)
+ * takes the host's helper limit with it (readHelperConcurrency), for the line's "up to N at once"; a steer never waits
+ * on it. Each chat's requests go out in the order they came (dispatchOrder): each takes its place before any wait, and
+ * is dispatched once the one before it was.
+ * @param {{ dispatch: Function, keyFor: (sessionId: string, context: object) => string,
+ *   checkRunner: import("./types.js").CheckRunner }} dependencies keyFor: the chat a request goes to
+ */
+function createRequestDispatch({ dispatch, keyFor, checkRunner }) {
+  const dispatchOrder = new Map();
+  return (sessionId, input, context) => {
+    const workInParallel = worksInParallel(context.session.metadata);
+    const getsLine = workInParallel && input.submissionKind !== "steer" && !String(input.message || "").startsWith("/");
+    const key = keyFor(sessionId, context);
+    const ready = Promise.all([dispatchOrder.get(key), getsLine ? readHelperConcurrency(checkRunner) : undefined]);
+    const placed = ready.then(doNothing);
+    dispatchOrder.set(key, placed);
+    placed.then(() => {
+      if (dispatchOrder.get(key) === placed) dispatchOrder.delete(key);
+    });
+    return ready.then(([, helpersAtOnce]) => dispatch(sessionId, {
+      ...withSteerReplyRequest(input), workInParallel, ...(helpersAtOnce ? { helpersAtOnce } : {})
+    }, context));
+  };
 }
 
 /**
@@ -116,12 +147,11 @@ function createAssistantRouting({
   noteQueuedPlanSender = doNothing
 }) {
   const routingState = createAssistantRoutingState({ systemRoot, allowAuto });
-  // Every request this chat sends goes out here, the person's and Vibe64's alike (a workflow's or plan's step, a pass,
-  // the plan's Review and Deslop), so the chat's Work in parallel choice is read here, once, as each one is sent: the
-  // engine ends a new turn's prompt with its line (withParallelWork). A person's steer gains its reply line here too, the
-  // same for every engine (withSteerReplyRequest).
-  const dispatchRequest = (sessionId, input, context) =>
-    dispatch(sessionId, { ...withSteerReplyRequest(input), workInParallel: worksInParallel(context.session.metadata) }, context);
+  const dispatchRequest = createRequestDispatch({
+    dispatch,
+    keyFor: (sessionId, context) => records.keyFor(sessionId, context),
+    checkRunner
+  });
   /**
    * The lock for what a turn leaves behind (its reported outcome, its after-turn review): a Save or Update holds the
    * lock for its whole run, so rather than give up after the usual wait while one holds it, this queues again.
@@ -304,5 +334,6 @@ export {
   prepareCopiedAssistantRouting
 } from "./assistantRoutingRequests.js";
 export {
-  createAssistantRouting
+  createAssistantRouting,
+  createRequestDispatch
 };

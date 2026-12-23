@@ -103,7 +103,8 @@ as any orderly restart does (Direct chat's interruptions): the one recovery pass
 as the server starts (`serviceTurnRecovery.js`) reconciles each chat whose turn
 was at work, and routing resumes that turn once, its follow-up led by "Vibe64:
 Restarted at HH:MM UTC. This was stopped: …. Continue from your notes."
-(`resumeNote`), its entry the planned "carried on" line; a plan whose final
+(`resumeNote`), with the helpers the turn had running named to resume by id
+(`helpersRunningLine`, Direct chat's interruptions), its entry the planned "carried on" line; a plan whose final
 check was running runs its whole check again. Nothing else starts: a told chat
 whose turn ended before the restart was not stopped by it, and a chat the person
 stopped stays stopped. `recovery_finished` names each skipped session and why.

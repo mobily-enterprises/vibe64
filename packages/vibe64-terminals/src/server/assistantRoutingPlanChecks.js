@@ -24,7 +24,8 @@ import { manageWorkPlan, readPlanState, readWorkPlan } from "./assistantWorkPlan
 import { fixRequest } from "./assistantRoutingAdmission.js";
 import { recordFullTestSuitePass } from "./fullTestSuiteRecord.js";
 import { treeIdentity } from "./planItemChecks.js";
-import { endWithPlan, noticeKey, read, runsFullTestSuite, stepWaitsForIdle } from "./assistantRoutingRequests.js";
+import { endWithPlan, noticeKey, read, runsFullTestSuite, stepWaitsForIdle, waitInMasterPass } from "./assistantRoutingRequests.js";
+import { runningMasterPass } from "./masterPassRecord.js";
 
 /** A part of a run, as the plan keeps it. */
 const partFacts = ({ label, command, exit, runId }) => ({ label: label || "", command: command || "", exit: exit ?? null, runId: runId || "" });
@@ -37,6 +38,11 @@ const runFacts = (run) => ({
   runId: run.runId || "",
   ...(Array.isArray(run.parts) ? { parts: run.parts.map(partFacts) } : {})
 });
+
+// What a report turn inside a running Master pass reports (reportWords): its end waits for the person, still the
+// Master pass, whatever it reports (assistantRoutingOutcomes.js, the request's `followup.reportsCheck`).
+const MASTER_PASS_REPORT = "This turn is part of the running Master pass: report wait, with your explanation as the " +
+  "question the person answers. Never report complete or handoff: either would end the whole Master pass.";
 
 // The chat's line as the automatic fix starts.
 const AUTOMATIC_FIX_NOTICE = "The plan's final check failed: Vibe64 has the AI fix it once, then runs the check again.";
@@ -104,15 +110,17 @@ function checkStop(answer) {
  * user should do -- written in the ai message"). For a failure, what failed (the parts and the test files they named),
  * why (the environment or the code, CHECK_ENVIRONMENT_FIRST), what was tried (the automatic fix, `fixed`) and what the
  * person should do; for a check that couldn't run, which check, why and what to do. Never the commands, check ids or
- * log lines, unless asked.
+ * log lines, unless asked. Inside a running Master pass (`masterPass`) it also says which outcome to report: wait, its
+ * question the person's (MASTER_PASS_REPORT), since complete or handoff would end the whole Master pass.
  * @param {{ kind: string, message: string, firstLines?: string[], log?: string }} waiting why the plan waits (its `waiting`)
  * @param {boolean} fixed the plan's automatic fix ran before this failure (`automaticFix: "used"`)
+ * @param {{ masterPass?: boolean }} [options]
  * @returns {{ displayMessage: string, message: string }}
  */
-function reportWords(waiting, fixed) {
+function reportWords(waiting, fixed, { masterPass = false } = {}) {
   const lines = waiting.firstLines?.length ? `\n\nIts first error lines:\n${waiting.firstLines.join("\n")}` : "";
   const log = waiting.log ? `\n\nThe full log: ${waiting.log}` : "";
-  const quiet = "Do not quote commands, check ids or log lines unless they ask.";
+  const quiet = `${masterPass ? `${MASTER_PASS_REPORT} ` : ""}Do not quote commands, check ids or log lines unless they ask.`;
   if (waiting.kind === "check-not-run") {
     return {
       displayMessage: "Why couldn't the final check run?",
@@ -167,13 +175,14 @@ function createAssistantRoutingPlanChecks({
   /**
    * Leaves the plan waiting for the person (records.waitForPerson), still on, and ends the request that worked it:
    * nothing is left to continue, and the person's next message carries the plan on (15 Dec 2026: no Stopped state).
+   * A running Master pass is not ended: it waits with its plan, and the person's reply carries both on (waitInMasterPass).
    * @param {object} context under the session's lock
    * @param {object} state the request that worked the plan
    * @param {ReturnType<typeof planWaiting>} waiting why the plan waits (planWaiting)
    */
   async function waitWithRequest(context, state, waiting) {
     await records.waitForPerson(context, waiting);
-    endWithPlan(state);
+    if (!waitInMasterPass(state)) endWithPlan(state);
     delete state.planVerification;
     await records.save(context, state);
   }
@@ -232,7 +241,7 @@ function createAssistantRoutingPlanChecks({
    * given what this answers); without one, one AI turn runs it now (null), as a plan not reviewed yet goes to its
    * Review and Deslop instead (null). A chat whose "Run full test suite after plan" is off never enters Checking: the
    * plan is Done now, without its suite (`skipped`, with what saveFinished does after the lock, null when the plan is
-   * gone or its archive failed).
+   * gone or its archive failed). The switch decides for every plan, one inside a Master pass included.
    * @returns {Promise<{ messageId: string, session: object, running: { signal: AbortSignal, end: () => boolean } }
    *   | { skipped: true, finished: object | null } | null>}
    */
@@ -619,7 +628,24 @@ function createAssistantRoutingPlanChecks({
     const finished = await planFinish.finishPlan(context, state, plan, { saves });
     // A plan its archive left completed (the request says why) is done all the same: nothing checks it again.
     if (!finished) await records.recordPlanState(context, null);
+    // Inside a running Master pass, its next pass starts by itself once a pass plan is done, without the person's OK.
+    if (finished && saves && runningMasterPass(state)) await continueMasterPass(context, state);
     return finished;
+  }
+
+  /**
+   * The Master pass's next turn, once a pass plan inside it is done (finishPlan kept the request going): it continues
+   * the Master pass's own request, whose Genesis ledger says which pass comes next. A refused delivery leaves the
+   * request as refusedStep leaves any step.
+   */
+  async function continueMasterPass(context, state) {
+    await records.prepareFollowup(context, state, "implementation");
+    await records.save(context, moveRequest(state, "nextStep"));
+    try {
+      await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
+    } catch (error) {
+      await refusedStep(context, state, error);
+    }
   }
 
   /**
@@ -627,19 +653,28 @@ function createAssistantRoutingPlanChecks({
    * one Senior turn, Vibe64's own as the plan's Review and Deslop is (and gated as its automatic fix is, ownTurnWhen),
    * explains it in its reply (reportWords), the environment first. It fixes nothing and changes nothing the plan's
    * record says: the person's next message carries the plan on. It is no step of the plan, so its end completes the
-   * request. A refused delivery is logged and leaves the plan waiting as it is.
+   * request. Inside a running Master pass it is a turn of the Master pass's own request, which keeps its step and, at
+   * the turn's end, waits for the person with its plan (waitInMasterPass), whatever it reported: its message says to
+   * report wait, and its followup is marked (`reportsCheck`) so a complete or handoff it reported anyway never ends the
+   * Master pass (assistantRoutingOutcomes.js). A refused delivery is logged and leaves the
+   * plan waiting as it is.
    * @param {object} state the chat's request, which the report turn follows
    * @param {boolean} fixed the plan's automatic fix ran before this failure
    */
   async function reportFailure(context, state, fixed) {
     const waiting = (await readPlanState(context))?.waiting;
     if (!waiting) return;
+    const masterPass = runningMasterPass(state) && !state.stopped;
     // What the request still kept of its own step (an answered message's outcome, say) ends with it.
-    endWithPlan(state);
-    Object.assign(state, { planInvolved: false, planReview: false, workflow: false, review: false, reason: "conversation", resolvedMode: "senior" });
+    if (masterPass) {
+      delete state.awaitingAnswer;
+    } else {
+      endWithPlan(state);
+      Object.assign(state, { planInvolved: false, planReview: false, workflow: false, review: false, reason: "conversation", resolvedMode: "senior" });
+    }
     delete state.wholeChecks;
-    await records.prepareFollowup(context, state, null);
-    state.followup = { ...state.followup, ...reportWords(waiting, fixed) };
+    await records.prepareFollowup(context, state, masterPass ? state.stage ?? null : null);
+    state.followup = { ...state.followup, ...reportWords(waiting, fixed, { masterPass }), ...(masterPass ? { reportsCheck: true } : {}) };
     await records.save(context, moveRequest(state, "nextStep"));
     try {
       await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
@@ -653,7 +688,7 @@ function createAssistantRoutingPlanChecks({
       }, "The failed final check's report turn could not start.");
       // One whose message may have left waits for Check delivery; one that never left ends: the plan waits as it is.
       if (state.attemptedMessageId) return settleRefusedStep(context, state, error);
-      endWithPlan(state);
+      if (!waitInMasterPass(state)) endWithPlan(state);
       await records.save(context, state);
     }
   }

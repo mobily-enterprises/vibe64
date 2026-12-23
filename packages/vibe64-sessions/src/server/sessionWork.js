@@ -5,7 +5,7 @@ import { createSessionPullRequests } from "./sessionPullRequests.js";
 import { SESSION_SAVE_TASK_ID, SESSION_UPDATE_TASK_ID } from "@local/vibe64-terminals/server/sessionWorkTasks";
 import { cachedRepositoryUpdateCheck, persistRepositoryUpdateCheck } from "./sessionRepositoryUpdates.js";
 import { nameNewerSavedRefusal, recordSessionSave, workNewerSaved } from "./sessionNewerSaved.js";
-import { refuseDuringRepositoryAiTask, runningRepositoryAiTask, sessionResult } from "./sessionResults.js";
+import { refuseDuringMasterPass, refuseDuringRepositoryAiTask, runningRepositoryAiTask, sessionResult } from "./sessionResults.js";
 import { trustedAssistantUser } from "./trustedAssistantUser.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { refuseDuringPlannedRestart } from "@local/vibe64-core/server/plannedRestart";
@@ -144,6 +144,8 @@ const recordedMessageNotes = (result) => [
  * onto the saved versions, and a pull request for them.
  * @param {object} dependencies
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
+ * @param {(runtime: object, session: object) => Promise<boolean>} dependencies.masterPassRunning whether a Master pass
+ *   request runs in one of the session's chats, from its records: Save and Update wait for its end
  * @param {ProjectService} dependencies.project
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {SessionWorkRecovery} dependencies.recovery
@@ -154,6 +156,7 @@ const recordedMessageNotes = (result) => [
  */
 function createSessionWork({
   logger,
+  masterPassRunning,
   project,
   publishSessionChanged,
   recovery,
@@ -345,6 +348,7 @@ function createSessionWork({
       const runtime = await project.createRuntimeWithoutSource();
       await refuseDuringRepositoryAiTask(runtime, sessionId, input.aiTaskId);
       let session = await runtime.getSessionWithoutSource(sessionId);
+      await refuseDuringMasterPass(masterPassRunning, runtime, session);
       const previous = await runtime.store.readBackgroundTask(sessionId, SESSION_SAVE_TASK_ID);
       if (previous?.status === "failed" && (
         previous.stage === "publishing" || previous.code === "vibe64_session_save_publication_unknown"
@@ -551,6 +555,7 @@ function createSessionWork({
       const runtime = await project.createRuntimeWithoutSource();
       await refuseDuringRepositoryAiTask(runtime, sessionId, input.aiTaskId);
       const session = await runtime.getSessionWithoutSource(sessionId);
+      await refuseDuringMasterPass(masterPassRunning, runtime, session);
       const reviewedConflictId = normalizeText(input.reviewedConflictId);
       // Ordinary Rebase starts over; only an explicit repair check resumes a conflict.
       const previousTask = reviewedConflictId

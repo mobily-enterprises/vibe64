@@ -16,7 +16,7 @@ const missingTotal = computed(() => parts.value.reduce((total, part) => total + 
     <div class="d-flex align-center flex-wrap ga-2 mb-2">
       <v-icon icon="$checklist" size="20" color="primary" />
       <span class="text-title-small">Deep run</span>
-      <span class="text-body-small on-surface-variant">{{ deepRun.inventory }} files in its inventory, without generated files, as .gitattributes marks them</span>
+      <span class="text-body-small on-surface-variant">{{ deepRun.inventory }} files in its inventory, without generated or vendored files, as .gitattributes marks them</span>
       <v-chip v-if="parts.length" :color="missingTotal ? 'warning' : 'success'" variant="tonal" size="small">
         <span class="text-high-emphasis">{{ missingTotal ? `${missingTotal} not read in full` : 'Every part read in full' }}</span>
       </v-chip>

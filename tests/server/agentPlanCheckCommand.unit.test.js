@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import http from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -84,4 +84,44 @@ test("plan's help says in its first 20 lines that an item's check runs twice, on
   assert.match(first, /A session's checks run one at a time, so starting several at once saves nothing/u);
   assert.match(first, /answers within 25 minutes, under an agent command's 30-minute limit/u);
   assert.match(first, /prints the ids of the checks it runs and exits 76: the item's check goes on, and running vibe64-helper plan check --item N again waits for it and gives its result/u);
+});
+
+test("plan read --all asks for the whole Plan and Progress in one answer and answers the two files it wrote them to", async (t) => {
+  const answer = { ok: true, available: true, revision: "a".repeat(64), progressRevision: "b".repeat(64), text: "# Plan\n", progressText: "# Progress\n", hasMore: false };
+  const { env, requests } = await control(t, answer);
+  const tmp = await mkdtemp(path.join(root, "tmp-"));
+  const result = await runHelper(["read", "--all"], { ...env, TMPDIR: tmp });
+  assert.equal(result.exitCode, 0, result.stderr);
+  const { planFile, progressFile, ...printed } = JSON.parse(result.stdout);
+  assert.deepEqual(printed, { ok: true, available: true, revision: "a".repeat(64), progressRevision: "b".repeat(64), hasMore: false });
+  assert.deepEqual([await readFile(planFile, "utf8"), await readFile(progressFile, "utf8")], ["# Plan\n", "# Progress\n"]);
+  assert.deepEqual(requests.map(({ body }) => [body.operation, body.all]), [["read", true]]);
+});
+
+test("plan read --all with --input is refused, saying --all takes no --input, and nothing is asked", async (t) => {
+  const { env, requests } = await control(t, { ok: true });
+  for (const args of [["read", "--all", "--input"], ["read", "--input", "--all"]]) {
+    const result = await runHelper(args, env);
+    assert.equal(result.exitCode, 1, args.join(" "));
+    assert.equal(result.stderr.trim(), "plan read --all takes no --input: it reads the whole Plan and Progress and needs no fields. For a page, use read --input alone. Nothing was read.");
+  }
+  assert.deepEqual(requests, []);
+});
+
+test("a plan read field given as an argument is refused, saying to pass it inside the --input JSON, and nothing is asked", async (t) => {
+  const { env, requests } = await control(t, { ok: true });
+  for (const args of [["read", "--offset", "16000"], ["read", "16000"], ["read", "--limit=64000"]]) {
+    const result = await runHelper(args, env);
+    assert.equal(result.exitCode, 1, args.join(" "));
+    assert.equal(result.stderr.trim(), `plan read takes its fields as JSON on stdin with --input (echo '{"offset":20480,"expectedRevision":"...","expectedProgressRevision":"..."}' | vibe64-helper plan read --input), or --all for the whole plan; it doesn't read the argument ${args.slice(1).join(" ")}. Nothing was read.`);
+  }
+  assert.deepEqual(requests, []);
+});
+
+test("plan's help says read --all is the whole read, and that an engine showing less than 30,000 characters reads its files in ranges", async () => {
+  const result = await runHelper(["--help"]);
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.match(result.stdout, /read --all writes the whole Plan and Progress to two Markdown files/u);
+  assert.match(result.stdout, /An engine that shows less than 30,000 characters of an answer \(Codex shows 10 KiB\) reads planFile and progressFile in line ranges, to the last line/u);
+  assert.match(result.stdout, /A write's answer gives its revisions and readThrough, never the text/u);
 });

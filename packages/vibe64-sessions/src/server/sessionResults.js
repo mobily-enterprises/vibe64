@@ -104,6 +104,20 @@ async function refuseDuringRepositoryAiTask(runtime, sessionId, aiTaskId = "") {
   if (running) throw vibe64Error(running.message, "vibe64_ai_task_active");
 }
 
+const MASTER_PASS_RUNNING = "A Master pass is running in this session. Its passes keep commit ids that a Save or Update " +
+  "would rewrite, so Save and Update wait until it ends; Vibe64 saves its work then.";
+
+/**
+ * Save and Update wait while a Master pass runs in the session: they would rewrite the commits its passes keep.
+ * @param {(runtime: object, session: object) => Promise<boolean>} masterPassRunning whether the session's records say a
+ *   Master pass runs in one of its chats
+ * @param {{ store: object }} runtime
+ * @param {object} session the session as its records read now
+ */
+async function refuseDuringMasterPass(masterPassRunning, runtime, session) {
+  if (await masterPassRunning(runtime, session)) throw vibe64Error(MASTER_PASS_RUNNING, "vibe64_master_pass_running");
+}
+
 /**
  * The repository AI task that holds the session's Save and Update, with the reason they wait, or null.
  * @param {{ store: object }} runtime
@@ -117,4 +131,11 @@ async function runningRepositoryAiTask(runtime, sessionId, aiTaskId = "") {
   return running ? { message: `${running.task.title} is still running. Wait for it to finish first.`, title: running.task.title } : null;
 }
 
-export { publicSession, publicSessionSummary, refuseDuringRepositoryAiTask, runningRepositoryAiTask, sessionResult };
+export {
+  publicSession,
+  publicSessionSummary,
+  refuseDuringMasterPass,
+  refuseDuringRepositoryAiTask,
+  runningRepositoryAiTask,
+  sessionResult
+};

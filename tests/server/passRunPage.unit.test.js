@@ -458,10 +458,20 @@ test("a single pass's page has neither steps nor counts", async (t) => {
 // night, the ledger unwritten since 18:34, while Vibe64's plan bar said 156 of 157 built, and its "updated" time was only
 // when the page was sent. The page's data now carries the plan's count, read as the plan bar reads it (the plan's summary,
 // with its step and record), and when the plan and the ledger were last written.
-async function sessionWithPlan(t, text) {
+// The run status while the Security pass's run since bbb2222 runs: the page's count is that run's plan's.
+const SECURITY_SINCE = "Security pass: the changes since commit bbb2222, judged against the whole app.";
+const securityRunning = (run = { kind: "since", from: { id: "bbb2222ccc3333", short: "bbb2222" } }, fields = {}) => ({
+  ...STATUS,
+  step: { pass: "security-pass", kind: run.kind, round: run.round ?? null },
+  passes: [...STATUS.passes, { id: "security-pass", title: "Security pass", state: "running", runs: [{ ...run, endedAt: null }], questions: [] }],
+  ...fields
+});
+const deepPlan = (request, items) => `# Security pass\n\nDeep run: ${request}\n\n${items}`;
+
+async function sessionWithPlan(t, text, status = securityRunning()) {
   const sessionRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-run-plan-"));
   t.after(() => rm(sessionRoot, { recursive: true, force: true }));
-  const w = world({ sessionRoot });
+  const w = world({ sessionRoot, status });
   if (text !== null) {
     await manageWorkPlan({ runtime: { store: w.store }, session: { sessionId: "s1" } }, { operation: "new", text }, "senior");
     // When the plan was last saved, the plan view's time while the AI's own update has none.
@@ -472,11 +482,11 @@ async function sessionWithPlan(t, text) {
 }
 
 test("a page's data has the session's plan count, as the plan bar reads it, and when the plan was last brought up to date", async (t) => {
-  let w = await sessionWithPlan(t, "# Security pass\n\n- [~] Part 1: config\n- [~] Part 2: server\n- [ ] Part 3: client\n");
+  let w = await sessionWithPlan(t, deepPlan(SECURITY_SINCE, "- [~] Part 1: config\n- [~] Part 2: server\n- [ ] Part 3: client\n"));
   await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
   assert.deepEqual(lastData(w).plan, { built: 2, items: 3, updatedAt: "2026-12-23T08:31:00.000Z" });
   // Past building (every item proven), every item counts, as the plan bar's Review and Deslop says.
-  w = await sessionWithPlan(t, "# Security pass\n\n- [x] Part 1: config\n  Checked: by hand — read on screen: shown\n");
+  w = await sessionWithPlan(t, deepPlan(SECURITY_SINCE, "- [x] Part 1: config\n  Checked: by hand — read on screen: shown\n"));
   await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source", run: "review" });
   assert.deepEqual(lastData(w).plan, { built: 1, items: 1, updatedAt: "2026-12-23T08:31:00.000Z" }, "a single pass's page too");
   // No plan, or a plan that can't be read (this store keeps no plans), leaves the count out and the page is sent.
@@ -486,6 +496,37 @@ test("a page's data has the session's plan count, as the plan bar reads it, and 
   w = world();
   await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
   assert.deepEqual(["plan" in lastData(w), lastData(w).state, w.warnings], [false, "running", []]);
+});
+
+// 23 Dec 2026: the page showed whatever plan the session had, so between passes, or while a catch-up ran, it led with
+// the count of a plan the run had finished with. The count is the plan's only while its `Deep run:` request is the run
+// going on now, as the run status names it.
+test("a plan of another request than the run going on now gives no count", async (t) => {
+  const items = "- [~] Part 1: config\n- [ ] Part 2: server\n";
+  const counted = async (text, status) => {
+    const w = await sessionWithPlan(t, text, status);
+    await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+    const { plan } = lastData(w);
+    return plan ? plan.built : "no count";
+  };
+  const earlierSince = "Security pass deeply: the changes since base commit bbb2222ccc3333, judged against the whole app.";
+  assert.equal(await counted(deepPlan(earlierSince, items)), 1, "Genesis's earlier wording, the commit in full");
+  assert.equal(await counted(deepPlan(SECURITY_SINCE, items), securityRunning({ kind: "catch-up", round: 1, from: "bbb2222" })), 1,
+    "a catch-up from that commit");
+  assert.equal(await counted(deepPlan("Security pass the whole app.", items), securityRunning({ kind: "full", from: null })), 1);
+  const identity = { ...securityRunning(), step: { pass: "identity-pass", kind: "full", round: null },
+    passes: [{ id: "identity-pass", title: "Visual identity", state: "running", runs: [{ kind: "full", from: null, endedAt: null }] }] };
+  assert.equal(await counted(deepPlan("Give the whole app its visual identity.", items), identity), 1, "a request worded without the title");
+  for (const [text, status, why] of [
+    [deepPlan("Security pass: the changes since commit 9999999, judged against the whole app.", items), undefined, "an earlier round's"],
+    [deepPlan("Security pass the whole app.", items), undefined, "the pass's full run while a run since a commit runs"],
+    [deepPlan(SECURITY_SINCE, items), securityRunning({ kind: "full", from: null }), "a run since a commit while the full run runs"],
+    [deepPlan("Review: the changes since commit bbb2222, judged against the whole app.", items), undefined, "another pass's"],
+    [`# Security pass\n\n${items}`, undefined, "a plan with no Deep run line"],
+    [deepPlan(SECURITY_SINCE, items), { ...securityRunning(), step: null }, "between passes"],
+    [deepPlan(SECURITY_SINCE, items), securityRunning(undefined, { state: "finished" }), "a finished run"],
+    [deepPlan(SECURITY_SINCE, items), STATUS, "a step whose pass the status doesn't list"]
+  ]) assert.equal(await counted(text, status), "no count", why);
 });
 
 test("a Master pass page's data says when the ledger was last written; no ledger, or one that is a link, says nothing", async (t) => {

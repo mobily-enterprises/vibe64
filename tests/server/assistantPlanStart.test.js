@@ -200,6 +200,28 @@ test("a turn's tick that marks an item built on a plan nothing started is refuse
   assert.equal(await barLine(f), "Plan: working · 1 of 1 built, 0 proven");
 });
 
+// A pass the person started makes its plan to build it (Genesis's deep run and Master pass): its plan new is the start
+// plan start would record, so its first built tick is saved. Outside a pass, a new plan is still only ready.
+test("a plan a pass's turn makes with plan new is Building at once, so its first built tick saves; outside a pass it is refused", async t => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
+  await f.service.send("session-1", { messageId: "request-1", submissionKind: "send", genesisTask: "quality-pass",
+    message: "Quality pass the whole app." }, f.context);
+  const { plan, revisions } = await planCommands(f);
+  await plan({ operation: "new", text: notBuilt });
+  assert.equal(await runState(f), "working", "the pass's plan is Building");
+  assert.equal(f.state().planInvolved, true, "the request is the plan's, as plan start makes it");
+  await tick(plan, revisions);
+  assert.match((await readWorkPlan(f.context)).text, /- \[~\] Required-name validation/u, "the first built tick is saved");
+
+  const other = await fixture(t, { mode: "senior" }, { readyPlan: false });
+  await other.service.send("session-1", { messageId: "request-1", submissionKind: "send",
+    message: "Make a plan with one item." }, other.context);
+  const own = await planCommands(other);
+  await own.plan({ operation: "new", text: notBuilt });
+  assert.equal(await readPlanState(other.context), null, "outside a pass the new plan is only ready");
+  await assert.rejects(tick(own.plan, own.revisions), { code: "vibe64_work_plan_not_started" });
+});
+
 // 23 Dec 2026, the live proof's case 7c: asked only to add an item, a turn ticked another built; the plan stays ready.
 test("a turn asked only to change a ready plan can change it, but its tick that marks an item built is refused", async t => {
   const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
@@ -283,4 +305,38 @@ test("a plan the AI started is the chat's request's: Stop leaves it waiting for 
       assert.doesNotMatch(await barLine(f, false), /^Waiting for you: /u, ending);
     }
   }
+});
+
+// 23 Dec 2026, the plan's Review: a pass's plan new swallowed a refused automatic start, so the AI heard nothing until its
+// first built tick was refused for a plan nothing started. The refusal is logged and in the plan new's own answer.
+test("a pass's plan new whose automatic start is refused is logged and tells the AI at once", async t => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
+  await f.service.send("session-1", { messageId: "request-1", submissionKind: "send", genesisTask: "quality-pass",
+    message: "Quality pass the whole app." }, f.context);
+  const warned = [];
+  const logger = { debug() {}, info() {}, error() {}, warn: (fields, message) => warned.push({ fields, message }), child() { return this; } };
+  const refusal = Object.assign(new Error("The plan is paused: only the person's Resume turns it back on."), { code: "vibe64_assistant_plan_start_paused" });
+  const { plan } = await planCommands(f, { logger, startPlan: async () => { throw refusal; } });
+  const answer = await plan({ operation: "new", text: notBuilt });
+  assert.deepEqual(answer.planStartRefused, { code: "vibe64_assistant_plan_start_paused",
+    message: "Vibe64 could not start this pass's plan: The plan is paused: only the person's Resume turns it back on. " +
+      "Its built ticks are refused until it starts." });
+  assert.equal(warned.length, 1, "the refusal is logged");
+  assert.equal(warned[0].fields.code, "vibe64_assistant_plan_start_paused");
+  assert.equal(await readPlanState(f.context), null, "the plan stays ready");
+});
+
+// 23 Dec 2026, the plan's second review: the automatic start ran for any recorded pass request, also one that had ended
+// (stopped as the plan new ran).
+test("a pass's plan new after its request ended starts nothing and says nothing of a start", async t => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
+  await f.service.send("session-1", { messageId: "request-1", submissionKind: "send", genesisTask: "quality-pass",
+    message: "Quality pass the whole app." }, f.context);
+  f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), stopped: true });
+  let starts = 0;
+  const { plan } = await planCommands(f, { startPlan: async () => { starts += 1; return { started: true }; } });
+  const answer = await plan({ operation: "new", text: notBuilt });
+  assert.equal(starts, 0, "no automatic start for an ended request");
+  assert.equal(answer.planStartRefused, undefined);
+  assert.equal(await readPlanState(f.context), null, "the plan stays ready");
 });

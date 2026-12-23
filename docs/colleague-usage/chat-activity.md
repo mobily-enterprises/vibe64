@@ -102,6 +102,29 @@ then add a short follow-up reply after the answer; earlier replies stay visible.
 Temporary chats and an AI task's Chat say **Still working · waiting on background
 commands…**, without the number.
 
+If Main chat's Claude turn waits only on background tasks, and for 10 minutes
+nothing happened in the chat and no task started, ended, changed its status or
+reported progress, Vibe64 wakes the AI once with a note of its own (never your
+words): each task by id and description, how long it has been quiet, and its
+last output line. A background command's line comes from its own output; a
+helper agent's is the summary of its last progress. A task seen working whose
+progress carried no line says **none shown in its progress**, and one with
+nothing seen at all says **no output yet**. It asks whether each still works or
+waits on something that never started, to stop what can no longer finish, and,
+if it keeps waiting, to say for what and until when. A helper agent that is
+working reports progress, so it is normally not woken; a helper busy in one
+long step sends no progress meanwhile, so it can be. A background command
+reports no progress, so a long one can get this note, at most once a quiet
+stretch. The working line then reads **Still working · waiting on 1 background
+task, quiet for 12 min…**, and keeps saying so until the stretch ends. Anything
+the chat shows, from you or the AI, or a change in the tasks, starts a new
+quiet stretch; Vibe64's own note does not, and neither does the AI's reply to
+it, so a stretch gets one note at most. A message, or a task's progress, that
+arrives while the AI answers the note ends the wait instead: the turn is
+working, so nothing counts down meanwhile, and the next wait starts afresh when
+the turn goes back to waiting. This watches Claude's turns only; Codex and
+OpenCode turns get no such note.
+
 In Main, while the AI runs anything in the background, whether its answer is
 written or it still works, a running-person icon shows right of the tests icon
 (beside the plan line's buttons, or among the message box's icons), with the

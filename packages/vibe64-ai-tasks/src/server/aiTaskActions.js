@@ -1,5 +1,5 @@
 import { createSchema } from "@jskit-ai/kernel/shared/validators";
-import { PROJECT_OPERATION } from "@local/vibe64-core/server/actionContext";
+import { PROJECT_OPERATION, personTyped } from "@local/vibe64-core/server/actionContext";
 import { VIBE64_COMMAND, VIBE64_QUERY } from "@local/vibe64-core/shared/actionFields";
 import {
   aiTaskCheckInput,
@@ -121,7 +121,8 @@ function createAiTaskActions({ aiTasks }) {
       id: AI_TASK_ACTIONS.START,
       input: aiTaskStartInput,
       extensions: { ...extensions, assistant: TOOLS.start },
-      execute: input => aiTasks.start(input.sessionId, input)
+      // Whether the person's own press started it (personTyped): only the action context knows, never its input.
+      execute: (input, context) => aiTasks.start(input.sessionId, { ...input, byPerson: personTyped(context) })
     }),
     Object.freeze({
       ...VIBE64_COMMAND,

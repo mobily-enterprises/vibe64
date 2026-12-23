@@ -257,7 +257,9 @@ function resolveAssistantPurpose({
         };
       }
       const input = { actor, configuration, catalogs, connectionAccess, validateModels, practice };
-      const junior = resolveAssistantPurpose({ ...input, purpose: "junior", requirements, reviewEnabled: true });
+      // Auto picks only the model: Senior's review model is checked where a request's own turn needs it, never before
+      // Auto routes (the owner, 23 Dec 2026).
+      const junior = resolveAssistantPurpose({ ...input, purpose: "junior", requirements });
       const router = resolveAssistantPurpose({ ...input, purpose: "request_routing" });
       const unavailable = [junior, router].find((decision) => !decision.available);
       if (unavailable) return { ...result, reasonCode: unavailable.reasonCode, message: unavailable.message };

@@ -29,7 +29,7 @@ import {
 } from "@/lib/vibe64WelcomeName.js";
 import { useVibe64AgentTurnState } from "@/composables/useVibe64AgentTurnState.js";
 import { emptyConversationWelcomeText, useVibe64AutopilotChatPane } from "@/composables/useVibe64AutopilotChatPane.js";
-import { backgroundTaskCount } from "@/composables/useVibe64BackgroundItems.js";
+import { backgroundTaskCount, useVibe64QuietWaitMinutes } from "@/composables/useVibe64BackgroundItems.js";
 import { useVibe64MainChatDelivery } from "@/composables/useVibe64MainChatDelivery.js";
 import { useVibe64PreviewAttachmentState } from "@/composables/useVibe64PreviewAttachmentState.js";
 import { useVibe64SessionSaveWork } from "@/composables/useVibe64SessionSaveWork.js";
@@ -381,6 +381,7 @@ function useVibe64AutopilotView(props, emit, {
       (!assistantConnectionReady.value && !["failed", "restricted"].includes(composerConnectionStatus.value) && !sessionInteractionDisabled.value)
     )
   ));
+  const quietMinutes = useVibe64QuietWaitMinutes(() => activeAgentTurn.value);
   const thinkingLabel = computed(() => (
     (agentObservationLost.value && agentActive.value ? "Assistant stop not yet confirmed" : "") ||
     agentConnectionThinkingLabel({
@@ -389,7 +390,7 @@ function useVibe64AutopilotView(props, emit, {
     }) ||
     (agentActive.value && activeAgentTurn.value.phase === "compacting" ? "Compacting conversation context…" : "") ||
     (agentActive.value && activeAgentTurn.value.phase === "background" && !backgroundTasksAllEnded(activeAgentTurn.value)
-      ? backgroundTasksLabel(backgroundTaskCount(activeAgentTurn.value)) : "") ||
+      ? backgroundTasksLabel(backgroundTaskCount(activeAgentTurn.value), { quietMinutes: quietMinutes.value }) : "") ||
     (unref(props.conversationRuntime?.phase) === "compacting" ? "Summarising the assistant's memory before sending…" : "") ||
     (agentActive.value ? unref(assistantProgressLabel) : "") ||
     (agentActive.value ? "Assistant is working..." : "") ||

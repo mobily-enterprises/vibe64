@@ -276,6 +276,16 @@ test("without the ledger's steps the plan's bar leads; a catch-up round leads wi
   }
 });
 
+// The page sends a count only for the plan of the run going on now (passRunPage.js): without one the page says no count.
+test("without the plan's count the page has no count line", () => {
+  for (const fields of [{}, { passSteps: STEPS }, { passSteps: READING }]) {
+    const view = passRunView({ ...SPEED_RUNNING, ...fields });
+    assert.equal(JSON.stringify(view).includes("Plan:"), false, JSON.stringify(fields));
+    assert.equal("plan" in view.now, false);
+  }
+  assert.equal(JSON.stringify(passRunView(RECHECKING)).includes("Plan:"), false, "a catch-up round");
+});
+
 test("the page says when each source was last written: the plan, and the ledger", () => {
   const sources = (fields) => passRunView({ ...SPEED_RUNNING, ...fields }).sources;
   assert.equal(sources({ plan: PLAN, ledgerWrittenAt: "2026-12-22T18:34:00.000Z" }), "plan: 2026-12-23T08:31:00.000Z · ledger: written 2026-12-22T18:34:00.000Z");

@@ -332,3 +332,27 @@ test("A copied session's running task waits for a person, and an idle one stays 
   const waiting = taskIn("needs_you", { reason: "question", active: false });
   assert.deepEqual(prepareCopiedSessionConversation({ conversationId: "c", task: waiting }).task, waiting);
 });
+
+// The person's own press for the problem a task already works on (one Colleague or an automation may have opened).
+test("AI task machine: a press that gives nothing new leaves the task as it was, whatever objects carry it", () => {
+  const cause = { step: "build", text: "broke" };
+  const task = taskIn("working", { problem: { key: "k", summary: "s", details: "", facts: { cause, pressed: true } } });
+  const again = event("pressed", { id: "press-1", facts: { cause: { ...cause }, pressed: true }, context: task.turn.context });
+  assert.equal(advanceAiTask(task, again).task, task, "an equal cause is no change, and adds no log line");
+});
+
+test("AI task machine: a press on a task whose check refused it runs the check again, and the AI's reminder says it counts", () => {
+  const waiting = taskIn("needs_you", { reason: "check_stuck", active: false, message: "Nothing saved: not pressed." });
+  const { task, pending } = advanceAiTask(waiting, event("pressed", { id: "press-1", facts: { pressed: true }, context: "Context: pressed" }));
+  assert.equal(task.phase, "checking");
+  assert.deepEqual(pending, { effect: "check", id: "press-1", reviewedConflictId: "", retryAi: true });
+  assert.equal(task.problem.facts.pressed, true);
+  assert.equal(task.turn.context, "Context: pressed", "every later message carries what the press gave");
+
+  // A task waiting for its AI's answer, or one checked by the person, only takes what the press gave.
+  for (const other of [taskIn("needs_you", { reason: "question", active: false }), taskIn("needs_you", { reason: "check_stuck" }, "person")]) {
+    const after = advanceAiTask(other, event("pressed", { id: "press-2", facts: { pressed: true }, context: "Context: pressed" })).task;
+    assert.equal(after.phase, "needs_you");
+    assert.equal(after.problem.facts.pressed, true);
+  }
+});

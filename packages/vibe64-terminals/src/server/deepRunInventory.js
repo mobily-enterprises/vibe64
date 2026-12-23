@@ -2,7 +2,7 @@
 // shows in the session's source and in each connected copy (tracked, and untracked but not ignored), named from the
 // source's root (`../connected/<name>/<file>` for a copy), as Genesis sizes a deep run: without Genesis's own files,
 // lockfiles, links and binary files, which are not source an agent reads line by line, nor the files the project marks
-// generated in its `.gitattributes` (generatedFiles). A run since a commit covers the
+// generated or vendored in its `.gitattributes` (generatedOrVendoredFiles). A run since a commit covers the
 // changed lines with their context, as Genesis lists them: one `path:start-end` entry for each range; when Genesis says
 // the changes reach its share of the source (`fallback`), the run covers the whole app instead.
 import { lstat, readFile } from "node:fs/promises";
@@ -47,22 +47,24 @@ const nulList = (stdout) => stdout.split("\0").filter(Boolean);
 // Paths for one `git check-attr` call: a few hundred kilobytes of arguments at most, well within the system's limit.
 const ATTRIBUTE_BATCH = 2000;
 /**
- * The files of `files` the project marks generated, as GitHub reads its `.gitattributes`: linguist's own
- * `linguist-generated` attribute (`settled.js linguist-generated`), set or given any value but `false`, as linguist's
- * generated? reads it. `-linguist-generated`, `linguist-generated=false` and no mark leave a file in: Vibe64 never guesses
- * from a file's size or lines (22 Dec 2026). One `git check-attr` call reads them all, a batch at a time.
+ * The files of `files` the project marks generated or vendored, as GitHub reads its `.gitattributes`: linguist's own
+ * `linguist-generated` and `linguist-vendored` attributes (`settled.js linguist-generated`), either one set or given any
+ * value but `false`, as linguist's generated? and vendored? read them. `-linguist-generated`, `linguist-vendored=false`
+ * and no mark leave a file in: Vibe64 never guesses from a file's size, lines or folder (22 Dec 2026). One
+ * `git check-attr` call asks both attributes of them all, a batch at a time.
  * @param {string} root @param {string[]} files named from root @param {(root: string, args: string[]) => Promise<string>} git
  */
-async function generatedFiles(root, files, git) {
-  const generated = new Set();
+async function generatedOrVendoredFiles(root, files, git) {
+  const marked = new Set();
   for (let index = 0; index < files.length; index += ATTRIBUTE_BATCH) {
-    // `-z` answers path, attribute and value for each, every one ended by NUL.
-    const answer = (await git(root, ["check-attr", "-z", "linguist-generated", "--", ...files.slice(index, index + ATTRIBUTE_BATCH)])).split("\0");
+    const batch = files.slice(index, index + ATTRIBUTE_BATCH);
+    // `-z` answers path, attribute and value for each file and attribute, every one ended by NUL.
+    const answer = (await git(root, ["check-attr", "-z", "linguist-generated", "linguist-vendored", "--", ...batch])).split("\0");
     for (let at = 0; at + 2 < answer.length; at += 3) {
-      if (!["unspecified", "unset", "false"].includes(answer[at + 2])) generated.add(answer[at]);
+      if (!["unspecified", "unset", "false"].includes(answer[at + 2])) marked.add(answer[at]);
     }
   }
-  return generated;
+  return marked;
 }
 
 /** A changed range as an inventory names it. @param {string} file @param {{ start: number, end: number }} range */
@@ -97,8 +99,8 @@ async function deepRunInventory({ sourceRoot, connectedRoots = [], scope, leaveO
     if (typeof changes !== "function") throw new Error("A deep run since a commit reads Genesis's list of its changed ranges.");
     const listed = await changes();
     if (!listed.fallback) {
-      const generated = await generatedFiles(sourceRoot, listed.files.map((file) => file.path), git);
-      const inventory = listed.files.filter((file) => !left.has(file.path) && !generated.has(file.path))
+      const marked = await generatedOrVendoredFiles(sourceRoot, listed.files.map((file) => file.path), git);
+      const inventory = listed.files.filter((file) => !left.has(file.path) && !marked.has(file.path))
         .flatMap((file) => file.ranges.map((range) => rangeEntry(file.path, range)));
       return { inventory, fallback: false, share: listed.share };
     }
@@ -119,8 +121,8 @@ async function wholeInventory({ sourceRoot, connectedRoots, git }) {
     const gone = new Set(nulList(deleted));
     const prefix = root === sourceRoot ? "" : path.relative(sourceRoot, root).split(path.sep).join("/");
     const source = [...new Set(nulList(listed))].filter((file) => !gone.has(file) && sourcePath(file));
-    const generated = await generatedFiles(root, source, git);
-    const kept = await keepText(root, prefix, source.filter((file) => !generated.has(file)));
+    const marked = await generatedOrVendoredFiles(root, source, git);
+    const kept = await keepText(root, prefix, source.filter((file) => !marked.has(file)));
     for (const file of kept) files.push(file);
   }
   return files.sort();
