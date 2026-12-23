@@ -758,3 +758,27 @@ test("a plan read judges the session's own changes with one Git call of each kin
   assert.equal(calls.filter((call) => call.startsWith("hash-object")).length, 1);
   assert.equal(calls.filter((call) => call.startsWith("log")).length, 1);
 });
+
+// 23 Dec 2026, the same pass once its six commits were in: every plan read judged each of its 785 changed files at all
+// six earlier versions, read in full now or not, and took 5 s on the workspace (18-20 s in its editor). An earlier
+// version is asked only for a file not read in full now, so files read in full now cost no Git call at all.
+test("a plan read asks Git for no earlier version of a file that is read in full as it is now", async (t) => {
+  const generated = Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`src/server/generated/file${index}.js`, `export const n = ${index};\n`]));
+  const f = await fixture(t, { files: { ...FILES, ...generated }, committed: true });
+  const canonical = head(f);
+  await readServer(f);
+  for (const name of Object.keys(generated)) {
+    await f.read(name);
+    await writeFile(path.join(f.source, name), "export const fixed = true;\n");
+    await f.read(name);
+  }
+  await sendReview(f, canonical);
+  const calls = [];
+  const inner = f.sources.git;
+  f.sources.git = (root, args, options) => {
+    calls.push(args.filter((arg, index) => arg !== "-c" && args[index - 1] !== "-c").slice(0, 2).join(" "));
+    return inner(root, args, options);
+  };
+  assert.deepEqual(await serverMissing(f), []);
+  assert.deepEqual(calls.filter((call) => /^(cat-file|ls-tree|rev-parse)/u.test(call)), []);
+});

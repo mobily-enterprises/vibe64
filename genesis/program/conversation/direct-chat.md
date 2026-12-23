@@ -3065,8 +3065,12 @@ last. Each file comes with every read's evidence (engine, main or helper
 agent, transcript, time, range, the file's line count then, a hash of its
 lines) and whether it matches. A window (since a marker from `mark`, a time,
 or a turn or message, resolved from the session timeline) and `briefIncludes`
-narrow which reads count; `versions` (`{ at, files }` each) judges more files
-at more commits by the same reads in the same query. At a commit, the files
+narrow which reads count; `versions` (`{ at, files }` each) judges, by the
+same reads in the same query, where a file not received in full at the
+query's target was before, in order until one has it in full, so a commit no
+such file needs costs no Git call. A full commit id is used as it is, never
+resolved again; each distinct range of a file is hashed once a query; and the
+index is written back only when a refresh found something new. At a commit, the files
 reads reached are read at once, by one `git cat-file --batch` (`commitBlobs`,
 whose output must line up byte for byte, else each file is read on its own),
 never one Git call a file. It knows nothing of plans, passes or Genesis.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -388,4 +388,20 @@ test("the text says which commit it judged at, and names an engine it cannot mea
     "Vibe64 cannot measure what OpenCode reads: its reads are not counted.",
     "none     a.js  0 of 2 lines"
   ].join("\n"));
+});
+
+// 23 Dec 2026: every query wrote a busy session's 18 MB index back, whether it had found anything or not.
+test("a query that finds nothing new leaves the index as it was; a new read writes it", async (t) => {
+  const f = await fixture(t);
+  await f.read("src/a.js");
+  await f.coverage.read({ files: ["src/a.js"] });
+  const index = path.join(f.root, "state", "index.json");
+  const written = (await stat(index)).mtimeMs;
+  const text = await readFile(index, "utf8");
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(byPath(await f.coverage.read({ files: ["src/a.js"] }))["src/a.js"].status, "full");
+  assert.equal((await stat(index)).mtimeMs, written);
+  await f.read("src/c.js");
+  assert.equal(byPath(await f.coverage.read({ files: ["src/c.js"] }))["src/c.js"].status, "full");
+  assert.notEqual(await readFile(index, "utf8"), text);
 });

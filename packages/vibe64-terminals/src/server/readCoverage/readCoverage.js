@@ -33,6 +33,7 @@ const READS_SHOWN = 50;
 const BRIEF_CHARACTERS = 64 * 1024;
 
 const indexQueue = createKeyedQueue();
+const COMMIT_ID = /^[a-f0-9]{40,64}$/u;
 
 const coverageError = usageError;
 // 1 until 12 Dec 2026, when helper agents' Read results, which version 1 never found, began to count: a version 1 index
@@ -48,6 +49,14 @@ async function readIndex(directory) {
 async function writeIndex(directory, index) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await writeFileAtomic(path.join(directory, INDEX_NAME), JSON.stringify(index), { fileMode: 0o600 });
+}
+
+/** Everything a refresh moves: each transcript's place, kind and brief, the read log's place, and the reads. */
+function indexCursors(index) {
+  const transcripts = Object.entries(index.transcripts)
+    .map(([file, state]) => `${file}\0${state.offset}\0${state.ino}\0${state.kind}\0${state.brief !== undefined}`);
+  return [...transcripts, `${index.hooks?.offset}\0${index.hooks?.ino}`, index.reads.length,
+    Object.keys(index.hookBriefs || {}).length].join("\n");
 }
 
 /** A marker: where each transcript ends, as the index has read it. */
@@ -101,9 +110,14 @@ async function queryTarget(sourceRoot, at, git) {
   }
   const unknown = () => coverageError(`${at} is no commit of this session's source.`, "vibe64_read_coverage_commit_unknown");
   if (typeof at !== "string" || at.startsWith("-")) throw unknown();
-  const commit = (await git(sourceRoot, ["rev-parse", "--verify", "--quiet", `${at}^{commit}`]).catch(() => "")).trim();
-  if (!/^[a-f0-9]{40,64}$/u.test(commit)) throw unknown();
-  const tree = new Set((await git(sourceRoot, ["ls-tree", "-r", "-z", "--name-only", commit])).split("\0").filter(Boolean));
+  // A full commit id needs no Git call to name it; any other name (HEAD, a short id) is resolved first.
+  const commit = COMMIT_ID.test(at)
+    ? at
+    : (await git(sourceRoot, ["rev-parse", "--verify", "--quiet", `${at}^{commit}`]).catch(() => "")).trim();
+  if (!COMMIT_ID.test(commit)) throw unknown();
+  const listed = await git(sourceRoot, ["ls-tree", "-r", "-z", "--name-only", commit]).catch(() => null);
+  if (listed === null) throw unknown();
+  const tree = new Set(listed.split("\0").filter(Boolean));
   const loaded = new Map();
   return {
     at: { commit },
@@ -183,6 +197,13 @@ async function fileCoverage(target, name, reads) {
     return { path: name, exists: target.has(name), lines: null, status: "none", linesReceived: 0, linesRead: [], staleReads: 0, reads: [] };
   }
   const lines = await target.lines(name);
+  // Reads of the same range (a hook's and its transcript's record of one read) hash its lines once.
+  const hashes = new Map();
+  const hashOf = (start, end) => {
+    const key = `${start}:${end}`;
+    if (!hashes.has(key)) hashes.set(key, rangeHash(lines, start, end));
+    return hashes.get(key);
+  };
   const evidence = reads.map((read) => ({
     engine: read.engine,
     agent: read.agent,
@@ -193,7 +214,7 @@ async function fileCoverage(target, name, reads) {
     total: read.total,
     hash: read.hash,
     matches: Boolean(lines) && read.total === lines.length && read.end <= lines.length &&
-      rangeHash(lines, read.start, read.end) === read.hash
+      hashOf(read.start, read.end) === read.hash
   }));
   const received = new Set();
   for (const read of evidence) if (read.matches) for (let line = read.start; line <= read.end; line += 1) received.add(line);
@@ -225,6 +246,7 @@ function createReadCoverage({ sourceRoot, transcripts, stateDirectory, resolveTu
   async function refresh() {
     const listing = await transcripts();
     const index = await readIndex(stateDirectory);
+    const before = indexCursors(index);
     const kinds = [...listing.main.map((file) => [file, "main"]), ...listing.helpers.map((file) => [file, "helper"])];
     for (const [file, kind] of kinds) {
       const state = index.transcripts[file] ||= { offset: 0, ino: null };
@@ -236,7 +258,8 @@ function createReadCoverage({ sourceRoot, transcripts, stateDirectory, resolveTu
     }
     await scanHooks(index);
     if (index.reads.length > INDEX_READS) index.reads.splice(0, index.reads.length - INDEX_READS);
-    await writeIndex(stateDirectory, index);
+    // Written only when something is new: a query that finds nothing leaves the index as it was.
+    if (indexCursors(index) !== before) await writeIndex(stateDirectory, index);
     return { index, listing };
   }
 
@@ -290,8 +313,9 @@ function createReadCoverage({ sourceRoot, transcripts, stateDirectory, resolveTu
   /**
    * @param {{ files: string[], at?: string, since?: { marker: string } | { time: string } | { turn: string },
    *   agents?: { briefIncludes?: string }, versions?: { at: string, files: string[] }[] }} query at: a commit of the
-   *   session's source; the working tree without one. versions: more files judged at more commits by the same reads,
-   *   returned as `versions`, each file read there once
+   *   session's source; the working tree without one. versions: where a file of the query that is not received in full
+   *   there was before, judged by the same reads, in order until one has it in full; returned as `versions`, each file
+   *   read there once, and a commit no such file needs costs nothing
    */
   function read({ files, at, since = null, agents = {}, versions = [] }) {
     return indexQueue.run(stateDirectory, async () => {
@@ -319,12 +343,16 @@ function createReadCoverage({ sourceRoot, transcripts, stateDirectory, resolveTu
       const names = await queryFiles(target, files);
       await target.load(names.filter((name) => byFile.has(name)));
       const covered = await Promise.all(names.map((name) => fileCoverage(target, name, byFile.get(name) || [])));
+      const unread = new Set(covered.filter((file) => file.exists && file.status !== "full").map((file) => file.path));
       const judged = [];
       for (const version of versions) {
+        const asked = version.files.filter((name) => unread.has(name) && byFile.has(name));
+        if (!asked.length) continue;
         const there = await queryTarget(sourceRoot, version.at, git);
-        const asked = version.files.filter((name) => byFile.has(name));
         await there.load(asked);
-        judged.push({ at: there.at, files: await Promise.all(asked.map((name) => fileCoverage(there, name, byFile.get(name)))) });
+        const found = await Promise.all(asked.map((name) => fileCoverage(there, name, byFile.get(name))));
+        for (const file of found) if (file.status === "full") unread.delete(file.path);
+        judged.push({ at: there.at, files: found });
       }
       const count = (status) => covered.filter((file) => file.status === status).length;
       return {
