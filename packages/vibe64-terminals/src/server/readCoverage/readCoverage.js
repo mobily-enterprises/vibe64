@@ -216,8 +216,9 @@ async function queryTarget(sourceRoot, at, git, readSourceFile) {
 
 /**
  * Files' lines at a commit from one `git cat-file --batch`: each object's header (`<id> blob <size>`), its bytes and a
- * newline. Git's output comes back as UTF-8 text, read again as bytes; when they don't line up (a file that is no UTF-8)
- * none is kept, and each file is read on its own.
+ * newline. Git's output comes back as UTF-8 text, read again as bytes; a file whose bytes don't line up (one that is no
+ * UTF-8) is left out, read on its own, and the next object is found by its header. 23 Dec 2026, hot patch 3: one such
+ * file left every file of its batch to be read on its own, a Git process each, at each earlier version a count asked.
  * @returns {Promise<Map<string, string[]>>}
  */
 async function commitBlobs(git, sourceRoot, commit, names) {
@@ -226,18 +227,30 @@ async function commitBlobs(git, sourceRoot, commit, names) {
   const output = await git(sourceRoot, ["cat-file", "--batch"], { input: asked.map((name) => `${commit}:${name}\n`).join("") })
     .catch(() => "");
   const bytes = Buffer.from(output, "utf8");
+  // The same bytes one character each, for finding the next header.
+  const text = bytes.toString("latin1");
+  const nextHeader = /\n[a-f0-9]{40,64} blob \d+\n/gu;
   const found = new Map();
   let offset = 0;
   for (const name of asked) {
+    if (offset >= bytes.length) break;
     const end = bytes.indexOf(10, offset);
     const header = end < 0 ? null : /^[a-f0-9]{40,64} blob (\d+)$/u.exec(bytes.subarray(offset, end).toString("utf8"));
+    if (!header) break;
     const start = end + 1;
-    const size = header ? Number(header[1]) : -1;
-    if (!header || bytes[start + size] !== 10) return new Map();
-    found.set(name, fileLines(bytes.subarray(start, start + size).toString("utf8")));
-    offset = start + size + 1;
+    const size = Number(header[1]);
+    if (bytes[start + size] === 10 && (start + size + 1 === bytes.length || /^[a-f0-9]{40,64} blob \d+\n/u.test(text.slice(start + size + 1, start + size + 90)))) {
+      found.set(name, fileLines(bytes.subarray(start, start + size).toString("utf8")));
+      offset = start + size + 1;
+      continue;
+    }
+    // This file's bytes don't line up: the next header is the next file's.
+    nextHeader.lastIndex = start;
+    const next = nextHeader.exec(text);
+    if (!next) break;
+    offset = next.index + 1;
   }
-  return offset === bytes.length ? found : new Map();
+  return found;
 }
 
 /**

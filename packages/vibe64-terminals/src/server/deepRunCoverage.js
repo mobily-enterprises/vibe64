@@ -538,72 +538,178 @@ async function statLine(root, name) {
 /**
  * What a deep run's kept counts are worked out from, read with no file hashed, no coverage index parsed and one Git
  * call: the source's HEAD (`head`); each of the run's files' stat (`files`, which an edit, a new file or a removal
- * moves); the session's own changes as its record names them (`own`: the plan's Review and Deslop snapshot and the
- * canonical history, `reviewKey`, where they start, the run's `ownChangesFrom`, and the commits Save recorded as the
- * session's, `savedCommits`); and where the coverage's reads stand (`generation`: one stat a transcript). null where it
- * can't be known: a caller whose own changes have no key, a coverage with no generation. 23 Dec 2026: the key was a
- * `git status` of the whole source, which hashes each changed file again (2.5 to 5 s with ~1,300 changed files), and
- * moved at any edit anywhere, so every part was worked out again.
+ * moves); the session's own changes as its record names them (`own`: what they are judged through, `reviewKey`, the
+ * plan's Review and Deslop snapshot and the canonical history; where they start, the run's `ownChangesFrom`; and the
+ * commits Save recorded as the session's, `savedCommits`); and where the coverage's reads stand (`generation`: one stat
+ * a transcript). null where it can't be known: a caller whose own changes have no key, a coverage with no generation.
+ * 23 Dec 2026: the key was a `git status` of the whole source, which hashes each changed file again (2.5 to 5 s with
+ * ~1,300 changed files), and moved at any edit anywhere, so every part was worked out again.
  * @param {DeepRunSources} sources
  * @param {{ generation?: Function }} coverage
  * @param {object} record the run's record
  * @param {string[]} paths the run's files (partPaths)
- * @returns {Promise<{ head: string, own: string, generation: string, files: Record<string, string> } | null>}
+ * @returns {Promise<{ head: string, own: { key: string, from: string, saved: string[] }, generation: string,
+ *   files: Record<string, string> } | null>}
  */
 async function sourceState(sources, coverage, record, paths) {
   if ((sources.reviewed && !sources.reviewKey) || !coverage.generation) return null;
   const git = sources.git || sourceGit;
   const head = (await git(sources.sourceRoot, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).catch(() => "")).trim();
-  const saved = sources.savedCommits ? await sources.savedCommits() : [];
-  const own = sha256Hex(["vibe64-deep-run-own-v1", sources.reviewKey ? await sources.reviewKey() : "", record.ownChangesFrom || "",
-    saved.join(",")].join("\0"));
+  const saved = sources.savedCommits ? [...await sources.savedCommits()].sort() : [];
+  const own = { key: String(sources.reviewKey ? await sources.reviewKey() : ""), from: String(record.ownChangesFrom || ""), saved };
   const stats = await Promise.all(paths.map((name) => statLine(sources.sourceRoot, name)));
   const generation = sha256Hex(await coverage.generation());
   return { head, own, generation, files: Object.fromEntries(paths.map((name, index) => [name, stats[index]])) };
 }
 
+/** Whether two own changes (sourceState's `own`) are the same. */
+const sameOwn = (a, b) => a?.key === b?.key && a?.from === b?.from && JSON.stringify(a?.saved) === JSON.stringify(b?.saved);
+
 /** Whether nothing a record's kept counts were worked out from moved: every part's counts hold as they are. */
 function holdsWhole(counts, state) {
   const names = Object.keys(state.files);
-  return counts?.v === COUNTS_VERSION && counts.head === state.head && counts.own === state.own &&
+  return counts?.v === COUNTS_VERSION && counts.head === state.head && sameOwn(counts.own, state.own) &&
     counts.generation === state.generation && Object.keys(counts.files || {}).length === names.length &&
-    names.every((name) => counts.files[name] === state.files[name]);
+    names.every((name) => counts.files[name] === state.files[name]) && !counts.parts?.some((part) => part.stale);
+}
+
+/** The NUL-separated names a Git command lists, or null when it fails. */
+const listedNames = (git, root, args) => git(root, args).then((out) => out.split("\0").filter(Boolean), () => null);
+
+/**
+ * The files whose counts a move of HEAD (`from` to `to`) can change, or null when that can't be told. A file the commits
+ * between changed is one, unless HEAD only went forward through commits of the session's own that changed it once, to
+ * what the working tree still holds: the counts judge such a file as they did before the commit, the same change now
+ * committed rather than not (ownChangeVersions: the commit's parent, as the working tree's change had HEAD). A merge's
+ * files, a file changed twice, one still changed after the commit, and every file when HEAD went anywhere but forward
+ * are worked out again. 23 Dec 2026, hot patch 3 under a Master pass's load: a commit of the working tree's ~1,300
+ * changes listed files in every part, and plan reads counted every part again, 78 s.
+ * @param {(root: string, args: string[]) => Promise<string>} git
+ * @param {string} root
+ * @param {Set<string>} paths the run's files
+ * @returns {Promise<Set<string> | null>}
+ */
+async function filesHeadMoved(git, root, from, to, paths) {
+  const forward = await git(root, ["merge-base", "--is-ancestor", from, to]).then(() => true, () => false);
+  if (!forward) {
+    const changed = await listedNames(git, root, ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", from, to, "--"]);
+    return changed && new Set(changed.filter((name) => paths.has(name)));
+  }
+  // Each commit HEAD went forward through, with each file it changed against its first parent.
+  const log = await git(root, ["-c", "core.quotePath=false", "log", "--first-parent", "--diff-merges=first-parent", "--raw",
+    "--no-abbrev", "--no-renames", "--format=%x01%P", to, `^${from}`, "--"]).catch(() => null);
+  if (log === null) return null;
+  const changes = new Map();
+  let merge = false;
+  for (const line of log.split("\n")) {
+    if (line.startsWith("\u0001")) merge = line.slice(1).trim().split(" ").length > 1;
+    else if (line.startsWith(":") && line.includes("\t")) {
+      const name = line.slice(line.indexOf("\t") + 1);
+      if (paths.has(name)) changes.set(name, merge ? Infinity : (changes.get(name) || 0) + 1);
+    }
+  }
+  const moved = new Set(changes.keys());
+  const once = [...moved].filter((name) => changes.get(name) === 1);
+  // Which of them the working tree still changes from the new HEAD: after a commit Git's index has their stat, so this
+  // hashes none of them again.
+  const still = new Set();
+  for (let start = 0; start < once.length; start += PATHS_PER_CALL) {
+    const listed = await listedNames(git, root, ["--literal-pathspecs", "-c", "core.quotePath=false", "diff", "--name-only", "-z",
+      "--no-renames", to, "--", ...once.slice(start, start + PATHS_PER_CALL)]);
+    if (listed === null) return moved;
+    for (const name of listed) still.add(name);
+  }
+  for (const name of once) if (!still.has(name)) moved.delete(name);
+  return moved;
+}
+
+/**
+ * The files whose counts a move of the session's own changes can change (sourceState's `own`), or null when every file's
+ * can. A Save or an Update moves the canonical history (reviewKey's second field, afterPlanBase's planReviewKey), and a
+ * Save records commits as the session's: a commit's files move only where that turns it from the session's own to from
+ * outside or back (outsideCommits: on the canonical history since the run started and no Save of the session's), so a
+ * Save of the session's own commits moves none. A new Review and Deslop snapshot, or the run's own changes starting
+ * elsewhere, is null.
+ */
+async function filesOwnMoved(git, root, before, now) {
+  if (typeof before?.key !== "string" || before.from !== now.from) return null;
+  const [review, canonical] = before.key.split("\0");
+  const [reviewNow, canonicalNow] = now.key.split("\0");
+  if (review !== reviewNow) return null;
+  const savedBefore = new Set(Array.isArray(before.saved) ? before.saved : []);
+  const savedNow = new Set(now.saved);
+  const moved = new Set();
+  // The commits whose side the canonical history's move already judged.
+  const judged = new Set();
+  // Each listed commit's files, where `turned(id)` says its side changed.
+  const touched = async (args, turned) => {
+    const log = await git(root, ["-c", "core.quotePath=false", "log", "--format=%x01%H", "--name-only", "--no-renames",
+      "--diff-merges=first-parent", ...args, "--"]).catch(() => null);
+    if (log === null) return false;
+    let counts = false;
+    for (const line of log.split("\n")) {
+      if (line.startsWith("\u0001")) {
+        const id = line.slice(1).trim();
+        judged.add(id);
+        counts = turned(id);
+      }
+      else if (counts && line) moved.add(line);
+    }
+    return true;
+  };
+  if (canonical !== canonicalNow) {
+    if (!COMMIT_ID.test(String(canonical)) || !COMMIT_ID.test(String(canonicalNow))) return null;
+    // Now on the canonical history: from outside unless saved. No longer on it: the session's own again.
+    if (!await touched([canonicalNow, `^${canonical}`], (id) => !savedNow.has(id))) return null;
+    if (!await touched([canonical, `^${canonicalNow}`], (id) => !savedBefore.has(id))) return null;
+  }
+  const turned = [...[...savedNow].filter((id) => !savedBefore.has(id)), ...[...savedBefore].filter((id) => !savedNow.has(id))]
+    .filter((id) => COMMIT_ID.test(id) && !judged.has(id));
+  if (turned.length && !await touched(["--no-walk", ...turned], () => true)) return null;
+  return moved;
 }
 
 /**
  * The parts whose kept counts still hold, by their files (acceptanceKey), and the reads (a readsStamp) they hold for. A
- * part is worked out again only when one of its files moved: its stat changed (an edit, a new file, a removal), a commit
- * since the counts changed it (Git's diff between the two HEADs, one call), or reads came in for it (readsSince). Every
- * part is, with the reads taken before its counts are worked out (so the reads they keep for are never later than those
- * they saw), when the session's own changes moved (the Review and Deslop's snapshot was recorded, a Save or an Update),
- * the counts are an earlier release's, or the reads since can't be told. 23 Dec 2026: a Master pass of 150 parts over a
- * working tree with ~1,300 changed files worked every part out again at each plan read and tick, any edit anywhere
- * moving the key, 6 to 13 s of counts each.
+ * part is worked out again only when one of its files moved: its stat changed (an edit, a new file, a removal), a move
+ * of HEAD since the counts can change it (filesHeadMoved), a Save or an Update changed which commits are the session's
+ * own for it (filesOwnMoved), or reads came in for it (readsSince); or when the record keeps its counts as stale (a
+ * tick moved past them without working them out). Every part is, with the reads taken before its counts are worked out
+ * (so the reads they keep for are never later than those they saw), only when no kept count can hold (`again`, its
+ * reason): a new Review and Deslop snapshot (`own`), counts of an earlier release (`version`), or reads since that
+ * can't be told (`reads`: the index dropped its oldest, a brief from the read log or an engine Vibe64 can't measure
+ * changed). 23 Dec 2026: a Master pass of 150 parts over a working tree with ~1,300 changed files worked every part out
+ * again at each plan read and tick, any edit anywhere moving the key, 6 to 13 s of counts each.
  * @param {{ parts: object[] }} plan
  * @param {Map<object, string[]>} files each part's files (partFiles)
  * @param {object} record the run's record
  * @param {Awaited<ReturnType<typeof sourceState>>} state
  * @param {{ readsSince?: Function, readsStamp?: Function }} coverage
  * @param {DeepRunSources} sources
- * @returns {Promise<{ kept: Map<string, object>, reads: string | null, again?: true }>} again: no kept counts could hold
+ * @returns {Promise<{ kept: Map<string, object>, reads: string | null, again?: string, moved: number }>}
  */
 async function keptParts(plan, files, record, state, coverage, sources) {
-  if (!state) return { kept: new Map(), reads: null };
+  if (!state) return { kept: new Map(), reads: null, moved: 0 };
   const counts = record.counts;
-  const again = async () => ({ kept: new Map(), reads: coverage.readsStamp ? await coverage.readsStamp() : null, again: true });
-  if (counts?.v !== COUNTS_VERSION || !Array.isArray(counts.parts) || counts.own !== state.own || !counts.reads) return again();
+  const git = sources.git || sourceGit;
+  const again = async (why) => ({ kept: new Map(), reads: coverage.readsStamp ? await coverage.readsStamp() : null, again: why, moved: 0 });
+  if (counts?.v !== COUNTS_VERSION || !Array.isArray(counts.parts) || !counts.reads) return again("version");
   const moved = new Set(Object.keys(state.files).filter((name) => counts.files?.[name] !== state.files[name]));
+  if (!sameOwn(counts.own, state.own)) {
+    const own = await filesOwnMoved(git, sources.sourceRoot, counts.own, state.own);
+    if (!own) return again("own");
+    for (const name of own) moved.add(name);
+  }
   if (counts.head !== state.head) {
-    if (!COMMIT_ID.test(String(counts.head || "")) || !COMMIT_ID.test(state.head)) return again();
-    const changed = await (sources.git || sourceGit)(sources.sourceRoot,
-      ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", counts.head, state.head, "--"]).catch(() => null);
-    if (changed === null) return again();
-    for (const name of changed.split("\0")) if (name) moved.add(name);
+    if (!COMMIT_ID.test(String(counts.head || "")) || !COMMIT_ID.test(state.head)) return again("head");
+    const changed = await filesHeadMoved(git, sources.sourceRoot, counts.head, state.head, new Set(Object.keys(state.files)));
+    if (changed === null) return again("head");
+    for (const name of changed) moved.add(name);
   }
   let reads = counts.reads;
   if (counts.generation !== state.generation) {
     const since = coverage.readsSince ? await coverage.readsSince(counts.reads) : null;
-    if (!since) return again();
+    if (!since) return again("reads");
     for (const name of since.files) moved.add(name);
     reads = since.reads;
   }
@@ -612,9 +718,11 @@ async function keptParts(plan, files, record, state, coverage, sources) {
   for (const part of plan.parts) {
     const list = files.get(part);
     const key = acceptanceKey(list);
-    if (all.has(key) && !list.some((entry) => moved.has(parseRangeEntry(entry)?.path ?? entry))) kept.set(key, all.get(key));
+    if (all.has(key) && !all.get(key).stale && !list.some((entry) => moved.has(parseRangeEntry(entry)?.path ?? entry))) {
+      kept.set(key, all.get(key));
+    }
   }
-  return { kept, reads };
+  return { kept, reads, moved: moved.size };
 }
 
 /** A kept part's counts, under the part as the plan names it now, with the person's acceptance as the record has it. */
@@ -805,12 +913,21 @@ async function gateDeepRunChange({ operation, current, nextText, directory, sour
     : await stages.time("deepRunKey", () => sourceState(sources, coverage, record, partPaths(next, files)));
   const held = state ? await stages.time("coverageIndex", () => keptParts(next, files, record, state, coverage, sources)) : { kept: new Map(), reads: null };
   const { kept } = held;
-  const asked = next.parts.filter((part) => risesNow(part) || !kept.has(acceptanceKey(files.get(part))));
+  // A tick judges the parts it raises, and works out a part with no counts kept at all (a new run's first counts); a
+  // part whose kept counts moved is left to the next view, kept as stale (23 Dec 2026, hot patch 3 under a Master pass's
+  // load: a tick worked out every part the helpers' edits, reads and commits had moved).
+  const keptBefore = new Map((Array.isArray(record.counts?.parts) ? record.counts.parts : []).map((part) => [part.key, part]));
+  const asked = next.parts.filter((part) => operation === "complete" || risesNow(part) ||
+    !kept.has(acceptanceKey(files.get(part))) && !keptBefore.has(acceptanceKey(files.get(part))));
+  stages.note?.("deepRunCounts", countsNote(held, asked, next.parts.length));
   // Completing it as its Review and Deslop does: the snapshot taken again, so the review's own edits count.
   const retaken = operation === "complete" && asked.length > 0 && sources.reviewedNow ? await ownChangesOf(sources.reviewedNow) : null;
   const { parts: worked, covered } = await askedCounts(next, asked, files, record, coverage, sources, retaken, stages);
   const byPart = new Map(asked.map((part, index) => [part, worked[index]]));
-  const counts = next.parts.map((part) => byPart.get(part) || keptAs(part, kept.get(acceptanceKey(files.get(part))), record));
+  const counts = next.parts.map((part) => {
+    const key = acceptanceKey(files.get(part));
+    return byPart.get(part) || keptAs(part, kept.get(key) || { ...keptBefore.get(key), stale: true }, record);
+  });
   const rising = counts.filter((part, index) => risesNow(next.parts[index]));
   const refused = (operation === "complete" ? counts : rising).filter((part) => part.missing && !part.accepted);
   if (refused.length) throw unreadRefusal(refused, covered);
@@ -820,25 +937,31 @@ async function gateDeepRunChange({ operation, current, nextText, directory, sour
   return record;
 }
 
-// How long a view waits for a count of every part before it answers with the last counts kept, refreshing: a plan
-// command over 2 s is a slow one (agentSessionCommand.js loggedPlanCommand).
+/**
+ * What a command's count works out, for its slow log line (planCommandStages.js `note`): the parts it asks and of how
+ * many, the files that moved since the kept counts, and why every part is worked out again, where it is (keptParts).
+ */
+const countsNote = (held, asked, of) => ({ parts: asked.length, of, moved: held.moved ?? 0, ...(held.again ? { again: held.again } : {}) });
+
+// How long a view waits for a count before it answers with the last counts kept, refreshing: a plan command over 2 s is
+// a slow one (agentSessionCommand.js loggedPlanCommand).
 const REFRESHING_AFTER_MS = 2_000;
 
 /**
- * A count of every part (`count`, timed as one `counts` stage), or, once it took REFRESHING_AFTER_MS, `answer()` and
- * then the count, untimed: what it does after the answer is no longer the command's.
+ * A count (`count`, timed as one `counts` stage), or, once it took `afterMs` (REFRESHING_AFTER_MS), `answer()` and then
+ * the count, untimed: what it does after the answer is no longer the command's.
  * @template T
  * @param {() => Promise<T>} count
  * @param {typeof NO_STAGES} stages
  * @param {() => void} answer
  * @returns {Promise<T>}
  */
-async function countOrAnswer(count, stages, answer) {
+async function countOrAnswer(count, stages, answer, afterMs = REFRESHING_AFTER_MS) {
   const counting = count();
   const late = Symbol("the count took longer");
   let timer;
   const waited = new Promise((resolve) => {
-    timer = setTimeout(() => resolve(late), REFRESHING_AFTER_MS);
+    timer = setTimeout(() => resolve(late), afterMs);
   });
   const first = await stages.time("counts", () => Promise.race([counting, waited])).finally(() => clearTimeout(timer));
   if (first !== late) return first;
@@ -850,18 +973,20 @@ async function countOrAnswer(count, stages, answer) {
  * The deep run's counts for the plan view and the agent's read, after reading the transcripts; null for a plan that is
  * no deep run. Counts are kept in the record with what they were worked out from (sourceState, and the plan's text):
  * while nothing of it moved they are returned with no coverage query, and otherwise only the parts whose files moved
- * are worked out again (keptParts); the record is written only when it changed. Where every part is worked out again
- * because no kept count can hold (the session's own changes moved, an earlier release's record), a caller that gives
- * `early` has it called, once the count took REFRESHING_AFTER_MS, with the counts the record last kept, marked
+ * are worked out again (keptParts); the record is written only when it changed. A caller that gives `early` has it
+ * called, once any count took REFRESHING_AFTER_MS and the record keeps counts for every part, with those counts, marked
  * `refreshing`, while the count goes on: no reader waits on it (23 Dec 2026: after an editor restart, a 152-part run's
- * first plan read counted for 94 s, and the reads that joined it waited 40 to 55 s).
+ * first plan read counted for 94 s, and the reads that joined it waited 40 to 55 s; under a Master pass's load, after
+ * hot patch 3, a count of the parts a commit and reads moved took 78 s, and joined reads waited 25 to 70 s).
  * @param {{ text: string }} current
  * @param {string} directory
  * @param {() => Promise<DeepRunSources>} loadSources
- * @param {{ save?: Function, stages?: typeof NO_STAGES, early?: (status: object) => void }} [options] early: given the
- *   last counts once, as the answer to show now; the count's own stages are no longer timed after it
+ * @param {{ save?: Function, stages?: typeof NO_STAGES, early?: (status: object) => void, refreshAfterMs?: number }}
+ *   [options] early: given the last counts once, as the answer to show now; the count's own stages are no longer timed
+ *   after it. refreshAfterMs: how long a count runs before that (REFRESHING_AFTER_MS)
  */
-async function deepRunStatus(current, directory, loadSources, { save = (write) => write(), stages = NO_STAGES, early = null } = {}) {
+async function deepRunStatus(current, directory, loadSources, { save = (write) => write(), stages = NO_STAGES, early = null,
+  refreshAfterMs = REFRESHING_AFTER_MS } = {}) {
   const plan = parseDeepRunPlan(current.text);
   if (!plan.request || !plan.scope) return null;
   const sources = await stages.time("deepRunSources", loadSources);
@@ -909,11 +1034,15 @@ async function deepRunStatus(current, directory, loadSources, { save = (write) =
   // Only the parts whose kept counts no longer hold are worked out again (keptParts).
   const held = await stages.time("coverageIndex", () => keptParts(plan, files, record, state, coverage, sources));
   const asked = plan.parts.filter((part) => !held.kept.has(acceptanceKey(files.get(part))));
-  const last = early && held.again && asked.length ? lastCounts(plan, files, record) : null;
+  stages.note?.("deepRunCounts", countsNote(held, asked, plan.parts.length));
+  // Any count that takes REFRESHING_AFTER_MS answers with the last counts while it goes on, whatever moved its parts
+  // (23 Dec 2026, hot patch 3 under a Master pass's load: a count of the parts a commit and the helpers' reads moved
+  // took 78 s, and the plan reads that joined it waited 25 to 70 s, as only a count of every part answered early).
+  const last = early && asked.length ? lastCounts(plan, files, record) : null;
   let worked;
   try {
     worked = last ? await countOrAnswer(() => askedCounts(plan, asked, files, record, coverage, sources, null, NO_STAGES), stages,
-      () => early(status(last, { refreshing: true })))
+      () => early(status(last, { refreshing: true })), refreshAfterMs)
       : await askedCounts(plan, asked, files, record, coverage, sources, null, stages);
   } catch (error) {
     if (error?.code !== SNAPSHOT_UNAVAILABLE) throw error;

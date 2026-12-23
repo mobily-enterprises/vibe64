@@ -7,12 +7,15 @@
 /** Times nothing: a caller with no command to log. */
 const NO_STAGES = Object.freeze({
   time: (_name, operation) => operation(),
-  add: () => {}
+  add: () => {},
+  note: () => {}
 });
 
 /** @param {() => number} now the command's clock, in milliseconds */
 function createPlanStages(now) {
   const spent = {};
+  // What the command's stages found, by name, the last of each: a deep run's count's parts and why (`deepRunCounts`).
+  const notes = {};
   // The stages running, innermost last, each from when its clock last started.
   const running = [];
   const add = (name, ms) => {
@@ -44,7 +47,14 @@ function createPlanStages(now) {
     /** Time spent before any stage was timed, under a name of its own. */
     add,
     /** @returns {Record<string, number>} */
-    spent: () => ({ ...spent })
+    spent: () => ({ ...spent }),
+    /** Records what a stage found, for the slow log line beside the stages (23 Dec 2026: the stages said a count took
+     * 78 s, never how many parts it counted or why). */
+    note: (name, value) => {
+      notes[name] = value;
+    },
+    /** @returns {Record<string, unknown>} */
+    notes: () => ({ ...notes })
   };
 }
 

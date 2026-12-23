@@ -187,6 +187,11 @@ async function deepRunAtSize(t, { root, parts, dirtyPerPart }) {
     },
     /** The session edits a file of a part (a file already changed, or one that was not). */
     edit: (part, index) => writeFile(path.join(source, fileName(part, index)), fileText(part, index, `export const edited = ${Date.now()};\n`)),
+    /** The session commits its whole working tree, as a pass commits its fixes (`git add -A`). */
+    commit: (message) => {
+      execFileSync("git", ["-C", source, "add", "-A"]);
+      execFileSync("git", ["-C", source, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", message]);
+    },
     /** The session removes a part's file and commits that alone, leaving its other changes uncommitted. */
     commitRemoval: (part, index) => {
       execFileSync("git", ["-C", source, "rm", "-q", fileName(part, index)]);

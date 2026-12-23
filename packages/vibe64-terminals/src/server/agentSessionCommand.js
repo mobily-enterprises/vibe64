@@ -255,7 +255,8 @@ const SLOW_PLAN_COMMAND_MS = 2000;
  * refusal's code), one line per command, never the plan's text (23 Dec 2026: a Master pass's plan reads timed out for
  * minutes, and the editor's log showed nothing of where they waited). A command over 2 s logs at warn, with each
  * stage's time (planCommandStages.js) and `other`, what no stage names (23 Dec 2026, after hot patch 8d78ebf: plan
- * reads still took 9 to 15 s, and their info lines never reached the journal).
+ * reads still took 9 to 15 s, and their info lines never reached the journal), and its stages' `notes` (a deep run's
+ * count's parts, the files moved and why it counted every part, `deepRunCounts`).
  * @param {(sessionId: string, input: object, stages: ReturnType<typeof createPlanStages>) => Promise<object>} run
  * @param {() => number} now
  */
@@ -272,6 +273,7 @@ async function loggedPlanCommand(logger, sessionId, input, run, now) {
     const durationMs = now() - startedAtMs;
     const slow = durationMs > SLOW_PLAN_COMMAND_MS;
     const spent = slow ? stages.spent() : null;
+    const notes = slow ? stages.notes() : {};
     logOperationalEvent(logger, slow ? "warn" : "info", {
       code,
       component: "vibe64.agent_session_command",
@@ -280,7 +282,8 @@ async function loggedPlanCommand(logger, sessionId, input, run, now) {
       ok: !code,
       operation: toText(input?.operation),
       sessionId,
-      ...(spent ? { stages: { ...spent, other: durationMs - Object.values(spent).reduce((sum, ms) => sum + ms, 0) } } : {})
+      ...(spent ? { stages: { ...spent, other: durationMs - Object.values(spent).reduce((sum, ms) => sum + ms, 0) } } : {}),
+      ...(Object.keys(notes).length ? { notes } : {})
     }, slow ? "Vibe64 agent plan command finished slowly." : "Vibe64 agent plan command finished.");
   }
 }

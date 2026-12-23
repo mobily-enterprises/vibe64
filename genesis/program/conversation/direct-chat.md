@@ -3156,17 +3156,33 @@ moves exactly when a query could find new reads) and the reads stamp they saw
 (`readsStamp()`). While none of it moved, a view returns them as they are,
 each part's acceptance read from the record. Otherwise a view or tick works
 out again only the parts one of whose files moved (`keptParts`): its stat
-changed (an edit, a file newly changed, a removal), a commit since changed it
-(one `git diff --name-only` between the two HEADs), or reads came in for it
-(`readsSince` in `readCoverage.js`), so a transcript that grew with no read in
-it, as the running turn's own does at every tool call, moves no part; a tick
-also works out every part it raises. Every part is worked out again only when
-no kept count can hold: the session's own changes moved (the Review and
-Deslop's snapshot recorded, a Save, an Update), an earlier release's counts,
-or reads since that can't be told (the index dropped its oldest, a brief or an
-unmeasured engine changed). Such a view, once its count took 2 s, answers with
-the counts the record last kept, marked `refreshing: true`, and goes on
-counting (deepRunStatus's `early`, `countOrAnswer`); every view of that plan revision gets them until the count ends,
+changed (an edit, a file newly changed, a removal); a move of HEAD since can
+change it (`filesHeadMoved`: Git's diff between the two HEADs, except a file
+HEAD went forward through one commit of the session's own to what the working
+tree still holds, which is judged as before, the same change now committed, so
+a pass's `git add -A` commit of ~1,300 changes moves no part; a merge's files,
+a file changed twice and every file when HEAD went anywhere but forward still
+move); a Save or an Update turned a commit that changed it from the session's
+own to from outside or back (`filesOwnMoved`: the commits the canonical
+history gained or lost, and those Save newly recorded, one `git log` each); or
+reads came in for it (`readsSince` in `readCoverage.js`), so a transcript that
+grew with no read in it, as the running turn's own does at every tool call,
+moves no part. A tick judges only the parts it raises (and works out a part
+with no counts kept at all, a new run's first); a part whose kept counts moved
+is kept as `stale` for the next view to count (23 Dec 2026, hot patch 3 under a
+Master pass's load, 152 parts with 7 helpers editing, reading and committing:
+a commit of the working tree listed files in every part, every view and tick
+counted every part, a read took 86 s, 78 s of counts, and the reads that joined
+it waited 25 to 70 s). Every part is worked out again only when no kept count
+can hold (`again`): a new Review and Deslop snapshot (`own`), an earlier
+release's counts (`version`), a HEAD Git can no longer diff (`head`), or reads
+since that can't be told (`reads`: the index dropped its oldest, a brief or an
+unmeasured engine changed). Any view's count that runs 2 s
+(`REFRESHING_AFTER_MS`, deepRunStatus's `refreshAfterMs`) answers with the
+counts the record last kept, marked `refreshing: true`, when it keeps counts
+for every part, and goes on counting (deepRunStatus's `early`,
+`countOrAnswer`); every view of that plan revision, one that joined it before
+then too, gets them until the count ends,
 and the next counts only what moved (23 Dec 2026, hot patch 2: with ~1,300
 uncommitted changes, every plan read and tick of a 150-part pass took 11 to
 26 s, its key a `git status` that hashes each changed file again (2.5 to 5
@@ -3188,7 +3204,8 @@ lock, its caller gave up at 15 s, and every plan read of the session timed out b
 `vibe64.agent_session_command.plan` with its operation, duration and outcome, never its text; one over 2 s logs it at
 warn with its `stages` (`planCommandStages.js`: the session, the wait for the plan's lock apart from the work under it,
 the source state, the gate, the deep run's sources, key, coverage index, snapshot and counts, the publish, and `other`),
-which never overlap and add up to its time. A coverage query holds the index only while it takes its reads from it,
+which never overlap and add up to its time, and with its `notes` (`deepRunCounts`: the parts its count asked, of how
+many, the files moved since the kept counts and, for a count of every part, why). A coverage query holds the index only while it takes its reads from it,
 and reads and judges the source after, so a view asking only for new reads never waits behind a tick's query
 (`deepRunReadCounts.unit.test.js`; 23 Dec 2026, after hot patch 8d78ebf: with helpers reading, each first page of a
 150-part Master pass worked every part out again with a snapshot of the working tree, and plan reads took 3 s one moment
@@ -3202,6 +3219,9 @@ files with ~1,300 uncommitted changes, one part's files for each edit, newly
 changed file, read or commit of it (`deepRunIncrementalCounts`,
 `deepRunIncrementalGate`, `deepRunCountsRestart` unit tests), and a view
 whose count of every part waits answers refreshing (`deepRunCountsRefreshing`);
+under concurrent edits, reads and a commit of the whole working tree each
+command counts only the moved parts, a tick only its own, and a view that joins
+a held count answers refreshing (`deepRunCountsUnderLoad`);
 `acceptDeepRunParts` leaves the kept counts as they are (an acceptance changes
 no count); `deep-run.json` is written only when the result changed. Read coverage reads a
 file's content only when a read reached it, in the working tree as at a commit

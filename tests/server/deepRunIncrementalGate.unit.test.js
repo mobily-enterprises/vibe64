@@ -57,7 +57,9 @@ for (const size of sizes) {
     assert.match(String(changed.refused?.message), new RegExp(`“Part 9: p8”: 1 of ${FILES} file\\(s\\) not read in full: \`src/p8/f30\\.js\``, "u"), label);
     events.newChangeRefused = work(changed);
     // A commit removes part 10's unread file: its tick goes through with no read. Part 9's file moved since the counts
-    // the record keeps (a refused tick keeps none), so it is worked out again too.
+    // the record keeps (a refused tick keeps none), but a tick judges only the parts it raises (23 Dec 2026: after a pass
+    // committed its whole working tree, each tick worked out all 150 parts): part 9 is kept stale, and the view after
+    // works it out.
     assert.match(String((await run.tick(9)).refused?.message), /“Part 10: p9”: 1 of 37 file\(s\) not read in full: `src\/p9\/f36\.js`/u, label);
     run.commitRemoval(9, FILES - 1);
     const committed = await run.tick(9);
@@ -75,7 +77,7 @@ test("a tick costs the same work at 15 parts as at 150: its part's files and tho
   assert.equal(measured.size, 2, "both sizes ran");
   assert.deepEqual(measured.get(15), measured.get(150));
   const events = measured.get(15);
-  for (const [name, parts] of [["tick", [6]], ["editRefused", [7]], ["reread", [7]], ["newChangeRefused", [8]], ["commit", [8, 9]]]) {
+  for (const [name, parts] of [["tick", [6]], ["editRefused", [7]], ["reread", [7]], ["newChangeRefused", [8]], ["commit", [9]]]) {
     assert.deepEqual([events[name].parts, events[name].snapshots], [parts, 0], name);
     assert.ok(events[name].asked <= 2 * FILES && events[name].hashed <= 2 * FILES, `${name}: ${JSON.stringify(events[name])}`);
   }
