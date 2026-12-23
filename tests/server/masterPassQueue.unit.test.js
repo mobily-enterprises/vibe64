@@ -72,3 +72,19 @@ test("a stopped Master pass starts nothing queued during it: the queue pauses, s
   assert.equal(f.sends.length, 1, "nothing queued started");
   assert.equal(await readWorkPlan(f.context), null);
 });
+
+// A Review reread, 23 Dec 2026: the Master pass's hold skipped startNext, the only place that writes "Queued plans
+// start in the main chat only.", so a temporary chat's plan said it waited for the Master pass to end, which never
+// starts it. A temporary chat's queue never starts, whatever a Master pass does.
+test("a plan queued in a temporary chat during a Master pass says queued plans start in the main chat only", async (t) => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false, allowAuto: false });
+  await f.service.send("session-1", { messageId: "master-1", message: MASTER_PASS, genesisTask: "master-pass", submissionKind: "send" }, f.context);
+  assert.equal(runningMasterPass(f.state()), true, "the Master pass runs in the temporary chat");
+  const { plan } = await planCommands(f);
+  const answer = await plan({ operation: "queue", text: queuedText("Registers, part 2") });
+  assert.equal(answer.queued.startsNow, false);
+  assert.doesNotMatch(answer.line, /Master pass/u, "it never waits for the Master pass, whose end wouldn't start it");
+  assert.ok(noticeTexts(f).includes("Queued plans start in the main chat only."), noticeTexts(f).join("\n"));
+  assert.equal(f.state().queuedStart, undefined);
+  assert.deepEqual((await queueList(f.context)).entries.map((entry) => entry.title), ["Registers, part 2"], "it stays queued");
+});

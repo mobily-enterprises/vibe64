@@ -3474,6 +3474,11 @@ words. While it runs (`runningMasterPass` in `masterPassRecord.js`: task
   pauses the queue instead ("The Master pass ended before it finished"). F4,
   23 Dec 2026: a Master pass turn that queued a plan with nothing current made
   it the request's queued start, and that turn's end ended the Master pass.
+  Only the main chat's queue waits so: in a temporary chat `placement` runs
+  `startNext` as ever, whose line says queued plans start in the main chat
+  only (a Review reread, 23 Dec 2026: the hold skipped `startNext`, the only
+  writer of that line, so a temporary chat's plan said it waited for an end
+  that would never start it).
 - **A failed final check's report waits:** the report turn after a pass plan's
   failed or unrun final check stays a turn of the Master pass's own request
   (`assistantRoutingPlanChecks.js`, its stage kept, its followup marked

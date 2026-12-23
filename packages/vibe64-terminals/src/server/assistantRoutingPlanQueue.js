@@ -565,7 +565,8 @@ function createAssistantRoutingPlanQueue({
    * another session queued here while a request of this chat is under way starts nothing, and the queue pauses, since
    * nothing would start it after that request (as followQueue does after a finished plan). Plans already waiting with
    * nothing current (the plan before them was archived by hand) wait for Resume queue: queueing another starts none.
-   * Beside a running Master pass nothing starts (startNext): the line says the plan waits for the Master pass's end.
+   * Beside a running Master pass in the main chat nothing starts (startNext): the line says the plan waits for the Master
+   * pass's end; in a temporary chat startNext runs as ever and says queued plans start in the main chat only.
    * @param {object} context under the session's lock
    * @param {Awaited<ReturnType<typeof queueAdd>>} added
    * @param {object | null} state the running turn's request that queued it; null for a plan another session queued
@@ -576,7 +577,10 @@ function createAssistantRoutingPlanQueue({
     let position = plan && !free ? added.ordinal + 1 : added.ordinal;
     let ahead = added.ahead ?? (plan && !free ? plan.title : null);
     const current = state ?? await read(context.runtime.store, context.session.sessionId);
-    const masterPass = runningMasterPass(current) && !current.stopped;
+    // Only the main chat's queue waits for a Master pass: a temporary chat's starts nothing whatever a Master pass does,
+    // so its plan gets startNext's main-chat-only line, never a wait for an end that wouldn't start it (a Review reread,
+    // 23 Dec 2026: the hold skipped startNext, the only writer of that line).
+    const masterPass = routingState.allowAuto && runningMasterPass(current) && !current.stopped;
     if (free && !paused && added.ordinal === 1 && !masterPass) {
       const start = await startNext(context, { duringTurn: Boolean(state) });
       if (start.entry?.id === added.entry.id) {
