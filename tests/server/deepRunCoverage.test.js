@@ -683,3 +683,55 @@ test("a change from outside, main's commit an Update brought in or a merged bran
   // Only the session's own fix stays read.
   assert.deepEqual(await serverMissing(f), ["README.md", "src/server/users.js"]);
 });
+
+// The same rule for a pass that leaves its fixes uncommitted until Save (23 Dec 2026, a project's Review pass: none of
+// its 396 refused files' fixes was committed): Vibe64's snapshot of the working tree, taken as it sends the plan's Review
+// and Deslop, holds them as its own change on HEAD.
+async function sendReview(f, canonical) {
+  const session = { sessionId: "deep-run-session",
+    metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: f.source, canonical_commit: canonical } };
+  const written = {};
+  await rememberPlanReviewCommit({ writeMetadataValue: async (id, name, value) => { written[name] = value; } }, session);
+  f.sources.reviewed = planReviewedCommits({ metadata: { ...session.metadata, ...written } });
+  return f.sources.reviewed.commit;
+}
+
+test("an uncommitted fix after a read stays read in the Review and Deslop's snapshot; an edit after it needs a new read", async (t) => {
+  const f = await fixture(t, { committed: true });
+  const canonical = head(f);
+  await readServer(f);
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
+  assert.deepEqual(await serverMissing(f), ["src/server/orders.js"]);
+  const snapshot = await sendReview(f, canonical);
+  assert.notEqual(snapshot, canonical);
+  // The snapshot is a commit of its own: HEAD, the index and the files are as they were.
+  assert.equal(head(f), canonical);
+  assert.equal(execFileSync("git", ["-C", f.source, "status", "--porcelain"], { encoding: "utf8" }), " M src/server/orders.js\n");
+  assert.deepEqual(await serverMissing(f), []);
+  await f.tick(1);
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(2));
+  assert.deepEqual(await serverMissing(f), ["src/server/orders.js"]);
+});
+
+test("a committed fix and an uncommitted one after it, both in the snapshot, keep the file read", async (t) => {
+  const f = await fixture(t, { committed: true });
+  const canonical = head(f);
+  await readServer(f);
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
+  commitAll(f, "Fix orders");
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS("1, 2"));
+  await sendReview(f, canonical);
+  assert.deepEqual(await serverMissing(f), []);
+});
+
+test("an Update's change in HEAD needs a new read, beside the session's uncommitted fixes in the snapshot", async (t) => {
+  const f = await fixture(t, { committed: true });
+  await readServer(f);
+  await writeFile(path.join(f.source, "src/server/users.js"), "export const users = [\"main\"];\n");
+  await writeFile(path.join(f.source, "README.md"), "# Shop\n\nFrom main.\n");
+  const canonical = commitAll(f, "Main's change, brought in by an Update");
+  await writeFile(path.join(f.source, "README.md"), "# Shop\n\nFrom main, fixed.\n");
+  await writeFile(path.join(f.source, "src/server/orders.js"), ORDERS(1));
+  await sendReview(f, canonical);
+  assert.deepEqual(await serverMissing(f), ["README.md", "src/server/users.js"]);
+});

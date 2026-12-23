@@ -329,7 +329,7 @@ function createAssistantRoutingRecords({
    * plan's changes as its last paragraphs. A pass Genesis can't run here is named, and the turn does that part itself;
    * a plan with no recorded starting commit gets neither request, never a whole-app run, and the turn says so.
    * It promises the plan's final check only while the chat's "Run full test suite after plan" switch is on. The
-   * session's HEAD is recorded as the commit it reviews the plan's changes through (rememberPlanReviewCommit).
+   * session's working tree is recorded as its snapshot (rememberPlanReviewCommit).
    * @param {object} context
    */
   async function planReviewMessage(context) {

@@ -1,6 +1,6 @@
 // What a session's deep run is checked against (deepRunCoverage's DeepRunSources): its source and connected copies,
 // the session's read coverage, which says what its agents received, and what the person asked for in the running
-// request, what a Review run leaves out, and the session's own commits its plan's Review and Deslop reviewed.
+// request, what a Review run leaves out, and the session's own changes its plan's Review and Deslop reviewed.
 import path from "node:path";
 import { listGenesisPasses, listGenesisProjectChanges, listGenesisProjectTests } from "@local/vibe64-genesis/server";
 import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";

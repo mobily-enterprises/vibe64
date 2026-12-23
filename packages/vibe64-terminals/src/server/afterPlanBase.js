@@ -9,9 +9,12 @@ import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
 const AFTER_PLAN_BASE_METADATA = "after_plan_base";
 // Each connected copy's HEAD as the plan's base was recorded, by the copy's name (JSON).
 const AFTER_PLAN_CONNECTED_METADATA = "after_plan_connected_bases";
-// The commit the current plan's Review and Deslop reviews its changes through: the session source's HEAD when Vibe64
-// sent it. A deep run's file read before the session's own commits up to it changed it stays read (deepRunCoverage.js).
+// The current plan's Review and Deslop snapshot: a commit of the session source's working tree on its HEAD as Vibe64 sent
+// that review (HEAD itself when nothing was uncommitted). A deep run's file read before the session's own changes up to
+// it, committed or not, changed it stays read (deepRunCoverage.js).
 const PLAN_REVIEW_METADATA = "plan_review_commit";
+// Who the snapshot commit is by: it is no one's commit, and no ref names it.
+const SNAPSHOT_IDENTITY = ["-c", "user.name=Vibe64", "-c", "user.email=vibe64@localhost"];
 // A full SHA-1 or SHA-256 commit id.
 const COMMIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const GIT_TIMEOUT_MS = 15_000;
@@ -92,20 +95,27 @@ async function rememberAfterPlanBase(store, session, { onlyWhenUnset = false } =
 }
 
 /**
- * Records the session source's HEAD as the commit the plan's Review and Deslop reviews the plan's changes through, as
- * Vibe64 sends it (assistantRoutingRecords.js planReviewMessage).
+ * Records the plan's Review and Deslop snapshot as Vibe64 sends that review (assistantRoutingRecords.js
+ * planReviewMessage): the working tree's tracked files as `git stash create` writes them, in a commit whose one parent is
+ * HEAD, so the session's uncommitted changes are that commit's own; HEAD itself when there are none. It changes no ref,
+ * file or index entry.
  * @param {{ writeMetadataValue: Function }} store
  * @param {{ sessionId: string, metadata?: Record<string, string> }} session
  */
 async function rememberPlanReviewCommit(store, session) {
-  const head = await commitNamed(sessionSourcePath(session), "HEAD");
-  if (head) await store.writeMetadataValue(session.sessionId, PLAN_REVIEW_METADATA, head);
+  const sourceRoot = sessionSourcePath(session);
+  const head = await commitNamed(sourceRoot, "HEAD");
+  if (!head) return;
+  const stash = await sourceCommit(sourceRoot, ["stash", "create"]);
+  const snapshot = stash && await sourceCommit(sourceRoot, [...SNAPSHOT_IDENTITY, "commit-tree", `${stash}^{tree}`, "-p", head,
+    "-m", "The working tree as the plan's Review and Deslop was sent"]);
+  await store.writeMetadataValue(session.sessionId, PLAN_REVIEW_METADATA, snapshot || head);
 }
 
 /**
- * The session's own commits the current plan's Review and Deslop reviewed: through the commit it was sent at, back to
- * the canonical history the session last saw (its last Save or Update; its start before either). Empty strings when
- * there is no review.
+ * The session's own changes the current plan's Review and Deslop reviewed: through its snapshot, back to the canonical
+ * history the session last saw (its last Save or Update; its start before either). Empty strings when there is no
+ * review.
  * @param {{ metadata?: Record<string, string> }} session
  * @returns {{ commit: string, canonical: string }}
  */

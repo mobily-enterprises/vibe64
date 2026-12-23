@@ -3,10 +3,11 @@
 // then), and the parts the person accepted as they are. Which files were read in full is read coverage's to say
 // (readCoverage/readCoverage.js), from what the session's agents and the run's helper agents (those whose brief carries
 // its `Deep run:` line) actually received, judged against the working tree as it is now, so a file changed since its
-// read is read again, unless the session's own commits that the plan's Review and Deslop reviewed made every change
-// since (the owner, 23 Dec 2026: a pass's own reviewed fixes never un-read the parts they fix; Review and Deslop judges
-// them through their diffs). The gate keeps its own rules: a part is ticked (`[~]` or `[x]`) only while every one of its files
-// is read in full, and only the person accepts a part as it is, with a reason the plan shows. A run since a commit keeps
+// read is read again, unless the session's own changes, committed or not, up to the plan's Review and Deslop snapshot
+// made every change since (the owner, 23 Dec 2026: a pass's own reviewed fixes never un-read the parts they fix; Review
+// and Deslop judges them through their diffs). The gate keeps its own rules: a part is ticked (`[~]` or `[x]`) only
+// while every one of its files is read in full, and only the person accepts a part as it is, with a reason the plan
+// shows. A run since a commit keeps
 // its changed ranges where they were when it started, as its plan names them, and follows each to where the lines are
 // now through Git's diff from the commit it started at (`startCommit`), so the run's own fixes never move a range away.
 // A file new since that commit (an uncommitted file Genesis lists whole, `path:1-N`) has no old side to follow: as
@@ -212,11 +213,12 @@ const COMMIT_ID = /^[a-f0-9]{40,64}$/u;
 
 /**
  * The files not read in full as they are now that stay read: each was read in full as it was before one of the
- * session's own commits that the plan's Review and Deslop reviewed (`sources.reviewed`, planReviewedCommits), and is now
- * as it was at the review's commit. The session's own commits are the first-parent line from that commit back to the
- * canonical history the session last saw: an Update's commits from main are in that history, and a merge on the line
- * brought another branch in, so a version before one never counts. An edit since the review's commit, committed or
- * not, leaves the file to be read again.
+ * session's own changes that the plan's Review and Deslop reviewed (`sources.reviewed`, planReviewedCommits), and is
+ * now as it is in that review's snapshot. The session's own changes are the first-parent line from the snapshot back to
+ * the canonical history the session last saw: the snapshot's own change is what was uncommitted (a pass whose fixes
+ * stay uncommitted), and the commits before it the session's own (a pass that commits them). An Update's commits from
+ * main are in the canonical history, and a merge on the line brought another branch in, so a version before one never
+ * counts. An edit since the snapshot, committed or not, leaves the file to be read again.
  * @param {object[]} files read coverage's files, as they are now
  * @returns {Promise<Set<string>>} their paths
  */
@@ -347,10 +349,10 @@ function unreadRefusal(parts, covered) {
       "(`path:start-end`), is read, which Vibe64 checks from the agents' recorded tool calls. " +
       `${lines.join("; ")}.${unmeasuredReason(covered)} Read each file whole, and each range from its first line to its ` +
       "last (Read, or cat, nl -ba or sed -n ranges that join up); grep, rg, head and searches never count. A file read " +
-      "in full stays read while every change since came from this session's own commits up to the commit the plan's " +
-      "Review and Deslop started at: Review and Deslop judges those fixes through their diffs, so never read a file " +
-      "again for them. Only a change from outside (main's commits an Update brought in, a merge), a commit after that, " +
-      "or an uncommitted edit needs a new read. A part too big to read is split into smaller parts, never searched. Only " +
+      "in full stays read while every change since is the session's own, committed or not, up to the plan's Review and " +
+      "Deslop snapshot (taken as Vibe64 sends that review): Review and Deslop judges those fixes through their diffs, so " +
+      "never read a file again for them. Only a change from outside (main's commits an Update or Save brought in, a " +
+      "merge) or an edit made after the snapshot needs a new read. A part too big to read is split into smaller parts, never searched. Only " +
       `the person can accept a part as it is: ask them in your reply, as a numbered question, ${ACCEPT_QUESTION_FORM}; ` +
       "their own answer decides, and Vibe64 records their yes as the part's acceptance. Nothing changed.",
     "vibe64_deep_run_unread",
@@ -369,8 +371,8 @@ function unreadRefusal(parts, covered) {
  *   inventory (deepRunSources' deepRunLeavesOut: a Review run's declared test files)
  * @property {(request: string, scope: object) => Promise<object>} [changes] a run since a commit's changed ranges, as
  *   Genesis lists them (deepRunSources' deepRunChanges)
- * @property {{ commit: string, canonical: string }} [reviewed] the commit the plan's Review and Deslop reviews through,
- *   and the canonical history the session last saw: the session's own commits run between them (planReviewedCommits)
+ * @property {{ commit: string, canonical: string }} [reviewed] the plan's Review and Deslop snapshot, and the canonical
+ *   history the session last saw: the session's own changes run between them (planReviewedCommits)
  * @property {(root: string, args: string[]) => Promise<string>} [git]
  * @property {{ read: Function, mark: Function }} [coverage] the session's read coverage; without it, one kept beside the
  *   plan over `transcripts`
