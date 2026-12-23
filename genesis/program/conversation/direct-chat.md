@@ -2938,7 +2938,22 @@ paths (`planFile`, `progressFile`) with the revisions and readThrough, so the
 agent reads them in lines, never as one printed line; `read --all --input` is
 refused ("plan read --all takes no --input"). A write's answer prints no
 `text` or `progressText`: its revisions and readThrough are what the next write
-needs. The person's plan view (`Vibe64WorkPlan.vue`) reads the
+needs. The plan command waits 15 s for an answer (`ANSWER_MS`; plan check has
+its own answer time), and Vibe64 goes on with a command whose caller stopped
+waiting, since the plan route has no abort. So a read or history with no answer
+says only that it timed out, but a change with none is judged from the plan
+(`afterNoAnswer` in `agentPlanCommand.js`; 23 Dec 2026: a deep run's plan write
+took 26 s, the command gave up at 15.2 s saying only "timed out", the write
+landed all the same, and the AI wrote again from revisions no longer the
+plan's): one `read --all` under its own 15 s wait, then the plan holds what a
+new, write or progress-write sent (printed as `landed: true` with the
+revisions and readThrough, exit 0), is still at the revisions the change
+expected (not landed yet, and it can still land, so wait, read and only then
+run it again), or is at others (another change came first and refused it: a
+change lands only at the revisions it expected), or could not be read (it
+can't be told). outcome, start and queue change nothing the revisions show, so
+they read nothing and say it can't be told. Each answer says what to do next
+(`agentPlanCommandNoAnswer.unit.test.js`). The person's plan view (`Vibe64WorkPlan.vue`) reads the
 plan with `all=true` in one request. Bounds outside those are refused
 (vibe64_work_plan_page_bounds_invalid) naming them. Only the page that ends it
 (hasMore false) carries readThrough, a digest of the pair's identity, and so
