@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+
+import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 
 const SCRIPT_START = Buffer.from("#!");
 
@@ -66,15 +67,9 @@ async function writeExecutableFileIfChanged(filePath = "", content = "", options
   const replacesProgram = Buffer.isBuffer(content)
     || (current.exists && !current.content.subarray(0, SCRIPT_START.length).equals(SCRIPT_START));
   if (replacesProgram) {
-    const writing = path.join(path.dirname(resolvedPath), `.${path.basename(resolvedPath)}-${randomUUID()}`);
-    try {
-      await writeFile(writing, bytes, { mode });
-      await chmod(writing, mode);
-      await rename(writing, resolvedPath);
-    } catch (error) {
-      await rm(writing, { force: true });
-      throw error;
-    }
+    // Through the one atomic writer (23 Dec 2026: this was a hand-written temporary file and rename, which
+    // tests/server/handWrittenAtomicWrites.unit.test.js refused in Verify on b677d2c), with the mode applied exactly.
+    await writeFileAtomic(resolvedPath, bytes, { createDirectory: false, fileMode: mode });
   } else {
     await writeFile(resolvedPath, bytes, {
       mode

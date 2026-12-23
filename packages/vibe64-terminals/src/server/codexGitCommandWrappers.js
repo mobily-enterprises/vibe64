@@ -12,6 +12,7 @@ import {
   writeAgentControlFile
 } from "@local/vibe64-execution/server";
 import { execFileCommand } from "@local/vibe64-execution/server/commandSpawner";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { codexAttachmentHostRoot } from "@local/vibe64-runtime/server/codexAttachmentPaths";
 import { CODEX_GIT_COMMAND_CLIENT_MARGIN_MS, CODEX_GIT_COMMAND_TIMEOUT_MS } from "./codexGitCommandOperations.js";
 import { CODEX_GIT_COMMAND_FORWARDED_ENV_NAMES } from "./codexGitCommandPlaces.js";
@@ -506,7 +507,9 @@ async function nativeGitClient({ env, responseDeadlineMs }) {
       try {
         return { key, program: await readFile(await buildCodexGitCommandClient({ outputDir, env, key, responseDeadlineMs })) };
       } finally {
-        await rm(outputDir, { force: true, recursive: true });
+        // removeTree, as every tree removal (23 Dec 2026: a plain recursive rm here failed
+        // tests/server/removeTree.unit.test.js in Verify on b677d2c).
+        await removeTree(outputDir);
       }
     })());
   }
