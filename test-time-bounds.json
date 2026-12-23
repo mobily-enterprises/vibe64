@@ -27,6 +27,8 @@
     "tests/server/colleagueConversationRuntimeUpgrade.unit.test.js": 20000,
     "tests/server/commandSpawner.unit.test.js": 50000,
     "tests/server/crashRecordsServer.integration.test.js": 45000,
+    "tests/server/deepRunCountsRefreshing.unit.test.js": { "ms": 21000, "reason": "Measured 8.4 s on a 2-CPU test machine on 23 Dec 2026 (10.2 s before its fixture's start commit became one fast-import), about 10.4 s on office: one deep run of 150 parts over 5,550 files with 1,350 uncommitted changes in real Git, planned, counted, snapshotted for its Review and counted again, with views that answer after the 2 s they wait for a count." },
+    "tests/server/deepRunIncrementalGate.unit.test.js": { "ms": 22000, "reason": "Measured 8.7 s on a 2-CPU test machine on 23 Dec 2026 (10.4 s before its fixture's start commit became one fast-import), about 10.8 s on office: deep runs of 15 and 150 parts (5,550 files, 1,350 uncommitted changes) in real Git, each planned, counted, snapshotted for its Review, counted again and ticked six times." },
     "tests/server/developmentExample.integration.test.js": 65000,
     "tests/server/editorSecurityHeaders.unit.test.js": 85000,
     "tests/server/gitTurnCheckpoint.unit.test.js": 30000,

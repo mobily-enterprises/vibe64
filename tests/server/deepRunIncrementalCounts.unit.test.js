@@ -11,11 +11,14 @@ import { FILES, deepRunAtSize, fileName } from "./deepRunAtSizeFixture.js";
 // now costs what changed: nothing when nothing did, one part's files for an edit, a new uncommitted change, a helper's
 // read or a commit of that part, and never a snapshot, at 15 parts as at 150.
 const sizes = [{ parts: 15, dirtyPerPart: 9 }, { parts: 150, dirtyPerPart: 9 }];
+// 6.6 s on a 2-CPU test machine (23 Dec 2026; 9.0 s before the fixture's start commit was one fast-import), about 8 s
+// on office: both runs built, planned and counted once (5.0 s of it the 150-part run's), then five views each.
+const TIMEOUT_MS = 16_000;
 
 /** What a view cost, without the counts it gave. */
 const work = ({ status: _status, ...cost }) => cost;
 
-test("a plan view works out only the part whose file an edit, a new change, a read or a commit moved, at 15 parts as at 150", async (t) => {
+test("a plan view works out only the part whose file an edit, a new change, a read or a commit moved, at 15 parts as at 150", { timeout: TIMEOUT_MS }, async (t) => {
   const measured = [];
   for (const size of sizes) {
     const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-deep-run-incremental-"));

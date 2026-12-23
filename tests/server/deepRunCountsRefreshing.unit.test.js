@@ -10,8 +10,12 @@ import { FILES, deepRunAtSize } from "./deepRunAtSizeFixture.js";
 // plan's Review and Deslop was sent, so the session's own changes moved), a view whose count takes over 2 s answers with
 // the counts the record last kept, marked `refreshing`, and so does each view that joins it, while the count goes on.
 const SIZE = { parts: 150, dirtyPerPart: 9 };
+// 8.1 s on a 2-CPU test machine (23 Dec 2026; 9.9 s before the fixture's start commit was one fast-import), about
+// 10 s on office: building the 5,550-file run 1.2 s, the plan and its first count 2.6 s, the Review's snapshot 1.0 s,
+// the views that answer from the record after the 2 s they wait for a count, and the count of every part again.
+const TIMEOUT_MS = 20_000;
 
-test("a view that must count every part again answers with the last counts rather than wait, refreshing, and so does a view that joins it", async (t) => {
+test("a view that must count every part again answers with the last counts rather than wait, refreshing, and so does a view that joins it", { timeout: TIMEOUT_MS }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-deep-run-refresh-"));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   const run = await deepRunAtSize(t, { root, ...SIZE });

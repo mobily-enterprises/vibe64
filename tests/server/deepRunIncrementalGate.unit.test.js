@@ -12,6 +12,10 @@ import { FILES, deepRunAtSize, fileName } from "./deepRunAtSizeFixture.js";
 // refuses the tick until the file is read again; a read lets it through; a commit that removes the part's unread file
 // lets it through. The same work at 15 parts as at 150.
 const sizes = [{ parts: 15, dirtyPerPart: 9 }, { parts: 150, dirtyPerPart: 9 }];
+// The 150-part case: 7.0 s on a 2-CPU test machine (23 Dec 2026; 8.6 s before the fixture's start commit was one
+// fast-import, 10.7 s on office then), so about 8.7 s on office: the run built, planned and counted 3.1 s, the Review's
+// snapshot and the count of every part again 1.4 s, six ticks of 0.3 s. The 15-part case takes 1.4 s.
+const TIMEOUT_MS = 18_000;
 
 const work = ({ refused: _refused, ...cost }) => cost;
 
@@ -19,7 +23,7 @@ const work = ({ refused: _refused, ...cost }) => cost;
 const measured = new Map();
 
 for (const size of sizes) {
-  test(`a tick works out only its part and the parts whose files moved, and refuses an edited file until it is read again, at ${size.parts} parts`, async (t) => {
+  test(`a tick works out only its part and the parts whose files moved, and refuses an edited file until it is read again, at ${size.parts} parts`, { timeout: TIMEOUT_MS }, async (t) => {
     const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-deep-run-gate-"));
     t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
     const run = await deepRunAtSize(t, { root, ...size });

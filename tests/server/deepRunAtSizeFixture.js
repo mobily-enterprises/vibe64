@@ -22,10 +22,10 @@ const fileName = (part, index) => `src/p${part}/f${index}.js`;
 const fileText = (part, index, extra = "") =>
   Array.from({ length: LINES }, (_, line) => `export const v${line} = ${part * 1000 + index + line};`).join("\n") + "\n" + extra;
 
-/** Claude Code's Read of a whole file, as its transcript records it. */
-async function readEntry(source, name, id) {
+/** Claude Code's Read of a whole file, whose text is `text`, as its transcript records it. */
+function readEntry(source, name, id, text) {
   const file = path.join(source, name);
-  const lines = (await readFile(file, "utf8")).replace(/\n$/u, "").split("\n");
+  const lines = text.replace(/\n$/u, "").split("\n");
   return [
     { type: "assistant", cwd: source, message: { role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: { file_path: file } }] } },
     { type: "user", toolUseResult: { type: "text", file: { filePath: file, content: lines.join("\n"), numLines: lines.length, startLine: 1, totalLines: lines.length } },
@@ -130,52 +130,51 @@ function atSizeSources({ root, source, parts, metadata }) {
  */
 async function deepRunAtSize(t, { root, parts, dirtyPerPart }) {
   const source = path.join(root, "sessions", "active", SESSION_ID, "source");
-  for (let part = 0; part < parts; part += 1) {
-    await mkdir(path.join(source, "src", `p${part}`), { recursive: true });
-    await Promise.all(Array.from({ length: FILES }, (_, index) => writeFile(path.join(source, fileName(part, index)), fileText(part, index))));
-  }
-  execFileSync("git", ["init", "-q", source]);
+  // The start commit is written as one pack by one `git fast-import` and checked out, rather than 5,550 files written
+  // and each hashed into a loose object by `git add`: the same commit and working tree, in a fraction of the time.
+  const everyFile = Array.from({ length: parts }, (_, part) => Array.from({ length: FILES }, (_, index) => [part, index])).flat();
+  const blob = (text) => `data ${Buffer.byteLength(text)}\n${text}\n`;
+  const start = [`commit refs/heads/main\ncommitter Test <test@example.com> ${Math.floor(Date.now() / 1000)} +0000\n${blob("start")}`,
+    ...everyFile.map(([part, index]) => `M 100644 inline ${fileName(part, index)}\n${blob(fileText(part, index))}`)].join("");
+  await mkdir(source, { recursive: true });
+  execFileSync("git", ["init", "-q", "-b", "main", source]);
   // No background maintenance writing in the repository after a commit of thousands of files.
   execFileSync("git", ["-C", source, "config", "gc.auto", "0"]);
   execFileSync("git", ["-C", source, "config", "maintenance.auto", "false"]);
-  const commit = (message) => {
-    execFileSync("git", ["-C", source, "add", "-A"]);
-    execFileSync("git", ["-C", source, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", message]);
-  };
-  commit("start");
+  execFileSync("git", ["-C", source, "fast-import", "--quiet"], { input: start, maxBuffer: 64 * 1024 * 1024 });
+  execFileSync("git", ["-C", source, "reset", "-q", "--hard"]);
   const canonical = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   // The session's own uncommitted changes: the first files of every part.
-  for (let part = 0; part < parts; part += 1) {
-    await Promise.all(Array.from({ length: dirtyPerPart }, (_, index) =>
-      writeFile(path.join(source, fileName(part, index)), fileText(part, index, "export const fixed = true;\n"))));
-  }
+  const dirtyText = (part, index) => fileText(part, index, index < dirtyPerPart ? "export const fixed = true;\n" : "");
+  await Promise.all(everyFile.filter(([, index]) => index < dirtyPerPart)
+    .map(([part, index]) => writeFile(path.join(source, fileName(part, index)), dirtyText(part, index))));
   const metadata = { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: source,
     canonical_commit: canonical };
   const run = atSizeSources({ root, source, parts, metadata });
   await mkdir(path.join(root, "claude", "subagents"), { recursive: true });
   await writeFile(run.transcripts.main[0], JSON.stringify({ type: "user", message: { role: "user", content: REQUEST } }) + "\n");
-  for (const [part, file] of run.transcripts.helpers.entries()) {
-    await writeFile(file, JSON.stringify({ type: "user", message: { role: "user", content: `Reader ${part}: ${REQUEST} Read your files in full.` } }) + "\n");
-  }
+  await Promise.all(run.transcripts.helpers.map((file, part) =>
+    writeFile(file, JSON.stringify({ type: "user", message: { role: "user", content: `Reader ${part}: ${REQUEST} Read your files in full.` } }) + "\n")));
   const plan = ["# Review", "", `Deep run: ${REQUEST}`, "",
     ...Array.from({ length: parts }, (_, part) => [`- [ ] Part ${part + 1}: p${part}`, `  Files: \`src/p${part}/\``]).flat(), ""].join("\n");
   await manageWorkPlan(run.context, { operation: "new", text: plan }, "senior", { deepRun: async () => run.sources });
   let calls = 0;
   const helperReads = async (part, names) => {
     let text = "";
-    for (const name of names) text += await readEntry(source, name, `toolu_${++calls}`);
+    for (const name of names) text += readEntry(source, name, `toolu_${++calls}`, await readFile(path.join(source, name), "utf8"));
     await appendFile(run.transcripts.helpers[part], text);
   };
-  for (let part = 0; part < parts; part += 1) {
-    await helperReads(part, Array.from({ length: FILES - 1 }, (_, index) => fileName(part, index)));
-  }
+  // Each part's helper reads all but its last file, the files' text as the fixture wrote it, every part's at once.
+  const firstReads = Array.from({ length: parts }, (_, part) => Array.from({ length: FILES - 1 }, (_, index) =>
+    readEntry(source, fileName(part, index), `toolu_${++calls}`, dirtyText(part, index))).join(""));
+  await Promise.all(firstReads.map((text, part) => appendFile(run.transcripts.helpers[part], text)));
   let text = plan;
   const ticked = (part) => {
     text = text.replace(`- [ ] Part ${part + 1}: p${part}\n`, `- [~] Part ${part + 1}: p${part}\n`);
     return text;
   };
   return {
-    ...run, source, plan, metadata, commit,
+    ...run, source, plan, metadata,
     readInFull: (status) => status.parts.map((part) => part.readInFull),
     /** A helper of the run reads more files of its part. */
     helperReads,
