@@ -174,12 +174,22 @@ function workPlanItemsKey(text) {
  * @param {string} text
  */
 function workPlanScope(text) {
+  return workPlanScopeLines(text).filter((line) => line !== null).join("\n");
+}
+
+/**
+ * Each line of a plan as workPlanScope compares it, at its own index: an item's mark blanked, and null for an item's
+ * State or Checked line, which are the implementing turn's.
+ * @param {string} text
+ * @returns {(string | null)[]}
+ */
+function workPlanScopeLines(text) {
   const lines = text.replace(/^Status: completed\r?$/mu, "Status: active").split("\n");
   const { progressLines } = workPlanItems(lines.join("\n"));
-  return parseWorkPlanLines(lines.join("\n")).flatMap((item, index) => {
-    if (progressLines.has(index)) return [];
-    return [item.checked === undefined ? lines[index] : lines[index].replace(/^(\s*(?:[-*+]|\d+[.)]) \[)[ xX~]/u, "$1 ")];
-  }).join("\n");
+  return parseWorkPlanLines(lines.join("\n")).map((item, index) => {
+    if (progressLines.has(index)) return null;
+    return item.checked === undefined ? lines[index] : lines[index].replace(/^(\s*(?:[-*+]|\d+[.)]) \[)[ xX~]/u, "$1 ");
+  });
 }
 
 /**
@@ -557,5 +567,6 @@ export {
   workPlanTitleInText,
   workPlanWaitingWork,
   workPlanWork,
-  workPlanScope
+  workPlanScope,
+  workPlanScopeLines
 };

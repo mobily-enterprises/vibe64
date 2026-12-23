@@ -8,7 +8,7 @@ import { PLAN_ITEM_COVERAGE } from "@local/vibe64-runtime/shared/assistantFinish
 import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
-import { readThroughOf, refuseUnprovenAgentWrite } from "./assistantWorkPlanAgentWrites.js";
+import { readThroughOf, refuseUnprovenAgentWrite, refuseUnreadLinesDropped } from "./assistantWorkPlanAgentWrites.js";
 import { DEEP_RUN_GATED, gatedPlanChange } from "./deepRunPlanGate.js";
 import { acceptDeepRunParts, deepRunStatus, readRecord, removeRecord, titleList, writeRecord } from "./deepRunCoverage.js";
 import { parseDeepRunPlan } from "./deepRunParts.js";
@@ -784,9 +784,9 @@ const READ_ONLY_PLAN = "This turn can update checklist ticks, State and Checked 
  * one with no
  * running request) changes only ticks, State and Checked lines and Progress. With `sourceState`, the AI's change
  * records the session's source as it is now as the plan's mark (MARKING_OPERATIONS); a plan replaced or archived drops
- * it. With `agent` (the agent's plan command), a change must prove what refuseUnprovenAgentWrite checks. With
- * `deepRun` (the session's source and transcripts), a deep run's plan passes its gate (gateDeepRunChange): its parts
- * cover its inventory, and a part is ticked only once read in full.
+ * it. With `agent` (the agent's plan command), a change must prove what refuseUnprovenAgentWrite and
+ * refuseUnreadLinesDropped check. With `deepRun` (the session's source and transcripts), a deep run's plan passes its
+ * gate (gateDeepRunChange): its parts cover its inventory, and a part is ticked only once read in full.
  * Vibe64's start of the next queued plan ("queue", assistantRoutingPlanQueue.js) only makes that plan current with new,
  * while no plan is active, its Progress starting with `queuedProgress` (who queued it, when, and from where), and, for
  * a plan another session queued, `queuedOrigin` kept beside it (queuedOriginPath).
@@ -913,6 +913,7 @@ async function prepareWorkPlanChange(context, input, role, { agent = false, queu
       break;
     }
   }
+  if (agent) refuseUnreadLinesDropped(operation, input, current, operation === "write" ? next : progressText);
   return { current, next, progressText };
 }
 

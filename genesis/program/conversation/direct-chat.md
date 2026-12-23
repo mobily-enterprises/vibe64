@@ -2964,9 +2964,18 @@ a readThrough it gives must be the current pair's
 (vibe64_work_plan_read_through_required), and one left out is no refusal (23
 Dec 2026: a 225 KB plan took 377 page reads before every tick), except that a
 progress-write without one that drops a `## ` heading the current Progress has
-is refused naming the headings (vibe64_work_plan_progress_heading_dropped), so
-a Progress built from one page never loses what later pages held; giving the
-readThrough of `read --all` drops one on purpose. The
+is refused naming the headings (vibe64_work_plan_progress_heading_dropped), and
+a write or progress-write without one that drops a line which does not end
+within a read's first page (`PAGE_LIMIT` characters of the pair, Plan first) is
+refused naming the lines (vibe64_work_plan_unread_dropped,
+`refuseUnreadLinesDropped`): a Plan's lines compare as `workPlanScopeLines`
+gives them, so ticks, State and Checked lines change anywhere, and a repeated
+line counts each time the write has it fewer times. So a Plan or Progress built
+from one page never loses what later pages held (the Master pass review, 23 Dec
+2026: a Plan over 20 KB written from page 1 lost its later items, and a
+Progress lost its Review's tail with every heading kept); a write that keeps
+them goes through, and giving the readThrough of `read --all` drops them on
+purpose. Vibe64's own writes (no `agent`) are not checked. The
 plan command's help and the plan guidance (`promptContext.js`) tell the agent
 to build a whole-document write from `read --all`. The command refuses a read
 argument other than `--input` or `--all` (`--offset 16000`) saying the fields
