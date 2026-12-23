@@ -127,11 +127,15 @@ function unfinishedPlanRefusal(step) {
 /**
  * A refused automatic step (the request's next turn): the request ends with why, and nothing starts it by itself
  * later; where its message may have left, its delivery stays uncertain for Check delivery, which never sends it twice.
+ * A running Master pass never ends on a refused step: it waits for the person, its delivery settled the same way
+ * (waitInMasterPass; F1, 23 Dec 2026).
  * @param {{ save: Function }} records
  */
 async function settleRefused(records, context, state, error) {
-  moveRequest(state, "refuse");
-  state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
+  if (!waitInMasterPass(state)) {
+    moveRequest(state, "refuse");
+    state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
+  }
   state.error = error.message;
   await records.save(context, state);
 }
@@ -959,7 +963,10 @@ function createAssistantRoutingOutcomes({
           await resumeUnsent(sessionId, context, state)) {
         return;
       }
-      if (state.status === REQUEST_OPEN && state.delivery === "accepted") {
+      // A running Master pass that waits for the person (waitInMasterPass) is open with its turn's end already decided:
+      // nothing is left to read of that turn, and reading it as a reply that ended would end the whole Master pass on
+      // the next status check (F1, 23 Dec 2026).
+      if (state.status === REQUEST_OPEN && state.delivery === "accepted" && !(state.awaitingAnswer === true && runningMasterPass(state))) {
         const run = state.turnId && context.session.agentRuns?.find(row => (row.providerTurnId || row.turnId) === state.turnId);
         if (run && !["starting", "active", "finalizing"].includes(run.state)) {
           outcome = run;

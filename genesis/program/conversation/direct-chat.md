@@ -3418,7 +3418,15 @@ words. While it runs (`runningMasterPass` in `masterPassRecord.js`: task
   `assistantRoutingRequests.js`, used by `assistantRoutingOutcomes.js` and
   `assistantRoutingPlanChecks.js`): its step's fields go, it asks the person
   (`awaitingAnswer`), nothing records or saves it, and Save and Update stay
-  held. Its waiting card offers Stop where a plan's offers Pause
+  held. A refused step or reply settles its delivery there: `uncertain` where
+  its message may have left (Check delivery never sends it twice), otherwise
+  `accepted`; `settleRefused` (`assistantRoutingOutcomes.js`) waits the same
+  way instead of refusing the request, a prompt the engine rejected
+  (`onPromptRejected` in `assistantRoutingDelivery.js`) never ends it first, and
+  `reconcile` leaves a waiting Master pass alone, so a status check never reads
+  it as interrupted preparation or an ended reply (F1, 23 Dec 2026: a reply
+  refused as `conversation_busy` was left `sending`, and the next reconcile
+  ended the whole Master pass). Its waiting card offers Stop where a plan's offers Pause
   (`assistantNextStep.js`), since Stop of a request that asked ends it, which
   records and saves it once. The person's own reply carries it on (`carryMasterPass` in
   `assistantRoutingContinue.js`): their words first, then the request's next
@@ -3426,6 +3434,15 @@ words. While it runs (`runningMasterPass` in `masterPassRecord.js`: task
   plan, Colleague's or another session's message is refused unsent
   (vibe64_assistant_routing_master_pass_running,
   vibe64_assistant_routing_attachments_master_pass) until it ends.
+- **The queue waits behind it:** a plan queued during it (its turns queue as
+  Senior) never starts beside it: `startNext` (`assistantRoutingPlanQueue.js`)
+  answers `masterPass`, the queue's line says the plan waits for the Master
+  pass to end, and a finished pass plan's queue follow starts nothing. Once it
+  ends, its end save follows the queue as a finished plan's does
+  (`followQueue` in `assistantRoutingPlanFinish.js`); one stopped or failed
+  pauses the queue instead ("The Master pass ended before it finished"). F4,
+  23 Dec 2026: a Master pass turn that queued a plan with nothing current made
+  it the request's queued start, and that turn's end ended the Master pass.
 - **A failed final check's report waits:** the report turn after a pass plan's
   failed or unrun final check stays a turn of the Master pass's own request
   (`assistantRoutingPlanChecks.js`, its stage kept, its followup marked

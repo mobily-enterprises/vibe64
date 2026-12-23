@@ -36,6 +36,7 @@ import {
   fromColleague,
   read
 } from "./assistantRoutingRequests.js";
+import { runningMasterPass } from "./masterPassRecord.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -456,7 +457,11 @@ function createAssistantRoutingPlanQueue({
    * plan still current, its archive having failed, is archived with it), Building and on, and only then leaves the
    * queue; then its first turn starts (startTurn). `duringTurn`: the running turn's own request asked for it (plan
    * queue, when nothing is current): that request records the start, the plan is current and Building at once, and its
-   * first turn starts once that turn ends (continueQueuedStart), as a turn's handoff does.
+   * first turn starts once that turn ends (continueQueuedStart), as a turn's handoff does. A running Master pass holds
+   * the queue (`masterPass`): a plan queued during it waits behind it and starts once it ends (planFinish's followQueue),
+   * since a running Master pass ends only when Genesis's Master pass reports its end or the person stops it (a Master
+   * pass's review, 23 Dec 2026, F4: a Master pass turn that queued a plan with nothing current made it the request's
+   * queued start, and that turn's end ended the Master pass with it).
    * @param {object} context under the session's lock
    * @param {{ duringTurn?: boolean }} [options]
    * @returns {Promise<QueuedStart>}
@@ -467,6 +472,7 @@ function createAssistantRoutingPlanQueue({
     if (!entry || paused) return { started: false };
     const current = await read(context.runtime.store, sessionId);
     if (!routingState.allowAuto) return sayMainChatOnly(context, current, entry);
+    if (runningMasterPass(current) && !current.stopped) return { started: false, masterPass: true };
     const { plan, free } = await nothingCurrent(context);
     if (!free) return { started: false };
     const mode = assistantRoutingFromMetadata(context.session.metadata)?.mode || "auto";
@@ -559,6 +565,7 @@ function createAssistantRoutingPlanQueue({
    * another session queued here while a request of this chat is under way starts nothing, and the queue pauses, since
    * nothing would start it after that request (as followQueue does after a finished plan). Plans already waiting with
    * nothing current (the plan before them was archived by hand) wait for Resume queue: queueing another starts none.
+   * Beside a running Master pass nothing starts (startNext): the line says the plan waits for the Master pass's end.
    * @param {object} context under the session's lock
    * @param {Awaited<ReturnType<typeof queueAdd>>} added
    * @param {object | null} state the running turn's request that queued it; null for a plan another session queued
@@ -568,7 +575,9 @@ function createAssistantRoutingPlanQueue({
     let { paused, reason } = added;
     let position = plan && !free ? added.ordinal + 1 : added.ordinal;
     let ahead = added.ahead ?? (plan && !free ? plan.title : null);
-    if (free && !paused && added.ordinal === 1) {
+    const current = state ?? await read(context.runtime.store, context.session.sessionId);
+    const masterPass = runningMasterPass(current) && !current.stopped;
+    if (free && !paused && added.ordinal === 1 && !masterPass) {
       const start = await startNext(context, { duringTurn: Boolean(state) });
       if (start.entry?.id === added.entry.id) {
         return { position: 1, ahead: null, startsNow: true, paused: false, reason: "", line: `Queued: ${workPlanTitleInText(added.entry.title)} starts now.` };
@@ -584,7 +593,9 @@ function createAssistantRoutingPlanQueue({
     const after = waitsForImplement ? `, after ${workPlanTitleInText(plan.title)} (it waits for Implement plan or for that plan to be archived)`
       : ahead ? `, after ${workPlanTitleInText(ahead)}` : "";
     const held = paused ? ` The queue is paused: ${trimSentenceEnd(reason)}. Resume queue starts it.` : "";
-    return { position, ahead: waitsForImplement ? plan.title : ahead, startsNow: false, paused, reason, line: `Queued ${ordinal(position)}${after}.${held}` };
+    const behind = masterPass ? " It waits for the Master pass to end." : "";
+    return { position, ahead: waitsForImplement ? plan.title : ahead, startsNow: false, paused, reason,
+      line: `Queued ${ordinal(position)}${after}.${behind}${held}` };
   }
 
   /**

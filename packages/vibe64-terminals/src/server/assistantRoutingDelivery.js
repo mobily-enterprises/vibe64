@@ -37,6 +37,7 @@ import {
   runsFullTestSuite,
   routingOutcomeInstructions
 } from "./assistantRoutingRequests.js";
+import { runningMasterPass } from "./masterPassRecord.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { runWithoutActionRequest } from "@local/vibe64-core/server/projectRequestContext";
@@ -371,7 +372,9 @@ function createAssistantRoutingDelivery({
       onPromptRejected: async () => {
         delete state.attemptedMessageId;
         state.delivery = followup ? "pending" : "failed";
-        await records.save(context, moveRequest(state, "refuse"));
+        // A running Master pass's step or reply the AI refused never ends it: the refusal this dispatch then throws
+        // leaves it waiting for the person (waitInMasterPass; F1, 23 Dec 2026), and this save must not end it first.
+        await records.save(context, followup && runningMasterPass(state) && !state.stopped ? state : moveRequest(state, "refuse"));
       }
     }, sendContext);
     const timelineTrigger = automatic ? followupTimelineTrigger(state, { checks }) : "";

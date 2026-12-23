@@ -131,7 +131,8 @@ function createAssistantRoutingPlanFinish({
    * (`planFinished`, finishPlan's) is followed by the queue: saved, or not saved because automatic save is off, its next
    * queued plan starts; a save that didn't run, or that waited, pauses the queue with why (followQueue).
    * An ended Master pass's own save (`masterPass`) never waits for its own pass plan, which its end left waiting; a plan of
-   * the person's from before the Master pass still holds it (automaticSaveWait.js).
+   * the person's from before the Master pass still holds it (automaticSaveWait.js). It is followed by the queue as a
+   * finished plan is, since a plan queued during it waited behind it (the plan queue's startNext).
    * @param {string} sessionId
    * @param {{ context: object, state: object, save?: boolean, planFinished?: boolean, planTitle?: string, masterPass?: boolean } | null} finished
    */
@@ -155,7 +156,7 @@ function createAssistantRoutingPlanFinish({
       saving = { saved: Boolean(note) && !note.startsWith(SAVE_DIDNT_RUN), note: note || "" };
     }
     await completedNote(finished, saving, waits);
-    if (finished.planFinished) await followQueue(sessionId, finished, saving, waits);
+    if (finished.planFinished || finished.masterPass === true) await followQueue(sessionId, finished, saving, waits);
   }
 
   /**
@@ -179,20 +180,24 @@ function createAssistantRoutingPlanFinish({
    * automaticSaveWait held, which saved nothing, pauses it naming the plan it waits for; otherwise its next plan starts.
    * A request of the chat under way then (a turn the person started meanwhile) starts nothing, and nothing would start
    * the queue after it, so the queue pauses saying so: only a completed plan or the person's Resume queue starts it.
-   * An empty queue is left as it is, without taking the routing lock. Never fails the finish: a failure is logged.
+   * An empty queue is left as it is, without taking the routing lock. An ended Master pass (`masterPass`) that was stopped
+   * or failed starts nothing: the queue pauses, saying so, as a stopped plan's Stop pauses it. Never fails the finish: a
+   * failure is logged.
    * @param {string} sessionId
-   * @param {{ context: object, planTitle?: string }} finished the finished plan's (finishPlan's)
+   * @param {{ context: object, state: object, planTitle?: string, masterPass?: boolean }} finished the finished plan's
+   *   (finishPlan's), or the ended Master pass's
    * @param {{ saved: boolean, note: string }} saving
    * @param {{ plan: string } | null} waits automaticSaveWait's hold, or null
    */
-  async function followQueue(sessionId, { context, planTitle }, saving, waits) {
+  async function followQueue(sessionId, { context, state, planTitle, masterPass }, saving, waits) {
     try {
       if (!(await queueHead(context)).size) return;
-      const title = planTitle ? workPlanTitleInText(planTitle) : "the finished plan";
-      let reason = waits ? `${title} isn't saved: automatic save waits for ${waits.plan}`
-        : saving.note.startsWith(SAVE_DIDNT_RUN) ? saving.note : "";
+      const title = planTitle ? workPlanTitleInText(planTitle) : masterPass ? "the Master pass" : "the finished plan";
+      let reason = masterPass && (state.stopped || state.error) ? "The Master pass ended before it finished"
+        : waits ? `${title} isn't saved: automatic save waits for ${waits.plan}`
+          : saving.note.startsWith(SAVE_DIDNT_RUN) ? saving.note : "";
       if (!reason && (await startQueuedPlan(sessionId, context)).busy) {
-        reason = `A turn was running when ${title} was ${saving.saved ? "saved" : "archived"}`;
+        reason = `A turn was running when ${title} was ${saving.saved ? "saved" : masterPass ? "ended" : "archived"}`;
       }
       if (reason) await pauseQueue(context, reason, publish);
     } catch (error) {

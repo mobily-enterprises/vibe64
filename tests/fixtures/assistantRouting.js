@@ -108,7 +108,9 @@ async function fixture(t, preferences = { mode: "auto" }, {
   // and Deslop completed is done; null for a host with none.
   checkRunner = PASSING_CHECK_RUNNER,
   // The note to the session a queued plan came from (projectPlanQueue.js's noteQueuedPlanToSender): none by default.
-  noteQueuedPlanSender
+  noteQueuedPlanSender,
+  // Genesis's record of an ended Master pass (masterPassRecord.js): none by default.
+  finishMasterPass
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-routing-lifecycle-"));
   // A routed delivery that fails or is refused records a line on the session's timeline, which appends it inside this
@@ -246,6 +248,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
   };
   let failAdmission = false;
   let rejectedAdmission;
+  let rejectedPrompt;
   const interrupts = [];
   const discards = [];
   let dispatchGate = null;
@@ -258,6 +261,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
   const routingOptions = { systemRoot: root, allowAuto, serverRun, agent, exclusive, logger: silentLogger, onPlanCompleted, prepareSelection: async () => {},
     ...(turnShellRuns ? { turnShellRuns } : {}),
     ...(noteQueuedPlanSender ? { noteQueuedPlanSender } : {}),
+    ...(finishMasterPass ? { finishMasterPass } : {}),
     checkRunner,
     writesWhileAssistantWorks: writes,
     listPasses: async (options) => {
@@ -272,6 +276,12 @@ async function fixture(t, preferences = { mode: "auto" }, {
     publish: async (_id, value) => { events.push(structuredClone(value)); },
     dispatch: async (_id, input, selected) => {
       if (rejectedAdmission) return rejectedAdmission;
+      // The engine took the prompt, then proved it refused it (JSKIT's onPromptRejected): never sent.
+      if (rejectedPrompt) {
+        await input.onPromptSending?.({ threadId: "native-thread" });
+        await input.onPromptRejected?.();
+        return rejectedPrompt;
+      }
       await manager.requireAssistantAccessForSelection(selected.assistantSelection || JSON.parse(selected.session.metadata.assistant_selection), selected);
       await input.onPromptSending?.({ threadId: "native-thread" });
       if (dispatchGate) { dispatchGate.started.resolve(); await dispatchGate.held.promise; }
@@ -308,6 +318,8 @@ async function fixture(t, preferences = { mode: "auto" }, {
     lockWait: (ms) => { lockWaitMs = ms; },
     helperCalls: () => helperCalls, cleanupCalls: () => cleanupCalls,
     rejectAdmission: result => { rejectedAdmission = result; },
+    // The next dispatches reach the engine, which refuses each prompt (onPromptRejected) and answers `result`.
+    rejectPrompt: result => { rejectedPrompt = result; },
     // The next dispatch's receipt gains `fields`: a steer its engine started as a turn of its own says
     // `deliveryMode: "new_turn"`, as every engine's does.
     deliverNextAs: fields => { nextDelivery = fields; },

@@ -212,7 +212,12 @@ function endWithPlan(request) {
  * A running Master pass that waits for the person (its AI asked, waited or stalled, its plan waits, or its next pass
  * couldn't start) stays the open Master pass request: nothing records or saves it before its end, Save and Update stay
  * held, and the person's own reply carries it on (assistantRoutingAdmission.js carryMasterPass). Its step's fields go,
- * as endWithPlan clears them, and it asks the person (awaitingAnswer). Changes the request in place; its caller saves it.
+ * as endWithPlan clears them, and it asks the person (awaitingAnswer). A step or reply whose delivery was refused is
+ * settled here: "uncertain" where its message may have left (Check delivery never sends it twice), otherwise
+ * "accepted", the Master pass's own turn its delivery still. A Master pass review, 23 Dec 2026 (F1): a reply that
+ * JSKIT refused as conversation_busy, before it was sent, was left "sending", and the next status check's reconcile
+ * read it as preparation interrupted, refused it and ended the whole Master pass. Changes the request in place; its
+ * caller saves it.
  * @param {object} request the saved routing request
  * @returns {boolean} whether it was a running Master pass, now waiting
  */
@@ -220,6 +225,7 @@ function waitInMasterPass(request) {
   if (!runningMasterPass(request) || request.stopped) return false;
   for (const field of STEP_FIELDS) delete request[field];
   request.awaitingAnswer = true;
+  if (request.delivery !== "accepted") request.delivery = request.attemptedMessageId ? "uncertain" : "accepted";
   return true;
 }
 function failure(message, code) {
