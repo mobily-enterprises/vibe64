@@ -103,11 +103,16 @@ test("an item that asks for the whole run, in a plan made before this rule: Seni
     "is not proven by focused tests, so never tick it on them: rewrite it with the plan helper, as a plan change within the agreed outcome, " +
     "into what this review can prove \\(the focused tests for the plan's changes pass\\), record in Progress that the plan's final check " +
     "runs the whole suite once after this review, and report continue with the returned revisions", "u"));
+  const marker = f.metadata.plan_review_commit;
+  assert.match(marker, /^[a-f0-9]{40}$/u, "the review was sent with its snapshot");
   await writePlan(f, (text) => text.replace("- [x] The whole test suite passes", "- [~] The focused tests for the plan's changes pass"), "review");
   await change(f, "progress-write", "review", { progressText: "# Progress\n\nThe plan's final check runs the whole suite once after this review.\n" });
   await finish(f, "continue");
   assert.equal(f.sends.length, 3);
-  assert.match(f.sends[2].input.message, /The plan's Review and Deslop: /u);
+  // The next turn is the same Review and Deslop going on, as its continue asked (e4bb66a23, 23 Dec 2026: a review that
+  // reports continue hears only to continue and keeps its snapshot; the whole brief again would re-take it and start over).
+  assert.match(f.sends[2].input.message, /(?:^|\n\n)Continue the plan's Review and Deslop from where it stopped\.$/u);
+  assert.equal(f.metadata.plan_review_commit, marker, "the review keeps the snapshot it was sent with");
   await writePlan(f, (text) => text.replaceAll("- [~]", "- [x]"), "review");
   const proven = (await readWorkPlan(f.context)).text;
   assert.match(proven, /- \[x\] The focused tests for the plan's changes pass/u);
