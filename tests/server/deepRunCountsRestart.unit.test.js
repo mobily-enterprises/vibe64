@@ -14,6 +14,9 @@ import { FILES, deepRunAtSize, fileName } from "./deepRunAtSizeFixture.js";
 // (deepRunCountsRefreshing.unit.test.js: a view that must count every part again does not wait for it).
 const FIXTURE = pathToFileURL(fileURLToPath(new URL("./deepRunAtSizeFixture.js", import.meta.url))).href;
 const SIZE = { parts: 150, dirtyPerPart: 9 };
+// 3.5 s alone on a 2-CPU test machine (23 Dec 2026, twice), 5.6 s there beside another at-size test file: building the
+// 5,550-file run and its first view, then two plan views, each in a new Node process.
+const TIMEOUT_MS = 11_000;
 
 /** One plan view in a new Node process over the same session: what it found and what it cost. */
 async function viewInNewProcess(root, run) {
@@ -27,7 +30,7 @@ process.stdout.write(JSON.stringify({ ...viewed, readInFull: viewed.status.parts
   return viewed;
 }
 
-test("after a restart, a plan view over a kept record counts only what moved since, at 150 parts over 5,550 files", async (t) => {
+test("after a restart, a plan view over a kept record counts only what moved since, at 150 parts over 5,550 files", { timeout: TIMEOUT_MS }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-deep-run-restart-"));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   const run = await deepRunAtSize(t, { root, ...SIZE });

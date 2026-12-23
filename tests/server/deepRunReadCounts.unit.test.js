@@ -161,7 +161,7 @@ test("after a helper's read, a plan view counts again only the part it read, wit
   assert.deepEqual(measured, [[1, FILES, 0], [1, FILES, 0]]);
 });
 
-test("a plan view's kept counts follow a new helper's reads, a commit and an edit from outside the session", async (t) => {
+test("a plan view's kept counts follow a new helper's reads, the session's own commit and its own edit, counting only the part each moved", async (t) => {
   const run = await deepRun(t, 15);
   await run.view();
   // A new helper agent of the run reads part 3's last file: only part 3 is counted again.
