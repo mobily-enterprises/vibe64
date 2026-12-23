@@ -5,7 +5,7 @@
 // Master pass run status, which names the commits a catch-up run starts from.
 import path from "node:path";
 import { inspectGenesisPassRun, listGenesisPasses, listGenesisProjectChanges, listGenesisProjectTests } from "@local/vibe64-genesis/server";
-import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
+import { sessionConnectedCopies, sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { sessionReadCoverage, sessionTranscripts } from "./readCoverage/sessionReadCoverage.js";
 import { listSessionPasses } from "./planPasses.js";
@@ -75,6 +75,22 @@ async function deepRunChanges({ session, request, scope, listPasses = listGenesi
 }
 
 /**
+ * Where the session's own changes in each connected copy start, by the copy's root: its canonical commit, as the
+ * session's record of its copies names it (its last Save or Update of the copy). None for a record that can't be read,
+ * whose copies sessionConnectedRoots leaves out too.
+ * @param {{ metadata?: Record<string, string> }} session
+ * @returns {Record<string, string>}
+ */
+function connectedOwnChangesFrom(session) {
+  try {
+    return Object.fromEntries(sessionConnectedCopies(session).map((copy) => [copy.path, copy.canonicalCommit]));
+  } catch (error) {
+    if (error?.code === "vibe64_connected_copies_invalid") return {};
+    throw error;
+  }
+}
+
+/**
  * @param {{ metadata?: Record<string, string> }} session the session, with its metadata
  * @param {{ claudeConfigRoot: () => string, codexHome: string }} homes where Claude Code and Codex keep conversations
  * @param {{ sessionRoot: string, stateRoot: string }} paths the session's own state folder, and the project's, where
@@ -101,6 +117,7 @@ function deepRunSources(session, homes, { sessionRoot, stateRoot }, request = nu
     reviewed: () => planOwnChanges(session),
     reviewKey: () => planReviewKey(session),
     ownChangesStart: () => planOwnChangesStart(session),
+    connectedOwnChangesFrom: () => connectedOwnChangesFrom(session),
     savedCommits: () => sessionSavedCommits({ projectRuntimeRoot: stateRoot, sessionId: session.sessionId }),
     reviewedNow: () => retakePlanReviewCommit(session),
     keepReviewed: (commit) => keepPlanReviewCommit(store, session, commit),

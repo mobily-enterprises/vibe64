@@ -3096,7 +3096,26 @@ a Git call a file): one `git log --first-parent --diff-merges=first-parent
 --raw` lists the line's changes, one `git hash-object --stdin-paths` compares
 the files now, and the same query that judges the files now judges each where
 it was before such a change (read coverage's `versions`), each commit's files
-read by one `git cat-file --batch`. A part whose mark rises, and every part at complete, is refused
+read by one `git cat-file --batch`. Each repository answers for its own files
+(`repositoryFiles`, `repositoryVersions`): the source's Git is asked only about
+the source's, and a connected copy's files (`../connected/<name>/<file>`) are
+judged in the copy's own repository, while the source's own changes are its
+working tree (`working`): the copy's commits from its canonical commit
+(`connectedOwnChangesFrom` in `deepRunSources.js`, the session's record of
+its copies; the copy's HEAD without one) to its HEAD, merges excepted, and its
+working tree over that HEAD, each version naming the copy (`root`, which read
+coverage's `copyTarget` reads the copy's commit through). The plan's Review
+and Deslop snapshot holds the source only, so once it is taken a copy's file
+the session changed is read again. The kept counts keep each copy's HEAD and
+canonical commit (`connectedState`), so a commit or Save in a copy works out
+its files again. A Git failure in any of it (the listing, the log, the hash,
+`outsideCommits`) is refused with Git's words as
+`vibe64_deep_run_snapshot_unavailable` (`ownChangesGit`), the counts' problem
+in the plan view, never taken for "no own changes" (23 Dec 2026, the Review
+reread of d9ca5695/39777aed: the source's `git ls-files --others` was asked
+about the copy's files, refused them as outside its repository, and the
+refusal left every file the session edited after reading it in full, in the
+source as in the copy, counted as unread, with no word). A part whose mark rises, and every part at complete, is refused
 (vibe64_deep_run_unread) naming its files without a full read, saying a part
 too big to read is split, never searched; an engine Vibe64 cannot measure
 (OpenCode) is named. Only the person accepts a part as it is, by their own answer

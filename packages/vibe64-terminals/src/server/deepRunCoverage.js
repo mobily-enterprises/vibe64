@@ -32,7 +32,8 @@ import { NO_STAGES } from "./planCommandStages.js";
 const RECORD_NAME = "deep-run.json";
 // A blob id of no file: the side of a raw diff a file was not on.
 const ZERO_BLOB = "0".repeat(40);
-// The code of a refusal whose snapshot of the session's working tree could not be taken (ownChangesOf).
+// The code of a refusal whose snapshot of the session's working tree could not be taken (ownChangesOf), or whose own
+// changes Git could not list (ownChangesUnavailable): the counts' problem, never counts without them.
 const SNAPSHOT_UNAVAILABLE = "vibe64_deep_run_snapshot_unavailable";
 // How many files a refusal names before it says how many more.
 const NAMED_FILES = 12;
@@ -306,7 +307,7 @@ async function lineMaps(sourceRoot, git, commit, files) {
  */
 async function outsideCommits(sources, git, from, canonical) {
   if (from === canonical) return new Set();
-  const listed = await git(sources.sourceRoot, ["rev-list", canonical, `^${from}`, "--"]).catch(() => "");
+  const listed = await ownChangesGit(git(sources.sourceRoot, ["rev-list", canonical, `^${from}`, "--"]), "the session's source");
   const saved = new Set(sources.savedCommits ? await sources.savedCommits() : []);
   return new Set(listed.split("\n").map((line) => line.trim()).filter((id) => id && !saved.has(id)));
 }
@@ -329,11 +330,30 @@ async function ownChangesOf(take) {
   }
 }
 
+/**
+ * A Git call of the session's own changes (ownChangeVersions), whose failure is refused with Git's own words, as a
+ * snapshot that could not be taken is (ownChangesOf). 23 Dec 2026, the Review reread of d9ca5695/39777aed: a failure
+ * was taken for "no own changes", so every file the session edited after reading it in full counted as unread, with no
+ * word (the source's Git asked about a connected copy's files refused them as outside its repository).
+ * @param {Promise<string>} call
+ * @param {string} where the repository, as the person reads it
+ */
+function ownChangesGit(call, where) {
+  return call.catch((error) => {
+    throw planError(
+      `Vibe64 could not read the session's own changes in ${where} from Git, which judges reads through them, so it ` +
+        `can't count the deep run's reads now: ${String(error?.message || error)} Nothing changed.`,
+      SNAPSHOT_UNAVAILABLE
+    );
+  });
+}
+
 /** Whether a path of the source is a file now (not a folder, a link or gone). */
 const isFileNow = (root, name) => lstat(path.join(root, name)).then((info) => info.isFile(), () => false);
 
 /**
- * The working tree's own change over HEAD for the files asked (`paths`), as the raw diff of a snapshot commit of the
+ * A repository's working tree's own change over HEAD (the source's, or a connected copy's: repositoryVersions) for the
+ * files asked (`paths`, named in it), as the raw diff of a snapshot commit of the
  * working tree on HEAD would give it (workingTreeSnapshot: HEAD's files as they are now, and each untracked file Git
  * does not ignore), without writing one: each such file now a file whose content differs from HEAD's, with its blob in
  * HEAD (zeros for one HEAD lacks) and its blob now, and every asked file's blob now (`now`). Git calls: HEAD's listing,
@@ -374,6 +394,30 @@ async function uncommittedChanges(sourceRoot, git, head, paths) {
 }
 
 /**
+ * The run's files by the repository that holds them: the source's own (`prefix` ""), then each connected copy's, named
+ * in the copy (`names`) and from the source's root as the run names them (`../connected/<name>/<file>`, deepRunInventory).
+ * A name of no repository is in none: Git is never asked about a file outside the repository it runs in.
+ * @returns {{ root: string, prefix: string, names: string[] }[]}
+ */
+function repositoryFiles(sources, paths) {
+  const copies = (sources.connectedRoots || []).map((root) => ({
+    root,
+    prefix: path.relative(sources.sourceRoot, root).split(path.sep).join("/"),
+    names: []
+  }));
+  const own = { root: sources.sourceRoot, prefix: "", names: [] };
+  for (const name of paths) {
+    if (!name.startsWith("../")) {
+      own.names.push(name);
+      continue;
+    }
+    const copy = copies.find((entry) => name.startsWith(`${entry.prefix}/`));
+    if (copy) copy.names.push(name.slice(copy.prefix.length + 1));
+  }
+  return [own, ...copies];
+}
+
+/**
  * Where the files a run reads were before the session's own changes up to their snapshot (`sources.reviewed`,
  * planOwnChanges: the plan's Review and Deslop's, or before it one of the working tree now), for each file that is now as
  * it is in that snapshot: the commits to judge its reads at, as read coverage's `versions`. A file read in full at one
@@ -390,23 +434,65 @@ async function uncommittedChanges(sourceRoot, git, head, paths) {
  * files. `own`: the
  * session's own changes already taken (as the plan's Review and Deslop completes it, its snapshot taken again by
  * `sources.reviewedNow`, so the review's own edits count); without it, `sources.reviewed`'s.
+ *
+ * A connected copy's files are judged in the copy's own repository (repositoryFiles), each version naming it (`root`,
+ * as the run names its files): while the source's own changes are its working tree (`own.working`), so are the copy's,
+ * through the commits from its canonical commit (`sources.connectedOwnChangesFrom`; its HEAD without one) to its HEAD,
+ * and its working tree over that HEAD. The plan's Review and Deslop snapshot holds the source only, so once it is taken
+ * a copy's file the session changed is read again. A Git failure is refused (ownChangesGit), never taken for no own
+ * changes (23 Dec 2026: the source's Git was asked about the copies' files, refused them, and every own edit counted as
+ * unread, in the source as in the copies).
  * @param {string[]} paths the run's files
  * @param {{ ownChangesFrom?: string }} record the run's record
  * @param {{ own?: { commit: string, canonical: string } | null }} [options]
- * @returns {Promise<{ at: string | null, files: string[] }[]>}
+ * @returns {Promise<{ at: string | null, root?: string, files: string[] }[]>}
  */
 async function ownChangeVersions(paths, sources, record, { own: given = null } = {}) {
   const own = given || (sources?.reviewed ? await ownChangesOf(sources.reviewed) : null);
   const { commit: reviewed = "", canonical = "" } = own || {};
   if (!COMMIT_ID.test(reviewed) || !COMMIT_ID.test(canonical)) return [];
-  const from = COMMIT_ID.test(String(record?.ownChangesFrom || "")) ? record.ownChangesFrom : canonical;
   const git = sources.git || sourceGit;
-  const outside = await outsideCommits(sources, git, from, canonical);
+  const [source, ...copies] = repositoryFiles(sources, paths);
+  const from = COMMIT_ID.test(String(record?.ownChangesFrom || "")) ? record.ownChangesFrom : canonical;
+  const versions = source.names.length
+    ? await repositoryVersions(git, source.root, "the session's source", source.names,
+      { reviewed, from, outside: await outsideCommits(sources, git, from, canonical), working: Boolean(own.working) })
+    : [];
+  const judged = copies.filter((copy) => copy.names.length);
+  if (!own.working || !judged.length) return versions;
+  const starts = sources.connectedOwnChangesFrom ? await sources.connectedOwnChangesFrom() : {};
+  for (const copy of judged) {
+    const where = `the connected copy \`${copy.prefix}\``;
+    const head = (await ownChangesGit(git(copy.root, ["rev-parse", "--verify", "HEAD^{commit}"]), where)).trim();
+    const start = COMMIT_ID.test(String(starts?.[copy.root] || "")) ? starts[copy.root] : head;
+    // Every commit on the copy's line since its canonical commit is the session's own (Save records only the source's;
+    // an Update moves the canonical commit past main's), but a merge.
+    const found = await repositoryVersions(git, copy.root, where, copy.names, { reviewed: head, from: start, outside: new Set(), working: true });
+    for (const version of found) {
+      const files = version.files.map((name) => `${copy.prefix}/${name}`);
+      versions.push(version.at === null ? { at: null, files } : { at: version.at, root: copy.prefix, files });
+    }
+  }
+  return versions;
+}
+
+/**
+ * One repository's part of ownChangeVersions, its files named in it: the versions its own changes, from `from` to
+ * `reviewed` (commits from `outside` or a merge excepted) and its working tree's over `reviewed` when `working`, left
+ * each file at before them.
+ * @param {(root: string, args: string[], options?: object) => Promise<string>} git
+ * @param {string} root
+ * @param {string} where the repository, as the person reads it
+ * @param {string[]} paths its files
+ * @param {{ reviewed: string, from: string, outside: Set<string>, working: boolean }} line
+ * @returns {Promise<{ at: string | null, files: string[] }[]>}
+ */
+async function repositoryVersions(git, root, where, paths, { reviewed, from, outside, working }) {
   const wanted = new Set(paths);
   // Each commit on the line, oldest first, with each of the run's files it changed against its first parent: Git's raw
   // diff lines, `:<mode> <mode> <blob before> <blob after> <status>\t<path>`.
-  const log = await git(sources.sourceRoot, ["-c", "core.quotePath=false", "log", "--first-parent", "--diff-merges=first-parent",
-    "--raw", "--no-abbrev", "--no-renames", "--reverse", "--format=%x01%H %P", reviewed, `^${from}`, "--"]).catch(() => "");
+  const log = await ownChangesGit(git(root, ["-c", "core.quotePath=false", "log", "--first-parent",
+    "--diff-merges=first-parent", "--raw", "--no-abbrev", "--no-renames", "--reverse", "--format=%x01%H %P", reviewed, `^${from}`, "--"]), where);
   const changes = new Map();
   let commit = null;
   for (const line of log.split("\n")) {
@@ -421,21 +507,18 @@ async function ownChangeVersions(paths, sources, record, { own: given = null } =
   }
   // The working tree's own change over HEAD (planOwnChanges before a Review and Deslop: `working`), as the snapshot's
   // commit would give it, last; what each changed file is now, in one call: a file gone now (deleted) has nothing to read.
-  const uncommitted = own.working
-    ? await uncommittedChanges(sources.sourceRoot, git, reviewed, paths).catch(() => ({ changes: [], now: new Map() }))
-    : null;
+  const uncommitted = working ? await ownChangesGit(uncommittedChanges(root, git, reviewed, paths), where) : null;
   for (const change of uncommitted?.changes || []) {
     changes.set(change.name, [...changes.get(change.name) || [], { parent: reviewed, outside: false, before: change.before, after: change.after }]);
   }
   const present = [];
   for (const name of changes.keys()) {
-    if (uncommitted ? uncommitted.now.has(name) : await isFileNow(sources.sourceRoot, name)) present.push(name);
+    if (uncommitted ? uncommitted.now.has(name) : await isFileNow(root, name)) present.push(name);
   }
   if (!present.length) return [];
   const now = uncommitted
     ? present.map((name) => uncommitted.now.get(name))
-    : (await git(sources.sourceRoot, ["hash-object", "--stdin-paths"], { input: present.join("\n") + "\n" }).catch(() => ""))
-      .trim().split("\n");
+    : (await ownChangesGit(git(root, ["hash-object", "--stdin-paths"], { input: present.join("\n") + "\n" }), where)).trim().split("\n");
   // The commits each file was as before an own change, after the line's last change from outside. A file the line
   // added with no change from outside (the session made it, untracked or committed since its own changes started) is
   // the session's own at every version: a read of it in full at any of them counts, whatever its line count now, but a
@@ -548,8 +631,8 @@ async function statLine(root, name) {
  * @param {{ generation?: Function }} coverage
  * @param {object} record the run's record
  * @param {string[]} paths the run's files (partPaths)
- * @returns {Promise<{ head: string, own: { key: string, from: string, saved: string[] }, generation: string,
- *   files: Record<string, string> } | null>}
+ * @returns {Promise<{ head: string, own: { key: string, from: string, saved: string[] }, connected: Record<string, string>,
+ *   generation: string, files: Record<string, string> } | null>}
  */
 async function sourceState(sources, coverage, record, paths) {
   if ((sources.reviewed && !sources.reviewKey) || !coverage.generation) return null;
@@ -559,8 +642,32 @@ async function sourceState(sources, coverage, record, paths) {
   const own = { key: String(sources.reviewKey ? await sources.reviewKey() : ""), from: String(record.ownChangesFrom || ""), saved };
   const stats = await Promise.all(paths.map((name) => statLine(sources.sourceRoot, name)));
   const generation = sha256Hex(await coverage.generation());
-  return { head, own, generation, files: Object.fromEntries(paths.map((name, index) => [name, stats[index]])) };
+  const connected = await connectedState(sources, git, paths);
+  return { head, own, connected, generation, files: Object.fromEntries(paths.map((name, index) => [name, stats[index]])) };
 }
+
+/**
+ * Each connected copy the run's files are in, by its name from the source's root (`../connected/<name>`): its HEAD and
+ * where its own changes start, which a commit or a Save in the copy moves with no stat of its files moved
+ * (ownChangeVersions judges a copy's files through them). One Git call a copy that holds some of them.
+ * @returns {Promise<Record<string, string>>}
+ */
+async function connectedState(sources, git, paths) {
+  const copies = repositoryFiles(sources, paths).slice(1).filter((copy) => copy.names.length);
+  if (!copies.length) return {};
+  const starts = sources.connectedOwnChangesFrom ? await sources.connectedOwnChangesFrom() : {};
+  const state = {};
+  for (const copy of copies) {
+    // A HEAD Git can't name is a state no count was kept for; judging the copy's own changes says why (ownChangesGit).
+    const head = (await git(copy.root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).catch(() => "")).trim();
+    state[copy.prefix] = `${head}\0${String(starts?.[copy.root] || "")}`;
+  }
+  return state;
+}
+
+/** The connected copies whose state (connectedState) is not as the kept counts' (an earlier count kept none). */
+const copiesMoved = (before, now) => [...new Set([...Object.keys(before || {}), ...Object.keys(now || {})])]
+  .filter((prefix) => before?.[prefix] !== now?.[prefix]);
 
 /** Whether two own changes (sourceState's `own`) are the same. */
 const sameOwn = (a, b) => a?.key === b?.key && a?.from === b?.from && JSON.stringify(a?.saved) === JSON.stringify(b?.saved);
@@ -569,7 +676,8 @@ const sameOwn = (a, b) => a?.key === b?.key && a?.from === b?.from && JSON.strin
 function holdsWhole(counts, state) {
   const names = Object.keys(state.files);
   return counts?.v === COUNTS_VERSION && counts.head === state.head && sameOwn(counts.own, state.own) &&
-    counts.generation === state.generation && Object.keys(counts.files || {}).length === names.length &&
+    !copiesMoved(counts.connected, state.connected).length && counts.generation === state.generation &&
+    Object.keys(counts.files || {}).length === names.length &&
     names.every((name) => counts.files[name] === state.files[name]) && !counts.parts?.some((part) => part.stale);
 }
 
@@ -700,6 +808,10 @@ async function keptParts(plan, files, record, state, coverage, sources) {
     if (!own) return again("own");
     for (const name of own) moved.add(name);
   }
+  // A connected copy whose HEAD or own changes' start moved: each of its files is worked out again.
+  for (const prefix of copiesMoved(counts.connected, state.connected)) {
+    for (const name of Object.keys(state.files)) if (name.startsWith(`${prefix}/`)) moved.add(name);
+  }
   if (counts.head !== state.head) {
     if (!COMMIT_ID.test(String(counts.head || "")) || !COMMIT_ID.test(state.head)) return again("head");
     const changed = await filesHeadMoved(git, sources.sourceRoot, counts.head, state.head, new Set(Object.keys(state.files)));
@@ -752,7 +864,7 @@ const keptPart = (part) => ({ ...part, missingFiles: part.missingFiles.slice(0, 
 
 /** The counts a record keeps, with the state they were worked out against (sourceState) and the reads they saw. */
 const keptCounts = (text, state, reads, unmeasured, parts) => ({ v: COUNTS_VERSION, plan: planKey(text), head: state.head,
-  own: state.own, generation: state.generation, reads, files: state.files, unmeasured, parts: parts.map(keptPart) });
+  own: state.own, connected: state.connected, generation: state.generation, reads, files: state.files, unmeasured, parts: parts.map(keptPart) });
 
 /**
  * The counts a record last kept, for every part of the plan as it names them now (keptAs), while they are worked out
@@ -824,6 +936,9 @@ function unreadRefusal(parts, covered) {
  * @typedef {object} DeepRunSources
  * @property {string} sourceRoot the session's source
  * @property {string[]} connectedRoots its connected copies
+ * @property {() => Record<string, string> | Promise<Record<string, string>>} [connectedOwnChangesFrom] each connected
+ *   copy's canonical commit, by its root, where the session's own changes in it start (ownChangeVersions); without it,
+ *   or for a copy it names none, a copy's own changes are its working tree's over its HEAD
  * @property {() => Promise<{ main: string[], helpers: string[], unmeasured?: string[] }>} transcripts the session
  *   agent's transcripts, its helper agents', and the engines in use whose reads Vibe64 cannot measure
  * @property {string} [requestText] what the person asked for in the running request

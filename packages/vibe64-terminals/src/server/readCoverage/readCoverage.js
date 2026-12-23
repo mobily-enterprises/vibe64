@@ -215,6 +215,25 @@ async function queryTarget(sourceRoot, at, git, readSourceFile) {
 }
 
 /**
+ * A version's target in a connected copy (`root`, named from the source's root): the copy's commit `at`, its files
+ * named as the query names them (`../connected/<name>/<file>`), so a file of the copy the session changed is judged at
+ * the copy's own commit before the change, never the source's (deepRunCoverage.js ownChangeVersions).
+ * @param {string} sourceRoot
+ * @param {{ at: string, root: string }} version
+ */
+async function copyTarget(sourceRoot, version, git, readSourceFile) {
+  const prefix = `${path.posix.normalize(version.root).replace(/\/+$/u, "")}/`;
+  const there = await queryTarget(path.join(sourceRoot, prefix), version.at, git, readSourceFile);
+  const inCopy = (name) => (name.startsWith(prefix) ? name.slice(prefix.length) : null);
+  return {
+    at: { ...there.at, root: prefix.slice(0, -1) },
+    isFile: async (name) => inCopy(name) !== null && there.isFile(inCopy(name)),
+    load: (names) => there.load(names.map(inCopy).filter((name) => name !== null)),
+    lines: async (name) => (inCopy(name) === null ? null : there.lines(inCopy(name)))
+  };
+}
+
+/**
  * Files' lines at a commit from one `git cat-file --batch`: each object's header (`<id> blob <size>`), its bytes and a
  * newline. Git's output comes back as UTF-8 text, read again as bytes; a file whose bytes don't line up (one that is no
  * UTF-8) is left out, read on its own, and the next object is found by its header. 23 Dec 2026, hot patch 3: one such
@@ -473,7 +492,9 @@ function createReadCoverage({
    *   session's source; the working tree without one. versions: where a file of the query that is not received in full
    *   there was before, judged by the same reads, in order until one has it in full; returned as `versions`, each file
    *   read there once, and a commit no such file needs costs nothing; `at: null` judges its files by their full reads of any
-   *   version (anyVersionCoverage), for files the caller knows no one else changed
+   *   version (anyVersionCoverage), for files the caller knows no one else changed; `root`: the connected copy, named from
+   *   the source's root (`../connected/<name>`), whose commit `at` is, its files named from the source's root as the
+   *   query's are (copyTarget)
    */
   async function read({ files, at, since = null, agents = {}, versions = [] }) {
     if (!Array.isArray(files) || !files.length || files.some((file) => typeof file !== "string" || !file.trim())) {
@@ -521,7 +542,8 @@ function createReadCoverage({
         judged.push({ at: null, files: found });
         continue;
       }
-      const there = await queryTarget(sourceRoot, version.at, git, readSourceFile);
+      const there = version.root ? await copyTarget(sourceRoot, version, git, readSourceFile)
+        : await queryTarget(sourceRoot, version.at, git, readSourceFile);
       await there.load(asked);
       const found = await Promise.all(asked.map((name) => fileCoverage(there, name, byFile.get(name))));
       for (const file of found) if (file.status === "full") unread.delete(file.path);
