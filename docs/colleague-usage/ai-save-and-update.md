@@ -145,9 +145,8 @@ The same applies on desktop and mobile.
 
 Some acts are yours alone: **Save** (unless **Automatically save changes** is
 on, which is your standing yes), **Publish to Staging**, publishing the
-packages and **Deploy to Production**. (Accepting a pass's part as it is was
-one too; since 24 Dec 2026 a pass has no parts, so such a yes accepts nothing
-and says why, and a file you want out of a pass is left out at your word: see
+packages and **Deploy to Production**. (A file you want out of a pass is no
+such act: the AI leaves it out at your word, with no question; see
 [Leave a file out](passes.md#leave-a-file-out).)
 No tool of the AI's or Colleague's does any of them. When one is due, the AI
 ends its reply with the act's numbered question, such as

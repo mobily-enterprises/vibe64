@@ -85,8 +85,8 @@ function createMainBrowserConversations({ actions, inspectHeldMessage, terminals
     // The person's own message typed in the tab goes on as their request (personTyped: channel api, never Colleague's
     // or an MCP client's), so the acts only they do read it (sessionMessages.js sendMainChatMessage, personActs.js).
     // 23 Dec 2026, production: the retained context's internal channel reached the send, so no message typed in the
-    // tab (a reply, a held send, a steer) ever did one: the owner's yes to a deep run's accept question, three times,
-    // accepted nothing and said nothing.
+    // tab (a reply, a held send, a steer) ever did one: the owner's yes to the AI's question for such an act (then a deep
+    // run's accept question, an act gone since 24 Dec 2026), three times, did nothing and said nothing.
     const sendContext = personTyped(context) ? { ...requestContext, channel: "api" } : requestContext;
     const grant = await actions.execute({ actionId: ACTION_READ_CONVERSATION_CONTEXT, input: accessTarget, context: requestContext });
     const actorId = grant.actor.id;

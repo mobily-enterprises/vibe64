@@ -1,10 +1,6 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { nativeConversationBindings } from "./nativeConversationRetirement.js";
-import { PLAN_STATE_CHANGED, manageWorkPlan, planDirectory, queueHead, readWorkPlanPage } from "./assistantWorkPlan.js";
-import { answerAcceptsParts, answerMayAccept } from "./partAcceptance.js";
-import { openPassCounts } from "./passLedgerDone.js";
-import { questionAnswered } from "./personActs.js";
-import { fromAnotherSession, fromColleague } from "./assistantRoutingRequests.js";
+import { PLAN_STATE_CHANGED, manageWorkPlan, queueHead, readWorkPlanPage } from "./assistantWorkPlan.js";
 import { createServiceWorkPlanQueue } from "./serviceWorkPlanQueue.js";
 import { workPlanTitleInText } from "../shared/assistantWorkPlan.js";
 import { personName } from "./assistantRoutingPlanQueue.js";
@@ -36,49 +32,6 @@ import { sessionHasActiveAiTask } from "./temporaryConversationRules.js";
 // or Update hold for minutes; the hosted edge ends a request after about a minute. Thirty seconds leaves the upload
 // time to store its file and answer with the holder's worded, retryable refusal, which the composer sends again.
 const ATTACHMENT_UPLOAD_LOCK_WAIT_MS = 30_000;
-// Why a message that is not the person's own (Colleague's, another session's, a lesson's, Vibe64's) accepts no part.
-const NOT_THE_PERSON = "only the person's own message, typed in the chat, accepts a part as it is, and this one is not theirs";
-// Why the person's own yes accepts no part during a pass: the deep-run gate and its parts are gone (24 Dec 2026).
-const NO_PARTS = "a pass no longer accepts a part as it is: its files are on its ledger, and a file you want left out is " +
-  "left out there at your word (vibe64-helper pass leave-out --person --reason <why> <file>), which the AI does for you";
-
-/**
- * The person's answer accepting a deep run's part as it is, read before their message goes to the AI. Since 24 Dec 2026
- * nothing is accepted: a pass keeps its files in a ledger beside its plan, with no parts and no gate, and a file the
- * person wants out is left out there (vibe64-helper pass leave-out --person). A yes to an accept question, or the
- * person's own words meaning to accept, while a pass is open answers `{ acceptedNoPart: <why> }`, which personActs.js
- * puts to the AI as its own note, and the chat and the plan's notice show it too, where the person reads it; outside a
- * pass such a question is about anything else and its yes says nothing here. A message not the person's own
- * (Colleague's, another session's, a lesson's) that means to accept is told it is not theirs, as before. The message goes
- * on either way. The accept act and this answer go with the plan's item 12.
- * @param {{ assistantContext: object, publishAgentSessionChanged: Function }} owners
- * @param {string} sessionId
- * @param {{ message?: string, turnMetadata?: { source?: string }, reviewAction?: string, planAction?: string }} input
- * @param {{ notThePerson?: boolean }} [options]
- * @returns {Promise<{ acceptedNoPart: string }[]>} why it accepted no part
- */
-async function acceptPartsFromAnswer({ assistantContext, publishAgentSessionChanged }, sessionId, input, options = {}) {
-  // Continue and the plan's Resume and Pause send no answer of the person's.
-  if (input.reviewAction || input.planAction || !answerMayAccept(input.message)) return [];
-  const notThePerson = options.notThePerson === true || fromColleague(input) || fromAnotherSession(input) ||
-    Boolean(input.turnMetadata?.source);
-  const context = await assistantContext.assistantSessionOptions(sessionId, options);
-  const question = notThePerson && answerAcceptsParts("", input.message)
-    ? "" : await questionAnswered(context.runtime.store, sessionId, input.message);
-  if (!answerAcceptsParts(question, input.message)) return [];
-  if (!notThePerson && !await openPassCounts(planDirectory(context)).catch(() => null)) return [];
-  const notice = notThePerson ? `This message accepted no part: ${NOT_THE_PERSON}.` : `Your answer accepted no part: ${NO_PARTS}.`;
-  // Vibe64's own entry in the chat, where the person reads it; the plan's notice too for the person's own answer. One
-  // that can't be written leaves the AI's note, and the message goes on.
-  const turn = await Promise.resolve().then(() => context.runtime.store.writeConversationSystemMessage(sessionId, { text: notice }))
-    .catch(() => null);
-  const planNotice = notThePerson ? {} : { planNotice: notice };
-  if (turn || !notThePerson) {
-    const logPatch = turn ? { conversationLogPatch: { type: "upsert-turn", turn } } : {};
-    await publishAgentSessionChanged(sessionId, { reason: "work-plan-changed", payload: { ...planNotice, ...logPatch } });
-  }
-  return [{ acceptedNoPart: notThePerson ? NOT_THE_PERSON : NO_PARTS }];
-}
 
 /** @typedef {import("./types.js").ServiceSessionAccess} ServiceSessionAccess */
 /** @typedef {import("./types.js").ServiceAssistantContext} ServiceAssistantContext */
@@ -534,11 +487,6 @@ function createServiceAgentConversations({
     return context.runtime.store.paths(context.sessionId || context.session.sessionId);
   }
 
-  /** The person's answer meaning to accept a part as it is, read before their message goes on (acceptPartsFromAnswer). */
-  function acceptAnswerParts(sessionId, input, options) {
-    return acceptPartsFromAnswer({ assistantContext, publishAgentSessionChanged }, sessionId, input, options);
-  }
-
   /** The person's Retry of an ended Master pass's record in its passes, which Genesis failed to make. */
   function retrySessionMasterPassRecord(sessionId) {
     return vibe64Result(async () => {
@@ -669,7 +617,6 @@ function createServiceAgentConversations({
     replaceAgentConversation,
     resolveEphemeralAgentExecutionProfile,
     restoreSessionWorkPlan,
-    acceptPartsFromAnswer: acceptAnswerParts,
     retrySessionMasterPassRecord,
     readSessionReadCoverage,
     retireAgentConversationHistory,

@@ -116,7 +116,7 @@ function assistantContinuationInstruction(request) {
     (request.planInvolved === true || request.workPlan?.status === "active");
   if (!executingPlan) return "";
   // A turn whose last words ask the person waits for their answer, whatever it reports (23 Dec 2026, production: a
-  // deep run's accept question, after which this line had only said the work goes on).
+  // deep run's question to the person, after which this line had only said the work goes on).
   return "When you report continue or handoff, this piece of work continues automatically after your turn, unless your final reply ends with numbered questions for the person, which wait for their answer: end your final reply with what you changed and what you verified, and don't use it to ask the person to try, publish or deploy the work or to offer next steps.";
 }
 

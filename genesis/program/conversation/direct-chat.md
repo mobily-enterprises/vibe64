@@ -3159,23 +3159,13 @@ standalone upgrade command is bundled without. A deep run it can't move (no
 pass it knows, no source, file list or start, a ledger already there) stays as
 it was, with a warning.
 
-A pass accepts no part as it is: its files are on its ledger, and a file the
-person wants out is left out there at their word (`pass leave-out --person`),
-which the AI does for them. The person's yes to an accept question (`[N]
-Accept … as it is?`), or their own words meaning to accept (`accept … as it
-is`), read before their message is routed (`acceptPartsFromAnswer` in
-serviceAgentConversations.js, the question it answers found by
-`questionAnswered` in personActs.js and the answer read by `partAcceptance.js`),
-accepts nothing while a pass is open and says why to the AI in a note of its
-own, `[Vibe64: your answer accepted no part: <why>.]`, and to the person in the
-chat, as Vibe64's own entry, and in the plan's notice: "Your answer accepted no
-part: a pass no longer accepts a part as it is: its files are on its ledger, and
-a file you want left out is left out there at your word (vibe64-helper pass
-leave-out --person --reason <why> <file>), which the AI does for you." Outside
-a pass such a question is about anything else, so its yes is just the person's
-yes and gets no note. A message from Colleague, another session or a lesson
-that means to accept is told, in its note and the chat, that only the person's
-own typed message accepts a part; the message goes on either way.
+A pass has no parts, so nothing accepts one as it is (the accept act, its
+question and the answer read for it went on 24 Dec 2026): its files are on its
+ledger, and a file the person wants out is left out there at their word
+(`pass leave-out --person`), which the AI does for them with no question. The
+pass guidance (`PASS_LEDGER_INSTRUCTIONS` in passLedgerGuidance.js) and the
+Main chat's acts instruction (`PERSON_ACTS_INSTRUCTION` in promptContext.js)
+both tell the AI so; the person's message reaches it as they wrote it.
 
 The pass-run page (`passRunPage.js`, `vibe64-helper passes page [--run <id>]`,
 a group the session command serves) shows a pass or Master pass as it runs,
@@ -7085,9 +7075,9 @@ plan across every request while the engine runs.
 The acts only the person does ([personActs.js](../../../packages/vibe64-terminals/src/server/personActs.js),
 `PERSON_ACTS`, the owner, 22 Dec 2026): Save (unless the person's own
 Automatically save is on), publish to Staging, publish the packages, deploy to
-Production, and accepting a deep run's part as it is, which since 24 Dec 2026
-accepts nothing (Pass ledgers above). No assistant tool does any of
-them. The AI asks with the act's numbered question, word for word (the Main
+Production. Accepting a deep run's part as it is was one until 24 Dec 2026;
+a pass's file the person wants out is now left out at their word, with no
+question (Pass ledgers above). No assistant tool does any of them. The AI asks with the act's numbered question, word for word (the Main
 chat's instructions list them: `PERSON_ACTS_INSTRUCTION` in the Genesis prompt
 context), and the person's own typed yes does it before the message goes on:
 the Main chat's send (sessionMessages.js `sendMainChatMessage`) passes the
@@ -7095,12 +7085,11 @@ person's own action context only for their own request (`personTyped`: channel
 `api`, never Colleague's in-app tools or MCP door), and the terminals' send
 (`answeringPersonActs`) runs each act as that person, Save through Save's own
 actions and the others through the action each names, then tells the AI
-what each did with the message. A yes is an answer that starts with yes; only
-an accept question also takes accept. Each act is read from the AI's
-open question only; an accept question looked back for past the AI's later
-words (`questionAsked`) is answered as Pass ledgers above says and does no
-other act its message asked (23 Dec 2026: `[1] Yes\n[2] Yes` to an old Accept question and Deploy to
-Production deployed as the person). Each act runs once, from the first question
+what each did with the message. A yes is an answer that starts with yes. Each
+act is read from the AI's open question only (`questionAsked`): a question the
+AI's later words followed is no longer asked, so a yes to it does nothing (23
+Dec 2026: `[1] Yes\n[2] Yes` to an old question set, looked back for past the
+AI's later words, deployed to Production as the person). Each act runs once, from the first question
 that asks it, however many of the question set's questions ask it.
 `personActs.unit.test.js`.
 

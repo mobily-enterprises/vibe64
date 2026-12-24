@@ -288,26 +288,16 @@ with the count) and has them read, or leaves one out at your word.
 
 ### Leave a file out
 
-A pass doesn't accept a part as it is any more: it has no parts, and its files
-are on its ledger. A file you don't want read (a huge data file, say) is left
-out there at your word: tell the AI, with your reason, and it runs
+A pass has no parts, so nothing is accepted "as it is": its files are on its
+ledger. A file you don't want read (a huge data file, say) is left out there
+at your word: tell the AI, in your own words and with your reason, and it runs
 `vibe64-helper pass leave-out --person --reason <why> <file>`, which records
 the reason as yours; the pass's page lists it under **Left out, by reason**.
-A file the AI leaves out without your word is recorded as the AI's, with its
-reason, and a pass's plan can't complete by leaving files out unless you said
-so; a file the project marks generated or vendored is left out from the start.
-
-If you answer **Yes** (or **Accept**) to a question such as **[1] Accept
-“Part 7: catalogue” as it is?**, or write **accept … as it is**, while a pass
-is open, your answer accepts nothing, and Vibe64 says so in the chat, in the
-plan's notice and to the AI: **Your answer accepted no part: a pass no longer
-accepts a part as it is: its files are on its ledger, and a file you want left
-out is left out there at your word (vibe64-helper pass leave-out --person
---reason <why> <file>), which the AI does for you.** Your message still goes on
-to the AI. Outside a pass, a question such as **Accept the new artwork as it
-is?** is about something else, so your yes to it is just your yes, with no
-note. A message from Colleague or another session that means to accept is told
-that only your own message could.
+The AI asks no question for it, and Vibe64 reads nothing special into your
+message: it goes to the AI as you wrote it. A file the AI leaves out without
+your word is recorded as the AI's, with its reason, and a pass's plan can't
+complete by leaving files out unless you said so; a file the project marks
+generated or vendored is left out from the start.
 
 ## When a pass is finished
 

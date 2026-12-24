@@ -809,7 +809,7 @@ function createService({
     generateSessionPromptHints: assistant.generateSessionPromptHints,
     cancelSessionPromptHints: assistant.cancelSessionPromptHints,
     resumeIntegrationContinuation: assistant.resumeIntegrationContinuation,
-    sendAgentMessage: sendWithPersonActs({ assistant, assistantContext, actions, logger, agentConversations }),
+    sendAgentMessage: sendWithPersonActs({ assistant, assistantContext, actions, logger }),
     pauseMainGoal,
     resumeMainGoal,
     blockMainGoal,

@@ -2074,9 +2074,9 @@ one or any helper, receive it whole since the pass started, in Claude Code and
 Codex alike; searches, head and tail and output cut short never count, and the
 AI's word never ticks one. A tick is never undone during the pass: its own
 fixes never send a file back to be read. The pass's plan completes only when
-nothing on its ledger is unread, and Genesis then records the pass. A pass
-accepts no part as it is: an answer meant that way accepts nothing and is told
-why, and a file the person wants out is left out on the ledger at their word.
+nothing on its ledger is unread, and Genesis then records the pass. A file
+the person wants out is left out on the ledger at their word, which the AI
+records as the person's; no question or answer of theirs is read for it.
 
 That proof is read coverage, which Vibe64 offers on its own: for any of a
 session's files and globs, which its agents received in full, partly or not at

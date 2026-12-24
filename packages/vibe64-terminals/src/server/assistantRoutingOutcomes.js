@@ -284,7 +284,7 @@ async function movePastQuestion(records, context, state, plan) {
  * only while nothing the AI wrote follows it (the owner, 22 Dec 2026). At a turn's end its last words count too when
  * they are commentary: Claude Code saves a message's words so when a tool call ends it, and a turn that asked, then
  * reported continue in the same message and wrote nothing more, ended asking with no reply after its question
- * (23 Dec 2026, production: a deep run's accept question, and the plan's next turn started at once).
+ * (23 Dec 2026, production: a deep run's question to the person, and the plan's next turn started at once).
  * @param {object | object[]} conversation the tail since the person's latest message
  */
 const questionAtEnd = (conversation) => assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(conversation) ||
