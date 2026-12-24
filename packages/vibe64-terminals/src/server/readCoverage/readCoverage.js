@@ -487,6 +487,26 @@ function createReadCoverage({
   }
 
   /**
+   * The asked files' reads in the index that `counted` keeps, by name from the source's root, in the index's order, each
+   * read naming its agent as the index knows it (a transcript's kind, or a hook's own agent).
+   * @param {Set<string> | string[]} names
+   * @param {(read: object) => boolean} counted
+   */
+  function readsOfFiles(index, names, counted) {
+    const asked = new Set(names);
+    const nameByFile = new Map();
+    const byFile = new Map();
+    for (const entry of index.reads) {
+      if (!nameByFile.has(entry.file)) nameByFile.set(entry.file, nameOf(sourceRoot, entry.file));
+      const name = nameByFile.get(entry.file);
+      if (!asked.has(name) || !counted(entry)) continue;
+      if (!byFile.has(name)) byFile.set(name, []);
+      byFile.get(name).push({ ...entry, agent: index.transcripts[entry.transcript]?.kind ?? entry.agent });
+    }
+    return byFile;
+  }
+
+  /**
    * @param {{ files: string[], at?: string, since?: { marker: string } | { time: string } | { turn: string },
    *   agents?: { briefIncludes?: string }, versions?: { at: string | null, files: string[] }[] }} query at: a commit of the
    *   session's source; the working tree without one. versions: where a file of the query that is not received in full
@@ -516,18 +536,7 @@ function createReadCoverage({
         if (!kind || kind === "helper" && agents.briefIncludes && !String(brief).includes(agents.briefIncludes)) return false;
         return test(read, index);
       };
-      // The asked files' reads only, each read file named once.
-      const asked = new Set(names);
-      const nameByFile = new Map();
-      const byFile = new Map();
-      for (const entry of index.reads) {
-        if (!nameByFile.has(entry.file)) nameByFile.set(entry.file, nameOf(sourceRoot, entry.file));
-        const name = nameByFile.get(entry.file);
-        if (!asked.has(name) || !counted(entry)) continue;
-        if (!byFile.has(name)) byFile.set(name, []);
-        byFile.get(name).push({ ...entry, agent: index.transcripts[entry.transcript]?.kind ?? entry.agent });
-      }
-      return { byFile, listing, unmeasured: unmeasuredEngines(listing, index) };
+      return { byFile: readsOfFiles(index, names, counted), listing, unmeasured: unmeasuredEngines(listing, index) };
     });
     await target.load(names.filter((name) => byFile.has(name)));
     const covered = await Promise.all(names.map((name) => fileCoverage(target, name, byFile.get(name) || [])));
@@ -615,6 +624,28 @@ function createReadCoverage({
     });
   }
 
+  /**
+   * The named files' reads in a window, as the index holds them after reading what is new into it: every agent's (no
+   * brief filter), each with its range and the file's line count when it was read, never judged against the file in the
+   * working tree or at a commit. For a consumer that judges reads itself, as a pass's ledger does (passLedgerReads.js,
+   * 24 Dec 2026: a tick asks about its files only, and a file read counts as it was then, whatever it holds now).
+   * @param {{ files: string[], since?: { marker: string } | { time: string } | { turn: string } }} query files: exact
+   *   paths from the source's root, no globs
+   * @returns {Promise<{ files: Map<string, object[]>, unmeasured: string[] }>} only files some read reached
+   */
+  async function readsOf({ files, since = null }) {
+    if (!Array.isArray(files) || files.some((file) => typeof file !== "string" || !file.trim())) {
+      throw coverageError("Name the files to check: paths from the source's root.", "vibe64_read_coverage_files_required");
+    }
+    const { test } = await windowTest(since);
+    const names = files.map((file) => path.posix.normalize(file));
+    return indexQueue.run(stateDirectory, async () => {
+      const { index, listing } = await refresh();
+      const counted = (read) => Boolean(index.transcripts[read.transcript]?.kind ?? read.agent) && test(read, index);
+      return { files: readsOfFiles(index, names, counted), unmeasured: unmeasuredEngines(listing, index) };
+    });
+  }
+
   /** A marker for where every transcript ends now: a later query since it counts only the reads after it. */
   function mark() {
     return indexQueue.run(stateDirectory, async () => encodeMarker((await refresh()).index));
@@ -622,6 +653,7 @@ function createReadCoverage({
 
   return Object.freeze({
     read,
+    readsOf,
     mark,
     generation,
     readsStamp,
