@@ -145,9 +145,10 @@ The same applies on desktop and mobile.
 
 Some acts are yours alone: **Save** (unless **Automatically save changes** is
 on, which is your standing yes), **Publish to Staging**, publishing the
-packages, **Deploy to Production**, and accepting a deep run's part as it is
-(one part, several listed in one question, or parts you name in your own
-words; see [Accept a part as it is](passes.md#accept-a-part-as-it-is)).
+packages and **Deploy to Production**. (Accepting a pass's part as it is was
+one too; since 24 Dec 2026 a pass has no parts, so such a yes accepts nothing
+and says why, and a file you want out of a pass is left out at your word: see
+[Leave a file out](passes.md#leave-a-file-out).)
 No tool of the AI's or Colleague's does any of them. When one is due, the AI
 ends its reply with the act's numbered question, such as
 `[1] Save this session's work? The form's 3 files.`, and your own reply

@@ -2,10 +2,10 @@
 // Genesis's run status (`inspect run`: each pass's state, how far behind it is, its runs, catch-ups, passes undoing each
 // other, every change and open questions). The status lives in the session's Git directory, which a page's scheduled
 // refresh (a fresh checkout of the saved project) never sees, so the session sends it: the command publishes a run's page
-// once and afterwards replaces its data, and a deep run's plan change, or a tick, add or leave-out on a pass's ledger,
-// updates each page that exists, at most every 30 s (a change inside them is sent once they pass). A Master pass needs
-// no command: the first deep-run plan of a Master pass request publishes the session's Master pass page (or brings the
-// one it has up to date), once per request, and the chat shows its link, with no AI step (deepRunPlanChanged). Each
+// once and afterwards replaces its data, and a pass's plan change, or a start, tick, add or leave-out on a pass's
+// ledger, updates each page that exists, at most every 30 s (a change inside them is sent once they pass). A Master pass
+// needs no command: the first plan change of a Master pass request publishes the session's Master pass page (or brings
+// the one it has up to date), once per request, and the chat shows its link, with no AI step (passPlanChanged). Each
 // pass's files come from its ledger beside the plan (passLedger.js): its request, read, unread and left out by reason,
 // and the first unread files. The page's headline progress is the session's plan, as the plan bar reads it, only while
 // the session's current pass ledger is the run going on now, and it says when each source it shows was last written
@@ -26,7 +26,7 @@ import { runGit } from "./sessionSourceCommands.js";
 // `{ "master-pass": { id, version, layout, handMade } }`, the version Vibe64 last wrote and the layout (index.html's hash)
 // it wrote; an earlier editor kept the page's id alone (`{ "master-pass": "<page id>" }`).
 const PAGES_METADATA = "pass_run_pages";
-// The Master pass request whose page the chat last showed: a later deep-run plan of the same request shows none.
+// The Master pass request whose page the chat last showed: a later plan change of the same request shows none.
 const ANNOUNCED_METADATA = "pass_run_page_master_pass";
 const REFRESH_MIN_INTERVAL_MS = 30_000;
 const RUN_NAME = /^[a-z][a-z0-9-]{0,40}$/u;
@@ -58,8 +58,8 @@ Publishes a page everyone on the project can open that shows this session's pass
 state, how far behind it is, its runs and catch-ups, passes undoing each other, every change with its pass and files,
 and open questions. It reads Genesis's run status (genesis inspect run), the Master pass's unless --run names a pass;
 each run has a page of its own. The first call for a run publishes its page and prints its link; later calls update its
-data. Once a page exists, Vibe64 also updates it after each change to a deep run's plan and each tick, add or leave-out
-on a pass's ledger, at most every 30 seconds.
+data. Once a page exists, Vibe64 also updates it after each change to a pass's plan and each start, tick, add or
+leave-out on a pass's ledger, at most every 30 seconds.
 A Master pass's page needs no command: Vibe64 publishes it when the Master pass starts and shows its link in the chat.`;
 
 /**
@@ -119,7 +119,7 @@ function isRunGoingOn(record, status) {
  * A pass's ledger as its page shows it: the request it runs, its run and start, whether it is the run going on now
  * (isRunGoingOn), its counts, the files left out by reason (in the words the person reads where the reason is one the
  * first run gives, the most first), and its first 20 unread files in listing order.
- * @param {NonNullable<Awaited<ReturnType<typeof readPassLedger>>>} ledger @param {object} status the run status
+ * @param {import("./types.js").PassLedger} ledger @param {object} status the run status
  */
 function passLedgerPageData(ledger, status) {
   const reasons = new Map();
@@ -363,8 +363,8 @@ function createPassRunPages({
   }
 
   /**
-   * After a deep run's plan changes, or a pass's ledger takes a tick, an added file or a file left out: updates each of
-   * the session's pages with its own run. Within 30 seconds of the
+   * After a pass's plan changes, or a pass's ledger starts or takes a tick, an added file or a file left out: updates
+   * each of the session's pages with its own run. Within 30 seconds of the
    * last update, the change waits for them to pass, and one update then sends every change made meanwhile. It never
    * fails its caller; a failure is logged.
    */
@@ -394,13 +394,14 @@ function createPassRunPages({
   }
 
   /**
-   * After a deep run's plan changes, for the session's routing request: the first change of a Master pass request
+   * After a pass's plan changes (agentSessionCommand.js passPlanChange: a plan new or write while a pass ledger is open,
+   * or inside a running Master pass), for the session's routing request: the first change of a Master pass request
    * publishes the session's Master pass page, or updates the one it has, and answers it for the chat to show; any other
    * change updates the pages that exist (refreshSoon) and answers null. It never fails its caller; a failure is logged.
    * @param {{ sessionId: string, sourceRoot: string, request: { task?: string, messageId?: string } | null }} change
    * @returns {Promise<object | null>} the page, when this Master pass request's page is new to the chat
    */
-  async function deepRunPlanChanged({ sessionId, sourceRoot, request }) {
+  async function passPlanChanged({ sessionId, sourceRoot, request }) {
     const messageId = request?.task === MASTER_PASS_TASK ? request.messageId : "";
     try {
       const store = await storeFor(sessionId);
@@ -420,7 +421,7 @@ function createPassRunPages({
   return Object.freeze({
     publish,
     refreshSoon,
-    deepRunPlanChanged
+    passPlanChanged
   });
 }
 
@@ -468,7 +469,7 @@ const NO_PASS_RUN_PAGES = Object.freeze({
     throw vibe64Error("The pass-run page is unavailable here.", "vibe64_passes_page_unavailable");
   },
   refreshSoon: async () => false,
-  deepRunPlanChanged: async () => null
+  passPlanChanged: async () => null
 });
 
 export {

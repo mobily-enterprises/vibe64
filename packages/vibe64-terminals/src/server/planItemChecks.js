@@ -33,7 +33,6 @@ import { planRunState } from "../shared/planState.js";
 import { currentItemChecks, readItemChecks, readPlanState, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
 import { commitNamed, planStartCommit, planStartCopies, sourceGit } from "./afterPlanBase.js";
 import { createCheckRecords, treeIdentityOf } from "./checkRecords.js";
-import { parseDeepRunPlan } from "./deepRunParts.js";
 
 /** @typedef {import("./types.js").CheckRunner} CheckRunner */
 
@@ -805,19 +804,16 @@ const sameStarts = (then, now) => JSON.stringify(then || []) === JSON.stringify(
  * `unchecked`, no record of the item as it is now worded (its title or Tests line changed since). A recorded pass stays
  * the item's proof after later changes, and a Checked line by hand is the item's proof whatever its records say (the
  * owner's decision, 24 Dec 2026: the fixer's own recorded red-then-green run proves the item, and no separate plan check
- * per item is demanded again before handoff). Items proven another way never count: `Tests: refactor` and a deep run's
- * parts.
+ * per item is demanded again before handoff). Items proven another way never count: `Tests: refactor`.
  * @param {object} context the plan's context
  * @param {{ text: string }} plan
  * @returns {Promise<{ failed: number[], unchecked: number[] }>}
  */
 async function staleItems(context, plan) {
-  const parts = parseDeepRunPlan(plan.text);
-  const deepRunParts = new Set(parts.request ? parts.parts.map((part) => part.item + 1) : []);
   const records = new Map(currentItemChecks(plan.text, await readItemChecks(context)).map((record) => [record.item, record]));
   const found = { failed: [], unchecked: [] };
   for (const entry of workPlanItems(plan.text).items) {
-    if (!entry.checked || entry.tests?.refactor || !entry.tests?.files.length || deepRunParts.has(entry.item) || entry.byHand) continue;
+    if (!entry.checked || entry.tests?.refactor || !entry.tests?.files.length || entry.byHand) continue;
     const record = records.get(entry.item);
     if (!record) found.unchecked.push(entry.item);
     else if (record.passed !== true) found.failed.push(entry.item);

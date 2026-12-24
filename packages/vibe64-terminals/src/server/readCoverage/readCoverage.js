@@ -3,8 +3,8 @@
 // working tree. A read counts for a file when the lines it received are that file's lines there, whenever it was read:
 // a file is received in full when such reads cover its first line to its last (an empty file: one read of it). Each read
 // comes with its evidence (engine, agent, transcript, time, range, the file's line count then, a hash of its lines) and
-// whether it matches the file. A window (since a marker, a time or a turn) and a brief filter narrow which reads count:
-// who read and when. It knows nothing of plans, passes or Genesis: its consumers judge.
+// whether it matches the file. A window (since a marker, a time or a turn) narrows which reads count. It knows nothing
+// of plans, passes or Genesis: its consumers judge (a pass's ledger judges reads itself, readsOf).
 //
 // It sees only what this session's agents recorded: reads in other sessions, or in transcripts an engine no longer keeps,
 // are not there, and an engine with no reader and no recorded hook read (OpenCode before its hook) is named, never
@@ -23,8 +23,8 @@ import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { usageError } from "../commandUsageError.js";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { COMMIT_ID } from "@local/vibe64-core/server/savedVersions";
-import { ENGINE_NAMES, HOOK_LOG, scanHookLog } from "./readCoverageHooks.js";
-import { fileLines, rangeHash, scanTranscript, transcriptBrief } from "./readCoverageReads.js";
+import { ENGINE_NAMES, scanHookLog } from "./readCoverageHooks.js";
+import { fileLines, rangeHash, scanTranscript } from "./readCoverageReads.js";
 import { sourceGit } from "./sourceGit.js";
 
 const INDEX_NAME = "index.json";
@@ -35,8 +35,6 @@ const INDEX_READS = 200_000;
 const INDEX_READS_TRIMMED_AT = INDEX_READS * 1.25;
 // How many of a file's reads a query returns, the latest; its counts use them all.
 const READS_SHOWN = 50;
-// What a helper agent's brief keeps for a query to match: the opening of its first messages.
-const BRIEF_CHARACTERS = 64 * 1024;
 
 const indexQueue = createKeyedQueue();
 
@@ -121,12 +119,10 @@ async function writeIndex(directory, index) {
   keepLoaded(directory, { index, stamp: await indexStamp(directory) });
 }
 
-/** Everything a refresh moves: each transcript's place, kind and brief, the read log's place, and the reads. */
+/** Everything a refresh moves: each transcript's place and kind, the read log's place, and the reads. */
 function indexCursors(index) {
-  const transcripts = Object.entries(index.transcripts)
-    .map(([file, state]) => `${file}\0${state.offset}\0${state.ino}\0${state.kind}\0${state.brief !== undefined}`);
-  return [...transcripts, `${index.hooks?.offset}\0${index.hooks?.ino}`, index.appended,
-    Object.keys(index.hookBriefs || {}).length].join("\n");
+  const transcripts = Object.entries(index.transcripts).map(([file, state]) => `${file}\0${state.offset}\0${state.ino}\0${state.kind}`);
+  return [...transcripts, `${index.hooks?.offset}\0${index.hooks?.ino}`, index.appended].join("\n");
 }
 
 /** A marker: where each transcript ends, as the index has read it. */
@@ -146,21 +142,9 @@ function decodeMarker(marker) {
   throw coverageError("That marker is not one `coverage mark` gave. Take a new one.", "vibe64_read_coverage_marker_invalid");
 }
 
-/** The cursors a marker holds, for a consumer that keeps them. @param {string} marker */
-function markerCursors(marker) {
-  return decodeMarker(marker);
-}
-
 /** The engines in use whose reads Vibe64 cannot measure: an engine whose hooks recorded reads here is measured. */
 const unmeasuredEngines = (listing, index) => (listing.unmeasured || [])
   .filter((name) => !index.hooks.engines.some((engine) => ENGINE_NAMES[engine] === name));
-
-/**
- * Where the reads a query counts stand (readsStamp): how many reads the index ever took, the briefs the read log gave
- * and the engines it cannot measure.
- */
-const stampOf = ({ index, listing }) =>
-  [index.appended, Object.keys(index.hookBriefs || {}).length, unmeasuredEngines(listing, index).join(",")].join("\0");
 
 // A file's name from the source's root, as queries name it.
 const nameOf = (sourceRoot, file) => path.relative(sourceRoot, file).split(path.sep).join("/");
@@ -211,25 +195,6 @@ async function queryTarget(sourceRoot, at, git, readSourceFile) {
     },
     lines: async (name) => loaded.get(name) ??
       (tree.has(name) ? fileLines(await git(sourceRoot, ["cat-file", "blob", `${commit}:${name}`])) : null)
-  };
-}
-
-/**
- * A version's target in a connected copy (`root`, named from the source's root): the copy's commit `at`, its files
- * named as the query names them (`../connected/<name>/<file>`), so a file of the copy the session changed is judged at
- * the copy's own commit before the change, never the source's (deepRunCoverage.js ownChangeVersions).
- * @param {string} sourceRoot
- * @param {{ at: string, root: string }} version
- */
-async function copyTarget(sourceRoot, version, git, readSourceFile) {
-  const prefix = `${path.posix.normalize(version.root).replace(/\/+$/u, "")}/`;
-  const there = await queryTarget(path.join(sourceRoot, prefix), version.at, git, readSourceFile);
-  const inCopy = (name) => (name.startsWith(prefix) ? name.slice(prefix.length) : null);
-  return {
-    at: { ...there.at, root: prefix.slice(0, -1) },
-    isFile: async (name) => inCopy(name) !== null && there.isFile(inCopy(name)),
-    load: (names) => there.load(names.map(inCopy).filter((name) => name !== null)),
-    lines: async (name) => (inCopy(name) === null ? null : there.lines(inCopy(name)))
   };
 }
 
@@ -344,50 +309,12 @@ async function fileCoverage(target, name, reads) {
 }
 
 /**
- * A file's coverage at whichever version its reads saw, for a file every version of which is the caller's to accept
- * (versions' `at: null`), in fileCoverage's shape: full once the reads that saw one line count cover every one of its
- * lines, whatever the file holds now (the session's own changes since keep it read). A read that saw the file empty
- * counts only while it is empty now: an empty file read once is not read for good once it holds lines. linesRead are
- * the lines of the version read in full, else of the version as long as the file is now.
- * @param {{ lines: (name: string) => Promise<string[] | null> }} target the file as it is now
- * @param {string} name
- * @param {{ start: number, end: number, total: number }[]} reads
+ * Which of the index's reads a query counts: an agent's (a hook's read names its agent; a transcript's read, its
+ * transcript's) in the query's window.
+ * @param {object} index
+ * @param {(read: object, index: object) => boolean} inWindow
  */
-async function anyVersionCoverage(target, name, reads) {
-  const lines = await target.lines(name);
-  const count = lines ? lines.length : null;
-  const evidence = reads.map((read) => ({
-    engine: read.engine,
-    agent: read.agent,
-    transcript: read.transcript,
-    at: read.at,
-    start: read.start,
-    end: read.end,
-    total: read.total,
-    hash: read.hash,
-    matches: count !== null && Number.isInteger(read.total) && read.total >= 0 && (read.total > 0 || count === 0)
-  }));
-  // The lines received of each version, by the line count its reads saw.
-  const byTotal = new Map();
-  for (const read of evidence) {
-    if (!read.matches) continue;
-    const received = byTotal.get(read.total) || new Set();
-    for (let line = Math.max(1, read.start); line <= Math.min(read.end, read.total); line += 1) received.add(line);
-    byTotal.set(read.total, received);
-  }
-  const full = [...byTotal].find(([total, received]) => received.size === total);
-  const received = full ? full[1] : byTotal.get(count) || new Set();
-  return {
-    path: name,
-    exists: count !== null,
-    lines: count,
-    status: full ? "full" : count !== null && evidence.length ? "partial" : "none",
-    linesReceived: received.size,
-    linesRead: lineRuns(received),
-    staleReads: evidence.filter((read) => !read.matches).length,
-    reads: evidence.slice(-READS_SHOWN)
-  };
-}
+const countedIn = (index, inWindow) => (read) => Boolean(index.transcripts[read.transcript]?.kind ?? read.agent) && inWindow(read, index);
 
 /**
  * Read coverage over a session's agents.
@@ -413,9 +340,6 @@ function createReadCoverage({
       for (const [file, kind] of kinds) {
         const state = index.transcripts[file] ||= { offset: 0, ino: null };
         state.kind = kind;
-        if (kind === "helper" && state.brief === undefined) {
-          state.brief = (await transcriptBrief(file).catch(() => "")).slice(0, BRIEF_CHARACTERS);
-        }
         await scanTranscript(file, state, (read) => addRead(index, { transcript: file, ...read }));
       }
       await scanHooks(index);
@@ -444,11 +368,10 @@ function createReadCoverage({
   async function scanHooks(index) {
     const hooks = index.hooks ||= { offset: 0, ino: null, engines: [] };
     const logged = [];
+    // A log from before 24 Dec 2026 may hold helpers' briefs (`brief` lines), which nothing reads any more.
     await scanHookLog(stateDirectory, hooks, (record, offset) => {
       if (typeof record?.transcript !== "string") return;
-      if (record.type === "brief") {
-        (index.hookBriefs ||= {})[record.transcript] = String(record.brief || "").slice(0, BRIEF_CHARACTERS);
-      } else if (record.type === "read") {
+      if (record.type === "read") {
         const { type: _type, ...read } = record;
         addRead(index, { ...read, offset: read.offset ?? offset });
         if (!hooks.engines.includes(read.engine)) hooks.engines.push(read.engine);
@@ -507,16 +430,10 @@ function createReadCoverage({
   }
 
   /**
-   * @param {{ files: string[], at?: string, since?: { marker: string } | { time: string } | { turn: string },
-   *   agents?: { briefIncludes?: string }, versions?: { at: string | null, files: string[] }[] }} query at: a commit of the
-   *   session's source; the working tree without one. versions: where a file of the query that is not received in full
-   *   there was before, judged by the same reads, in order until one has it in full; returned as `versions`, each file
-   *   read there once, and a commit no such file needs costs nothing; `at: null` judges its files by their full reads of any
-   *   version (anyVersionCoverage), for files the caller knows no one else changed; `root`: the connected copy, named from
-   *   the source's root (`../connected/<name>`), whose commit `at` is, its files named from the source's root as the
-   *   query's are (copyTarget)
+   * @param {{ files: string[], at?: string, since?: { marker: string } | { time: string } | { turn: string } }} query at:
+   *   a commit of the session's source; the working tree without one
    */
-  async function read({ files, at, since = null, agents = {}, versions = [] }) {
+  async function read({ files, at, since = null }) {
     if (!Array.isArray(files) || !files.length || files.some((file) => typeof file !== "string" || !file.trim())) {
       throw coverageError("Name the files to check: paths or globs from the source's root.", "vibe64_read_coverage_files_required");
     }
@@ -528,36 +445,10 @@ function createReadCoverage({
     // holding it, and every plan view that only needed its new reads waited, past its caller's 15 s).
     const { byFile, listing, unmeasured } = await indexQueue.run(stateDirectory, async () => {
       const { index, listing } = await refresh();
-      // A hook's read names its agent; a transcript's read, its transcript's.
-      const counted = (read) => {
-        const state = index.transcripts[read.transcript];
-        const kind = state?.kind ?? read.agent;
-        const brief = index.hookBriefs?.[read.transcript] ?? state?.brief ?? "";
-        if (!kind || kind === "helper" && agents.briefIncludes && !String(brief).includes(agents.briefIncludes)) return false;
-        return test(read, index);
-      };
-      return { byFile: readsOfFiles(index, names, counted), listing, unmeasured: unmeasuredEngines(listing, index) };
+      return { byFile: readsOfFiles(index, names, countedIn(index, test)), listing, unmeasured: unmeasuredEngines(listing, index) };
     });
     await target.load(names.filter((name) => byFile.has(name)));
     const covered = await Promise.all(names.map((name) => fileCoverage(target, name, byFile.get(name) || [])));
-    const unread = new Set(covered.filter((file) => file.exists && file.status !== "full").map((file) => file.path));
-    const judged = [];
-    for (const version of versions) {
-      const asked = version.files.filter((name) => unread.has(name) && byFile.has(name));
-      if (!asked.length) continue;
-      if (version.at === null) {
-        const found = await Promise.all(asked.map((name) => anyVersionCoverage(target, name, byFile.get(name))));
-        for (const file of found) if (file.status === "full") unread.delete(file.path);
-        judged.push({ at: null, files: found });
-        continue;
-      }
-      const there = version.root ? await copyTarget(sourceRoot, version, git, readSourceFile)
-        : await queryTarget(sourceRoot, version.at, git, readSourceFile);
-      await there.load(asked);
-      const found = await Promise.all(asked.map((name) => fileCoverage(there, name, byFile.get(name))));
-      for (const file of found) if (file.status === "full") unread.delete(file.path);
-      judged.push({ at: there.at, files: found });
-    }
     const count = (status) => covered.filter((file) => file.status === status).length;
     return {
       at: target.at,
@@ -565,68 +456,13 @@ function createReadCoverage({
       unmeasured,
       transcripts: { main: listing.main.length, helpers: listing.helpers.length },
       counts: { files: covered.length, full: count("full"), partial: count("partial"), none: count("none") },
-      files: covered,
-      ...(versions.length ? { versions: judged } : {})
+      files: covered
     };
   }
 
   /**
-   * Where the reads a query would find stand, read without the index or a transcript's lines (a busy session's index is
-   * many megabytes): the transcripts listed, each one's kind, size, change time and inode, the read log's, and the engines
-   * in use Vibe64 cannot measure. It moves exactly when a query could find new reads (an engine measured by its hooks
-   * shows in the read log's), and stays as it is when a query reads them into the index, so deepRunCoverage.js keeps a
-   * deep run's counts by it at the cost of one stat a transcript.
-   * @returns {Promise<string>}
-   */
-  async function generation() {
-    const listing = await transcripts();
-    const stamp = async (file) => {
-      const info = await stat(file, { bigint: true }).catch(() => null);
-      return info ? `${info.size}\0${info.mtimeNs}\0${info.ino}` : "gone";
-    };
-    const kinds = [...listing.main.map((file) => ["main", file]), ...listing.helpers.map((file) => ["helper", file])];
-    const lines = await Promise.all(kinds.map(async ([kind, file]) => `${kind}\0${file}\0${await stamp(file)}`));
-    lines.push(`log\0${await stamp(path.join(stateDirectory, HOOK_LOG))}`, `unmeasured\0${(listing.unmeasured || []).join(",")}`);
-    return lines.join("\n");
-  }
-
-  /**
-   * Where the reads a query counts stand, after reading what is new into the index: how many reads it ever took, the
-   * briefs the read log gave and the engines it cannot measure. It moves exactly when a query could count a read it
-   * did not before, and stays as it is while a transcript grew with no read in it, so a deep run's counts kept by it
-   * (deepRunCoverage.js keptParts) hold through the running turn's own transcript.
-   * @returns {Promise<string>}
-   */
-  function readsStamp() {
-    return indexQueue.run(stateDirectory, async () => stampOf(await refresh()));
-  }
-
-  /**
-   * The files the reads since a reads stamp (readsStamp's) name, from the source's root, after reading what is new into
-   * the index, with the stamp now (`reads`): a query's counts of any other file are as they were at that stamp, so
-   * deepRunCoverage.js works out again only the parts those files are in. null where that can't be told: a stamp from
-   * no reads, the index no longer holding every read since (it dropped its oldest), or a brief the read log gave or an
-   * engine Vibe64 cannot measure changing which earlier reads count.
-   * @param {string} stamp
-   * @returns {Promise<{ reads: string, files: string[] } | null>}
-   */
-  function readsSince(stamp) {
-    return indexQueue.run(stateDirectory, async () => {
-      const { index, listing } = await refresh();
-      const now = stampOf({ index, listing });
-      const [from, ...rest] = String(stamp).split("\0");
-      const count = index.appended - Number(from);
-      if (!/^\d+$/u.test(from) || rest.join("\0") !== now.split("\0").slice(1).join("\0") || count < 0 || count > index.reads.length) {
-        return null;
-      }
-      const files = new Set(index.reads.slice(index.reads.length - count).map((entry) => nameOf(sourceRoot, entry.file)));
-      return { reads: now, files: [...files] };
-    });
-  }
-
-  /**
-   * The named files' reads in a window, as the index holds them after reading what is new into it: every agent's (no
-   * brief filter), each with its range and the file's line count when it was read, never judged against the file in the
+   * The named files' reads in a window, as the index holds them after reading what is new into it: every agent's, each
+   * with its range and the file's line count when it was read, never judged against the file in the
    * working tree or at a commit. For a consumer that judges reads itself, as a pass's ledger does (passLedgerReads.js,
    * 24 Dec 2026: a tick asks about its files only, and a file read counts as it was then, whatever it holds now).
    * @param {{ files: string[], since?: { marker: string } | { time: string } | { turn: string } }} query files: exact
@@ -641,8 +477,7 @@ function createReadCoverage({
     const names = files.map((file) => path.posix.normalize(file));
     return indexQueue.run(stateDirectory, async () => {
       const { index, listing } = await refresh();
-      const counted = (read) => Boolean(index.transcripts[read.transcript]?.kind ?? read.agent) && test(read, index);
-      return { files: readsOfFiles(index, names, counted), unmeasured: unmeasuredEngines(listing, index) };
+      return { files: readsOfFiles(index, names, countedIn(index, test)), unmeasured: unmeasuredEngines(listing, index) };
     });
   }
 
@@ -654,11 +489,8 @@ function createReadCoverage({
   return Object.freeze({
     read,
     readsOf,
-    mark,
-    generation,
-    readsStamp,
-    readsSince
+    mark
   });
 }
 
-export { coverageError, createReadCoverage, markerCursors };
+export { coverageError, createReadCoverage };

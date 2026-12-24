@@ -2060,33 +2060,31 @@ and the UI masterclass pass, is never suggested and never runs with other
 passes: it is listed apart, under One-off passes, with its own Run instead of a
 tick, or runs from a message that names it.
 
-A deep run, asked for in the chat, works through its scope part by part in a
-plan that names the run and each part's files. Vibe64 records the run's
-inventory when the plan is made (the files Git shows over its scope, connected
-copies included) and refuses parts that do not cover it exactly, naming the
-files. A part is ticked only on Vibe64's proof that every one of its files was
-read in full, computed from the tool calls the session agent and the run's
-helper agents actually made, in Claude Code and Codex alike: what the agent was
-shown must be every line of the file as it is now. Searches, head and tail and
-output cut short never count, and a file changed since its read is read again
-unless every change since is the session's own: the pass's own fixes, committed
-or not, its commits and the session's own Saves keep a file read in full as
-read, at every tick, so fixing or saving never un-reads it; a change from
-outside (main's work an Update or Save brought in, a merge) or an edit after
-Vibe64's last snapshot of the working tree needs a new read. Taking that
-snapshot never blocks the AI's own commits. An
-engine Vibe64 cannot measure has its ticks refused. The plan shows each
-part's files, read in full and missing. Only the person can accept a part as it
-is, by their own answer or message, with a reason the plan shows; an answer that
-accepts no part is told why.
+A pass keeps the files it reads in a ledger beside its plan, one line a file,
+so its plan holds only the work: the readers' batches, the findings and their
+fixes. As it starts, the AI tells the person at once which files it will read
+and which it leaves out and why (links, deleted, generated or vendored files,
+lockfiles, binaries, empty files, and what the pass itself leaves out, such as
+Review leaving tests to the Test pass), and starts without waiting; the person
+can add a file or have one left out at any time, and the AI does it for them.
+A first run lists every file of the app; a next run lists only what changed
+since the pass was last recorded, at the changed lines, and drops deleted
+files. A file is ticked only when Vibe64 saw an agent of the session, the main
+one or any helper, receive it whole since the pass started, in Claude Code and
+Codex alike; searches, head and tail and output cut short never count, and the
+AI's word never ticks one. A tick is never undone during the pass: its own
+fixes never send a file back to be read. The pass's plan completes only when
+nothing on its ledger is unread, and Genesis then records the pass. A pass
+accepts no part as it is: an answer meant that way accepts nothing and is told
+why, and a file the person wants out is left out on the ledger at their word.
 
 That proof is read coverage, which Vibe64 offers on its own: for any of a
 session's files and globs, which its agents received in full, partly or not at
 all, as each file is at a given commit or in the working tree, with every
 read's evidence and whether it still matches. A read counts when the lines it
 received are the file's lines there, whenever it was read; a window (since a
-marker, a time or a turn) and a helper's brief narrow who read and when. Agents
-ask with `vibe64-helper coverage` and the editor through a read-only API. It
+marker, a time or a turn) narrows when, and every agent of the session counts.
+Agents ask with `vibe64-helper coverage` and the editor through a read-only API. It
 sees only the session's recorded transcripts, never reads in other sessions or
 transcripts an engine no longer keeps, and names an engine it cannot measure.
 

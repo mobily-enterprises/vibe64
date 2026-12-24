@@ -101,7 +101,7 @@ function createRoutedTurnWakes({ logger, sessionAccess, authorize, noteMainChat,
  * @param {ServiceState} dependencies.state
  * @param {ServiceWorkspacePreparation} dependencies.workspacePreparation
  * @param {{ claudeConfigRoot: () => string, codexHome: string }} dependencies.deepRunHomes where Claude Code and Codex
- *   keep the conversations a deep run's reads are measured from
+ *   keep the conversations the session's reads are measured from
  */
 function createServiceCommandServices({
   env,
@@ -223,7 +223,7 @@ function createServiceCommandServices({
     readProblemReports: () => state.slots.problemReports,
     logger
   });
-  // vibe64-helper passes: the session's pass-run page, which a deep run's plan change also updates.
+  // vibe64-helper passes: the session's pass-run page, which a pass's plan change also updates.
   const passRunPages = createPassRunPages({
     readPages: () => state.slots.pagesProvider,
     inspectRun: inspectGenesisPassRun,

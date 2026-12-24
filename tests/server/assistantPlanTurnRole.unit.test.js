@@ -280,7 +280,7 @@ test("a plan command over 2 s logs at warn with its stages' times, which add up 
     [["info", "read", true, 0], ["warn", "read", true, 2500]]);
   assert.equal(planLines[0].fields.stages, undefined, "a fast command's line is as before");
   const { stages } = planLines[1].fields;
-  assert.deepEqual(stages, { session: 2500, lock: 0, plan: 0, deepRun: 0, other: 0 });
+  assert.deepEqual(stages, { session: 2500, lock: 0, plan: 0, other: 0 });
   assert.ok(!JSON.stringify(planLines).includes("Reporting tree"), "the plan's text is never logged");
 });
 

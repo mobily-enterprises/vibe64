@@ -15,6 +15,7 @@ import { usageError } from "./commandUsageError.js";
 import { addPassLedgerLines, appendPassTicks, currentPass, leavePassLedgerFilesOut, readPassLedger } from "./passLedger.js";
 import { passLedgerReads } from "./passLedgerReads.js";
 import { startPassLedger } from "./passLedgerStart.js";
+import { plural } from "./readCoverage/agentCoverageCommand.js";
 
 // Files a coverage query asks about at once: Mercbot's Data pass ticked its 5,726 files by hand 300 a call (23 Dec 2026).
 const TICK_BATCH = 300;
@@ -46,7 +47,6 @@ const PASS_USAGE = [
   "is the one started last."
 ].join("\n");
 
-const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** A ledger's counts, `total` every listed file. */
 const countsOf = ({ read, unread, leftOut }) => ({ read, unread, leftOut, total: read + unread + leftOut });

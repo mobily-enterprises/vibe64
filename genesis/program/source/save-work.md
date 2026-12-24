@@ -317,10 +317,10 @@ the refusal name each version's session from it, by its current name. A version
 Save did not record, such as one saved outside Vibe64 or by Save recovery, and a
 record that cannot be read name nobody: the message keeps its time and file
 count, and Save and Update go on. The session is never guessed from commits.
-A deep run counts the commits this record names as one session's
-(`sessionSavedCommits`) as that session's own changes, every other commit on
-its canonical history since the run started as from outside (Direct chat's
-Deep run coverage).
+Nothing else reads a session's commits from it: a pass's ledger judges each read
+against the file as it was then, never walking commits (Direct chat's Pass
+ledgers; until 24 Dec 2026 the deep-run gate counted this record's commits as a
+session's own changes).
 Sources: `tests/server/vibe64NewerSavedVersions.unit.test.js`,
 `tests/server/vibe64SavedVersionsLedger.unit.test.js`,
 `tests/server/vibe64SessionNewerSaved.unit.test.js` and

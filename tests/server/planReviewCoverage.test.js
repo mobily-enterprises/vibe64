@@ -95,9 +95,13 @@ test("a fenced - N: line in the Item coverage section is no coverage, so complet
   assert.equal(await f.status(), "active");
 });
 
-test("a deep run's plan completes without an Item coverage section: its parts are proven by the reads Vibe64 records", async (t) => {
+// 24 Dec 2026: a pass's plan holds only its work (its batches and fixes) and its files are its ledger's, so a plan that
+// still has a `Deep run:` line is no exception: its items need their coverage like any plan's.
+test("a plan with a Deep run: line needs its Item coverage like any plan: no parts are proven by reads any more", async (t) => {
   const f = await fixture(t, "# Security pass\n\nDeep run: Make the app secure.\n\n- [x] Part 1: server\n  Files: `src/server/`\n" +
     "- [x] Part 2: client\n  Files: `src/client/`\n");
+  await assert.rejects(f.complete(), { code: "vibe64_work_plan_coverage_missing" });
+  await f.progress("# Progress\n\n## Item coverage\n\n- 1: the server → read whole by its batch\n- 2: the client → read whole by its batch\n");
   assert.equal((await f.complete()).status, "completed");
 });
 

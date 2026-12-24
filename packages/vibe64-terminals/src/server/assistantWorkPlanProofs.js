@@ -5,7 +5,6 @@
 import { PLAN_ITEM_COVERAGE } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { MANUAL_PROOF_FORM, PLAN_PROOF_HOW, markdownLines, workPlanItemList, workPlanItems } from "../shared/assistantWorkPlan.js";
 import { planError } from "./assistantWorkPlanFiles.js";
-import { parseDeepRunPlan } from "./deepRunParts.js";
 
 // A refusal names at most this many unproven items, each cut to this many characters.
 const UNPROVEN_NAMED = 8;
@@ -40,16 +39,15 @@ function refuseClaimedChecks(before, after) {
  * Refuses an agent's write that ticks an item proven (- [x]) without proof (the owner, 9 Dec 2026: only proven, or not
  * provable / otherwise proved, things go to Review and Deslop): an item is proven once Vibe64 recorded its check passing
  * (`passed`, the source the plan's step and view read), or once its Checked line says how it was proven by hand
- * (MANUAL_PROOF_FORM). A deep run's part is proven by its reads (`proven`, gateDeepRunChange). An item already proven
- * before the write (by its title) keeps its tick. Vibe64's own writes skip it.
+ * (MANUAL_PROOF_FORM). An item already proven before the write (by its title) keeps its tick. Vibe64's own writes skip
+ * it.
  * @param {string} before the plan's text before the write ("" for a new plan)
  * @param {string} after the plan's text the write leaves
  * @param {Iterable<number>} passed the items whose recorded check passed, numbered in `after`
- * @param {Iterable<number>} [proven] the items proven another way (a deep run's parts)
  */
-function refuseUnprovenTicks(before, after, passed, proven = []) {
+function refuseUnprovenTicks(before, after, passed) {
   const earlier = new Set(workPlanItems(before).items.filter((entry) => entry.checked).map((entry) => entry.title));
-  const ticked = new Set([...passed, ...proven]);
+  const ticked = new Set(passed);
   const unproven = workPlanItems(after).items
     .filter((entry) => entry.checked && !entry.byHand && !ticked.has(entry.item) && !earlier.has(entry.title));
   if (!unproven.length) return;
@@ -82,12 +80,11 @@ const ITEM_COVERAGE_HEADING = /^##\s+Item coverage\s*$/iu;
 const ITEM_COVERAGE_LINE = /^\s*-\s+(\d+):\s*\S/u;
 
 /**
- * Completion's refusal while Progress records nothing that checks an item, naming those items. A deep run's plan has
- * none to give: its parts are proven by the reads Vibe64 records (deepRunCoverage.js).
+ * Completion's refusal while Progress records nothing that checks an item, naming those items. A pass's plan too: it
+ * holds only the work (its batches and fixes), and its files are its ledger's (24 Dec 2026).
  * @param {{ text: string, progressText?: string | null }} plan
  */
 function refuseUncoveredItems(plan) {
-  if (parseDeepRunPlan(plan.text).request) return;
   const covered = new Set();
   let section = false;
   for (const { line, fenced } of markdownLines(plan.progressText || "")) {

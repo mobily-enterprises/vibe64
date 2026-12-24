@@ -200,24 +200,23 @@ function namingProgress(commitMessage, ownMessages, older) {
  * ("Pass finished: ..."), which Save and Update then keep as the end of a commit of its own. The commit message the
  * session's AI recorded for the work, while it still describes the work, becomes the record commit's message, with
  * Genesis's line as its last paragraph, and is spent. A plan with a pass ledger ran that ledger's pass, which Genesis
- * records by its id (`passes done <pass> --commit`, passLedgerDone.js); otherwise Genesis reads which pass it ran from
- * the plan's own request (its `Deep run:` line), and a plan with neither ran no pass. Nothing happens for a plan
- * archived before it completed, or one already handled; what Genesis did, or why it could not, is kept beside the
+ * records by its id (`passes done <pass> --commit`, passLedgerDone.js); a plan without one ran no pass (24 Dec 2026: the
+ * plan's own `Deep run:` line no longer names one). Nothing happens for a plan archived before it completed, or one
+ * already handled; what Genesis did, or why it could not, is kept beside the
  * archived plan (recordPlanFinish), so no later archive asks again. The caller holds the session's write lock, as its
  * archive does; the record's commit takes the project's source lock, as Save's Git work does.
  * @param {{ project: ProjectService, sessionWorkExecution: Function }} dependencies the session work's own
  * @param {{ runtime: object, session: object, vibe64User?: object | null }} context the archive's context
- * @param {{ id: string, completed: boolean, request: string, pass?: string } | undefined} archivedPlan manageWorkPlan's
+ * @param {{ id: string, completed: boolean, pass?: string } | undefined} archivedPlan manageWorkPlan's
  *   archive
  * @returns {Promise<{ recorded: string[], commit: string | null, error?: string } | null>}
  */
 async function finishPlanPass({ project, sessionWorkExecution }, context, archivedPlan) {
   if (!archivedPlan?.completed || await readPlanFinish(context, archivedPlan.id)) return null;
   let finish = { recorded: [], commit: null };
-  if (archivedPlan.pass || archivedPlan.request) {
-    const ran = archivedPlan.pass ? { pass: archivedPlan.pass } : { request: archivedPlan.request };
+  if (archivedPlan.pass) {
     try {
-      finish = await recordSessionPasses({ project, sessionWorkExecution }, context, ran);
+      finish = await recordSessionPasses({ project, sessionWorkExecution }, context, { pass: archivedPlan.pass });
     } catch (error) {
       finish = { recorded: [], commit: null, error: normalizeText(error?.message) || "Genesis could not record the finished pass." };
     }

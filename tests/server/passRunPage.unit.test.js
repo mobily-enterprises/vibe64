@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { passPlanChange } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import { createAssistantRoutingPlanFinish } from "../../packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js";
-import { manageWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { manageWorkPlan, planDirectory } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { appendPassTicks, createPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
 import { createAgentPassCommand, leaveOutOfPass } from "../../packages/vibe64-terminals/src/server/passLedgerCommands.js";
 import {
@@ -17,7 +18,7 @@ import {
 } from "../../packages/vibe64-terminals/src/server/passRunPage.js";
 
 // `vibe64-helper passes page`: the session's pass or Master pass as a page everyone on the project can open, from
-// Genesis's run status (genesis.pass-run.v1). The command publishes it once, then replaces its data; a deep run's plan
+// Genesis's run status (genesis.pass-run.v1). The command publishes it once, then replaces its data; a pass's plan
 // change updates each page that exists, with its own run, at most every 30 seconds (a change inside them is sent once
 // they pass), and never fails its caller.
 
@@ -199,12 +200,13 @@ test("a plan change inside the 30 seconds reaches the page once they pass, sent 
 });
 
 // The owner's case (a workspace's Master pass, release 60): nothing published the run's page and the AI hand-built one. Now a
-// Master pass needs no command: its first deep-run plan publishes the page, and the chat shows its link.
+// Master pass needs no command: its first pass plan publishes the page, and the chat shows its link (24 Dec 2026: keyed
+// on a running Master pass or an open pass ledger, agentSessionCommand.js passPlanChange, no longer a `Deep run:` line).
 const MASTER_PASS = { task: "master-pass", messageId: "m1", status: "working" };
 
-test("a Master pass's first deep-run plan publishes its page once; later plans and other requests only update pages", async () => {
+test("a Master pass's first pass plan publishes its page once; later plans and other requests only update pages", async () => {
   const w = world();
-  const change = (request) => w.passRunPages.deepRunPlanChanged({ sessionId: "s1", sourceRoot: "/source", request });
+  const change = (request) => w.passRunPages.passPlanChanged({ sessionId: "s1", sourceRoot: "/source", request });
   const page = await change(MASTER_PASS);
   assert.equal(page.title, "Passes: Master pass");
   assert.deepEqual(pageIds(w), { "master-pass": "page-1" });
@@ -221,9 +223,27 @@ test("a Master pass's first deep-run plan publishes its page once; later plans a
   assert.equal(w.metadata.get(ANNOUNCED_METADATA), "m3");
 });
 
+// Which plan changes the pages follow: a plan new or write while the session's pass ledger is open, or inside a running
+// Master pass (its first pass plan, before any ledger), whatever the plan's text says; a read, or a plan of no pass, none.
+test("the pass pages follow a plan new or write while a pass ledger is open or a Master pass runs, never a Deep run: line", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-plan-change-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const context = { session: { sessionId: "s1" }, runtime: { store: {
+    paths: () => ({ sessionRoot: path.join(root, "s1"), conversationsRoot: path.join(root, "s1", "conversations") })
+  } } };
+  const write = { operation: "write", text: "# Review\n\nDeep run: Review the whole app.\n\n- [ ] 1. Read\n" };
+  assert.equal(await passPlanChange(context, write, null), false, "a `Deep run:` line alone is no pass");
+  assert.equal(await passPlanChange(context, { operation: "new", text: "# Review\n" }, MASTER_PASS), true, "a running Master pass");
+  assert.equal(await passPlanChange(context, { operation: "read" }, MASTER_PASS), false, "a read changes nothing");
+  await createPassLedger(planDirectory(context), { pass: "review", request: "Review the whole app.", run: "first", base: "a".repeat(40),
+    start: "2026-12-24T09:00:00.000Z" }, [{ path: "src/a.js" }]);
+  assert.equal(await passPlanChange(context, { operation: "write", text: "# Review\n" }, null), true, "an open pass ledger");
+  assert.equal(await passPlanChange(context, { operation: "progress-write", progressText: "# Progress\n" }, null), false);
+});
+
 test("a Master pass page that can't be published is logged and never fails the plan change", async () => {
   const w = world({ failInspect: true });
-  assert.equal(await w.passRunPages.deepRunPlanChanged({ sessionId: "s1", sourceRoot: "/source", request: MASTER_PASS }), null);
+  assert.equal(await w.passRunPages.passPlanChanged({ sessionId: "s1", sourceRoot: "/source", request: MASTER_PASS }), null);
   assert.deepEqual(w.warnings, ["The Master pass page could not be published."]);
   assert.equal(w.metadata.get(ANNOUNCED_METADATA), undefined, "the next plan change tries again");
 });

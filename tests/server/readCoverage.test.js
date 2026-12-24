@@ -216,7 +216,9 @@ test("a window counts only the reads since a marker, a time or a turn", async (t
   await assert.rejects(f.coverage.read({ files: ["src/a.js"], since: { marker: "not-a-marker" } }), { code: "vibe64_read_coverage_marker_invalid" });
 });
 
-test("helper agents count, or only those whose brief carries a given text", async (t) => {
+// 24 Dec 2026: every agent of the session counts, whatever its brief says (a pass's ledger needs no run line in a
+// helper's brief; the `--brief` filter for the deep run's `Deep run:` line is gone).
+test("helper agents count, whatever their brief says", async (t) => {
   const f = await fixture(t);
   const named = await f.helper("one", "Read the server.\nRUN-42");
   const other = await f.helper("two", "Read the client.");
@@ -226,8 +228,7 @@ test("helper agents count, or only those whose brief carries a given text", asyn
   assert.deepEqual([all["src/a.js"].status, all["src/b.js"].status], ["full", "full"]);
   assert.equal(all["src/a.js"].reads[0].agent, "helper");
   assert.equal(all["src/a.js"].reads[0].transcript, named);
-  const briefed = byPath(await f.coverage.read({ files: ["src/a.js", "src/b.js"], agents: { briefIncludes: "RUN-42" } }));
-  assert.deepEqual([briefed["src/a.js"].status, briefed["src/b.js"].status], ["full", "none"]);
+  assert.equal(all["src/b.js"].reads[0].transcript, other);
 });
 
 // 12 Dec 2026: a deep run's reviewers, all helper agents, Read 5,733 times and none counted (548 of 3,008 files):
@@ -402,13 +403,15 @@ test("Codex reads count with their engine, a saved output counts once read to it
 });
 
 test("vibe64-helper coverage reads its options and paths, and prints one line per file", () => {
-  assert.deepEqual(readCoverageCommandInput(["read", "--since-turn", "t1", "--brief", "Deep run: x", "--json", "src/**"]),
-    { operation: "read", files: ["src/**"], since: { turn: "t1" }, agents: { briefIncludes: "Deep run: x" }, json: true });
+  assert.deepEqual(readCoverageCommandInput(["read", "--since-turn", "t1", "--json", "src/**"]),
+    { operation: "read", files: ["src/**"], since: { turn: "t1" }, json: true });
   assert.deepEqual(readCoverageCommandInput(["read", "--since-time=2026-12-06T10:00:00Z", "a.js"]),
-    { operation: "read", files: ["a.js"], since: { time: "2026-12-06T10:00:00Z" }, agents: {}, json: false });
+    { operation: "read", files: ["a.js"], since: { time: "2026-12-06T10:00:00Z" }, json: false });
   assert.deepEqual(readCoverageCommandInput(["read", "--at", "HEAD", "src/**"]),
-    { operation: "read", files: ["src/**"], at: "HEAD", agents: {}, json: false });
-  assert.deepEqual(readCoverageCommandInput(["mark"]), { operation: "mark", files: [], agents: {}, json: false });
+    { operation: "read", files: ["src/**"], at: "HEAD", json: false });
+  assert.deepEqual(readCoverageCommandInput(["mark"]), { operation: "mark", files: [], json: false });
+  // The brief filter went with the deep run's `Deep run:` line (24 Dec 2026).
+  assert.throws(() => readCoverageCommandInput(["read", "--brief", "Deep run: x", "a.js"]), { code: "vibe64_read_coverage_option_unknown" });
   assert.throws(() => readCoverageCommandInput(["read"]), { code: "vibe64_read_coverage_files_required" });
   assert.throws(() => readCoverageCommandInput(["read", "--since-time", "x", "--since-turn", "y", "a"]), { code: "vibe64_read_coverage_window_invalid" });
   assert.throws(() => readCoverageCommandInput(["read", "--verbose", "a"]), { code: "vibe64_read_coverage_option_unknown" });
@@ -476,42 +479,4 @@ test("a query that finds nothing new leaves the index as it was; a new read writ
   await f.read("src/c.js");
   assert.equal(byPath(await f.coverage.read({ files: ["src/c.js"] }))["src/c.js"].status, "full");
   assert.notEqual(await readFile(index, "utf8"), text);
-});
-
-// A deep run keeps its counts keyed by the coverage's generation (deepRunCoverage.js): it moves when a transcript or
-// the read log has new lines, so a new read moves it, and a query reading them into the index keeps it. It reads neither
-// the index nor a transcript's lines.
-test("the generation moves with new reads, a query keeps it, and it never reads the index", async (t) => {
-  const f = await fixture(t, { unmeasured: ["OpenCode"] });
-  const start = await f.coverage.generation();
-  assert.match(start, /OpenCode/u);
-  assert.equal(await f.coverage.generation(), start);
-  await f.read("src/a.js");
-  const read = await f.coverage.generation();
-  assert.notEqual(read, start);
-  await f.coverage.read({ files: ["src/a.js"] });
-  assert.equal(await f.coverage.generation(), read);
-  await writeFile(path.join(f.root, "state", "index.json"), "{");
-  assert.equal(await f.coverage.generation(), read, "the index is not read");
-  await f.read("src/c.js");
-  assert.notEqual(await f.coverage.generation(), read);
-});
-
-// 23 Dec 2026, the plan's second review: a version judged at whichever version its reads saw (`at: null`, a file the
-// session made) counted an empty file read once as read for good, whatever it held later. Its full reads must have seen
-// the file's line count as it is now.
-test("a file judged at any version counts a full read of any of its versions, a read that saw it empty only while it is empty, in fileCoverage's shape", async (t) => {
-  const f = await fixture(t);
-  await writeFile(path.join(f.source, "src/empty.js"), "");
-  await f.read("src/empty.js");
-  await f.read("src/a.js");
-  await writeFile(path.join(f.source, "src/empty.js"), Array.from({ length: 40 }, (_, index) => `line ${index + 1}`).join("\n") + "\n");
-  // The session's own edit keeps a.js at its three lines.
-  await writeFile(path.join(f.source, "src/a.js"), "const a = 10;\nconst b = 2;\nconst c = 3;\n");
-  const result = await f.coverage.read({ files: ["src/empty.js", "src/a.js"], versions: [{ at: null, files: ["src/empty.js", "src/a.js"] }] });
-  const judged = Object.fromEntries(result.versions[0].files.map((file) => [file.path, file]));
-  assert.notEqual(judged["src/empty.js"].status, "full", "read empty, then filled with 40 lines");
-  assert.deepEqual(Object.keys(judged["src/empty.js"]).sort(), Object.keys(byPath(result)["src/empty.js"]).sort());
-  assert.deepEqual([judged["src/empty.js"].lines, judged["src/empty.js"].linesReceived, judged["src/empty.js"].staleReads], [40, 0, 1]);
-  assert.deepEqual([judged["src/a.js"].status, judged["src/a.js"].lines, judged["src/a.js"].linesRead], ["full", 3, [[1, 3]]]);
 });

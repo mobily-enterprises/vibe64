@@ -38,8 +38,8 @@ saying what interrupted it (after a planned restart, what the restart stopped)
 and asks the AI to check the state of what it was doing (files, Git, commands
 it started) before repeating any step. When the turn had Claude helper agents running,
 the note names each by its id and description (**These helpers were running:
-a1b2c3 (Read part 7), …**) and tells the AI to resume each by its id, keeping
-its `Deep run:` line, rather than starting it again; with none, it says
+a1b2c3 (Read batch 7), …**) and tells the AI to resume each by its id rather
+than starting it again; with none, it says
 nothing of helpers. Nothing went wrong, so the chat's history
 shows one green line, for example **Vibe64 was updated at 7:54 PM; this turn
 carried on.** A plan whose final check was running runs its whole check again

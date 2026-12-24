@@ -27,8 +27,6 @@ import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 
 // Calls a transcript has started but not yet answered, and saved outputs not yet read through, kept per transcript.
 const PENDING_LIMIT = 200;
-// How much of a helper agent's transcript holds its brief.
-const BRIEF_BYTES = 256 * 1024;
 const SHELL_TOOLS = new Set(["exec_command", "shell", "shell_command", "local_shell"]);
 // Claude Code's preview of an output it saved: the agent saw only the preview.
 const SAVED_OUTPUT = /^<persisted-output>\s*Output too large[^\n]*Full output saved to: (\S+)/u;
@@ -623,31 +621,6 @@ async function entryRanges(entry, pending) {
   return ranges;
 }
 
-// The text of the user messages that open a helper agent's transcript: its brief.
-async function transcriptBrief(file) {
-  const handle = await open(file, "r");
-  let text;
-  try {
-    const bytes = Buffer.alloc(BRIEF_BYTES);
-    const { bytesRead } = await handle.read(bytes, 0, BRIEF_BYTES, 0);
-    text = bytes.subarray(0, bytesRead).toString("utf8");
-  } finally {
-    await handle.close();
-  }
-  const brief = [];
-  for (const line of text.split("\n")) {
-    let entry;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (entry?.type === "user" && entry.message?.role === "user") brief.push(textOf(entry.message.content));
-    if (entry?.payload?.type === "message" && entry.payload.role === "user") brief.push(textOf(entry.payload.content));
-  }
-  return brief.join("\n");
-}
-
 /**
  * Reads what a transcript recorded since its cursor and passes each read to `onRead` with the byte offset of the line
  * that recorded it and the line's time. The cursor and the calls still waiting for a result are kept in `state`
@@ -769,8 +742,8 @@ async function claudeTranscripts({ configRoot, workdir, conversationId }) {
   const main = await claudeHistoryPath({ configRoot, workdir, conversationId }).catch(() => null);
   if (!main) return { main: [], helpers: [] };
   const directory = path.join(main.path.replace(/\.jsonl$/u, ""), "subagents");
-  // At any depth: a Workflow's agents keep theirs in `subagents/workflows/<run>/` (12 Dec 2026: a deep run's 14 readers,
-  // Workflow agents whose briefs carried its `Deep run:` line, read 1,030 files and none counted).
+  // At any depth: a Workflow's agents keep theirs in `subagents/workflows/<run>/` (12 Dec 2026: a pass's 14 readers,
+  // Workflow agents, read 1,030 files and none counted).
   const names = await readdir(directory, { recursive: true }).catch(() => []);
   return { main: [main.path], helpers: names.filter((name) => name.endsWith(".jsonl")).sort().map((name) => path.join(directory, name)) };
 }
@@ -799,6 +772,6 @@ async function codexTranscripts({ codexHome, threadId }) {
 }
 
 export {
-  claudeTranscripts, codexTranscripts, fileLines, rangeHash, returnedRange, scanTranscript, shellCommandsFrom, shellReads, transcriptBrief,
+  claudeTranscripts, codexTranscripts, fileLines, rangeHash, returnedRange, scanTranscript, shellCommandsFrom, shellReads,
   transcriptEnds, transcriptShellCommands
 };

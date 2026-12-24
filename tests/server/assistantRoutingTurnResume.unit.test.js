@@ -483,8 +483,8 @@ test("a restart resumes a working turn once; a resume that can't be sent ends it
 });
 
 // A resumed or retried Review and Deslop goes on from where it stopped: it hears "continue", never the whole brief again,
-// and keeps the snapshot it was sent with, so a file it read stays judged against that snapshot.
-test("a restart resumes the plan's Review and Deslop with “continue” and keeps its snapshot", async t => {
+// and keeps the record of when it was sent.
+test("a restart resumes the plan's Review and Deslop with “continue” and keeps its record of being sent", async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-turn-resume-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const first = createServerRun({ systemRoot: root });
@@ -493,9 +493,9 @@ test("a restart resumes the plan's Review and Deslop with “continue” and kee
   await publishPlanFixture(f.context, planDocument());
   await resumeReview(f);
   const marker = f.metadata.plan_review_commit;
-  assert.match(marker, /^[a-f0-9]{40}$/u, "the review was sent with its snapshot");
+  assert.match(marker, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u, "the review is recorded as sent");
   assert.equal(f.state().stage, "review");
-  // The review edits a file before the restart: a snapshot taken again would hold it.
+  // The review edits a file before the restart.
   await writeFile(path.join(f.source.source, "form.js"), "export const form = { reviewed: true };\n");
   await first.recordPlannedStop("server-shutdown");
   const run = createServerRun({ systemRoot: root });

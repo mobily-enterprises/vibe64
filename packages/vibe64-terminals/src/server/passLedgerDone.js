@@ -28,13 +28,25 @@ async function endedBy(planFolder, pass) {
  * The session's open pass: the pass started last, with its ledger, while no completed plan has ended it; null for a
  * session with no pass, whose plans complete as they always did.
  * @param {string} planFolder the session's (or conversation's) plan folder
- * @returns {Promise<{ pass: string, ledger: NonNullable<Awaited<ReturnType<typeof readPassLedger>>> } | null>}
+ * @returns {Promise<{ pass: string, ledger: import("./types.js").PassLedger } | null>}
  */
 async function openPassLedger(planFolder) {
   const pass = await currentPass(planFolder);
   if (!pass || await endedBy(planFolder, pass)) return null;
   const ledger = await readPassLedger(planFolder, pass);
   return ledger ? { pass, ledger } : null;
+}
+
+/**
+ * The open pass's counts as its ledger has them, for a plan read's first page: no read coverage is asked, so a plan read
+ * costs one stat a ledger file however many helpers read (24 Dec 2026: the deep run's counts it replaced were worked out
+ * against the working tree and took 80 s and more). Null for a session with no open pass.
+ * @param {string} planFolder
+ * @returns {Promise<{ id: string, read: number, unread: number, leftOut: number } | null>}
+ */
+async function openPassCounts(planFolder) {
+  const open = await openPassLedger(planFolder);
+  return open ? { id: open.pass, read: open.ledger.read, unread: open.ledger.unread, leftOut: open.ledger.leftOut } : null;
 }
 
 /**
@@ -75,4 +87,4 @@ async function endPassLedger(planFolder, planId) {
   return pass;
 }
 
-export { endPassLedger, openPassLedger, refuseUnreadPassLedger };
+export { endPassLedger, openPassCounts, refuseUnreadPassLedger };

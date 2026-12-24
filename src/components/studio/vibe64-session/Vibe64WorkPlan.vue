@@ -13,7 +13,6 @@ import { VIBE64_SESSION_CHANGED_EVENT, vibe64SessionPath } from "@/lib/vibe64Ses
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { LOCAL_ASSISTANT_VIEWER, VIBE64_ASSISTANT_VIEWER_KEY, VIBE64_COLLEAGUE_PLAN_KEY } from "@/lib/vibe64AssistantHost.js";
 import Vibe64WorkPlanSections from "./Vibe64WorkPlanSections.vue";
-import Vibe64DeepRunParts from "./Vibe64DeepRunParts.vue";
 import Vibe64WorkPlanQueue from "./Vibe64WorkPlanQueue.vue";
 
 const props = defineProps({ active: Boolean, busy: Boolean, session: { type: Object, default: null },
@@ -498,7 +497,6 @@ watch(() => props.active, (active) => {
             <p class="text-title-small mb-1">{{ planWaitingLine.line }}</p>
             <p class="text-body-medium mb-0">Your next message carries the plan on.</p>
           </v-alert>
-          <Vibe64DeepRunParts v-if="!archiveId && plan.deepRun" :deep-run="plan.deepRun" />
           <v-tabs v-model="planDocument" grow height="48" aria-label="Plan documents" class="mb-4">
             <v-tab value="plan">Plan</v-tab>
             <v-tab value="progress">Progress</v-tab>

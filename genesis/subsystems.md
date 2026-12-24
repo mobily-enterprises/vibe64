@@ -944,7 +944,7 @@ Genesis's passes and runs, each run an ordinary request, and the "Full test suit
 suggestion's Later and Dismiss in the project's `settings/pass-suggestions.json`). It never writes Genesis's
 own pass record, which Genesis owns: a plan's Review and Deslop never count as a pass. It owns the moment a pass is
 finished: a completed plan that Vibe64 archives, after its final check or as the person closes it, has Genesis record
-the pass its request ran, in a commit of its own in the session's source (`finishArchivedPlan` in
+the pass of its pass ledger, if it has one, in a commit of its own in the session's source (`finishArchivedPlan` in
 `serviceSessionWork.js`, the session work child's `pass-finished` operation; the archived plan's `<id>.finish.json`
 keeps what Genesis did, so no plan is asked twice; the message the session's AI recorded for the work, while it
 describes it, becomes the record commit's message with Genesis's line last), and Save ends a commit of its own on the
@@ -954,6 +954,13 @@ They keep a merge commit the session holds the same way, with its extra parents:
 (`update-bring-in-prepare`, `prepareSessionWorkBringInDirect`) merges that branch into the session's saved work as one,
 and the update check counts the commits of the project's branch a session saving to another branch lacks
 (`mainBehind`).
+Owns pass ledgers (`passLedger.js`, `passLedgerStart.js`, `passLedgerReads.js`, `passLedgerCommands.js`,
+`passLedgerDone.js`): a pass's files kept beside its plan, one line a file, made by `vibe64-helper pass start` (every
+file of the session's source with what is left out and why, or, for a next run, only what changed since the pass's
+recorded commit), ticked only by reads of the session's agents that read coverage saw received the file whole since the
+pass started, never undone, with files added or left out at the person's word; a plan read's first page carries the
+open ledger's counts, and its plan completes only once nothing on it is unread. No plan command gates or recounts a
+pass's reads (24 Dec 2026: the deep-run gate that did took 80 s and more and is gone).
 Owns the Master pass's request (task `master-pass`: Colleague's `genesisTask`, Passes' Run with every pass selected, or
 a typed "Master pass", which admission sends as Genesis's run request). While it runs, also while it waits for the
 person, whose reply carries it on (`waitInMasterPass`, `carryMasterPass`), Save and Update are held (`sessionMasterPassRunning`
@@ -966,8 +973,8 @@ chat's note and its Retry, then, when its chat's Automatically save changes is o
 (`masterPassEnded` in `assistantRoutingPlanFinish.js`), also after a refused record; a failed record saves nothing, and Retry records, then
 saves. It serves
 `vibe64-helper passes page`, a Vibe64 page per run of Genesis's run status that the session publishes and keeps up to
-date as a deep run's plan changes (`passRunPage.js`), and publishes itself, with its link in the chat, when a Master
-pass's first deep-run plan is written; a Master pass's page also reads the Master pass ledger and run log in the
+date as a pass's plan changes and its ledger takes a start, tick, added file or file left out (`passRunPage.js`), and
+publishes itself, with its link in the chat, when a running Master pass's first plan is written; a Master pass's page also reads the Master pass ledger and run log in the
 session's Git directory (`genesis/passes/master-pass.md`, `master-pass.events.jsonl`) for the step in words, the running
 pass's steps and each pass's fix count; the pages themselves stay the Pages subsystem's.
 
@@ -1207,7 +1214,7 @@ Owns the editor server's crash records (`crashRecords.js`, Node only, read by ho
 
 Owns held work (`heldWork.js`, `@local/vibe64-core/server/heldWork`): work a request starts and answers before it ends, so a slow dependency never keeps a request past a hosted edge's minute. One work runs per key and later runs join it; a run answers with the work's result when it ends within two seconds, and otherwise held, with an operation id and the stage it waits on, readable with its outcome for 15 minutes after it ends; each work's timing is logged when it ends, with each stage's start from arrival (`stages`) and its duration (`stageMs`; the held answer's `answered` mark is no stage), and the fields its caller names, such as the archive's `sessionId` and `requestId` (`createHeldRequests`'s `scopeNames`); a failed outcome also names its error's code and the first lines of its message (`error`), never its output. The Main chat send (`heldMessages.js`) is built on it; a host's long routes can use it too. The caller owns the key, what the page reads and any record that must outlive a restart.
 
-Owns the project's saved versions record (`savedVersions.js`, `@local/vibe64-core/server/savedVersions`): one JSON file, `<projectRuntimeRoot>/saved-versions.json`, holding the newest 200 versions Save made in the project, each with the saving session's id, name and time, written atomically with the shared file mode under the caller's lock. Sessions records each Save in it and reads it to name who saved the newer versions a session behind main is told about. Terminals' deep run reads one session's own entries (`sessionSavedCommits`) to count the commits that session saved as its own changes, so a saved commit pushed out of the newest 200 reads as an outside change. A missing or unreadable record reads as empty and never fails a caller.
+Owns the project's saved versions record (`savedVersions.js`, `@local/vibe64-core/server/savedVersions`): one JSON file, `<projectRuntimeRoot>/saved-versions.json`, holding the newest 200 versions Save made in the project, each with the saving session's id, name and time, written atomically with the shared file mode under the caller's lock. Sessions records each Save in it and reads it to name who saved the newer versions a session behind main is told about. A missing or unreadable record reads as empty and never fails a caller.
 
 Owns the session timeline (`sessionTimeline.js`) and its reader, `vibe64 timeline` (`sessionTimelineCli.js`): one bounded, private JSON-lines file per session under `<projectRuntimeRoot>/timeline/`, holding event metadata only; it makes only that folder, never a removed project's runtime folder. Each package records its own events through it (Sessions the browser connections, Terminals the turns, conversations, engine processes and server stop, AI tasks their windows, and the route wrapper here the failed session requests); none reads it back.
 
@@ -1271,13 +1278,17 @@ Its agent specs (`./server/agentSpecs`) print each section's grammar from the
 parsers' own entry tables for `vibe64 spec`.
 It is Vibe64's one reader of Genesis's passes and their committed record of runs
 (`listGenesisPasses`), and its one way to have that record written
-(`recordGenesisPassFinished`, Genesis's `passes done --request <request>
---commit`): when Vibe64 archives a completed plan, Genesis decides from the
-plan's own request which pass it ran, if any, records it and commits that
-record alone. It also reads, for a deep run since a commit, Genesis's changed
-ranges with their context and whether the run falls back to the whole app
+(`recordGenesisPassFinished`, Genesis's `passes done <pass> --commit`, or
+`passes done --request <request> --commit` for an ended Master pass): when
+Vibe64 archives a completed plan with a pass ledger, Genesis records that
+ledger's pass and commits that record alone. It also reads, for a pass's next
+run since a commit, Genesis's changed ranges with their context, the files
+deleted since and whether the run falls back to the whole app
 (`listGenesisProjectChanges`, `inspect changes`), and a pass or Master pass's
-run status from its log (`inspectGenesisPassRun`, `inspect run`).
+run status from its log (`inspectGenesisPassRun`, `inspect run`). The pass
+prompt it composes, and the session guidance, tell a pass's AI to work through
+the pass's ledger in place of the checklist parts, `Files:` lines and
+`Deep run:` line Genesis's DEEP RUN asks for (`passLedgerGuidance.js`).
 The boundary validates Connected development declarations with the existing
 Workspace setup command grammar. It returns an exact recipe identity; it does
 not allocate source, run treatment commands or certify source consumption.

@@ -1,9 +1,10 @@
 // A pass is finished when Vibe64 archives its completed plan: after its final check, or as the person closes it. In the
-// same step Vibe64 asks Genesis, with the plan's own request, to declare finished the pass that request ran; Genesis
-// alone decides whether it ran one, records it and commits the record in the session's source. A plan that ends
-// without completing asks nothing, and no plan asks twice. Genesis stands in here for its `passes done --request
-// <request> --commit`, writing and committing its record as Genesis's pass-record.js does (genesis-compiler after
-// 1.10.50: an entry holds `{ "lastRun" }`, and the commit that carries it is the pass's mark).
+// same step Vibe64 asks Genesis to declare finished the pass the plan's ledger ran (passLedgerDone.js; 24 Dec 2026: the
+// plan's own `Deep run:` line no longer names one); Genesis alone decides whether it is a pass, records it and commits
+// the record in the session's source. A plan that ends without completing asks nothing, a plan with no ledger asks
+// nothing, and no plan asks twice. Genesis stands in here for its `passes done <pass> --commit`, writing and committing
+// its record as Genesis's pass-record.js does (genesis-compiler after 1.10.50: an entry holds `{ "lastRun" }`, and the
+// commit that carries it is the pass's mark).
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -12,7 +13,10 @@ import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
 import { createAssistantRoutingPlanFinish } from "../../packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js";
-import { manageWorkPlan, readPlanFinish, readPlanState, readWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import {
+  manageWorkPlan, planDirectory, readPlanFinish, readPlanState, readWorkPlan, writePlanState
+} from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { appendPassTicks, createPassLedger, passLedgerFolder } from "../../packages/vibe64-terminals/src/server/passLedger.js";
 import { planWaiting } from "../../packages/vibe64-terminals/src/shared/planState.js";
 import { createServiceAgentConversations } from "../../packages/vibe64-terminals/src/server/serviceAgentConversations.js";
 import { createServiceState } from "../../packages/vibe64-terminals/src/server/serviceState.js";
@@ -21,7 +25,8 @@ import { commandRunner, git } from "./connectedCopiesTestHelpers.js";
 import { coverItems } from "../fixtures/planItemCoverage.js";
 import { withSessionWorkOperationsInProcess } from "./sessionWorkOperationsInProcess.js";
 
-const SECURITY_REQUEST = "Security pass the whole app deeply.";
+const SECURITY_REQUEST = "Security pass the whole app.";
+const SECURITY = "security-pass";
 // The Git identity the session work child's commands commit with, as the session's commands carry the person's.
 const IDENTITY = {
   GIT_AUTHOR_EMAIL: "vibe64@example.test",
@@ -32,15 +37,15 @@ const IDENTITY = {
 const PERSON = { id: "person-1", username: "person" };
 
 /**
- * Genesis's `passes done --request <request> --commit`, for the one pass this project has, the Security pass: its
- * whole-app run's request records it in genesis/passes.json and commits that file alone, "Pass finished: Security pass
- * at <HEAD's short id>", as Genesis's pass-record.js does; any other request is not a pass run and changes nothing.
- * @param {{ projectRoot: string, request: string }[]} asked
+ * Genesis's `passes done <pass> --commit`, for the one pass this project has, the Security pass: it records it in
+ * genesis/passes.json and commits that file alone, "Pass finished: Security pass at <HEAD's short id>", as Genesis's
+ * pass-record.js does; any other id is no pass of the project's and changes nothing.
+ * @param {{ projectRoot: string, pass: string }[]} asked
  */
 function genesisPassesDone(asked) {
-  return async ({ projectRoot, request }) => {
-    asked.push({ projectRoot, request });
-    if (request !== SECURITY_REQUEST) return { recorded: [], commit: null };
+  return async ({ projectRoot, pass }) => {
+    asked.push({ projectRoot, pass });
+    if (pass !== SECURITY) return { recorded: [], commit: null };
     const head = await git(projectRoot, ["rev-parse", "HEAD"]);
     await mkdir(path.join(projectRoot, "genesis"), { recursive: true });
     const entry = { "security-pass": { lastRun: "2026-12-13T09:30:00Z" } };
@@ -53,7 +58,7 @@ function genesisPassesDone(asked) {
 
 /**
  * A session of a project on GitHub, with the pass's work committed in its source and a change not yet committed, the
- * session work service over it, Genesis standing in (`asked` lists each request it was asked about), and the two ways
+ * session work service over it, Genesis standing in (`asked` lists each pass it was asked about), and the two ways
  * a completed plan is archived: Vibe64's after its final check (`archiveCompleted`) and the person's (`closeByPerson`).
  * @param {import("node:test").TestContext} t
  */
@@ -127,8 +132,19 @@ async function sessionWithPlans(t) {
     sessionAccess: { runMainAgentWrite: (_sessionId, _options, operation) => operation(context) }
   });
 
-  /** A plan made and, with `completed`, every item proven, covered and completed by its Review and Deslop. */
-  async function plan(text, { completed = true } = {}) {
+  /**
+   * A plan made and, with `completed`, every item proven, covered and completed by its Review and Deslop. With `pass`,
+   * the pass's ledger starts first, its one file read, as the pass's start and ticks make it; a ledger an earlier plan
+   * of the pass ended goes first.
+   */
+  async function plan(text, { completed = true, pass = null } = {}) {
+    if (pass) {
+      const folder = planDirectory(context);
+      await rm(passLedgerFolder(folder, pass), { recursive: true, force: true });
+      await createPassLedger(folder, { pass, request: SECURITY_REQUEST, run: "first", base, start: "2026-12-24T09:00:00.000Z" },
+        [{ path: "app.txt" }]);
+      await appendPassTicks(folder, pass, [{ path: "app.txt", at: "2026-12-24T09:05:00.000Z", agent: "helper", transcript: "t1" }]);
+    }
     const made = await manageWorkPlan(context, { operation: "new", text, expectedRevision: "", expectedProgressRevision: "" }, "senior");
     if (!completed) return made;
     await coverItems(context);
@@ -158,20 +174,17 @@ async function sessionWithPlans(t) {
 
 const PASS_PLAN = `# Security pass
 
-Deep run: ${SECURITY_REQUEST}
-
-- [x] Part 1: the app
-  Files: \`app.txt\`
+- [x] 1. Guard the app
 `;
 
 test("Vibe64 archiving a completed pass plan has Genesis record the pass in a commit of its own, once", async (t) => {
   const f = await sessionWithPlans(t);
   const guarded = await git(f.source, ["rev-parse", "HEAD"]);
-  const made = await f.plan(PASS_PLAN);
+  const made = await f.plan(PASS_PLAN, { pass: SECURITY });
 
   assert.equal(await f.archiveCompleted(made), true);
 
-  assert.deepEqual(f.asked, [{ projectRoot: f.source, request: SECURITY_REQUEST }]);
+  assert.deepEqual(f.asked, [{ projectRoot: f.source, pass: SECURITY }]);
   assert.equal(await git(f.source, ["log", "-1", "--format=%s"]), `Pass finished: Security pass at ${guarded.slice(0, 7)}`);
   assert.equal(await git(f.source, ["rev-parse", "HEAD^"]), guarded);
   assert.equal(await f.headFiles(), "genesis/passes.json", "the record commit holds the record alone");
@@ -184,13 +197,13 @@ test("Vibe64 archiving a completed pass plan has Genesis record the pass in a co
   assert.deepEqual((await readPlanFinish(f.context, archived.id)).recorded, ["security-pass"]);
 
   // The plan is handled: asking again changes nothing.
-  assert.equal(await f.work.finishArchivedPlan(f.context, { id: archived.id, completed: true, request: SECURITY_REQUEST }), null);
+  assert.equal(await f.work.finishArchivedPlan(f.context, { id: archived.id, completed: true, pass: SECURITY }), null);
   assert.equal(f.asked.length, 1);
 });
 
 test("the person closing a completed pass plan finishes the pass too", async (t) => {
   const f = await sessionWithPlans(t);
-  const made = await f.plan(PASS_PLAN);
+  const made = await f.plan(PASS_PLAN, { pass: SECURITY });
 
   const closed = await f.closeByPerson(made);
 
@@ -204,12 +217,13 @@ test("a completed plan that ran no pass makes no record commit", async (t) => {
   const f = await sessionWithPlans(t);
   const head = await f.head();
 
-  // A plan with no `Deep run:` line has no request to ask Genesis about.
+  // A plan with no pass ledger ran no pass to ask Genesis about, a `Deep run:` line or not.
   await f.archiveCompleted(await f.plan("# Tidy the inbox\n\n- [x] Sort messages by date\n"));
-  // Genesis says a request ran no pass: nothing changes.
   await f.archiveCompleted(await f.plan("# Bookings\n\nDeep run: Review the bookings pages deeply.\n\n- [x] Part 1\n  Files: `app.txt`\n"));
+  // Genesis says a ledger's id is no pass of the project's: nothing changes.
+  await f.archiveCompleted(await f.plan("# Bookings\n\n- [x] 1. Review the bookings pages\n", { pass: "bookings" }));
 
-  assert.deepEqual(f.asked.map(({ request }) => request), ["Review the bookings pages deeply."]);
+  assert.deepEqual(f.asked.map(({ pass }) => pass), ["bookings"]);
   assert.equal(await f.head(), head);
   const { history } = await manageWorkPlan(f.context, { operation: "history" }, "user");
   for (const archived of history) {
@@ -225,21 +239,21 @@ test("archiving a completed pass plan inside a running Master pass asks Genesis 
   const head = await f.head();
   const masterPass = { messageId: "m1", task: "master-pass", status: "working", submittedBy: PERSON };
 
-  assert.equal(await f.finish.archiveCompletedPlan(f.context, masterPass, await f.plan(PASS_PLAN)), true);
+  assert.equal(await f.finish.archiveCompletedPlan(f.context, masterPass, await f.plan(PASS_PLAN, { pass: SECURITY })), true);
 
   assert.deepEqual(f.asked, []);
   assert.equal(await f.head(), head, "no record commit");
   assert.doesNotMatch(f.notices.at(-1), /Pass finished/u);
   assert.equal(await readWorkPlan(f.context), null, "the plan is archived all the same");
 
-  await f.archiveCompleted(await f.plan(PASS_PLAN));
-  assert.deepEqual(f.asked.map(({ request }) => request), [SECURITY_REQUEST], "outside a Master pass, recorded once");
+  await f.archiveCompleted(await f.plan(PASS_PLAN, { pass: SECURITY }));
+  assert.deepEqual(f.asked.map(({ pass }) => pass), [SECURITY], "outside a Master pass, recorded once");
 });
 
 test("a pass plan waiting for the person that they close before it completes asks Genesis nothing", async (t) => {
   const f = await sessionWithPlans(t);
   const head = await f.head();
-  const made = await f.plan(PASS_PLAN.replace("- [x]", "- [ ]"), { completed: false });
+  const made = await f.plan(PASS_PLAN.replace("- [x]", "- [ ]"), { completed: false, pass: SECURITY });
   await writePlanState(f.context, {
     on: true, phase: "building", at: new Date().toISOString(),
     waiting: planWaiting({ kind: "ended", why: "you stopped the AI's turn", message: "You pressed Stop." })
@@ -261,7 +275,7 @@ test("the record commit says what the pass's work was: the commit message the se
   await f.work.recordSessionSaveMessage("session-1", { message: story, vibe64User: PERSON });
   assert.ok(f.metadata.get("session_save_message"), "the AI's message is recorded for the work as it is");
 
-  await f.archiveCompleted(await f.plan(PASS_PLAN));
+  await f.archiveCompleted(await f.plan(PASS_PLAN, { pass: SECURITY }));
 
   assert.equal(await git(f.source, ["log", "-1", "--format=%B"]), `${story}\n\nPass finished: Security pass at ${guarded.slice(0, 7)}`);
   assert.equal(await git(f.source, ["rev-parse", "HEAD^"]), guarded);

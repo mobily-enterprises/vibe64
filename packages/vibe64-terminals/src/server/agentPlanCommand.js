@@ -8,11 +8,10 @@ import { PAGE_LIMIT, PLAN_LIMIT } from "./assistantWorkPlanFiles.js";
 // an agent's plan read --offset 16000 was refused only with the usage line).
 const READ_ARGUMENTS = `plan read takes its fields as JSON on stdin with --input (echo '{"offset":${PAGE_LIMIT},"expectedRevision":"...",`
   + "\"expectedProgressRevision\":\"...\"}' | vibe64-helper plan read --input), or --all for the whole plan; it doesn't read the argument ";
-// How many items of each list the printed answer names (current.step's, itemChecks, queue entries, a deep run's parts
-// that still need reads); the rest are counted. A history names its first few, a deep run's part its first files.
+// How many items of each list the printed answer names (current.step's, itemChecks, queue entries); the rest are
+// counted. A history names its first few.
 const LIST_SHOWN = 10;
 const HISTORY_SHOWN = 3;
-const MISSING_FILES_SHOWN = 5;
 // What a printed answer stays within: Claude shows 30,000 characters of a command's output, with room to spare.
 const PRINTED_LIMIT = 28_000;
 // read --all with --input: the whole read takes no fields.
@@ -45,7 +44,7 @@ if (!operation || ["--help", "-h"].includes(operation)) {
     + 'check --item N: Vibe64 runs the test files item N names on its Tests line, with the runner the Stack declares for them, and records the run: an item\\'s check runs its tests twice (before and after the change), on the session\\'s tree, where they must pass, then on the commit the plan\\'s changes start from, where they must fail. Checks of different items run at once, each on a free place the host\\'s check runner gives it (a test-machine slot), so check every built item together rather than one after another. plan check answers within ${PLAN_CHECK_ANSWER_MINUTES} minutes, under an agent command\\'s ${AGENT_COMMAND_LIMIT_MINUTES}-minute limit: when the item\\'s check is still going, it prints the ids of the checks it runs and exits ${PLAN_CHECK_GOES_ON_EXIT_CODE}: the item\\'s check goes on, and running vibe64-helper plan check --item N again waits for it and gives its result, never starting a second one. Only the check\\'s record makes the item Built, tests pass, and lets a turn full-tick it (- [x]). The one Checked line you write is for an item no automated check can cover (Tests: refactor, a real phone, a suite only CI runs): ${MANUAL_PROOF_FORM}, saying why no check covers it and how you proved it; it lets you full-tick that item, and the plan view shows it. Tests: refactor needs no run; a runner Vibe64 doesn\\'t know leaves the item Built with the reason and the fix; a check that passed on the same tree returns its record without running again.\\n'
     + 'Mutations take JSON input on stdin. new/write require text (Markdown title and checklists: - [ ] not done yet, - [~] built, - [x] proven). A full tick (- [x]) needs proof: a passed check --item N, or a Checked line by hand; Vibe64 refuses it without either, naming the item and the fix, and changes nothing. progress-write requires progressText: the whole new Progress, under the name read returns it. A field an operation does not read, or a missing one it needs, is refused, never ignored, and changes nothing: the refusal names the fields the operation takes. The operation is the argument, never a field. A change with no answer within ${answerMs / 1000} s goes on in Vibe64 and can still land: the command then reads the plan and says whether it landed (landed: true, with the revisions the next change takes), has not landed yet, or can\\'t be told, and what to do next; never run it again before that read says so.\\n'
     + 'write and progress-write replace the whole Plan or Progress, built from all of it; they need only expectedRevision and expectedProgressRevision. readThrough is optional: the last page of a read (hasMore false), read --all and the answer of each write return it, and one that is given must be the current one. A progress-write without readThrough whose new Progress drops a ## heading the current Progress has is refused, naming it: read the whole pair with read --all and write from it. So is a write or progress-write without readThrough that drops a line past what a read\\'s first page printed (at most ${PAGE_LIMIT} characters, fewer where the page ended sooner), naming it. A write\\'s answer gives its revisions and readThrough, never the text.\\n'
-    + 'read --all writes the whole Plan and Progress to two Markdown files of its own in this process\\'s TMPDIR and answers their paths as planFile and progressFile first, with the revisions and readThrough: Read both files in full. An engine that shows less than 30,000 characters of an answer (Codex shows 10 KiB) reads planFile and progressFile in line ranges, to the last line. For read pages (offset, limit up to ${PLAN_LIMIT}; a page is ${PAGE_LIMIT} characters by default) or archive selection, use read --input with JSON on stdin; read takes no other argument, and --all takes no --input. An answer gives its revisions, paging, readThrough and deepRun before its text; its current.step names the first ${LIST_SHOWN} items of each list (ready, waiting, working, blocked, unproven) and counts the rest as readyMore, waitingMore and so on: the checklist has them all. So do itemChecks, queue.entries (first ${LIST_SHOWN}), history (first ${HISTORY_SHOWN}) and deepRun.parts (the first ${LIST_SHOWN} parts that still need reads, each with its first ${MISSING_FILES_SHOWN} missingFiles and missingMore; partCount and partsNeedingReads count them all). A page that would print past ${PRINTED_LIMIT} characters ends sooner: follow its nextOffset. Bare read, read --all and history never wait for stdin.\\n'
+    + 'read --all writes the whole Plan and Progress to two Markdown files of its own in this process\\'s TMPDIR and answers their paths as planFile and progressFile first, with the revisions and readThrough: Read both files in full. An engine that shows less than 30,000 characters of an answer (Codex shows 10 KiB) reads planFile and progressFile in line ranges, to the last line. For read pages (offset, limit up to ${PLAN_LIMIT}; a page is ${PAGE_LIMIT} characters by default) or archive selection, use read --input with JSON on stdin; read takes no other argument, and --all takes no --input. An answer gives its revisions, paging, readThrough and pass before its text: a first page\\'s pass is the open pass\\'s ledger counts, { id, read, unread, leftOut } (null with none; vibe64-helper pass status lists its unread files). Its current.step names the first ${LIST_SHOWN} items of each list (ready, waiting, working, blocked, unproven) and counts the rest as readyMore, waitingMore and so on: the checklist has them all. So do itemChecks, queue.entries (first ${LIST_SHOWN}) and history (first ${HISTORY_SHOWN}). A page that would print past ${PRINTED_LIMIT} characters ends sooner: follow its nextOffset. Bare read, read --all and history never wait for stdin.\\n'
     + 'Mutations require expectedRevision and expectedProgressRevision from the current paired read, unless no current plan exists.\\n'
     + 'Read returns BOTH text (Plan) and progressText (Progress). Before working or reviewing, read it all: read --all and both its files, or every page using offset/limit/expectedRevision/expectedProgressRevision, following nextOffset while hasMore.\\n'
     + 'Read/reopen may select an archiveId from history. Read also returns queue, the plans queued after the current one in order, without their text; read with only a queueId from it returns that queued plan, its text included.\\n'
@@ -174,23 +173,12 @@ const shownLists = (object, limits) => Object.fromEntries(Object.entries(object)
   const [list, more] = shownList(value, limits[name] ?? Infinity);
   return more ? [[name, list], [name + 'More', more]] : [[name, list]];
 }));
-function shownDeepRun(deepRun) {
-  if (!deepRun || typeof deepRun !== 'object' || !Array.isArray(deepRun.parts)) return deepRun;
-  const needing = deepRun.parts.filter(part => part?.missing !== 0 && !part?.accepted);
-  const [parts, partsMore] = shownList(needing, ${LIST_SHOWN});
-  return { ...deepRun, partCount: deepRun.parts.length, partsNeedingReads: needing.length,
-    parts: parts.map(part => {
-      const [missingFiles, missingMore] = shownList(part?.missingFiles, ${MISSING_FILES_SHOWN});
-      return missingMore ? { ...part, missingFiles, missingMore } : part;
-    }), ...(partsMore ? { partsMore } : {}) };
-}
 // plan history prints its history whole: it is where an agent finds an archiveId.
 function shownAnswer(answer, listing) {
   const shown = shownLists(answer, { history: listing ? Infinity : ${HISTORY_SHOWN}, itemChecks: ${LIST_SHOWN}, planFileProblems: ${LIST_SHOWN} });
   const step = shown.current?.step;
   if (step && typeof step === 'object') shown.current = { ...shown.current, step: shownLists(step, Object.fromEntries(Object.keys(step).map(name => [name, ${LIST_SHOWN}]))) };
   if (Array.isArray(shown.queue?.entries)) shown.queue = shownLists(shown.queue, { entries: ${LIST_SHOWN} });
-  if (shown.deepRun) shown.deepRun = shownDeepRun(shown.deepRun);
   return shown;
 }
 // A page as printed: its text and progressText after everything else, cut (in characters, as offsets count them) so

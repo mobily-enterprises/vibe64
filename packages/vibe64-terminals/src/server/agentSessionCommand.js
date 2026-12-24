@@ -6,10 +6,10 @@ import {
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
-  PLAN_STATE_CHANGED, dropsPlanState, manageWorkPlan, readDeepRunStatus, readPlanState, readWorkPlan, recordPrintedFirstPage
+  PLAN_STATE_CHANGED, dropsPlanState, manageWorkPlan, planDirectory, readPlanState, readWorkPlan, recordPrintedFirstPage
 } from "./assistantWorkPlan.js";
 import { workPlanStep } from "../shared/assistantWorkPlan.js";
-import { deepRunSources } from "./deepRunSources.js";
+import { openPassCounts } from "./passLedgerDone.js";
 import { coverageCommandSource, createAgentCoverageCommand } from "./readCoverage/agentCoverageCommand.js";
 import { createAgentPassCommand, passCommandSource } from "./passLedgerCommands.js";
 import { recordHookEvent } from "./readCoverage/readCoverageHooks.js";
@@ -221,12 +221,14 @@ function agentCommandResult(execution, exitCode, output) {
 }
 
 /**
- * A deep run's plan change updates the session's pass-run pages, when it has any, at most every 30 s; a Master pass
- * request's first one publishes its page, and the chat shows the link. Never fails, and never waited on.
+ * A pass's plan change updates the session's pass-run pages, when it has any, at most every 30 s; a Master pass
+ * request's first one publishes its page, and the chat shows the link. Never fails, and never waited on: the session's
+ * source is read here too (`sourceRoot`), so a record that can't be read fails nothing.
+ * @param {() => Promise<string>} sourceRoot the session's source
  */
-async function followDeepRunPlan({ passRunPages, notePassRunPage, logger }, sessionId, sourceRoot, request) {
+async function followPassPlan({ passRunPages, notePassRunPage, logger }, sessionId, sourceRoot, request) {
   try {
-    const page = await passRunPages.deepRunPlanChanged({ sessionId, sourceRoot, request });
+    const page = await passRunPages.passPlanChanged({ sessionId, sourceRoot: await sourceRoot(), request });
     if (page) await notePassRunPage(sessionId, page);
   } catch (error) {
     logger.warn({ sessionId, error: error?.message }, "The Master pass page's link could not join the chat.");
@@ -255,8 +257,7 @@ const SLOW_PLAN_COMMAND_MS = 2000;
  * refusal's code), one line per command, never the plan's text (23 Dec 2026: a Master pass's plan reads timed out for
  * minutes, and the editor's log showed nothing of where they waited). A command over 2 s logs at warn, with each
  * stage's time (planCommandStages.js) and `other`, what no stage names (23 Dec 2026, after hot patch 8d78ebf: plan
- * reads still took 9 to 15 s, and their info lines never reached the journal), and its stages' `notes` (a deep run's
- * count's parts, the files moved and why it counted every part, `deepRunCounts`).
+ * reads still took 9 to 15 s, and their info lines never reached the journal).
  * @param {(sessionId: string, input: object, stages: ReturnType<typeof createPlanStages>) => Promise<object>} run
  * @param {() => number} now
  */
@@ -273,7 +274,6 @@ async function loggedPlanCommand(logger, sessionId, input, run, now) {
     const durationMs = now() - startedAtMs;
     const slow = durationMs > SLOW_PLAN_COMMAND_MS;
     const spent = slow ? stages.spent() : null;
-    const notes = slow ? stages.notes() : {};
     logOperationalEvent(logger, slow ? "warn" : "info", {
       code,
       component: "vibe64.agent_session_command",
@@ -282,8 +282,7 @@ async function loggedPlanCommand(logger, sessionId, input, run, now) {
       ok: !code,
       operation: toText(input?.operation),
       sessionId,
-      ...(spent ? { stages: { ...spent, other: durationMs - Object.values(spent).reduce((sum, ms) => sum + ms, 0) } } : {}),
-      ...(Object.keys(notes).length ? { notes } : {})
+      ...(spent ? { stages: { ...spent, other: durationMs - Object.values(spent).reduce((sum, ms) => sum + ms, 0) } } : {})
     }, slow ? "Vibe64 agent plan command finished slowly." : "Vibe64 agent plan command finished.");
   }
 }
@@ -395,8 +394,18 @@ async function planItemCheck(checks, context, session, sessionRoot, item) {
   return { ok: true, ...checked };
 }
 
-/** Whether a plan command writes a deep run's plan, whose session's pass-run page then follows it. */
-const deepRunPlanChange = (input) => ["new", "write"].includes(input.operation) && /^\s*Deep run:/mu.test(String(input.text || ""));
+/**
+ * Whether a plan command changes a pass's plan, whose session's pass-run pages then follow it: a plan new or write while
+ * the session has an open pass ledger (passLedgerDone.js), or inside a running Master pass, whose first pass plan
+ * publishes its page before any ledger starts. 24 Dec 2026: a pass's plan has no `Deep run:` line to key on any more.
+ * @param {object} context the plan's context
+ * @param {object} input the plan command's
+ * @param {object | null} request the session's routing request
+ */
+async function passPlanChange(context, input, request) {
+  if (!["new", "write"].includes(input.operation)) return false;
+  return Boolean(runningMasterPass(request)) || Boolean(await openPassCounts(planDirectory(context)).catch(() => null));
+}
 
 /**
  * @param {object} dependencies
@@ -445,7 +454,7 @@ const deepRunPlanChange = (input) => ["new", "write"].includes(input.operation) 
  * @param {object} [dependencies.databaseServerScan] tests' own /proc, cgroup root and interval for the database server watch
  * @param {number} [dependencies.commandTimeoutMs] an agent command's limit; tests give a shorter one
  * @param {ReturnType<typeof import("./passRunPage.js").createPassRunPages>} [dependencies.passRunPages] the session's
- *   pass-run pages, which a deep run's plan change keeps current
+ *   pass-run pages, which a pass's plan change keeps current
  * @param {(sessionId: string, page: object) => Promise<unknown>} dependencies.notePassRunPage shows a Master pass's
  *   new page's link in the chat (routing's noteMasterPassPage)
  */
@@ -744,14 +753,6 @@ function createAgentSessionCommandService({
         const checks = { planChecks, checkRunner, planCheckStack, planCheckBrowserChecksMs, publishSessionChanged };
         return planItemCheck(checks, context, session, store.paths(sessionId).sessionRoot, input.item);
       }
-      // A deep run's tick is Vibe64's proof: checked against the session's source and its agents' transcripts.
-      const deepRun = async () => deepRunSources(
-        { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId },
-        deepRunHomes,
-        store.paths(sessionId),
-        request,
-        store
-      );
       // Only an explicit start builds a plan: Implement plan, Resume, or plan start, which a turn runs when the person
       // asked in chat to build it. A Senior or Junior turn's tick that marks an item built on a plan nothing started is
       // refused, naming plan start (23 Dec 2026: a Senior chat asked only to add an item ticked one built, and a
@@ -768,7 +769,7 @@ function createAgentSessionCommandService({
       try {
         // The AI's change records the session's source as it is now: the plan view counts the files changed since.
         result = await manageWorkPlan(context, replacesCompleted ? { ...input, archiveCurrent: true } : input, role, {
-          sourceState: () => sessionSourceState(store, sessionId, descriptor), agent: true, deepRun, stages
+          sourceState: () => sessionSourceState(store, sessionId, descriptor), agent: true, stages
         });
       } catch (error) {
         // A turn whose role only ticks hears which turn it is and how the person gets the change.
@@ -777,8 +778,11 @@ function createAgentSessionCommandService({
       // A new plan's changes start at the session's HEAD now, whatever an earlier plan recorded (E71, 8 Dec 2026: a base
       // from 29 Nov stayed a new plan's after 258 saved commits came in by Update, and its Review read them all); a plan
       // reopened goes on from the base recorded for it, or HEAD where none is.
-      const runSession = deepRunPlanChange(input) && { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId };
-      if (runSession) void followDeepRunPlan({ passRunPages, notePassRunPage, logger }, sessionId, sessionSourcePath(runSession), request);
+      if (await passPlanChange(context, input, request)) {
+        const sourceRoot = async () =>
+          sessionSourcePath({ ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId });
+        void followPassPlan({ passRunPages, notePassRunPage, logger }, sessionId, sourceRoot, request);
+      }
       if (input.operation === "new") await rememberAfterPlanBase(store, { ...descriptor, sessionId });
       // A Genesis pass makes its plan to build it: its plan new is the start plan start records (startPassPlan), only
       // while the pass's request is open (never one that ended, a stop included).
@@ -791,10 +795,6 @@ function createAgentSessionCommandService({
       }
       // An archive or a replacement drops the plan's state: the session list reads it again.
       if (dropsPlanState(input)) await stages.time("publish", () => publishSessionChanged(sessionId, { reason: PLAN_STATE_CHANGED }));
-      // A read's first page carries the deep run's counts, computed by Vibe64.
-      if (input.operation === "read" && !input.archiveId && !(Number(input.offset) > 0) && result.available) {
-        result.deepRun = await readDeepRunStatus(context, deepRun, { stages });
-      }
       const answer = {
         ok: true,
         ...result,
@@ -1110,5 +1110,6 @@ async function prepareAgentSessionCommand({
 
 export {
   createAgentSessionCommandService,
+  passPlanChange,
   prepareAgentSessionCommand
 };

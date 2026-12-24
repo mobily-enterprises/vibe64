@@ -322,14 +322,14 @@ test("a message between two Review and Deslop turns reaches the next one beside 
 });
 
 // Item 10: a Review and Deslop the person's Continue carries on (its turn ended without saying where it got) hears
-// only to continue from where it stopped, never the whole brief again, and keeps the snapshot it was sent with.
-test("the person's Continue of a Review and Deslop sends only “continue” and keeps its snapshot", async (t) => {
+// only to continue from where it stopped, never the whole brief again, and keeps the record of when it was sent.
+test("the person's Continue of a Review and Deslop sends only “continue” and keeps its record of being sent", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
   await implement(f);
   assert.equal(reviewSends(f).length, 1);
   const marker = f.metadata.plan_review_commit;
-  assert.match(marker, /^[a-f0-9]{40}$/u, "the review was sent with its snapshot");
-  // The review edits a file, then its turn ends without a report: a snapshot taken again would hold that edit.
+  assert.match(marker, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u, "the review is recorded as sent, with no snapshot of the working tree");
+  // The review edits a file, then its turn ends without a report.
   await writeFile(path.join(f.source.source, "form.js"), "export const form = { reviewed: true };\n");
   f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: f.state().followup?.messageId, text: "Review" },
     assistant: { text: "Half reviewed." }, messages: [{ role: "assistant", text: "Half reviewed." }] }];
@@ -340,7 +340,7 @@ test("the person's Continue of a Review and Deslop sends only “continue” and
   const continued = f.sends.at(-1).input.message;
   assert.match(continued, /(?:^|\n\n)Continue the plan's Review and Deslop from where it stopped\.$/u);
   assert.doesNotMatch(continued, /Original request:|Review: the changes since|Deslop: the changes since/u, "never the whole brief again");
-  assert.equal(f.metadata.plan_review_commit, marker, "its snapshot is kept");
+  assert.equal(f.metadata.plan_review_commit, marker, "it is not sent again");
 });
 
 // Item 31 (8 Dec 2026, the owner: "A plan continues when a person speaks"): until then the steer's turn end stopped

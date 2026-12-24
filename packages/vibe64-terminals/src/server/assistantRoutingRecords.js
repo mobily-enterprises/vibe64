@@ -22,7 +22,7 @@ import {
 import { QUEUED_START_INSTRUCTIONS } from "./assistantWorkPlanInstructions.js";
 import { ACCOUNT_REFUSALS } from "./turnInterruptions.js";
 import { planReviewRequests } from "./planPasses.js";
-import { planReviewSent, rememberPlanReviewCommit } from "./afterPlanBase.js";
+import { planReviewSent, rememberPlanReviewSent } from "./afterPlanBase.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { planRunState } from "../shared/planState.js";
 import { conversationActorMetadata } from "./conversationActor.js";
@@ -31,11 +31,6 @@ import { endedMasterPass, runningMasterPass } from "./masterPassRecord.js";
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
-
-/** The plan review message's deep-run note when its snapshot couldn't be taken: none is recorded, and why. */
-const snapshotNote = (error) => "[Vibe64: the deep run's snapshot of the session's working tree couldn't be taken, so none " +
-  `is recorded for this review: ${String(error?.message || error)} Until one can be taken, a deep run's counts and ticks ` +
-  "say so.]\n\n";
 
 /**
  * A routing request's records: its key, its saved state and change notices, the chat notices it
@@ -303,8 +298,8 @@ function createAssistantRoutingRecords({
    * not the request's to build, whatever its turn reported: its next turn goes on with the request as the person asked it
    * (23 Dec 2026: a Senior chat asked only to add an item reported continue, was told "Continue implementation.", ticked
    * an item built, and the plan was Building with no Implement plan). The plan's Review and Deslop resumed or retried
-   * (its stage goes on, and its snapshot is recorded) hears only to continue, after any resume note and the person's
-   * accepted steering, and keeps that snapshot: the whole brief again would re-take it, and the review would start over.
+   * (its stage goes on, and it is recorded as sent) hears only to continue, after any resume note and the person's
+   * accepted steering: the whole brief again would start the review over.
    */
   async function prepareFollowup(context, state, stage, { resumeNote = "" } = {}) {
     const reviewGoesOn = stage === "review" && state.stage === "review";
@@ -355,16 +350,14 @@ function createAssistantRoutingRecords({
    * The plan's Review and Deslop message: its instructions, then Genesis's requests for Review and Deslop over the
    * plan's changes as its last paragraphs. A pass Genesis can't run here is named, and the turn does that part itself;
    * a plan with no recorded starting commit gets neither request, never a whole-app run, and the turn says so.
-   * It promises the plan's final check only while the chat's "Run full test suite after plan" switch is on. The
-   * session's working tree is recorded as its snapshot (rememberPlanReviewCommit); a snapshot that can't be written (the
-   * checkpoint disk budget refuses large untracked files, say) records none, and the message's deep-run note says so and
-   * why, while the review is still sent. Inside a running Master pass it is one review of the plan's changes, diff by
-   * diff, with no Deslop and nothing about saving (planReviewRequests).
+   * It promises the plan's final check only while the chat's "Run full test suite after plan" switch is on. The review
+   * is recorded as sent (rememberPlanReviewSent). Inside a running Master pass it is one review of the plan's changes,
+   * diff by diff, with no Deslop and nothing about saving (planReviewRequests).
    * @param {object} context
    * @param {object} state the routing request
    */
   async function planReviewMessage(context, state) {
-    const snapshot = await rememberPlanReviewCommit(context.runtime.store, context.session).then(() => "", snapshotNote);
+    await rememberPlanReviewSent(context.runtime.store, context.session);
     const masterPass = runningMasterPass(state);
     let requests;
     try {
@@ -375,7 +368,7 @@ function createAssistantRoutingRecords({
     const problems = requests.problems.length
       ? `[Vibe64: ${requests.problems.join(" ")} ${masterPass ? "Review" : "Review and deslop"} the plan's changes yourself as this message says.]\n\n` : "";
     const fullTestSuite = runsFullTestSuite(context.session.metadata);
-    return snapshot + problems + assistantPlanReviewMessage({ ...requests, masterPass, fullTestSuite });
+    return problems + assistantPlanReviewMessage({ ...requests, masterPass, fullTestSuite });
   }
 
   return Object.freeze({

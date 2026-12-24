@@ -34,9 +34,11 @@ What the agent's command prints stays short enough for the engine to show
 whole, and counts what it leaves out: the first 10 items of each list in the
 plan's step (ready, waiting and so on), of the item checks and of the plan
 queue, the first 3 entries of its history in a page of the plan (the agent's
-plan history command prints every archived plan), and, for a deep run, the first 10
-parts that still need reads, each with its first 5 unread files, with how many
-parts there are and how many need reads. A page that would print more than
+plan history command prints every archived plan). The first page of the
+current plan also carries the open pass's ledger counts (`pass`: its id and how
+many files are read, unread and left out; none when no pass is open), taken
+from the ledger alone (see [A pass reads every file in
+full](passes.md#a-pass-reads-every-file-in-full)). A page that would print more than
 28,000 characters is cut there, and says where the next page starts. Asking
 for the whole plan as a field (`{"all":true}` in `--input`) writes the two
 files as `--all` does. A write prints no plan text, only the revisions the next
@@ -111,8 +113,8 @@ queue waits for it. The AI repeats only that line: it never promises that
 something "starts next".
 
 Vibe64 refuses to queue a plan with ticked items or **Checked** lines, since a
-queued plan is built and proven only once it starts, and a deep run, which you
-start once nothing is building. Only the person who may start work in Main
+queued plan is built and proven only once it starts. A pass's plan queues like
+any other: its files are its ledger's, which the pass makes as it starts. Only the person who may start work in Main
 chat (the workspace owner, or a learner in their own practice project) can
 queue, and only from their own request: never from another session's message
 or Colleague's. Anyone else gets **Only <owner> can queue plans in <session>**,
@@ -537,8 +539,8 @@ under **Item coverage**, one line for every item (lines inside a code block
 don't count), naming the test and assertion
 (or the proof by hand) that checks each part of the item's wording, and fixes
 any part nothing checks. Vibe64 refuses to complete the plan while an item has
-no such line, naming the items; a deep run's plan, proven by the reads Vibe64
-records, needs none. No other turn completes a plan, at any
+no such line, naming the items; a pass's plan needs it too, and also can't
+complete while its ledger has an unread file. No other turn completes a plan, at any
 level. Vibe64 then moves that exact Plan and Progress pair into
 History. Chat shows **Completed plan archived** with **View plan history**,
 which opens this session's existing viewer. The plan icon remains available and

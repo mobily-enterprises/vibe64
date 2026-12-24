@@ -19,7 +19,7 @@ const FILES = {
   "src/b.js": Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join("\n") + "\n",
   "README.md": "# Shop\n"
 };
-const BRIEF = "Deep run: Review the whole app deeply.";
+const BRIEF = "Review the server: read src/ in full.";
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-read-hooks-"));
@@ -59,7 +59,8 @@ async function fixture(t) {
   return { root, source, main, transcripts, helper, directory, coverage, record, claudeRead, numbered, status };
 }
 
-test("Claude Code: a helper's Read and a wrapped Bash print count as they happen, under the helper's brief", async (t) => {
+// 24 Dec 2026: every helper's reads count, whatever its brief says (the deep run's brief filter is gone).
+test("Claude Code: a helper's Read and a wrapped Bash print count as they happen, every helper's", async (t) => {
   const f = await fixture(t);
   await f.helper("a6eb3230850845f03", BRIEF);
   await f.helper("b111", "Fix the flaky test.");
@@ -70,11 +71,10 @@ test("Claude Code: a helper's Read and a wrapped Bash print count as they happen
     tool_input: { command: `"$VIBE64_WRAPPER" 'printf "%s\\n" '"'"'# ledger'"'"' > /tmp/ledger.md; cat -n src/b.js'` },
     tool_response: { stdout: f.numbered("src/b.js"), stderr: "", interrupted: false }
   }), 1);
-  // Another helper, not the run's, read README.md.
+  // Another helper, with another brief, read README.md.
   await f.claudeRead("README.md", { agent_id: "b111" });
-  assert.deepEqual(await f.status({ files: ["src/a.js", "src/b.js", "README.md"], agents: { briefIncludes: BRIEF } }),
-    { "src/a.js": "full", "src/b.js": "full", "README.md": "none" });
-  assert.deepEqual(await f.status({ files: ["README.md"] }), { "README.md": "full" });
+  assert.deepEqual(await f.status({ files: ["src/a.js", "src/b.js", "README.md"] }),
+    { "src/a.js": "full", "src/b.js": "full", "README.md": "full" });
   const [read] = (await f.coverage.read({ files: ["src/a.js"] })).files[0].reads;
   assert.deepEqual([read.engine, read.agent, read.transcript, read.start, read.end, read.total, read.matches],
     ["claude", "helper", f.transcripts.helpers[0], 1, 3, 3, true]);
@@ -131,7 +131,7 @@ test("Codex: a helper thread's shell print counts, the helper known by its own r
   assert.deepEqual([read.status ?? "full", read.engine, read.agent, read.transcript], ["full", "codex", "helper", rollout]);
 });
 
-test("OpenCode: reads, prints and a helper's brief count, so OpenCode is measured once its hook recorded a read", async (t) => {
+test("OpenCode: reads and prints count, its helpers' too, so OpenCode is measured once its hook recorded a read", async (t) => {
   const f = await fixture(t);
   f.transcripts.unmeasured.push("OpenCode");
   const event = (sessionID, tool, args, output, metadata = {}, parentSessionID = "") =>
@@ -142,13 +142,14 @@ test("OpenCode: reads, prints and a helper's brief count, so OpenCode is measure
     { truncated: false });
   await event("ses_child", "bash", { command: "cat -n src/b.js" }, `${f.numbered("src/b.js")}\n`, { exit: 0, truncated: false }, "ses_main");
   await event("ses_other", "bash", { command: "cat -n README.md" }, `${f.numbered("README.md")}\n`, { exit: 0, truncated: false }, "ses_main");
-  await event("ses_main", "task", { prompt: `${BRIEF} Part 1.` }, "<task>done</task>", { sessionId: "ses_child", parentSessionId: "ses_main" });
+  // A helper's start is no read.
+  assert.equal(await event("ses_main", "task", { prompt: `${BRIEF} Part 1.` }, "<task>done</task>", { sessionId: "ses_child", parentSessionId: "ses_main" }), 0);
   // Output OpenCode cut short is no read.
   await event("ses_main", "bash", { command: "cat src/b.js" }, FILES["src/b.js"], { truncated: true });
-  const result = await f.coverage.read({ files: ["src/a.js", "src/b.js", "README.md"], agents: { briefIncludes: BRIEF } });
+  const result = await f.coverage.read({ files: ["src/a.js", "src/b.js", "README.md"] });
   assert.deepEqual(result.unmeasured, []);
   assert.deepEqual(Object.fromEntries(result.files.map((file) => [file.path, [file.status, file.reads[0]?.agent]])),
-    { "src/a.js": ["full", "main"], "src/b.js": ["full", "helper"], "README.md": ["none", undefined] });
+    { "src/a.js": ["full", "main"], "src/b.js": ["full", "helper"], "README.md": ["full", "helper"] });
 });
 
 test("a run's window counts the hook reads after its marker, an engine's with transcripts and one without", async (t) => {

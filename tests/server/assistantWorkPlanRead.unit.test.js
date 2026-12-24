@@ -1,7 +1,7 @@
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import assert from "node:assert/strict";
 import test from "node:test";
-import fs, { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import fs, { access, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import http from "node:http";
 import { syncBuiltinESMExports } from "node:module";
@@ -10,7 +10,10 @@ import path from "node:path";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { createService } from "../../packages/vibe64-terminals/src/server/service.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
-import { __testables, manageWorkPlan, planProgressUpgradeChanges, queueAdd, readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import {
+  __testables, manageWorkPlan, planDirectory, planProgressUpgradeChanges, queueAdd, readWorkPlan, readWorkPlanPage
+} from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { appendPassTicks, createPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
 import * as planFiles from "../../packages/vibe64-terminals/src/server/assistantWorkPlanFiles.js";
 import { planCommandSource } from "../../packages/vibe64-terminals/src/server/agentPlanCommand.js";
 import process from "node:process";
@@ -246,11 +249,11 @@ test("plan read refuses a field it doesn't read, naming the ones it does", async
 });
 
 // The agent's plan command as an engine runs it: the helper's own process, with its own TMPDIR, against a session
-// control that answers as the session command server does (the plan's answer, then the deep run's counts and the
-// workflow). Claude shows a command's output whole up to 30,000 characters and cuts a Read line over 2,000; Codex
-// shows 10 KiB (23 Dec 2026: a 32 KB page printed about 34,000 characters with its revision after the text, and
-// read --all of a 225 KB plan was one 230 KB line).
-// `extra` joins every answer the control gives (a deep run's counts, history, item checks), as the server's would.
+// control that answers as the session command server does (the plan's answer, its first page with the open pass's
+// ledger counts, then the workflow). Claude shows a command's output whole up to 30,000 characters and cuts a Read line
+// over 2,000; Codex shows 10 KiB (23 Dec 2026: a 32 KB page printed about 34,000 characters with its revision after the
+// text, and read --all of a 225 KB plan was one 230 KB line).
+// `extra` joins every answer the control gives (history, item checks), as the server's would.
 async function helperAgainst(t, f, extra = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-helper-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -262,8 +265,7 @@ async function helperAgainst(t, f, extra = {}) {
     request.setEncoding("utf8").on("data", (chunk) => { body += chunk; });
     request.on("end", async () => {
       const { token: _token, sessionId: _session, generationId: _generation, ...input } = JSON.parse(body);
-      const answer = await f.agent(input).then((result) => ({ ok: true, ...result,
-        ...(input.operation === "read" && !input.offset ? { deepRun: { parts: [{ item: 1, read: 0, files: 3 }] } } : {}), ...extra, workflow: null }),
+      const answer = await f.agent(input).then((result) => ({ ok: true, ...result, ...extra, workflow: null }),
       (error) => ({ ok: false, error: error.message }));
       response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer));
     });
@@ -293,7 +295,7 @@ const DETAILED_PLAN = "# A detailed plan\n\n" + Array.from({ length: 60 }, (_, i
   "\n## Technical details\n\n" + Array.from({ length: 60 }, (_, index) => `#### ${index + 1}. Part ${index + 1}\n\n` +
   "- The ledger keeps each entry's amount, date and account, and a change \"re-checks\" the totals it touches.\n".repeat(36)).join("\n");
 
-test("a plan read's answer prints its revisions, paging and deep run counts before the text, and a default page prints under 30,000 characters", async (t) => {
+test("a plan read's answer prints its revisions, paging and pass counts before the text, and a default page prints under 30,000 characters", async (t) => {
   const f = await agentPlanFixture(t, DETAILED_PLAN);
   assert.ok(Buffer.byteLength((await readWorkPlan(f.context)).text) > 200 * 1024, "a 200 KB plan");
   const { run } = await helperAgainst(t, f);
@@ -305,7 +307,7 @@ test("a plan read's answer prints its revisions, paging and deep run counts befo
   const margin = 30_000 - printed.length;
   assert.ok(margin >= 3_000, `a default page prints ${printed.length} characters, ${margin} under 30,000`);
   const keys = Object.keys(JSON.parse(printed));
-  for (const name of ["revision", "progressRevision", "hasMore", "nextOffset", "deepRun"]) {
+  for (const name of ["revision", "progressRevision", "hasMore", "nextOffset", "pass"]) {
     assert.ok(keys.includes(name), name);
     assert.ok(keys.indexOf(name) < keys.indexOf("text"), `${name} comes before text`);
     assert.ok(keys.indexOf(name) < keys.indexOf("progressText"), `${name} comes before progressText`);
@@ -371,14 +373,10 @@ test("the helper's printed first page lists 10 items of each current.step list a
   }
 });
 
-// A big deep run's first page: 300 parts of 18 unread files each, 40 archived plans and 60 item checks. The API keeps
-// them all (243 KB of file names alone); the helper prints each list's first few and counts the rest, so read, read --all
-// and a write each print whole.
+// A big first page: 40 archived plans and 60 item checks. The API keeps them all; the helper prints each list's first
+// few and counts the rest, so read, read --all and a write each print whole. A pass's files are counts on its ledger
+// beside the plan (pass), never lists in the answer.
 const BIG_ANSWER = {
-  deepRun: { request: "Review the whole ledger", scope: "src/", startedAt: "2026-12-20T10:00:00.000Z", inventory: 5400, unmeasured: [],
-    parts: Array.from({ length: 300 }, (_, index) => ({ item: index + 1, title: `Part ${index + 1}: the ledger's folder ${index + 1}`, mark: " ",
-      files: 18, ranges: false, readInFull: 0, missing: 18, key: "a".repeat(64), accepted: null,
-      missingFiles: Array.from({ length: 18 }, (_, file) => `src/features/ledger/part-${index + 1}/entry-${file + 1}-totals.js`) })) },
   history: Array.from({ length: 40 }, (_, index) => ({ id: String(index).padStart(64, "0"), title: `Plan ${index + 1}: keep the ledger in order`,
     status: "completed", archivedAt: "2026-12-01T00:00:00.000Z", total: 60, checked: 60 })),
   itemChecks: Array.from({ length: 60 }, (_, index) => ({ item: index + 1, passed: true, reason: "", fix: "",
@@ -386,7 +384,7 @@ const BIG_ANSWER = {
     red: { exit: 1, command: "npm run verify -- tests/server/ledger.test.js" }, at: "2026-12-20T10:00:00.000Z" }))
 };
 
-test("every printed plan answer bounds its lists, deep run parts, history and item checks included, so read, read --all and a write print under 30,000 characters", async (t) => {
+test("every printed plan answer bounds its lists, history and item checks included, so read, read --all and a write print under 30,000 characters", async (t) => {
   const f = await agentPlanFixture(t, DETAILED_PLAN);
   const saved = await readWorkPlan(f.context);
   const { run } = await helperAgainst(t, f, BIG_ANSWER);
@@ -394,10 +392,6 @@ test("every printed plan answer bounds its lists, deep run parts, history and it
   assert.equal(read.exitCode, 0, read.stderr);
   assert.ok(read.stdout.length < 30_000, `read prints ${read.stdout.length} characters`);
   const page = JSON.parse(read.stdout);
-  assert.equal(page.deepRun.parts.length, 10, "the first 10 parts that still need reads");
-  assert.deepEqual([page.deepRun.partsMore, page.deepRun.partCount, page.deepRun.partsNeedingReads], [290, 300, 300]);
-  for (const part of page.deepRun.parts) assert.deepEqual([part.missingFiles.length, part.missingMore], [5, 13], `part ${part.item}`);
-  assert.deepEqual(page.deepRun.parts[0].missingFiles, BIG_ANSWER.deepRun.parts[0].missingFiles.slice(0, 5));
   assert.deepEqual([page.history.length, page.historyMore], [3, 37]);
   assert.deepEqual([page.itemChecks.length, page.itemChecksMore], [10, 50]);
   // A page that would print too long ends sooner: its text is where the next page starts, and it is not read through.
@@ -414,7 +408,7 @@ test("every printed plan answer bounds its lists, deep run parts, history and it
     expectedRevision: saved.revision, expectedProgressRevision: saved.progressRevision }));
   assert.equal(written.exitCode, 0, written.stderr);
   assert.ok(written.stdout.length < 30_000, `a write prints ${written.stdout.length} characters`);
-  assert.deepEqual([JSON.parse(written.stdout).deepRun.parts.length, JSON.parse(written.stdout).historyMore], [10, 37]);
+  assert.equal(JSON.parse(written.stdout).historyMore, 37);
 });
 
 test("a write's printed answer gives its revisions and readThrough, never the Plan or Progress text", async (t) => {
@@ -444,4 +438,39 @@ test("plan history prints every archived plan, and only a page bounds history", 
   assert.equal(printed.historyMore, undefined);
   const page = JSON.parse((await run(["read"])).stdout);
   assert.deepEqual([page.history.length, page.historyMore], [3, 2], "a page still bounds history");
+});
+
+// 24 Dec 2026 (the owner's design): plan commands no longer gate, count or recheck a pass's reads. The deep-run gate
+// recounted every part against the working tree and the session's own and outside commits at each read, tick and
+// complete (80 s and more on compas's 365-item plan, 23 Dec); a pass's files are now its ledger beside the plan, and a
+// plan read's first page answers that ledger's counts as they are, with no read coverage asked.
+const GATE_MODULES = ["deepRunCoverage.js", "deepRunOwnChanges.js", "deepRunPlanGate.js", "deepRunParts.js", "deepRunInventory.js",
+  "deepRunSources.js"];
+const LEDGER_PLAN = "# Review\n\n- [ ] 1. Review the first batch\n  Tests: refactor\n- [ ] 2. Fix what it finds\n  Tests: `tests/server/fix.test.js`\n";
+
+test("a plan read's first page answers the open pass ledger's counts, no deep run's, and plan changes count nothing", async (t) => {
+  const f = await agentPlanFixture(t, LEDGER_PLAN);
+  const folder = planDirectory(f.context);
+  assert.equal((await f.agent({ operation: "read" })).pass, null, "a session with no pass ledger has no pass");
+  await createPassLedger(folder, { pass: "review", request: "Review the whole app.", run: "first", base: "a".repeat(40),
+    start: "2026-12-24T09:00:00.000Z" }, [
+    { path: "src/a.js" }, { path: "src/b.js" }, { path: "src/c.js" }, { path: "package-lock.json", state: "left-out", info: "lockfile" }
+  ]);
+  await appendPassTicks(folder, "review", [{ path: "src/a.js", at: "2026-12-24T09:05:00.000Z", agent: "helper", transcript: "t1" }]);
+  const first = await f.agent({ operation: "read" });
+  assert.deepEqual(first.pass, { id: "review", read: 1, unread: 2, leftOut: 1 });
+  assert.equal(first.deepRun, undefined, "no deep run's counts");
+  // Only a current plan's first page carries the counts.
+  const later = await f.agent({ operation: "read", offset: 10, expectedRevision: first.revision, expectedProgressRevision: first.progressRevision });
+  assert.equal(later.pass, undefined);
+  // A write, tick or Progress, is the plan's alone: no gate, no recount, no record beside the plan.
+  const written = await f.agent({ operation: "write", text: LEDGER_PLAN.replace("- [ ] 1. Review", "- [~] 1. Review"),
+    expectedRevision: first.revision, expectedProgressRevision: first.progressRevision });
+  assert.equal(written.deepRun, undefined);
+  await assert.rejects(access(path.join(folder, "deep-run.json")), { code: "ENOENT" }, "no deep run record");
+  await appendPassTicks(folder, "review", [{ path: "src/b.js", at: "2026-12-24T09:06:00.000Z", agent: "main", transcript: "t0" }]);
+  assert.deepEqual((await f.agent({ operation: "read" })).pass, { id: "review", read: 2, unread: 1, leftOut: 1 }, "the ledger's counts as they are now");
+  // The gate's modules are gone: nothing on a plan command's path can count reads again.
+  const server = new URL("../../packages/vibe64-terminals/src/server/", import.meta.url);
+  for (const name of GATE_MODULES) await assert.rejects(access(new URL(name, server)), { code: "ENOENT" }, name);
 });

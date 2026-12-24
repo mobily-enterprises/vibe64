@@ -10,6 +10,8 @@
 /** @typedef {ReturnType<typeof import("./agent/sessionAgentConversationOperations.js").createSessionAgentConversationOperations>} SessionAgentConversationOperations */
 /** @typedef {ReturnType<typeof import("@jskit-ai/assistant-core/server/conversation").createConversationRuntime>} ConversationRuntime */
 /** @typedef {ReturnType<typeof import("./sessionAttachments.js").createSessionAttachments>} SessionAttachments */
+/** A pass's ledger as it reads now (passLedger.js readPassLedger). */
+/** @typedef {NonNullable<Awaited<ReturnType<typeof import("./passLedger.js").readPassLedger>>>} PassLedger */
 /** @typedef {ReturnType<typeof import("./serviceSessionWork.js").createServiceSessionWork>} ServiceSessionWork */
 /** @typedef {ReturnType<typeof import("./projectServices.js").createProjectServices>} ProjectServices */
 /** @typedef {ReturnType<typeof import("./codexGitCommand.js").createCodexGitCommandService>} CodexGitCommandService */

@@ -54,10 +54,10 @@ function openCodeReturned(output) {
 /**
  * What one hook event proves, before any is written: whose reads (`transcript`, the agent's own transcript, or
  * `opencode:<session>` for an engine without one), the agent (`main` or `helper`), the ranges it received of files as
- * they are now, and for an OpenCode task the brief of the helper it started.
+ * they are now.
  * @param {string} engine claude, codex or opencode
  * @param {object} event the hook's payload (OpenCode's as the plugin sends it)
- * @returns {Promise<{ transcript: string, agent: string, ranges: object[], brief?: { transcript: string, brief: string } } | null>}
+ * @returns {Promise<{ transcript: string, agent: string, ranges: object[] } | null>}
  */
 async function hookEventReads(engine, event) {
   if (!event || typeof event !== "object") return null;
@@ -93,10 +93,6 @@ async function hookEventReads(engine, event) {
     const agent = text(event.parentSessionID) ? "helper" : "main";
     const args = event.args && typeof event.args === "object" ? event.args : {};
     const metadata = event.metadata && typeof event.metadata === "object" ? event.metadata : {};
-    if (event.tool === "task") {
-      const child = text(metadata.sessionId);
-      return { transcript, agent, ranges: [], ...(child ? { brief: { transcript: `opencode:${child}`, brief: text(args.prompt) } } : {}) };
-    }
     if (metadata.truncated === true || metadata.display?.truncated === true) return { transcript, agent, ranges: [] };
     if (event.tool === "read") {
       const { start, returned } = openCodeReturned(event.output);
@@ -113,7 +109,7 @@ async function hookEventReads(engine, event) {
 
 /**
  * Appends what a hook event proves to the session's read log: one line per range, a read's transcript offset where the
- * engine keeps one (its size now, so a marker taken before counts it after), and one line for a helper's brief.
+ * engine keeps one (its size now, so a marker taken before counts it after).
  * @param {{ directory: string, engine: string, event: object, now?: () => Date }} input directory: the coverage index's
  * @returns {Promise<number>} the reads recorded
  */
@@ -125,7 +121,6 @@ async function recordHookEvent({ directory, engine, event, now = () => new Date(
   const lines = found.ranges.map((range) => ({
     type: "read", engine, transcript: found.transcript, agent: found.agent, ...range, at, ...(offset === null ? {} : { offset })
   }));
-  if (found.brief?.brief) lines.push({ type: "brief", engine, ...found.brief, at });
   if (!lines.length) return 0;
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await appendFile(path.join(directory, HOOK_LOG), lines.map((line) => `${JSON.stringify(line)}\n`).join(""), { mode: 0o600 });
@@ -164,4 +159,4 @@ async function scanHookLog(directory, state, onRecord) {
   }
 }
 
-export { ENGINE_NAMES, HOOK_LOG, hookEventReads, ordinaryCommand, recordHookEvent, scanHookLog };
+export { ENGINE_NAMES, hookEventReads, ordinaryCommand, recordHookEvent, scanHookLog };

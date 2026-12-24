@@ -31,7 +31,6 @@ vi.mock("@jskit-ai/shell-web/client/directives/vPending", () => ({ vPending: {
 vi.mock("vuetify", () => ({ useDisplay: () => ({ xs: mocks.compact }) }));
 vi.mock("@/composables/useVibe64ProjectScope.js", () => ({ useVibe64ProjectSlug: () => ({ value: "fixture" }) }));
 vi.mock("../../src/components/studio/vibe64-session/Vibe64WorkPlanSections.vue", () => stub("work-plan-sections"));
-vi.mock("../../src/components/studio/vibe64-session/Vibe64DeepRunParts.vue", () => stub("deep-run-parts"));
 
 import WorkPlan from "../../src/components/studio/vibe64-session/Vibe64WorkPlan.vue";
 import WorkPlanQueue from "../../src/components/studio/vibe64-session/Vibe64WorkPlanQueue.vue";

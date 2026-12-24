@@ -7,10 +7,7 @@ import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { readThroughOf, refuseUnprovenAgentWrite, refuseUnreadLinesDropped } from "./assistantWorkPlanAgentWrites.js";
 import { refuseClaimedChecks, refuseUncoveredItems, refuseUnprovenTicks, unprovenItemsError } from "./assistantWorkPlanProofs.js";
-import { DEEP_RUN_GATED, gatedPlanChange } from "./deepRunPlanGate.js";
-import { acceptDeepRunParts, deepRunStatus, readRecord, removeRecord, titleList, writeRecord } from "./deepRunCoverage.js";
-import { parseDeepRunPlan } from "./deepRunParts.js";
-import { endPassLedger, refuseUnreadPassLedger } from "./passLedgerDone.js";
+import { endPassLedger, openPassCounts, refuseUnreadPassLedger } from "./passLedgerDone.js";
 import { NO_STAGES } from "./planCommandStages.js";
 import {
   PAGE_LIMIT, PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, readPlanFile, withPlanFileProblems, writePlan
@@ -22,9 +19,6 @@ import {
 // Process-wide: whole pair reads, publication/cleanup of a plan file and changes to its plan queue run
 // one at a time per plan path, whichever service asks.
 const workPlanLock = createKeyedQueue();
-// The deep run views being worked out, by plan folder and plan revision: views of the same plan share one.
-// readable-check: allow no-process-state - per-process: this process's computations in flight, dropped as each settles
-const deepRunViews = new Map();
 // An archived plan does not change: its record names content-addressed plan
 // and progress documents. Plan history keeps each archived plan's summary
 // while the identities (device, inode, size, times) of its record and
@@ -730,43 +724,47 @@ const READ_ONLY_PLAN = "This turn can update checklist ticks, State and Checked 
  * running request) changes only ticks, State and Checked lines and Progress. With `sourceState`, the AI's change
  * records the session's source as it is now as the plan's mark (MARKING_OPERATIONS); a plan replaced or archived drops
  * it. With `agent` (the agent's plan command), a change must prove what refuseUnprovenAgentWrite and
- * refuseUnreadLinesDropped check. With `deepRun` (the session's source and transcripts), a deep run's plan passes its
- * gate (gateDeepRunChange): its parts cover its inventory, and a part is ticked only once read in full. A pass's plan
- * completes only once its ledger has no unread line, and its archive, completed, ends the ledger (passLedgerDone.js).
+ * refuseUnreadLinesDropped check. No plan command counts or checks a pass's reads (24 Dec 2026: the deep-run gate that
+ * recounted them against the working tree at every read, tick and complete took 80 s and more): a pass's files are its
+ * ledger beside the plan, whose counts a current plan's first page carries (`pass`). A pass's plan completes only once
+ * its ledger has no unread line, and its archive, completed, ends the ledger (passLedgerDone.js).
  * Vibe64's start of the next queued plan ("queue", assistantRoutingPlanQueue.js) only makes that plan current with new,
  * while no plan is active, its Progress starting with `queuedProgress` (who queued it, when, and from where), and, for
  * a plan another session queued, `queuedOrigin` kept beside it (queuedOriginPath).
  * @param {object} context
  * @param {object} input
  * @param {string} role a writer (PLAN_WRITERS), user (the person's archive and reopen), or another turn's (ticks and Progress)
- * @param {{ sourceState?: () => Promise<object | null>, agent?: boolean,
- *   deepRun?: () => Promise<import("./deepRunCoverage.js").DeepRunSources>, queuedProgress?: string,
+ * @param {{ sourceState?: () => Promise<object | null>, agent?: boolean, queuedProgress?: string,
  *   queuedOrigin?: { id: string, title: string, from: import("./workPlanQueue.js").QueueOrigin } | null,
- *   stages?: typeof NO_STAGES }} [options] stages: the plan command's, which time its lock's wait, its work and its gate
+ *   stages?: typeof NO_STAGES }} [options] stages: the plan command's, which time its lock's wait and its work
  */
 async function manageWorkPlan(context, input, role, options = {}) {
-  const { sourceState, deepRun = null, stages = NO_STAGES } = options;
+  const { sourceState, stages = NO_STAGES } = options;
   // Read before taking the plan's lock: Git's status of the source takes longer than the plan's own reads.
   const marking = Boolean(sourceState) && MARKING_OPERATIONS.includes(input.operation);
   const source = marking ? await stages.time("sourceState", sourceState).catch(() => null) : null;
-  const prepare = () => prepareWorkPlanChange(context, input, role, options);
-  const publish = (prepared, deepRunRecord) =>
-    publishWorkPlanChange(context, input, role, options, { ...prepared, deepRunRecord, marking, source });
-  // A deep run's part is ticked only once Vibe64 proves its files were read in full, gated outside the plan's lock.
-  if (deepRun && DEEP_RUN_GATED.includes(input.operation)) {
-    const lock = (operation) => withWorkPlan(context, operation, stages);
-    const directory = planDirectory(context);
-    return gatedPlanChange({ operation: input.operation, directory, sources: deepRun, lock, prepare, publish, stages });
-  }
   return withWorkPlan(context, async () => {
-    const prepared = await prepare();
-    return prepared.answer || publish(prepared, null);
+    const prepared = await prepareWorkPlanChange(context, input, role, options);
+    return prepared.answer || publishWorkPlanChange(context, input, role, options, { ...prepared, marking, source });
   }, stages);
 }
 
 /**
- * Every check of a plan change, under the plan's lock, before anything is gated or written: a read's or history's
- * answer, or the current plan, the plan as changed and its Progress.
+ * A current plan's first page with its pass's counts: the open pass ledger's (passLedgerDone.js openPassCounts), null
+ * when the session has none. Only the first page of the current plan carries them; they come from the ledger alone,
+ * never from read coverage.
+ * @param {object} context
+ * @param {object} input the read's fields
+ */
+async function readPlanFirstPage(context, input) {
+  const page = await readWorkPlanPageUnlocked(context, input);
+  if (!page.available || input.archiveId || input.queueId || input.summary || Number(input.offset) > 0) return page;
+  return { ...page, pass: await openPassCounts(planDirectory(context)) };
+}
+
+/**
+ * Every check of a plan change, under the plan's lock, before anything is written: a read's or history's answer, or
+ * the current plan, the plan as changed and its Progress.
  * @returns {Promise<{ answer: object } | { current: object | null, next: string, progressText: string | null }>}
  */
 async function prepareWorkPlanChange(context, input, role, { agent = false, queuedProgress = "" } = {}) {
@@ -776,7 +774,7 @@ async function prepareWorkPlanChange(context, input, role, { agent = false, queu
     throw planError("Starting a queued plan only makes it the current plan.", "vibe64_work_plan_queue_new_only");
   }
   if (["read", "history"].includes(operation)) refuseUnreadInput(input);
-  if (operation === "read") return { answer: await readWorkPlanPageUnlocked(context, input) };
+  if (operation === "read") return { answer: await readPlanFirstPage(context, input) };
   if (operation === "history") {
     const { history, problems } = await readWorkPlanHistoryUnlocked(context);
     return { answer: withPlanFileProblems({ history }, problems) };
@@ -829,9 +827,7 @@ async function prepareWorkPlanChange(context, input, role, { agent = false, queu
       if (agent) {
         // A new plan has no recorded checks yet: its earlier plan's records go with it.
         const passed = operation === "write" ? passedItems(next, await readItemChecks(context)) : [];
-        const parts = parseDeepRunPlan(next);
-        const deepRunParts = parts.request ? parts.parts.map((part) => part.item + 1) : [];
-        refuseUnprovenTicks(operation === "write" ? current.text : "", next, passed, deepRunParts);
+        refuseUnprovenTicks(operation === "write" ? current.text : "", next, passed);
       }
       if (!PLAN_WRITERS.includes(role) && workPlanScope(current.text) !== workPlanScope(next)) {
         throw planError(READ_ONLY_PLAN, "vibe64_work_plan_read_only");
@@ -868,9 +864,9 @@ async function prepareWorkPlanChange(context, input, role, { agent = false, queu
   return { current, next, progressText };
 }
 
-/** The change published, under the plan's lock, once every check and the deep run's gate let it through. */
+/** The change published, under the plan's lock, once every check let it through. */
 async function publishWorkPlanChange(context, input, role, { queuedOrigin = null } = {}, {
-  current, next, progressText, deepRunRecord, marking, source
+  current, next, progressText, marking, source
 }) {
   const { operation, archiveId = "", archiveCurrent: acknowledgeArchive = false } = input;
   // An archive or a replacement (a new plan, or an archived one reopened) ends the current plan.
@@ -896,13 +892,11 @@ async function publishWorkPlanChange(context, input, role, { queuedOrigin = null
     await rm(planStatePath(context), { force: true });
     await rm(queuedOriginPath(context), { force: true });
     await rm(firstPagePath(context), { force: true });
-    await removeRecord(planDirectory(context));
   }
   if (operation === "archive") await rm(pairPath(context));
   else await publishPair(context, next, progressText);
   const origin = role === "queue" ? queuedOriginOf({ schemaVersion: 1, ...queuedOrigin }) : null;
   if (origin) await writePlan(queuedOriginPath(context), JSON.stringify({ schemaVersion: 1, ...origin }) + "\n");
-  if (deepRunRecord) await writeRecord(planDirectory(context), deepRunRecord);
   if (marking) await writeMark(context, "updated", source);
   // Keep the original safe until the reopened current document is written.
   if (operation === "reopen" && archiveId) await rm(pairPath(context, archiveId));
@@ -915,14 +909,10 @@ async function publishWorkPlanChange(context, input, role, { queuedOrigin = null
     result.notice = "Archived “" + current.title + "”. It remains available in Plan history.";
   }
   // An archived plan's pass, for its caller to have it declared finished: only a completed plan's
-  // (serviceSessionWork.js's finishArchivedPlan). Its ledger's pass by id, or its own request as its `Deep run:` line
-  // gives it.
+  // (serviceSessionWork.js's finishArchivedPlan), its ledger's pass by id.
   if (operation === "archive" && current) {
     const completed = current.status === "completed";
-    const request = completed ? parseDeepRunPlan(current.text).request || "" : "";
-    result.archivedPlan = {
-      id: archivedId, completed, request, ...(pass ? { pass } : {}), ...(endedOrigin ? { queuedOrigin: endedOrigin } : {})
-    };
+    result.archivedPlan = { id: archivedId, completed, ...(pass ? { pass } : {}), ...(endedOrigin ? { queuedOrigin: endedOrigin } : {}) };
   }
   return result;
 }
@@ -987,90 +977,6 @@ function planProgressUpgradeChanges(files) {
   for (const file of files.filter(entry =>
     /^archive\/[a-f0-9]{64}\.json$/u.test(entry.name))) validateRecord(file.text, file.name.slice(8, 72));
   return Array.from(changes, ([name, text]) => ({ name, text }));
-}
-
-/**
- * The current deep run's counts (deepRunStatus): null without a current deep run. The plan is read under the plan's lock,
- * and its counts are worked out outside it, so no plan read, write or outcome of the session waits on them (23 Dec 2026:
- * plan commands of a Master pass queued for minutes behind one view's coverage query, snapshot and Git log). Views of the
- * same plan revision share one count. The record goes back under the lock, only while the plan and the record are still
- * the ones it was worked out from: a write meanwhile keeps its own. A count past 2 s answers with the counts the record
- * last kept, marked `refreshing`, and goes on (deepRunStatus's `early`): each view of that revision, the ones that joined
- * it before then too, gets them until it ends, and the next counts only what moved (23 Dec 2026: views that joined a
- * restarted editor's 94 s count waited 40 to 55 s for it, and under a Master pass's load 25 to 70 s).
- * @param {object} context
- * @param {() => Promise<import("./deepRunCoverage.js").DeepRunSources>} sources read only for a deep run
- * @param {{ stages?: typeof NO_STAGES, refreshAfterMs?: number }} [options] the plan command's stages: a view another
- *   command is counting is waited on as `deepRun`; refreshAfterMs: deepRunStatus's
- */
-async function readDeepRunStatus(context, sources, { stages = NO_STAGES, refreshAfterMs } = {}) {
-  const current = await readWorkPlan(context, stages);
-  if (current?.status !== "active") return null;
-  const directory = planDirectory(context);
-  const view = `${directory}\0${current.revision}`;
-  return stages.time("deepRun", () => {
-    if (!deepRunViews.has(view)) {
-      // A count that answered early goes on after the command that started it: it times nothing of that command's.
-      let timing = stages;
-      const save = (write, read) => withWorkPlan(context, async () => {
-        const now = await readWorkPlanUnlocked(context);
-        if (now?.status !== "active" || now.revision !== current.revision) return;
-        const record = await readRecord(directory).catch(() => undefined);
-        if (record === undefined || (record && JSON.stringify(record)) !== read) return;
-        await write();
-      }, timing);
-      let answer;
-      const answered = new Promise((resolve) => {
-        answer = resolve;
-      });
-      const early = (status) => {
-        timing = NO_STAGES;
-        answer(status);
-      };
-      const counting = deepRunStatus(current, directory, sources, { save, stages, early, refreshAfterMs })
-        .finally(() => deepRunViews.delete(view));
-      // Once it answered early, no view waits on the count: a failure is left for the next view to count again.
-      counting.catch(() => {});
-      deepRunViews.set(view, Promise.race([counting, answered]));
-    }
-    return deepRunViews.get(view);
-  });
-}
-
-/**
- * The person accepts deep run parts as they are, from their own answer: the record keeps each, so its tick goes
- * through, and Progress says so with each reason, in one section, on the plan and in its history, with one publish.
- * Only the person does this, never an agent. A part already read in full is refused by name (acceptDeepRunParts).
- * @param {object} context
- * @param {{ parts?: { item: number, reason: string }[], item?: number, reason?: string, expectedRevision: string,
- *   expectedProgressRevision: string }} input the parts, or one part's item and reason
- * @param {string} by who accepted them, as the plan shows
- * @param {() => Promise<import("./deepRunCoverage.js").DeepRunSources>} sources
- */
-function acceptDeepRunPartAsIs(context, input, by, sources) {
-  return withWorkPlan(context, async () => {
-    const asked = (input.parts || [{ item: input.item, reason: input.reason }]).map(({ item, reason }) => {
-      const said = String(reason || "").replace(/\s+/gu, " ").trim();
-      if (!said) throw planError("Say why this part is accepted as it is: the plan shows the reason.", "vibe64_deep_run_reason_required");
-      if (said.length > 500) throw planError("Keep the reason under 500 characters.", "vibe64_deep_run_reason_too_long");
-      return { item, reason: said };
-    });
-    const current = await readWorkPlanUnlocked(context);
-    if (!current || current.status !== "active") throw planError("There is no active plan.", "vibe64_work_plan_missing");
-    if (input.expectedRevision !== current.revision || input.expectedProgressRevision !== (current.progressRevision || "")) {
-      throw planError("The plan changed. Look at it again before accepting the part.", "vibe64_work_plan_changed");
-    }
-    const { accepted, refused } = await acceptDeepRunParts(current, planDirectory(context), { parts: asked, by }, sources);
-    const heading = "## Accepted as is";
-    const lines = accepted.map((part) => `- “${part.title}”: accepted as is by ${by} on ${part.accepted.at.slice(0, 10)}, ` +
-      `${part.readInFull} of ${part.files} files read in full. Reason: ${part.accepted.reason}`).join("\n");
-    const progress = (current.progressText || "# Progress\n\n").replace(/\s*$/u, "");
-    const progressText = progress.includes(`\n${heading}\n`) ? `${progress}\n${lines}\n` : `${progress}\n\n${heading}\n\n${lines}\n`;
-    await publishPair(context, current.text, progressText);
-    const titles = titleList(accepted.map((part) => part.title));
-    const notice = `Accepted ${titles} as ${accepted.length > 1 ? "they are" : "it is"}.${refused ? ` ${refused}` : ""}`;
-    return { ...await readWorkPlanPageUnlocked(context), notice };
-  });
 }
 
 const __testables = Object.freeze({ workPlanPath });
@@ -1149,7 +1055,6 @@ function carryWorkPlanMark(context, found, source, carried) {
 }
 
 export {
-  acceptDeepRunPartAsIs,
   readPlanFinish,
   recordPlanFinish,
   currentItemChecks,
@@ -1161,7 +1066,6 @@ export {
   PLAN_STATE_CHANGED,
   writeItemCheck,
   writePlanState,
-  readDeepRunStatus,
   planDirectory,
   readWorkPlan,
   readWorkPlanMark,

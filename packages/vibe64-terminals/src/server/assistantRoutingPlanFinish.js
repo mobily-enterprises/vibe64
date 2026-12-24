@@ -332,7 +332,7 @@ function createAssistantRoutingPlanFinish({
   }
 
   /**
-   * A Master pass's live page, published as it started (passRunPage.js's deepRunPlanChanged): its link joins the chat of
+   * A Master pass's live page, published as it started (passRunPage.js's passPlanChanged): its link joins the chat of
    * the session's request while that request is still the Master pass.
    * @param {object} context the session's context
    * @param {{ title: string, link: string }} page

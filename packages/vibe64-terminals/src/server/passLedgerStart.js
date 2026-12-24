@@ -2,10 +2,9 @@
 // untracked but not ignored, and leaves out, each with its reason, what is not source an agent reads line by line, so
 // the AI tells the person at once what it leaves out and starts (the owner's design, 24 Dec 2026). Connected copies are
 // out of scope, as the owner accepted in a Review pass of 6,123 files ledgered by hand (23 Dec 2026). The reasons are
-// the ones that pass left out by hand (links, deleted files, lockfiles, binaries, empty files) and the deep run's
-// (deepRunInventory.js: Genesis's own files, files `.gitattributes` marks generated or vendored, and what the pass
-// itself leaves out, deepRunSources.js's deepRunLeavesOut: Review's declared test files). Item 10 of the plan removes
-// the deep-run gate but keeps those two modules' rules, which this module reuses.
+// the ones that pass left out by hand (links, deleted files, lockfiles, binaries, empty files) and the rules the deep
+// run's inventory had (passLedgerRules.js: Genesis's own files, files `.gitattributes` marks generated or vendored, and
+// what the pass itself leaves out: Review's declared test files).
 // A next run, once Genesis records the pass finished at a commit (sessionPassRecords.js), lists only what changed since
 // that commit: one Genesis diff (`inspect changes --since`), each changed file with its changed lines and their context,
 // a file new since then whole, files deleted since dropped, and the same reasons leaving files out (the owner's design,
@@ -19,10 +18,9 @@ import { listGenesisPasses, listGenesisProjectChanges } from "@local/vibe64-gene
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { planDirectory } from "./assistantWorkPlan.js";
 import { planError } from "./assistantWorkPlanFiles.js";
-import { LOCKFILES, generatedOrVendoredFiles, genesisFile, nulList } from "./deepRunInventory.js";
-import { deepRunLeavesOut, sameRun } from "./deepRunSources.js";
 import { createPassLedger } from "./passLedger.js";
 import { ledgerRangesText } from "./passLedgerReads.js";
+import { LOCKFILES, generatedOrVendoredFiles, genesisFile, nulList, passLeavesOut, sameRun } from "./passLedgerRules.js";
 import { listSessionPasses } from "./planPasses.js";
 import { sourceGit } from "./readCoverage/sourceGit.js";
 
@@ -212,7 +210,7 @@ async function startPassLedger(context, { pass, request, since, listPasses = lis
   const listing = listSessionPasses(listPasses, context.session);
   const [base, leaveOut, from] = await Promise.all([
     sourceGit(sourceRoot, ["rev-parse", "--verify", "HEAD^{commit}"]).then((out) => out.trim()),
-    deepRunLeavesOut({ session: context.session, request, scope: { kind: "whole" }, listPasses: () => listing, listTests }),
+    passLeavesOut({ session: context.session, request, listPasses: () => listing, listTests }),
     since === undefined ? listing.then((found) => recordedSince(found, pass, request)) : since
   ]);
   const run = from

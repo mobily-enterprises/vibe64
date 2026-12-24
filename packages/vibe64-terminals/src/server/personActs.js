@@ -2,7 +2,7 @@ import { parseNumberedQuestionPrompt } from "@jskit-ai/assistant-core/shared/con
 import { assistantReplyAsksPerson, latestAssistantQuestionsAwaitingUserReply } from "@local/vibe64-runtime/shared/conversationQuestions";
 import { personTyped } from "@local/vibe64-core/server/actionContext";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
-import { answerAcceptsParts, answerMayAccept, isAcceptQuestion, numberedAnswers, saysYes } from "./deepRunCoverage.js";
+import { answerAcceptsParts, answerMayAccept, isAcceptQuestion, numberedAnswers, saysYes } from "./partAcceptance.js";
 import { automaticTurn } from "./assistantRoutingRequests.js";
 import { messageWithMainChatNote } from "./mainChatNote.js";
 
@@ -53,7 +53,7 @@ const PERSON_ACTS = Object.freeze([
 const INSPECT_SESSION_WORK = "vibe64.sessions.work.inspect";
 const SAVE_SESSION_WORK = "vibe64.sessions.work.save";
 // The person's yes to an act other than accepting a deep run's part: their answer starts with yes; accept, which a
-// deep run's part also takes (deepRunCoverage.js saysYes), does nothing to it, nor does anything else.
+// deep run's part also takes (partAcceptance.js saysYes), does nothing to it, nor does anything else.
 const YES = /^yes\b/iu;
 
 /**
@@ -84,7 +84,7 @@ function personActsAnswered(asking, answer) {
   return questions.flatMap((question) => {
     const label = String(question.label || "").trim();
     // An accept question's act is the acceptance (acceptParts), which reads the plan: a question naming no part by title
-    // does something only while a deep run is the plan (deepRunCoverage.js acceptanceByAnswer).
+    // did something only while a deep run was the plan; none is now (serviceAgentConversations.js acceptPartsFromAnswer).
     const act = PERSON_ACTS.find((entry) => entry.act === "accept-part" ? isAcceptQuestion(label) : label.startsWith(entry.asks));
     // The person's yes: their answer starts with yes (a deep run's part also takes accept); anything else does nothing.
     const reply = answers.get(Number(question.number)) || "";

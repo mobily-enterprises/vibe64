@@ -18,7 +18,6 @@ import {
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { PLAN_PROOF_HOW, workPlanItemList, workPlanItems, workPlanTitleInText } from "../shared/assistantWorkPlan.js";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
-import { parseDeepRunPlan } from "./deepRunParts.js";
 import { isPracticeProjectRuntime } from "./practiceAgentGuidance.js";
 import {
   manageWorkPlan, queueAdd, queueHead, queueList, queuePause, queueRemove, queueResume, readPlanState, readQueuedOrigin,
@@ -130,9 +129,10 @@ async function refuseQueueingForOthers(actor, sessionName, runtime) {
 /**
  * Refuses a queued plan's text that plan new refuses on the AI's plan: a queued plan was built and proven nowhere yet,
  * so no item is ticked (- [~] or - [x]: vibe64_work_plan_tick_unproven) and no Checked line claims a pass, by hand or
- * not (vibe64_work_plan_check_unrecorded); and a deep run, whose parts only its own turns' reads prove (deepRunCoverage),
- * or a plan worded as one, is not queued. Vibe64's start of a queued plan makes it current without those checks
- * (manageWorkPlan's "queue" role), so they run here, before anything is queued.
+ * not (vibe64_work_plan_check_unrecorded). A pass's plan queues like any other: its files are its ledger's, which the
+ * pass's start makes (24 Dec 2026: a deep run's plan, whose parts only its own turns' reads proved, was refused). Vibe64's
+ * start of a queued plan makes it current without those checks (manageWorkPlan's "queue" role), so they run here, before
+ * anything is queued.
  * @param {string} text the plan's Markdown
  */
 function refuseUnqueueablePlan(text) {
@@ -147,11 +147,6 @@ function refuseUnqueueablePlan(text) {
   if (claimed) {
     throw new AppError(409, `Item ${claimed.item} has a Checked line, a pass on code the plan has not changed yet. Queue it ` +
       `without Checked lines: once it is current, ${PLAN_PROOF_HOW} Nothing was queued.`, { code: "vibe64_work_plan_check_unrecorded" });
-  }
-  const deepRun = parseDeepRunPlan(text);
-  if (deepRun.request || deepRun.deepWording) {
-    throw new AppError(409, "Not queued: this plan is a deep run, whose parts Vibe64 proves by the reads of its own turns. " +
-      "Start it with vibe64-helper plan new once nothing is building. Nothing was queued.", { code: "vibe64_assistant_plan_queue_deep_run" });
   }
 }
 

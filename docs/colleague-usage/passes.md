@@ -204,12 +204,11 @@ session, or in a conversation an AI tool no longer keeps, are not counted.
 A run since the last one (or since a commit you name) reads only what changed:
 Genesis lists each changed piece of a file with ten lines around it, and its
 ledger line names those pieces, which count once every line of them was read.
-When the changes reach half of the app's code, the run covers the whole app
-instead, file by file, and says so. A run since a commit is accepted
-when your request names that commit, or, inside a Master pass, when this
-Master pass's own run log records it as the commit that same pass had seen
-through (never another pass's, nor another run's): a catch-up round
-re-checking what a later pass changed starts there without your asking.
+A file new since that commit is read whole, and a file deleted since is
+dropped. When the changes reach half of the app's code, the run covers the
+whole app instead, file by file, and says so. The commit is the one Genesis
+recorded the pass's last completed run at, or the one the run your request
+names counts from.
 
 A Master pass has a live page from the start, without asking: as soon as its
 first pass writes its plan, Vibe64 publishes **Passes: Master pass**, a page
@@ -278,46 +277,37 @@ the AI to run `vibe64-helper passes page --run <pass>`, which gives that pass a
 page of its own; `vibe64-helper passes page` prints the Master pass page's link
 again.
 
-To see where a deep run stands, open the plan (the document button beside the
-usage percentage). Above **Plan** and **Progress**, **Deep run** shows the
-inventory's size and, for each part, **Files**, **Read in full** and
-**Missing**; open **Files not read in full** to see which. Vibe64 keeps these
-counts and works them out again only when the plan, the session's files or
-the recorded reads changed, so opening a plan of thousands of files costs no
-more than a small one.
+To see where a pass stands, ask the AI: `vibe64-helper pass status` gives the
+ledger's counts (read, unread, left out) and the first unread files, and each
+plan read the AI makes carries the same counts. The pass's page shows them too
+(above). The plan itself shows no file counts: since 24 Dec 2026 a plan has no
+parts, so its view has no **Deep run** panel, and Vibe64 never recounts a
+pass's reads when the plan is opened, read or changed. The pass's plan can't
+complete while its ledger has an unread file: the AI is told which (up to 20,
+with the count) and has them read, or leaves one out at your word.
 
-### Accept a part as it is
+### Leave a file out
 
-Only you can let a part through without its files read in full. When a part
-can't be read in full, the AI asks you in the chat, as a numbered question such
-as **[1] Accept “Part 7: catalogue” as it is? Its settled.js is 291,375
-lines.** Answer **Yes** (or **Accept**), with your reason after it if you like,
-and Vibe64 records your answer as the acceptance, with your name and your
-reason (the AI's why when you give none); **No** accepts nothing. You can
-answer while the AI is working: your answer is never held up. The part's tick
-then goes through, the plan shows **Accepted as is** and **Accepted by** you
-with the reason, and Progress records it under **Accepted as is**, so it stays
-on the plan in History. The plan itself has no Accept button. The AI can't
-accept a part, and neither can Colleague: only your own message counts. If the
-part's files change (the AI splits it, say), the new part is judged again. A
-file the project marks generated or vendored never needs accepting: it is not
-in the inventory.
+A pass doesn't accept a part as it is any more: it has no parts, and its files
+are on its ledger. A file you don't want read (a huge data file, say) is left
+out there at your word: tell the AI, with your reason, and it runs
+`vibe64-helper pass leave-out --person --reason <why> <file>`, which records
+the reason as yours; the pass's page lists it under **Left out, by reason**.
+A file the AI leaves out without your word is recorded as the AI's, with its
+reason, and a pass's plan can't complete by leaving files out unless you said
+so; a file the project marks generated or vendored is left out from the start.
 
-One question can list several parts: **[1] Accept these parts as they are?
-“Part 7: catalogue”, “Part 9: fixtures” Each holds files too big to read.** A
-yes accepts every listed part at once, with one Progress section. You can also
-name parts in your own words, with or without a question before it: **accept
-“Part 7: catalogue” and “Part 9: fixtures” as they are, they are data**, the
-words after the titles being your reason. A listed part whose files are all
-read already needs no acceptance: it is refused by name, and the others are
-accepted. When a yes accepts no part, Vibe64 says why in a note you and the
-AI both see, such as **[Vibe64: your answer accepted no part: no part of the
-plan is titled “Part 70”.]**: a title no part has, no active plan, a plan that
-is no deep run, several questions answered without their **[N]**, and, only
-while a deep run is the plan, a question that named no part by its title in
-quotes or your own words that named no part. Outside a deep run, a question
-such as **Accept the new artwork as it is?** is about something else, so your
-yes to it is just your yes, with no note.
+If you answer **Yes** (or **Accept**) to a question such as **[1] Accept
+“Part 7: catalogue” as it is?**, or write **accept … as it is**, while a pass
+is open, your answer accepts nothing, and Vibe64 says so in the chat, in the
+plan's notice and to the AI: **Your answer accepted no part: a pass no longer
+accepts a part as it is: its files are on its ledger, and a file you want left
+out is left out there at your word (vibe64-helper pass leave-out --person
+--reason <why> <file>), which the AI does for you.** Your message still goes on
+to the AI. Outside a pass, a question such as **Accept the new artwork as it
+is?** is about something else, so your yes to it is just your yes, with no
+note. A message from Colleague or another session that means to accept is told
+that only your own message could.
 
 ## When a pass is finished
 
@@ -334,9 +324,9 @@ records nothing. Inside a Master pass a pass plan's archive records nothing
 either: the Master pass's end records its passes (see [A Master
 pass](#a-master-pass)).
 
-In the same step that archives the plan, Vibe64 hands the plan's own request
-(its `Deep run:` line) to Genesis, which decides whether it ran a pass, and
-which. If it did, Genesis records the pass in the project's own files and
+In the same step that archives the plan, Vibe64 has Genesis record the pass of
+the plan's ledger; a plan without one ran no pass (its words never name one).
+Genesis records the pass in the project's own files and
 commits that change alone, in the session, with the line **Pass finished:
 Security pass at 1a2b3c4** (the pass, and the commit it was finished at). When
 the AI recorded a commit message for the work as it stands (see [The commit
@@ -346,8 +336,8 @@ otherwise the line alone is the message. The
 chat's **Completed plan archived** note, or the notice of your own archive,
 adds **Pass finished: Genesis recorded it in a commit of its own, and Save
 keeps the pass's work, ending with that record, as a commit of its own on
-main.** If Genesis can't record it, the note says why instead. A plan that is
-not a pass run makes no commit, and no plan is ever recorded twice.
+main.** If Genesis can't record it, the note says why instead. A plan with no
+pass ledger makes no commit, and no plan is ever recorded twice.
 
 A plan that ends before it completes (you archive it while it is being built,
 or while it waits for you or is paused there) records nothing, and saving
@@ -596,7 +586,7 @@ any other message.
 
 Colleague can explain the passes, selecting and running them, a
 plan's steps and its Review and Deslop (which never counts as a pass), how a
-a pass's ledger is ticked, how a Master pass holds Save and Update, and how suggestions work, the Full test suite reminder included. Accepting a part as it is stays yours. At your word it can archive a completed plan, as the plan viewer's
+a pass's ledger is ticked, how a Master pass holds Save and Update, and how suggestions work, the Full test suite reminder included. Leaving a file out of a pass stays yours: ask the AI in the chat. At your word it can archive a completed plan, as the plan viewer's
 **Archive** does, which finishes the pass that plan ran. It
 can start passes for you by sending them to main chat, one or several with a
 run, each as a request of its own. It never carries on, pauses or resumes a

@@ -220,8 +220,8 @@ function projectRuntimeSurface(projectRuntime, logger) {
 
 /**
  * The session plan's operations: read a page of it, archive it or make an archived plan current, and read or change its
- * queue (read, Move up or down, Remove, Resume queue). A deep run's part is accepted as it is by the person's answer
- * (serviceAgentConversations.js acceptPartsFromAnswer), never by an operation of its own.
+ * queue (read, Move up or down, Remove, Resume queue). A pass's files are its ledger's (vibe64-helper pass), never an
+ * operation of the plan's.
  * @param {import("./serviceSessionWork.js").ServiceAgentConversations} agentConversations
  */
 function workPlanSurface(agentConversations) {
@@ -383,7 +383,8 @@ function createService({
     workspacePreparation,
     conversationTurns
   });
-  // Where Claude Code and Codex keep the conversations a deep run's reads are measured from.
+  // Where Claude Code and Codex keep the conversations the session's reads are measured from (read coverage, a pass's
+  // ticks, a turn's whole-suite runs).
   const deepRunHomes = {
     claudeConfigRoot: () => claudeConfigRoot({ env }),
     codexHome: codexProviderOptions.toolHomeSource ? path.join(codexProviderOptions.toolHomeSource, ".codex") : ""

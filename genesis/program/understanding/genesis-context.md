@@ -18,6 +18,7 @@ Genesis without creating another interpretation of the application.
 - `packages/vibe64-terminals/src/server/serviceAssistantPreparation.js`
 - `packages/vibe64-genesis/src/server/index.js`
 - `packages/vibe64-genesis/src/server/promptContext.js`
+- `packages/vibe64-genesis/src/server/passLedgerGuidance.js`
 - `packages/vibe64-genesis/src/server/types.js`
 - Main: `packages/vibe64-system-graph/src/server/service.js`
 - `packages/vibe64-system-graph/src/server/genesisCities.js`
@@ -253,10 +254,28 @@ It also answers Genesis's rule that a pass's checklist is the plan its host
 keeps for the person, when it keeps one: a Genesis pass's checklist (a deep
 run's, or a UI masterclass pass's plan) is the plan it runs in, even where an
 older Genesis names a file for it; Git's own directory keeps only the pass's
-working files. A deep run's plan names its run on a `Deep run:` line and each
-part's files on an indented `Files:` line, and Vibe64 refuses a part's tick
-until it proves every one of those files was read in full (see Deep run
-coverage in the plan Program).
+working files. A pass's files are not on its plan: Vibe64 keeps them in the
+pass's ledger beside the plan, ticked only by reads the editor saw (see Pass
+ledgers in the plan Program), so the plan holds only the work, with no `Files:`
+lines, parts or `Deep run:` line (`passLedgerGuidance.js`). The contribution's
+`PASS_LEDGER_INSTRUCTIONS` says how to work with it: start the ledger with
+`vibe64-helper pass start` and tell the person at once what it lists and leaves
+out, never waiting for an answer; give the unread files to helpers in batches by
+directory order, about 6,500 lines a batch, a longer file, or one a reader
+couldn't finish, a batch of its own in explicit line ranges; a helper's brief says only what to read and what to report, with no run
+line, since every agent of the session counts; tick each batch with
+`vibe64-helper pass tick`, which nobody's word replaces and nothing undoes;
+each finding becomes a fix item with its test, and a fix never sends a file
+back to be read; the pass is done when nothing is unread and every fix is
+proven. It replaces what Genesis's DEEP RUN or a pass's skill says about the
+checklist's `Deep run:` line, parts and their `Files:` lines, the run line in
+every brief, a host refusing a part's tick, accepting a part as it is and the
+read-coverage check. In the pass prompt Vibe64 composes for a pass
+(`renderGenesisPrompt`, `withPassLedger`), the DEEP RUN section's checklist
+subsection becomes the ledger's start with that pass's id and request, its
+parts go, those bullets give way to the ledger's tick, and everything else
+Genesis says stays as Genesis wrote it; a prompt whose DEEP RUN has no such
+checklist is left as it is.
 Each engine builds this contribution as its process starts or resumes a
 conversation (Claude's appended system prompt, Codex's developer instructions on
 each thread start and resume, OpenCode's session context), so after a release

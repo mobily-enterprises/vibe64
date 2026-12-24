@@ -2009,8 +2009,8 @@ shown and its queue read, whichever host showed the snackbar.
 - `packages/vibe64-terminals/src/server/assistantWorkPlanProofs.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js`
 - `packages/vibe64-terminals/src/server/planLeftovers.js`
-- `packages/vibe64-terminals/src/server/deepRunParts.js`
-- `packages/vibe64-terminals/src/server/deepRunInventory.js`
+- `packages/vibe64-terminals/src/server/passLedger.js`
+- `packages/vibe64-terminals/src/server/passLedgerReads.js`
 - `packages/vibe64-terminals/src/server/readCoverage/readCoverage.js`
 - `packages/vibe64-terminals/src/server/readCoverage/readCoverageReads.js`
 - `packages/vibe64-terminals/src/server/readCoverage/sessionReadCoverage.js`
@@ -2018,9 +2018,8 @@ shown and its queue read, whichever host showed the snackbar.
 - `packages/vibe64-terminals/src/server/passLedgerCommands.js`
 - `packages/vibe64-terminals/src/server/passLedgerDone.js`
 - `packages/vibe64-terminals/src/server/readCoverage/sourceGit.js`
-- `packages/vibe64-terminals/src/server/deepRunCoverage.js`
-- `packages/vibe64-terminals/src/server/deepRunOwnChanges.js`
-- `packages/vibe64-terminals/src/server/deepRunSources.js`
+- `packages/vibe64-terminals/src/server/passLedgerStart.js`
+- `packages/vibe64-terminals/src/server/passLedgerRules.js`
 - `packages/vibe64-terminals/src/server/passRunPage.js`
 - `packages/vibe64-terminals/src/server/masterPassRecord.js`
 - `packages/vibe64-terminals/src/server/personActs.js`
@@ -2036,7 +2035,6 @@ shown and its queue read, whichever host showed the snackbar.
 - `packages/vibe64-terminals/src/server/assistantPlanUpgrade.js`
 - `src/components/studio/vibe64-session/Vibe64WorkPlan.vue`
 - `src/components/studio/vibe64-session/Vibe64WorkPlanQueue.vue`
-- `src/components/studio/vibe64-session/Vibe64DeepRunParts.vue`
 - `src/components/studio/vibe64-session/Vibe64WorkPlanSections.vue`
 - `packages/vibe64-terminals/src/server/terminalActions.js`
 - `packages/vibe64-terminals/src/server/mainGoalControl.js`
@@ -2962,15 +2960,15 @@ an engine shows decides the shape the agent gets (Claude shows a command's
 output whole up to 30,000 characters and cuts a Read line over 2,000; Codex
 shows 10 KiB; 23 Dec 2026, a 32 KB page printed about 34,000 characters with
 its revision after the text): the plan command prints an answer's revisions,
-paging, readThrough and `deepRun` counts before `text` and `progressText`, and
+paging, readThrough and `pass` counts before `text` and `progressText`, and
 bounds each list it prints (`shownAnswer` in `agentPlanCommand.js`; the plan
 view and the API keep them all): the first 10 items of each `current.step`
-list, of `itemChecks`, `planFileProblems` and the queue's `entries`, the first
+list, of `itemChecks`, `planFileProblems` and the queue's `entries`, and the first
 3 of `history` in a read's pages (`vibe64-helper plan history` prints every
-archived plan, since it is where an agent finds an `archiveId`), and of `deepRun.parts` only the first 10 parts that still need
-reads, each with its first 5 `missingFiles`, with `partCount` and
-`partsNeedingReads`; the rest are counted as `<list>More` (`missingMore`,
-`partsMore`). A page whose printed answer would pass 28,000 characters
+archived plan, since it is where an agent finds an `archiveId`); the rest are
+counted as `<list>More`. A current plan's first page carries `pass`, the open
+pass ledger's counts `{ id, read, unread, leftOut }` (null with none; see Pass
+ledgers below), read from the ledger alone. A page whose printed answer would pass 28,000 characters
 (`PRINTED_LIMIT`, room under Claude's 30,000) is cut there (`shownPage`), its
 `hasMore` true and its `nextOffset` where the cut fell, and carries no
 readThrough. These functions are one source text (`PRINTED_ANSWER_SOURCE`),
@@ -3047,294 +3045,119 @@ completes, so the closing message (`PLAN_CLOSING_MESSAGE`) lists only the
 Leftovers that need the person or another repository and offers no plan for
 what is left.
 
-Deep run coverage. A part of a deep run is ticked only on Vibe64's proof that
-its files were read in full, never on the agent's word. A deep run's plan names
-its run on a `Deep run: <request>` line, Genesis's deep request word for word
-(`deepRunParts.js`): the whole app (`… deeply.`) or the changes since a commit
-the person's own request names, or, inside a Master pass, one Genesis's run log
-records as this pass's settled seen-through commit (a catch-up round; read
-through Genesis's own run status, `inspectGenesisPassRun`, never its files;
-`caughtUpFrom` in `deepRunCoverage.js`): only the running request's own log
-entry vouches, its request equal to the request's text (or that text's last
-paragraph after any framing), never merely containing it, and only the
-seen-through commit of the pass the run's request names, never another pass's:
-any other since-commit run is refused (vibe64_deep_run_scope_unasked). Each part is a checklist item with an indented
-`Files:` line of backticked paths, folders ending in `/` and globs (`*`, `**`
-or `?`, matched with Node's `path.matchesGlob`); a file belongs to the part
-naming it most specifically: an exact path, then a glob (deeper literal
-prefix, then more literal characters), then a folder (deeper first), and two
-entries of equal rank in different parts are refused naming both. The refusal
-that asks for parts, and the plan command's help, ask for folders and globs
-rather than every file, a file alone only to split it out of its folder, so a
-~5,500-file, ~300-part plan fits `PLAN_LIMIT` (`deepRunParts.unit.test.js`). When the plan is made
-(`deepRunCoverage.js`), Vibe64 records the run's inventory in
-`deep-run.json` beside the plan: the files Git shows in the source and each
-connected copy (`../connected/<name>/…`), without Genesis's own files,
-lockfiles, links, binaries and the files the project marks generated or
-vendored (the `linguist-generated` or `linguist-vendored` attribute in its
-`.gitattributes`, set or any value but `false`, as GitHub's linguist reads
-them; one `git check-attr` call a batch, `generatedOrVendoredFiles`), or
-the files changed since the commit, those left out the same way
-(`deepRunInventory.js`). A Review run, as Genesis words Review's deep requests
-(its pass list's runs and since-base request), leaves out the files each
-repository declares as tests in its Stack's `## Test locations` (Genesis's
-`inspect tests`, `listGenesisProjectTests`; a copy's under its own prefix):
-Review judges code and the Test pass judges tests. Every other pass's run, and a
-repository that declares none, keeps them (`deepRunSources.js`). Every agent new, write and complete refuses
-(vibe64_deep_run_inventory_mismatch) parts that leave an inventory file out,
-name a file that is not there or name one file twice, and a plan worded like a
-deep run without the line (vibe64_deep_run_undeclared). Which files were read
-in full is read coverage's to say (see Read coverage below): the gate takes a
-marker when the run starts, stored as the record's `window` (with the
-marker's cursors in `reads` so release 26 reads the record as a run starting
-there; a record from 26 has no window and counts from its `startedAt`), and
-asks for each part's files since it, judged at the working tree, counting the
-session agent and the helpers whose brief carries the `Deep run:` request, so
-a file changed since its read is read again, and a file the run deleted needs
-no read. The session's own changes never un-read the parts they fix, at any
-tick (the owner, 23 Dec 2026; `ownChangeVersions` in `deepRunOwnChanges.js`, read
-by `partCounts`; `OWN_CHANGES_RULE`, the one sentence the refusal and the plan command's help
-both say): a file not read in full as it is now stays read when it is now
-exactly as in the snapshot and was read in full, in the run's window, as it
-was before one of the session's own changes on the first-parent line from the
-snapshot back to where the run's own changes start changed it. The snapshot
-is `plan_review_commit` once the plan's Review and Deslop was sent; before
-that, the working tree itself over HEAD (`planOwnChanges` in `afterPlanBase.js`
-answers HEAD with `working`), whose own change `uncommittedChanges` in
-`deepRunOwnChanges.js` reads for the asked files only, as a snapshot commit's
-would be (HEAD's files as they are now, and each untracked file Git does not
-ignore): HEAD's listing, one `hash-object` of the asked files and one
-`ls-files --others` of the untracked ones, writing nothing (23 Dec 2026, hot
-patch 2's stage timings: a snapshot of a working tree with ~1,300 changed files
-took 6 to 9 s at every plan read and tick, `git add -A` hashing each again).
-The review's snapshot (`rememberPlanReviewCommit`, `workingTreeSnapshot`: the
-working tree's files, tracked and untracked but not ignored, written through a
-temporary index (vibe64-execution's `writeGitWorktreeTree`, as a turn
-checkpoint is) and `commit-tree` on HEAD, or HEAD when that tree is HEAD's; it
-changes no ref, file or index entry and never takes the session's
-`index.lock`, so a pass's own `git commit` beside a tick still works, and a
-failure is an error, never a silent HEAD: 23 Dec 2026, `git stash create` took
-the lock and fell back to HEAD while the agent held it) is taken once as it is
-sent, and as the review completes the plan, again and recorded
-(`retakePlanReviewCommit`, `sources.reviewedNow`), so the review's own edits
-count. A snapshot that can't be written (the checkpoint disk budget refuses
-the session's large untracked files, say) is never replaced by HEAD:
-`ownChangesOf` refuses the complete with `vibe64_deep_run_snapshot_unavailable`
-and Git's reason ("Vibe64 could not take its snapshot of the session's working
-tree … Nothing changed."), and the plan's Review and Deslop is still sent,
-with no snapshot recorded and a note (`snapshotNote` in
-`assistantRoutingRecords.js`) saying so and why; a plan read or tick before it
-takes none, so it counts whatever the budget. A file the
-session itself added on that line (untracked, or committed since its own
-changes started, with no change from outside) is its own at every version, so
-read coverage judges it with `at: null` (`anyVersionCoverage` in
-`readCoverage.js`): it is full once the reads that saw one line count cover
-every line of that version, whichever version it was and whatever the file
-holds now, so the session's own later edits keep it read; a read that saw it
-empty counts only while it is empty now, so an empty file read once is not
-read for good once it holds lines. The own changes start at the canonical commit the
-record kept as the run started (`ownChangesFrom`, `planOwnChangesStart`; a
-record from before it uses the canonical commit now), so the session's own
-Saves, which move the canonical commit, stay its own changes: on the canonical
-history since then, every commit Save did not record as this session's
-(`sessionSavedCommits` in vibe64-core's `savedVersions.js`, the newest 200 of
-the project's Saves) is from outside (`outsideCommits`, one `rev-list`), as
-main's commits an Update brought in are, and so is a merge on the line, so a
-version of a file before one that changed it never counts (a project: 609 of
-1,527 files un-read after 9 Saves). A commit from outside cuts only the files it
-changed: an Update rebuilds the session's line on main's commits, its own
-commits since its saved version now uncommitted, so the versions the run's
-reads saw are on the line no more; once commits from outside are on the line,
-a file none of them changed is the session's own at every version, judged with
-`at: null` as a file it added is (24 Dec 2026: a pass's tick after hot patch 7
-refused with 86 of 3,945 files un-read; no Git call more, the line's one log
-says which files each commit changed). A Save the record misses counts as outside, so its files need a read,
-never a wrong one. The snapshot's own change is what was uncommitted, a pass
-that leaves its fixes uncommitted, and the commits before it the session's
-own, a pass that commits them. An edit after the snapshot, committed or not,
-is judged as it is now. It costs three Git calls, four once a Save or Update
-moved the canonical history, and one read coverage query whatever the number
-of files (`ownChangeVersions`, 23 Dec
-2026: a pass's 785 uncommitted fixes took a plan read past its 15 s limit with
-a Git call a file): one `git log --first-parent --diff-merges=first-parent
---raw` lists the line's changes, one `git hash-object --stdin-paths` compares
-the files now, and the same query that judges the files now judges each where
-it was before such a change (read coverage's `versions`), each commit's files
-read by one `git cat-file --batch`. Each repository answers for its own files
-(`repositoryFiles`, `repositoryVersions`): the source's Git is asked only about
-the source's, and a connected copy's files (`../connected/<name>/<file>`) are
-judged in the copy's own repository, while the source's own changes are its
-working tree (`working`): the copy's commits from its canonical commit
-(`connectedOwnChangesFrom` in `deepRunSources.js`, the session's record of
-its copies; the copy's HEAD without one) to its HEAD, merges excepted, and its
-working tree over that HEAD, each version naming the copy (`root`, which read
-coverage's `copyTarget` reads the copy's commit through). The plan's Review
-and Deslop snapshot holds the source only, so once it is taken a copy's file
-the session changed is read again. The kept counts keep each copy's HEAD and
-canonical commit (`connectedState`), so a commit or Save in a copy works out
-its files again. A Git failure in any of it (the listing, the log, the hash,
-`outsideCommits`) is refused with Git's words as
-`vibe64_deep_run_snapshot_unavailable` (`ownChangesGit`), the counts' problem
-in the plan view, never taken for "no own changes" (23 Dec 2026, the Review
-reread of d9ca5695/39777aed: the source's `git ls-files --others` was asked
-about the copy's files, refused them as outside its repository, and the
-refusal left every file the session edited after reading it in full, in the
-source as in the copy, counted as unread, with no word). A part whose mark rises, and every part at complete, is refused
-(vibe64_deep_run_unread) naming its files without a full read, saying a part
-too big to read is split, never searched; an engine Vibe64 cannot measure
-(OpenCode) is named. Only the person accepts a part as it is, by their own answer
-to the AI's numbered question the refusal tells it to ask (`[N] Accept
-“<the part's title>” as it is? <why>`, or for several `[N] Accept these parts
-as they are? “<title>”, “<title>” <why>`), or by their own message naming
-parts with no question needed (`accept “A” and “B” as they are`, their reason
-after): before the person's message is routed, `acceptPartsFromAnswer`
-(serviceAgentConversations.js) reads the AI's question the message answers
-(`questionAnswered` in personActs.js: the open one the chat's answer fields
-offer, `latestAssistantQuestionsAwaitingUserReply`, else, for a message that
-may accept, the AI's latest accept question since the person's own latest
-message, through Vibe64's own messages such as a plan's next turn
-(`automaticTurn`) and the AI's later words, ended by a newer question of the
-AI's about anything else or by the person's own message), so the answer counts
-however it arrives: a reply, a steer, or the option picked in the composer
-while the AI works (23 Dec 2026: a deep run's turn asked, the plan went on at
-once with "Continue implementation.", and every answer of the person's arrived
-mid-turn and accepted nothing). It reads the message (`acceptanceByAnswer` in
-deepRunCoverage.js: `[N] Yes …` or `[N] Accept …`, the whole message for a
-single question; titles matched as read, `titleAsRead`, whatever their quotes,
-apostrophes, code spans and spacing), and records every part
-it accepts at once with the person's name and reason (their words after the
-yes, else the AI's why) in the run's record and in one Progress section under
-"Accepted as is", with one publish (`acceptDeepRunPartAsIs`,
-`acceptDeepRunParts`: one coverage query over only those parts' files), whether
-the AI is busy or not; a plan the AI changed between the read and the
-acceptance is read again, up to three times. A listed part with nothing unread is refused by name
-(vibe64_deep_run_part_read when every one is) while the others are accepted,
-and a listed title no part has is named in the notice. An acceptance Vibe64
-cannot record (the run's record unreadable, say) names its parts by their
-titles in the notice (“<title>” was not accepted: <why>), never by their
-checklist index (`deepRunCoverage.test.js`). A yes meant for an
-accept question that accepted no part (a title no part has, no active plan, a
-plan that is no deep run, several questions answered without `[N]`, and, only
-while a deep run is the plan, a question that named no part by title or the
-person's own words that named no part), and an acceptance that failed
-(“<title>” was not accepted: <why>), says why to the AI in a note of its own,
-`[Vibe64: your answer accepted no part: <why>.]` (`personActs.js`,
-`acceptedNoPart`), and to the person in the chat, as Vibe64's own entry, and in
-the plan's notice: "Your answer accepted no part: <why>." (23 Dec 2026: such a
-failure reached only the plan's notice). Outside a deep run an untitled "Accept …
-as it is?" question (“Accept the new artwork as it is?”) is about anything
-else, so its yes, like such own words, is just the person's yes and gets no
-note (`acceptanceByAnswer`'s `untitled` and `ownMeant`). A
-message from Colleague, another session or a lesson, Check delivery and plan
-actions accept nothing, and no route, action or assistant tool accepts a part;
-where such a message means to accept (its own words, or a yes to the open
-accept question), the AI's note and the chat say that only the person's own
-typed message accepts a part. The tab's composer sends as the person's own
-request: the Main conversation's send keeps the channel the person's request
-came on (mainBrowserConversations.js `sendContext`, `personTyped`), since its
-retained context is internal, which reached the send and did no act for any
-message typed in the tab (23 Dec 2026: the owner's yes, three times, accepted
-nothing and said nothing);
-the plan viewer shows each acceptance ("Accepted by <name>: <reason>") with no
-button (22 Dec 2026). The agent's plan read
-and the viewer get each part's counts (files, read in full, missing) as
-`deepRun`. `deep-run.json` keeps the last counts (`counts`, version 2, kept
-across restarts) beside what they were worked out from (`sourceState` in
-`deepRunCoverage.js`, read with one Git call, `rev-parse HEAD`, no file hashed
-and no coverage index parsed): the plan's text, HEAD, each of the run's files'
-stat (size, change times, inode, mode), the session's own changes as its record
-names them (`planReviewKey`, `ownChangesFrom` and the session's saved
-commits), the read coverage's generation (`generation()` in `readCoverage.js`:
-each transcript's kind, size, change time and inode and the read log's, one
-stat each, read without parsing `index.json` or a transcript's lines, so it
-moves exactly when a query could find new reads) and the reads stamp they saw
-(`readsStamp()`). While none of it moved, a view returns them as they are,
-each part's acceptance read from the record. Otherwise a view or tick works
-out again only the parts one of whose files moved (`keptParts`): its stat
-changed (an edit, a file newly changed, a removal); a move of HEAD since can
-change it (`filesHeadMoved`: Git's diff between the two HEADs, except a file
-HEAD went forward through one commit of the session's own to what the working
-tree still holds, which is judged as before, the same change now committed, so
-a pass's `git add -A` commit of ~1,300 changes moves no part; a merge's files,
-a file changed twice and every file when HEAD went anywhere but forward still
-move); a Save or an Update turned a commit that changed it from the session's
-own to from outside or back (`filesOwnMoved`: the commits the canonical
-history gained or lost, and those Save newly recorded, one `git log` each); or
-reads came in for it (`readsSince` in `readCoverage.js`), so a transcript that
-grew with no read in it, as the running turn's own does at every tool call,
-moves no part. A tick judges only the parts it raises (and works out a part
-with no counts kept at all, a new run's first); a part whose kept counts moved
-is kept as `stale` for the next view to count (23 Dec 2026, hot patch 3 under a
-Master pass's load, 152 parts with 7 helpers editing, reading and committing:
-a commit of the working tree listed files in every part, every view and tick
-counted every part, a read took 86 s, 78 s of counts, and the reads that joined
-it waited 25 to 70 s). Every part is worked out again only when no kept count
-can hold (`again`): a new Review and Deslop snapshot (`own`), an earlier
-release's counts (`version`), a HEAD Git can no longer diff (`head`), or reads
-since that can't be told (`reads`: the index dropped its oldest, a brief or an
-unmeasured engine changed). Any view's count that runs 2 s
-(`REFRESHING_AFTER_MS`, deepRunStatus's `refreshAfterMs`) answers with the
-counts the record last kept, marked `refreshing: true`, when it keeps counts
-for every part, and goes on counting (deepRunStatus's `early`,
-`countOrAnswer`); every view of that plan revision, one that joined it before
-then too, gets them until the count ends,
-and the next counts only what moved (23 Dec 2026, hot patch 2: with ~1,300
-uncommitted changes, every plan read and tick of a 150-part pass took 11 to
-26 s, its key a `git status` that hashes each changed file again (2.5 to 5
-s) and any edit anywhere recounting every part (6 to 14 s); after an editor
-restart a 152-part run over 5,673 files counted for 94 s and the views that
-joined it waited 40 to 55 s). A count over many files costs a few Git calls
-whatever their number: a run since a commit follows its ranges through one
-listing of its start commit and one `git diff` per 500 files (`lineMaps`, `deepRunOwnChanges.js`), not
-two Git calls a file. `complete` still judges every part afresh, against a
-snapshot taken again (`retakePlanReviewCommit`): one `git add -A` of the
-working tree and one count of every part, once per plan. A plan view works its counts out
-outside the plan's lock (`readDeepRunStatus` in `assistantWorkPlan.js`: views of one plan revision share one count, and
-its record goes back under the lock only while the plan and the record are still the ones it counted from), so no plan
-read, write or outcome waits on them. A deep run's plan change (new, write, complete) passes its gate the same way
-(`gatedPlanChange` in `deepRunPlanGate.js`): checked and read under the lock, gated outside it, then checked again and
-published under it only while the plan, the change and the record are the ones the gate judged, otherwise gated again,
-its last attempt under the lock as before; a refusal changes nothing (23 Dec 2026: a tick gated for minutes under the
-lock, its caller gave up at 15 s, and every plan read of the session timed out behind it). Each agent plan command logs
-`vibe64.agent_session_command.plan` with its operation, duration and outcome, never its text; one over 2 s logs it at
-warn with its `stages` (`planCommandStages.js`: the session, the wait for the plan's lock apart from the work under it,
-the source state, the gate, the deep run's sources, key, coverage index, snapshot and counts, the publish, and `other`),
-which never overlap and add up to its time, and with its `notes` (`deepRunCounts`: the parts its count asked, of how
-many, the files moved since the kept counts and, for a count of every part, why). A coverage query holds the index only while it takes its reads from it,
-and reads and judges the source after, so a view asking only for new reads never waits behind a tick's query
-(`deepRunReadCounts.unit.test.js`; 23 Dec 2026, after hot patch 8d78ebf: with helpers reading, each first page of a
-150-part Master pass worked every part out again with a snapshot of the working tree, and plan reads took 3 s one moment
-and over 15 s the next). A plan read, tick
-or plan view whose state holds returns the kept counts with one `git rev-parse`
-and no coverage query, so opening a plan costs the same at 50
-and 5,000 inventory files, reading `index.json` zero times and scanning no
-transcript (`deepRunStatusCache.unit.test.js`); a view, a tick and a fresh
-process over a kept record cost the same at 15 parts as at 150 over 5,550
-files with ~1,300 uncommitted changes, one part's files for each edit, newly
-changed file, read or commit of it (`deepRunIncrementalCounts`,
-`deepRunIncrementalGate`, `deepRunCountsRestart` unit tests), and a view
-whose count of every part waits answers refreshing (`deepRunCountsRefreshing`);
-under concurrent edits, reads and a commit of the whole working tree each
-command counts only the moved parts, a tick only its own, and a view that joins
-a held count answers refreshing (`deepRunCountsUnderLoad`);
-`acceptDeepRunParts` leaves the kept counts as they are (an acceptance changes
-no count); `deep-run.json` is written only when the result changed. Read coverage reads a
-file's content only when a read reached it, in the working tree as at a commit
-(`readSourceFile` seam).
+Pass ledgers. A pass's files are a ledger beside its plan, never lines of the
+plan, and a file is ticked only by a read the editor saw, never on the agent's
+word (the owner's design, 24 Dec 2026: the deep-run gate it replaced rechecked
+every part's reads against the working tree at every plan read, write and
+complete, with own-change versions, outside-commit walks and connected-copy
+handling, so plan commands took 80 s and more and sent read files back to be
+read again). The plan holds only the work, the readers' batches, the findings
+and their fixes: no `Files:` lines, no parts and no `Deep run:` line. The ledger
+is the plan folder's `passes/<pass>/` (`passLedger.js`): `pass.json` the run
+(`{ pass, request, run: "first"|"since", base, since, start }`, written last,
+so a folder with it holds a whole ledger), `ledger.tsv` one line a file
+(`path\tstate\tinfo`, state `unread` or `left-out`, info a reason or a next
+run's ranges `a-b,c-d`; added and left-out files are appended, and a path's
+latest line is its state) and `ticks.tsv` one appended line a tick
+(`path\tat\tagent\ttranscript`; a path's first tick wins). Every append is one
+`O_APPEND` write of whole lines, so many writers at once (20 helpers ticking)
+never interleave or lose a line, and a line cut short by a crash counts for
+nothing; each process keeps a ledger's folded state and refreshes it from the
+files' sizes, one stat each when nothing changed, never a re-read per command.
 
-A run since a commit reads the changed lines with their context, as Genesis
-lists them (`inspect changes --since <commit>`, with `--pass review` for a
-Review run, which leaves out its declared tests; `listGenesisProjectChanges`,
-`deepRunChanges`): its inventory is one `path:start-end` entry per changed
-range, each hunk widened by Genesis's ten lines of context, and its parts name
-those ranges, never a folder (vibe64_deep_run_inventory_mismatch names the range
-form); a part may also name a whole file, or a range of one, of the project's
-own source outside the changes, to read beside them. A range counts once read coverage's `linesRead` (the current lines its
-matching reads received, as joined runs) covers its first line to its last, the
-last cut at the file's end. When Genesis says the changes reach half the
-project's source lines (`fallback`), the run covers the whole app and its parts
-name whole files, as a whole-app run's do. The record is `schemaVersion: 2`,
-with `fallback` and `share`; a version 1 record still gates its whole files.
+A pass's start, `vibe64-helper pass start --pass <id> --request <the pass's
+request, word for word>` (`passLedgerStart.js`), makes its ledger with HEAD as
+its base and now as its start; a pass that has one already is refused
+(`vibe64_pass_ledger_exists`). A first run lists every file Git shows in the
+session's source, tracked and untracked but not ignored (connected copies are
+out of its scope), and leaves out, each with its reason: files deleted in the
+session, links, entries that are not files (submodules), lockfiles, Genesis's
+own files, what the pass itself leaves out, files the project marks generated
+or vendored (the `linguist-generated` or `linguist-vendored` attribute in its
+`.gitattributes`, set or any value but `false`, as GitHub's linguist reads
+them; one `git check-attr` call a batch, `generatedOrVendoredFiles`), empty
+files and binaries (a NUL in the first 8 KiB), with one lstat and one read of
+at most 8 KiB a file and never a Git call a file (`passLedgerRules.js`). A
+Review run, as Genesis words Review's requests (its pass list's runs and
+since-base request; `sameRun` matches a request worded "deeply" before Genesis
+1.10.63), leaves out the files the source declares as tests in its Stack's
+`## Test locations` (Genesis's `inspect tests`, `listGenesisProjectTests`):
+Review judges code and the Test pass judges tests; every other pass's run, and
+a source that declares none, keeps them (`passLeavesOut`). A next run, once
+Genesis records the pass's last run finished at a commit (the commit of the
+pass's run the request names, else its `since-last` run's), lists only what
+changed since that commit, as Genesis lists it (`inspect changes --since
+<commit> --pass <id>`, `listGenesisProjectChanges`): each changed file with its
+changed lines and Genesis's ten lines of context as ranges, a file new since
+then whole, and files deleted since dropped; when Genesis says the changes
+reach half the project's source lines (`fallback`), the run lists the whole
+app as a first run does. The start answers the counts and the words the AI tells
+the person at once: how many files it reads and what it leaves out by reason,
+with a few of each. Nothing waits for the person.
+
+A file is read when the session's agents, the main one and every helper alike,
+received it whole since the pass started (`passLedgerReads.js`, from read
+coverage's reads in that window; see Read coverage below): one read from line 1
+to the file's line count then, or reads at that same line count joining from
+line 1 across agents and transcripts; a next run's ranged line is read once
+reads at one line count cover every range. A read counts against the file as it
+was when read and is never compared with the file now, so neither the pass's own
+fixes nor anyone's change since sends a read file back to be read (changes made
+by others during the pass are not its concern). Agents work through the ledger
+with `vibe64-helper pass` (`passLedgerCommands.js`, the session control's
+`pass` route): `tick [--pass <id>] [<file>...]` asks read coverage
+(`readsOf`) about the named unticked files only, or every unread line for a
+sweep, 300 to a query, and appends one tick line per file newly read whole,
+with that read's time, agent and transcript, never checking the whole plan; a
+tick is never undone during the pass;
+`status` gives the counts and up to 50 unread files from the ledger alone;
+`add <file>...` appends an unread line for each file of the source not listed
+yet (the person asks; nothing waits for them); `leave-out --reason <why>
+<file>...` appends a left-out line for each listed unread file, its info the
+reason and who gave it (`--person`, else the AI). The pass is the one named,
+or the one started last (`currentPass`).
+
+No plan command counts, gates or rechecks a pass's reads. A current plan's
+first page carries `pass`, the open pass's counts from its ledger alone
+(`openPassCounts` in `passLedgerDone.js`, `readPlanFirstPage` in
+`assistantWorkPlan.js`: `{ id, read, unread, leftOut }`, or null with no open
+pass; no read coverage is asked, so a read costs one stat a ledger file however
+many helpers read), and `plan write` and `complete` take no gate. Each agent
+plan command logs `vibe64.agent_session_command.plan` with its operation,
+duration and outcome, never its text; one over 2 s logs it at warn with its
+`stages` (`planCommandStages.js`: the session, the wait for the plan's lock
+apart from the work under it, the source state, the publish, and `other`),
+which never overlap and add up to its time.
+A pass is done when its ledger has no unread line (`passLedgerDone.js`): the
+open pass is the one started last that no completed plan has ended, and its
+plan's `complete` is refused as `vibe64_work_plan_pass_unread` while a line is
+unread, naming up to 20 and the count and saying to tick each once read or
+leave one out at the person's word. Archiving the completed plan ends the
+ledger (`ended.json`, the archive's identity, so a retry names the same pass)
+and carries its pass as `archivedPlan.pass`; `finishPlanPass` then has Genesis
+record it by id, `passes done <pass> --commit`, through the same record commit
+as a request's pass (`recordSessionPasses`). A pass plan archived before it
+completes leaves the ledger open for the plan that goes on with the pass; a
+plan with no open ledger completes as any plan does and records no pass, since
+a plan's own words no longer name one.
+
+A pass accepts no part as it is: its files are on its ledger, and a file the
+person wants out is left out there at their word (`pass leave-out --person`),
+which the AI does for them. The person's yes to an accept question (`[N]
+Accept … as it is?`), or their own words meaning to accept (`accept … as it
+is`), read before their message is routed (`acceptPartsFromAnswer` in
+serviceAgentConversations.js, the question it answers found by
+`questionAnswered` in personActs.js and the answer read by `partAcceptance.js`),
+accepts nothing while a pass is open and says why to the AI in a note of its
+own, `[Vibe64: your answer accepted no part: <why>.]`, and to the person in the
+chat, as Vibe64's own entry, and in the plan's notice: "Your answer accepted no
+part: a pass no longer accepts a part as it is: its files are on its ledger, and
+a file you want left out is left out there at your word (vibe64-helper pass
+leave-out --person --reason <why> <file>), which the AI does for you." Outside
+a pass such a question is about anything else, so its yes is just the person's
+yes and gets no note. A message from Colleague, another session or a lesson
+that means to accept is told, in its note and the chat, that only the person's
+own typed message accepts a part; the message goes on either way.
 
 The pass-run page (`passRunPage.js`, `vibe64-helper passes page [--run <id>]`,
 a group the session command serves) shows a pass or Master pass as it runs,
@@ -3417,13 +3240,16 @@ which draws what `passRunPage/view.js` makes of the status, sent as `data.json`.
   id-only record counts as hand-made (a project's AI-made page, 20 Dec 2026). A
   page gone or archived is published again. The status lives in the session's
 Git directory, which a page's scheduled refresh never sees, so the session
-updates it: after each saved agent plan change that carries a `Deep run:` line,
-and after each `vibe64-helper pass` tick, add or leave-out that appended to a
-ledger (once per command, `createAgentPassCommand`'s `ledgerChanged`), each
-existing page with its own run, never waited for, at most every 30 seconds;
-a change inside them is sent by one update once they pass. A Master pass needs no
-command (`deepRunPlanChanged`): when the session's routing request is a
-`master-pass` one, its first such plan change publishes the Master pass's page,
+updates it: after each saved agent plan new or write while the session has an
+open pass ledger or a Master pass runs (`passPlanChange` in
+`agentSessionCommand.js`; a pass's plan has no `Deep run:` line to key on since
+24 Dec 2026), and after each `vibe64-helper pass` start, or tick, add or
+leave-out that appended to a ledger (once per command,
+`createAgentPassCommand`'s `ledgerChanged`), each existing page with its own
+run, never waited for, at most every 30 seconds; a change inside them is sent by
+one update once they pass. A Master pass needs no command (`passPlanChanged`):
+when the session's routing request is a running `master-pass` one, its first
+such plan change publishes the Master pass's page, before any ledger starts,
 or updates the session's existing one, records the request
 (`pass_run_page_master_pass`) so a later change of it only updates, and the
 chat's notice **Master pass started** carries the link
@@ -3504,9 +3330,9 @@ words. While it runs (`runningMasterPass` in `masterPassRecord.js`: task
   commits, none left uncommitted, never pushed or deployed); its final check
   follows the chat's "Run full test suite after plan" as for any plan. A
   review that goes on (after a restart, Continue, Retry, or its own report that
-  it goes on: the stage stays the review's, with its snapshot recorded,
+  it goes on: the stage stays the review's, recorded as sent,
   `reviewContinues`) hears only "Continue the plan's review from where it
-  stopped." and keeps its snapshot (`prepareFollowup`, `planReviewSent`), as
+  stopped." (`prepareFollowup`, `planReviewSent`), as
   a Review and Deslop outside a Master pass does with its own words.
 - **No per-pass record or save:** `finishPlan` records no pass
   (`finishPlanPass` is skipped), saves nothing and leaves the request running
@@ -3610,11 +3436,10 @@ read; a file is received in full when such reads cover its first line to its
 last. Each file comes with every read's evidence (engine, main or helper
 agent, transcript, time, range, the file's line count then, a hash of its
 lines) and whether it matches. A window (since a marker from `mark`, a time,
-or a turn or message, resolved from the session timeline) and `briefIncludes`
-narrow which reads count; `versions` (`{ at, files }` each) judges, by the
-same reads in the same query, where a file not received in full at the
-query's target was before, in order until one has it in full, so a commit no
-such file needs costs no Git call. A full commit id is used as it is, never
+or a turn or message, resolved from the session timeline) narrows which reads
+count; every agent of the session counts, its helpers too, with no brief
+filter (removed 24 Dec 2026: on 23 Dec 214 files were sent back to be read
+for one helper brief that missed the run's line). A full commit id is used as it is, never
 resolved again; each distinct range of a file is hashed once a query; and the
 index is written back only when a refresh found something new. At a commit, the files
 reads reached are read at once, by one `git cat-file --batch` (`commitBlobs`,
@@ -3658,38 +3483,10 @@ sessions or transcripts an engine no longer keeps are not there, and an engine
 without a reader and no hook read recorded is named in `unmeasured`.
 `sessionReadCoverage.js` binds a session (its native conversation bindings,
 state folder and timeline). Agents ask with `vibe64-helper coverage read
-[--at <commit>] [--since-marker|--since-time|--since-turn] [--brief] [--json]
+[--at <commit>] [--since-marker|--since-time|--since-turn] [--json]
 <path|glob>...` and `coverage mark` (`agentCoverageCommand.js`); the editor
 with the read-only `GET sessions/:sessionId/read-coverage` (action
 `read-coverage.read`, no assistant tool).
-
-Pass ledgers. A pass keeps its files beside the plan, in
-`plans/passes/<pass>/` (`passLedger.js`): `ledger.tsv` one line a file,
-`ticks.tsv` one appended line a tick, `pass.json` its run. A file is read when
-the session's agents received it whole since the pass started, at one line
-count, whatever it holds now (`passLedgerReads.js`). Agents work through it
-with `vibe64-helper pass` (`passLedgerCommands.js`, the session control's
-`pass` route): `tick [--pass <id>] [<file>...]` asks read coverage
-(`readsOf`) about the named unticked files only, or every unread line for a
-sweep, 300 to a query, and appends one tick line per file newly read whole,
-with that read's time, agent and transcript, never checking the whole plan;
-`status` gives the counts and up to 50 unread files from the ledger alone;
-`add <file>...` appends an unread line for each file of the source not listed
-yet (the person asks; nothing waits for them); `leave-out --reason <why>
-<file>...` appends a left-out line for each listed unread file, its info the
-reason and who gave it (`--person`, else the AI). The pass is the one named,
-or the one started last (`currentPass`).
-A pass is done when its ledger has no unread line (`passLedgerDone.js`): the
-open pass is the one started last that no completed plan has ended, and its
-plan's `complete` is refused as `vibe64_work_plan_pass_unread` while a line is
-unread, naming up to 20 and the count and saying to tick each once read or
-leave one out at the person's word. Archiving the completed plan ends the
-ledger (`ended.json`, the archive's identity, so a retry names the same pass)
-and carries its pass as `archivedPlan.pass`; `finishPlanPass` then has Genesis
-record it by id, `passes done <pass> --commit`, through the same record commit
-as a request's pass (`recordSessionPasses`). A pass plan archived before it
-completes leaves the ledger open for the plan that goes on with the pass; a
-plan with no open ledger completes and records as before.
 
 Legacy current.md and archive/<planRevision>.md remain readable unchanged. Mutation
 requires the stopped-writer 20261008-plan-progress upgrade, which reuses the original
@@ -3743,8 +3540,9 @@ Progress has no `## Item coverage` section with a `- N:` line for every checklis
 for nothing; `refuseUncoveredItems` in `assistantWorkPlanProofs.js`, `vibe64_work_plan_coverage_missing`, `details.items`): the
 plan's Review and Deslop is told (`planReviewInstructions`, `PLAN_ITEM_COVERAGE` in `assistantFinishing.js`) to
 write for every item `- N: <each part of the item's wording> → <the test and assertion, or the by-hand proof, that
-checks it>` and to fix any part nothing checks before completing. A deep run's plan (`Deep run:` line) is exempt:
-its parts' proof is the read record. Ending a coding or
+checks it>` and to fix any part nothing checks before completing. Every plan needs it, a pass's plan too, which
+holds only the work (its batches and fixes; its files are its ledger's), and a pass's plan also refuses while its
+ledger has an unread line (Pass ledgers above). Ending a coding or
 review turn only ends execution and cannot promote a plan's status.
 After the plan's Review and Deslop in which Senior completed the plan ends
 successfully, Routing archives an explicitly completed, unchanged scope
@@ -3797,8 +3595,7 @@ once its Checked line says how it was proven by hand (`MANUAL_PROOF_FORM`,
 `Checked: by hand — <why no automated check can cover it, and how it was proven>`).
 An agent's write that full-ticks an item with neither is refused, naming it
 (`refuseUnprovenTicks`, `vibe64_work_plan_tick_unproven`, `details.items`); an
-item already ticked before the write keeps its tick, and a deep run's part is
-proven by its reads. It
+item already ticked before the write keeps its tick. It
  never writes the whole-project checks as an item, never leaves a built item empty, ticks each item the moment it is
 built rather than at the end of the turn, walks the whole checklist when work on
 one item builds parts of others, and moves unsupported or regressed
@@ -3866,7 +3663,7 @@ base, with the connected copies at the same start commits (`red.connected`) and
 the same digests, reuses that red run (`redReusedFrom`, the earlier record's
 time) and runs green only. A passed record counts only on its tree:
 `staleItems` lists the full-ticked items that name test files (not `Tests:
-refactor`, a deep run's part, or an item with a Checked line by hand whose
+refactor`, or an item with a Checked line by hand whose
 check ran nothing) and whose record of the item as it is now worded
 doesn't prove it on the tree as it is now: `stale` (it passed on another tree),
 `failed` (its last check failed) or `unchecked` (no record of its current title
@@ -4273,11 +4070,13 @@ recorded: E71, 8 Dec 2026, a base from 29 Nov stayed a new plan's after 258 save
 commits came in by Update, and its Review read them all), is recorded when a plan
 is reopened with none recorded (through the plan command or Vibe64's own restore),
 and when a plan finishes. Each time Vibe64 sends the plan's Review and Deslop
-(`planReviewMessage`), it records the review's snapshot, `plan_review_commit`
-(`rememberPlanReviewCommit`: `workingTreeSnapshot`, as Deep run coverage
-above describes it, by "Vibe64", no ref; one that fails is recorded as none and
-the message says why); recording a plan's base clears it; a deep run's gate
-reads it. Routing reads the plan for every Main chat request
+(`planReviewMessage`), it records that it was sent, the time in the
+`plan_review_commit` metadata key, which keeps its old name so no record moves
+(`rememberPlanReviewSent` in `afterPlanBase.js`; until 24 Dec 2026 it held a
+snapshot commit of the working tree, which the deep-run gate read, and a review
+sent before then still reads as sent), so a resumed or retried review goes on
+from where it stopped (`planReviewSent`); no snapshot is taken and the message
+carries no snapshot note; recording a plan's base clears it. Routing reads the plan for every Main chat request
 (Auto or a direct chat, a lesson's, a pass's and another session's message
 too, those that never report it finished included) and wherever a request
 carries it on or names its revision, and an unreadable plan refuses each the
@@ -7268,7 +7067,8 @@ plan across every request while the engine runs.
 The acts only the person does ([personActs.js](../../../packages/vibe64-terminals/src/server/personActs.js),
 `PERSON_ACTS`, the owner, 22 Dec 2026): Save (unless the person's own
 Automatically save is on), publish to Staging, publish the packages, deploy to
-Production, accept a deep run's part as it is. No assistant tool does any of
+Production, and accepting a deep run's part as it is, which since 24 Dec 2026
+accepts nothing (Pass ledgers above). No assistant tool does any of
 them. The AI asks with the act's numbered question, word for word (the Main
 chat's instructions list them: `PERSON_ACTS_INSTRUCTION` in the Genesis prompt
 context), and the person's own typed yes does it before the message goes on:
@@ -7278,10 +7078,10 @@ person's own action context only for their own request (`personTyped`: channel
 (`answeringPersonActs`) runs each act as that person, Save through Save's own
 actions and the others through the action each names, then tells the AI
 what each did with the message. A yes is an answer that starts with yes; only
-accepting a deep run's part also takes accept. Each act is read from the AI's
+an accept question also takes accept. Each act is read from the AI's
 open question only; an accept question looked back for past the AI's later
-words (`questionAsked`) accepts its parts and does no other act its message
-asked (23 Dec 2026: `[1] Yes\n[2] Yes` to an old Accept question and Deploy to
+words (`questionAsked`) is answered as Pass ledgers above says and does no
+other act its message asked (23 Dec 2026: `[1] Yes\n[2] Yes` to an old Accept question and Deploy to
 Production deployed as the person). Each act runs once, from the first question
 that asks it, however many of the question set's questions ask it.
 `personActs.unit.test.js`.
@@ -7759,8 +7559,9 @@ since a member's main-chat messages wait for the owner's approval and a queued
 plan starts work without it. `refuseUnqueueablePlan` then refuses the text `plan
 new` refuses on the AI's plan, since a queued plan is proven only once it
 starts: a ticked item (`vibe64_work_plan_tick_unproven`), a Checked line
-(`vibe64_work_plan_check_unrecorded`) and a deep run or a plan worded as one
-(`vibe64_assistant_plan_queue_deep_run`).
+(`vibe64_work_plan_check_unrecorded`). A pass's plan queues like any other:
+its files are its ledger's, which the pass's start makes (until 24 Dec 2026 a
+deep run's plan, whose parts only its own turns' reads proved, was refused).
 
 Without `session` the plan goes in this session's queue (`queuePlan`, routing's
 `assistantRoutingPlanQueue.js`), its queuer the request's `submittedBy`
@@ -8012,8 +7813,7 @@ retry is up to the user") decides the rest, with one automatic step:
   (`turnInterruptions.js`): the helpers (Claude's `local_agent` background
   items, which the run keeps as it shows them, `backgroundItems` in
   `claudeConversationEvents.js`) its turn had running, by id and description,
-  to resume each by its id with SendMessage, keeping its "Deep run:" line,
-  rather than start it again; none without helpers, and Codex records none; its entry is the green "carried on" line. A send an earlier
+  to resume each by its id with SendMessage rather than start it again; none without helpers, and Codex records none; its entry is the green "carried on" line. A send an earlier
   run left unsent is sent as it was left. A resume that can't be sent (an AI
   account its person can't use now, a refusal) stops it: "Vibe64 could not
   resume this turn after the restart: <reason>. Send a message to go on.",
@@ -8486,8 +8286,8 @@ hides it until a `lastRun` later than the dismissal. The suggestion never
 starts a pass itself. No pass ever runs
 by itself: only a run's button and a typed request start one. A finished plan's
 Review and Deslop sends Genesis's `sinceBase` requests for those two passes (the
-changes since the after-plan base), recorded only as the coverage proof above
-allows. Team members, whose messages wait for approval, get neither the list nor
+changes since the after-plan base), which record neither pass: a completed plan
+records only its pass ledger's pass (Pass ledgers above). Team members, whose messages wait for approval, get neither the list nor
 suggestions.
 
 The project's full test suite competes for that one suggestion under the

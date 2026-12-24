@@ -12,11 +12,9 @@ import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { writeJsonFileAtomic } from "./atomicFile.js";
 
 const SAVED_VERSIONS_FILE = "saved-versions.json";
-// The newest Saves kept. A session behind main is told about at most five newer versions; a deep run also reads every
-// entry of its own session (sessionSavedCommits), and a Save of its pushed out of the newest 200 counts there as an
-// outside change, whose files need a read again, never a wrong one.
+// The newest Saves kept: a session behind main is told about at most five newer versions.
 const SAVED_VERSIONS_LIMIT = 200;
-// A commit id as these records and the deep runs that read them take it (vibe64-terminals' deepRunCoverage.js).
+// A commit id as these records take it (vibe64-terminals' read coverage takes the same).
 const COMMIT_ID = /^[a-f0-9]{40,64}$/u;
 
 /** @param {string} projectRuntimeRoot */
@@ -94,24 +92,9 @@ async function readSavedVersions({ projectRuntimeRoot = "", commits = [] } = {})
   return found;
 }
 
-/**
- * The commits Save recorded as one session's, newest first: what its deep runs count as its own changes beside the
- * ones it has not saved (vibe64-terminals' deepRunCoverage.js). None when the record names none of them.
- * @param {{ projectRuntimeRoot: string, sessionId: string }} input
- * @returns {Promise<string[]>}
- */
-async function sessionSavedCommits({ projectRuntimeRoot = "", sessionId = "" } = {}) {
-  const root = normalizeText(projectRuntimeRoot);
-  const id = normalizeText(sessionId);
-  if (!path.isAbsolute(root) || !id) return [];
-  return (await storedSaves(savedVersionsPath(root)))
-    .filter(entry => entry.sessionId === id && !entry.repository).map(entry => entry.commit);
-}
-
 export {
   COMMIT_ID,
   readSavedVersions,
   recordSavedVersions,
-  savedVersionsPath,
-  sessionSavedCommits
+  savedVersionsPath
 };

@@ -5,32 +5,32 @@ import { agentControlIdentitySource } from "@local/vibe64-execution/server";
 import { coverageError } from "./readCoverage.js";
 
 const WINDOW_OPTIONS = Object.freeze({ "--since-marker": "marker", "--since-time": "time", "--since-turn": "turn" });
-const VALUE_OPTIONS = Object.freeze(["--at", "--brief", ...Object.keys(WINDOW_OPTIONS)]);
+const VALUE_OPTIONS = Object.freeze(["--at", ...Object.keys(WINDOW_OPTIONS)]);
 
 const COVERAGE_USAGE = [
-  "Usage: vibe64-helper coverage read [--at <commit>] [--since-marker M | --since-time ISO | --since-turn ID] [--brief TEXT] [--json] <path|glob>...",
+  "Usage: vibe64-helper coverage read [--at <commit>] [--since-marker M | --since-time ISO | --since-turn ID] [--json] <path|glob>...",
   "       vibe64-helper coverage mark",
   "read says, for each file (paths or globs from the source's root, connected copies as ../connected/<name>/...), whether",
   "this session's agents received it in full, partly or not at all, as it is at --at (a commit of the session's source,",
   "HEAD for instance) or, by default, in the working tree. A read counts when the lines it received are that file's",
   "lines there, whenever it was read: Read results whose ranges join up, or cat, cat -n, nl -ba and sed -n prints whose",
   "output is exactly the file. grep, rg, head, tail and output cut short never count; an output saved to tool-results",
-  "counts once the saved file is read to its end. --since-* and --brief narrow which reads count: since a marker (from",
-  "coverage mark), a time or a turn (a turn or message id), and only helper agents whose brief contains TEXT (the",
-  "session's own agent always counts). --json prints each file's reads: engine, agent, transcript, time, range, the",
-  "file's line count then, a hash of the lines and whether they match the file.",
+  "counts once the saved file is read to its end. --since-* narrows which reads count: since a marker (from coverage",
+  "mark), a time or a turn (a turn or message id); every agent of the session counts, its helpers too. --json prints",
+  "each file's reads: engine, agent, transcript, time, range, the file's line count then, a hash of the lines and",
+  "whether they match the file.",
   "It sees only this session's agents' recorded transcripts: reads in other sessions, or in transcripts an engine no",
   "longer keeps, are not counted, and an engine without a reader (OpenCode) is named and never counted."
 ].join("\n");
 
 /**
- * The command line as a query: `{ operation, files, at?, since?, agents, json }`.
+ * The command line as a query: `{ operation, files, at?, since?, json }`.
  * @param {string[]} args
  */
 function readCoverageCommandInput(args) {
   const [operation = "", ...rest] = args;
   if (!["read", "mark"].includes(operation)) throw coverageError("Use vibe64-helper coverage read or mark.", "vibe64_read_coverage_operation_invalid");
-  const input = { operation, files: [], agents: {}, json: false };
+  const input = { operation, files: [], json: false };
   const windows = [];
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
@@ -47,7 +47,6 @@ function readCoverageCommandInput(args) {
     const value = arg === option ? rest[++index] : arg.slice(option.length + 1);
     if (value === undefined || value === "") throw coverageError(`${option} takes a value.`, "vibe64_read_coverage_option_value_missing");
     if (option === "--at") input.at = value;
-    else if (option === "--brief") input.agents.briefIncludes = value;
     else windows.push({ [WINDOW_OPTIONS[option]]: value });
   }
   if (windows.length > 1) throw coverageError("Give one window: --since-marker, --since-time or --since-turn.", "vibe64_read_coverage_window_invalid");
@@ -55,12 +54,13 @@ function readCoverageCommandInput(args) {
   if (operation === "read" && !input.files.length) {
     throw coverageError("Name the files to check: paths or globs from the source's root.", "vibe64_read_coverage_files_required");
   }
-  if (operation === "mark" && (input.files.length || input.at || input.since || input.agents.briefIncludes)) {
+  if (operation === "mark" && (input.files.length || input.at || input.since)) {
     throw coverageError("coverage mark takes no files or options.", "vibe64_read_coverage_option_unknown");
   }
   return input;
 }
 
+/** A count with its word, plural but for one: "3 files". The package's one copy (passLedgerCommands.js imports it). */
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** One line per file, after what was judged and how. @param {object} result readCoverage's answer */
@@ -155,4 +155,4 @@ function createAgentCoverageCommand({ runInSessionProject, coverageFor }) {
   };
 }
 
-export { COVERAGE_USAGE, coverageCommandSource, createAgentCoverageCommand, readCoverageCommandInput, readCoverageText };
+export { COVERAGE_USAGE, coverageCommandSource, createAgentCoverageCommand, plural, readCoverageCommandInput, readCoverageText };

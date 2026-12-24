@@ -11,7 +11,6 @@ vi.mock("@jskit-ai/shell-web/client/error", () => ({ useShellWebErrorRuntime: ()
 vi.mock("@/composables/useVibe64ProjectScope.js", () => ({ useVibe64ProjectSlug: () => ({ value: "fixture" }) }));
 import WorkPlan from "../../src/components/studio/vibe64-session/Vibe64WorkPlan.vue";
 import WorkPlanSections from "../../src/components/studio/vibe64-session/Vibe64WorkPlanSections.vue";
-import DeepRunParts from "../../src/components/studio/vibe64-session/Vibe64DeepRunParts.vue";
 import { VIBE64_ASSISTANT_VIEWER_KEY, VIBE64_COLLEAGUE_PLAN_KEY } from "../../src/lib/vibe64AssistantHost.js";
 import { parseWorkPlanLines, workPlanStatusLine } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { backgroundTasksLabel, quietWaitMinutes } from "../../src/lib/vibe64BackgroundWorkLabel.js";
@@ -550,26 +549,6 @@ it("names the plan files Vibe64 cannot use above History, which still lists ever
   expect(f.state().history.map(item => item.title)).toEqual(["Archived"]);
   mocks.resource.data.value = { available: false, current: null, history: [] };
   expect(f.state().planFileWarning).toBe("");
-});
-
-// A deep run's parts as Vibe64 counts them from its agents' recorded reads, and who accepted one as it is: the person's
-// answer to the AI's question in the chat accepts it (22 Dec 2026), so the plan view offers no Accept button.
-const deepRun = { request: "Review the whole app deeply.", inventory: 30, unmeasured: [], parts: [
-  { item: 0, title: "Part 1: screens", files: 28, readInFull: 20, missing: 8, missingFiles: ["src/pages/home.vue"], key: "a", accepted: null },
-  { item: 1, title: "Part 2: server", files: 2, readInFull: 1, missing: 1, missingFiles: ["server/index.js"], key: "b",
-    accepted: { reason: "Generated code.", by: "Ada", at: "2026-12-06T10:00:00Z" } }
-] };
-
-it("shows each deep run part's files, read in full and missing, and who accepted one as it is and why, with no button", async () => {
-  const deepRunApp = createSSRApp(DeepRunParts, { deepRun });
-  deepRunApp.use(createVuetify({ ssr: true }));
-  const html = (await renderToString(deepRunApp)).replace(/<!--[\s\S]*?-->/gu, "");
-  expect(html).toContain("30 files in its inventory, without generated or vendored files, as .gitattributes marks them");
-  expect(html).toContain("8 not read in full");
-  expect(html).toMatch(/Files 28<\/span>.*Read in full 20<\/span>.*Missing 8/su);
-  expect(html).toContain("src/pages/home.vue");
-  expect(html).toContain("Accepted by Ada: Generated code.");
-  expect(html).not.toMatch(/<button|Accept as is<\/span>|aria-label="Accept /u);
 });
 
 it("an item shows Built, tests pass only from a check Vibe64 recorded, and a refused check says why and how to fix it", async () => {

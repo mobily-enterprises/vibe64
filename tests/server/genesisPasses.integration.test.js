@@ -59,7 +59,7 @@ const wholeSize = ({ passes }) => passes[0].runs.find(({ id }) => id === "whole"
 
 /**
  * Turns Git's automatic maintenance off in a test's own repository, as Vibe64 does in the repositories it owns
- * (gitUpkeep.js), with gc.auto too, as deepRunReadCounts.unit.test.js does. From Git 2.54 every `git commit` starts
+ * (gitUpkeep.js), with gc.auto too. From Git 2.54 every `git commit` starts
  * `git maintenance run --auto --detach`, which packs the repository behind the test while its next commits write: on 23
  * Dec 2026 two of three runs on the test machines lost a commit object mid-test (`git log`: "Could not read 9592533…",
  * "Failed to traverse parents"; a pack of 69 objects appeared that nothing here writes), so a pass's files since its

@@ -1,19 +1,15 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { nativeConversationBindings } from "./nativeConversationRetirement.js";
-import {
-  PLAN_STATE_CHANGED, acceptDeepRunPartAsIs, manageWorkPlan, queueHead, readDeepRunStatus, readWorkPlan, readWorkPlanPage
-} from "./assistantWorkPlan.js";
-import { acceptanceByAnswer, answerAcceptsParts, answerMayAccept, titleList } from "./deepRunCoverage.js";
-import { parseDeepRunPlan } from "./deepRunParts.js";
+import { PLAN_STATE_CHANGED, manageWorkPlan, planDirectory, queueHead, readWorkPlanPage } from "./assistantWorkPlan.js";
+import { answerAcceptsParts, answerMayAccept } from "./partAcceptance.js";
+import { openPassCounts } from "./passLedgerDone.js";
 import { questionAnswered } from "./personActs.js";
 import { fromAnotherSession, fromColleague } from "./assistantRoutingRequests.js";
 import { createServiceWorkPlanQueue } from "./serviceWorkPlanQueue.js";
 import { workPlanTitleInText } from "../shared/assistantWorkPlan.js";
 import { personName } from "./assistantRoutingPlanQueue.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
-import { deepRunSources } from "./deepRunSources.js";
 import { sessionReadCoverage } from "./readCoverage/sessionReadCoverage.js";
-import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
 import { passFinishedNote } from "./assistantRoutingPlanFinish.js";
 import { planChangesSinceMark } from "./planSourceChanges.js";
@@ -40,80 +36,48 @@ import { sessionHasActiveAiTask } from "./temporaryConversationRules.js";
 // or Update hold for minutes; the hosted edge ends a request after about a minute. Thirty seconds leaves the upload
 // time to store its file and answer with the holder's worded, retryable refusal, which the composer sends again.
 const ATTACHMENT_UPLOAD_LOCK_WAIT_MS = 30_000;
-// How often a person's acceptance reads the plan again when the AI changed it meanwhile (acceptPartsFromAnswer).
-const ACCEPT_PLAN_TRIES = 3;
 // Why a message that is not the person's own (Colleague's, another session's, a lesson's, Vibe64's) accepts no part.
 const NOT_THE_PERSON = "only the person's own message, typed in the chat, accepts a part as it is, and this one is not theirs";
+// Why the person's own yes accepts no part during a pass: the deep-run gate and its parts are gone (24 Dec 2026).
+const NO_PARTS = "a pass no longer accepts a part as it is: its files are on its ledger, and a file you want left out is " +
+  "left out there at your word (vibe64-helper pass leave-out --person --reason <why> <file>), which the AI does for you";
 
 /**
- * The person's own answer to the AI's numbered question asking to accept deep run parts as they are, the question the
- * chat's answer fields offer, or their own message naming parts (acceptanceByAnswer), is the acceptance (the owner, 22
- * Dec 2026: no button in the plan view, and a person's act is never blocked by the AI being busy): recorded with their
- * name and their reason (acceptDeepRunPartAsIs), every part at once, before their message goes to the AI. It counts
- * however it arrives, a reply, a steer or the option picked in the composer while the AI works (personActs.js
- * questionAnswered). A message not the person's own (Colleague's, another session's, a lesson's, a plan action or Check
- * delivery) accepts nothing, nor can any assistant tool. What it accepted is the plan's notice, and what it answers
- * (personActs.js tells the AI); a yes that accepted no part, or an acceptance that failed, answers
- * `{ acceptedNoPart: <why> }`, which personActs.js puts to the AI as its own note, and the chat shows it too, where the
- * person reads it (23 Dec 2026, production: such a failure reached only the plan's notice, so the person never knew and
- * the AI kept ticking the part). The message goes on either way.
- * @param {{ assistantContext: object, deepRunHomes: object, publishAgentSessionChanged: Function }} owners
+ * The person's answer accepting a deep run's part as it is, read before their message goes to the AI. Since 24 Dec 2026
+ * nothing is accepted: a pass keeps its files in a ledger beside its plan, with no parts and no gate, and a file the
+ * person wants out is left out there (vibe64-helper pass leave-out --person). A yes to an accept question, or the
+ * person's own words meaning to accept, while a pass is open answers `{ acceptedNoPart: <why> }`, which personActs.js
+ * puts to the AI as its own note, and the chat and the plan's notice show it too, where the person reads it; outside a
+ * pass such a question is about anything else and its yes says nothing here. A message not the person's own
+ * (Colleague's, another session's, a lesson's) that means to accept is told it is not theirs, as before. The message goes
+ * on either way. The accept act and this answer go with the plan's item 12.
+ * @param {{ assistantContext: object, publishAgentSessionChanged: Function }} owners
  * @param {string} sessionId
  * @param {{ message?: string, turnMetadata?: { source?: string }, reviewAction?: string, planAction?: string }} input
- * @param {{ vibe64User?: object }} [options]
- * @returns {Promise<(string | { acceptedNoPart: string })[]>} the acceptance's notice, or why it accepted no part
+ * @param {{ notThePerson?: boolean }} [options]
+ * @returns {Promise<{ acceptedNoPart: string }[]>} why it accepted no part
  */
-async function acceptPartsFromAnswer({ assistantContext, deepRunHomes, publishAgentSessionChanged }, sessionId, input, options = {}) {
+async function acceptPartsFromAnswer({ assistantContext, publishAgentSessionChanged }, sessionId, input, options = {}) {
   // Continue and the plan's Resume and Pause send no answer of the person's.
   if (input.reviewAction || input.planAction || !answerMayAccept(input.message)) return [];
-  const notThePerson = options.notThePerson === true || fromColleague(input) || fromAnotherSession(input) || Boolean(input.turnMetadata?.source);
+  const notThePerson = options.notThePerson === true || fromColleague(input) || fromAnotherSession(input) ||
+    Boolean(input.turnMetadata?.source);
   const context = await assistantContext.assistantSessionOptions(sessionId, options);
-  const question = notThePerson && answerAcceptsParts("", input.message) ? "" : await questionAnswered(context.runtime.store, sessionId, input.message);
-  const publish = (notice) => publishAgentSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: notice } });
-  // Vibe64's own entry in the chat, where the person reads it. One that can't be written leaves the plan's notice and
-  // the AI's note, and the message goes on.
-  const showInChat = async (notice, payload = {}) => {
-    const turn = await Promise.resolve().then(() => context.runtime.store.writeConversationSystemMessage(sessionId, { text: notice }))
-      .catch(() => null);
-    if (!turn && !payload.planNotice) return;
-    await publishAgentSessionChanged(sessionId, { reason: "work-plan-changed",
-      payload: { ...payload, ...(turn ? { conversationLogPatch: { type: "upsert-turn", turn } } : {}) } });
-  };
-  // A message not the person's own accepts nothing, whatever it says: where it means to, the chat and the AI hear why.
-  if (notThePerson) {
-    if (!answerAcceptsParts(question, input.message)) return [];
-    await showInChat(`This message accepted no part: ${NOT_THE_PERSON}.`);
-    return [{ acceptedNoPart: NOT_THE_PERSON }];
+  const question = notThePerson && answerAcceptsParts("", input.message)
+    ? "" : await questionAnswered(context.runtime.store, sessionId, input.message);
+  if (!answerAcceptsParts(question, input.message)) return [];
+  if (!notThePerson && !await openPassCounts(planDirectory(context)).catch(() => null)) return [];
+  const notice = notThePerson ? `This message accepted no part: ${NOT_THE_PERSON}.` : `Your answer accepted no part: ${NO_PARTS}.`;
+  // Vibe64's own entry in the chat, where the person reads it; the plan's notice too for the person's own answer. One
+  // that can't be written leaves the AI's note, and the message goes on.
+  const turn = await Promise.resolve().then(() => context.runtime.store.writeConversationSystemMessage(sessionId, { text: notice }))
+    .catch(() => null);
+  const planNotice = notThePerson ? {} : { planNotice: notice };
+  if (turn || !notThePerson) {
+    const logPatch = turn ? { conversationLogPatch: { type: "upsert-turn", turn } } : {};
+    await publishAgentSessionChanged(sessionId, { reason: "work-plan-changed", payload: { ...planNotice, ...logPatch } });
   }
-  // Why the answer accepted no part: the plan's notice, and the chat's.
-  const acceptedNoPart = async (why) => {
-    const notice = `Your answer accepted no part: ${why}.`;
-    await showInChat(notice, { planNotice: notice });
-    return [{ acceptedNoPart: why }];
-  };
-  const by = personName(currentProjectRequestContext()?.vibe64User || options.vibe64User);
-  const sources = async () => deepRunSources(context.session, deepRunHomes, context.runtime.store.paths(sessionId));
-  // The plan as it is when the acceptance takes its lock: the AI working beside the answer may change it first (a tick,
-  // Progress), so a change between the read and the acceptance reads the plan again, a few times.
-  for (let tries = 1; ; tries += 1) {
-    const current = await readWorkPlan(context);
-    const { accepted, unmatched, why } = acceptanceByAnswer(question, input.message, current?.status === "active" ? current.text : null);
-    if (!accepted.length) return why ? acceptedNoPart(why) : [];
-    let notice;
-    try {
-      const revisions = { expectedRevision: current.revision, expectedProgressRevision: current.progressRevision || "" };
-      notice = (await acceptDeepRunPartAsIs(context, { parts: accepted, ...revisions }, by, sources)).notice;
-    } catch (error) {
-      if (error?.code === "vibe64_work_plan_changed" && tries < ACCEPT_PLAN_TRIES) continue;
-      const { parts } = parseDeepRunPlan(current.text);
-      const titles = titleList(accepted.map(({ item }) => parts.find((part) => part.item === item)?.title || `item ${item + 1}`));
-      const failed = String(error?.message || error).replace(/\.+$/u, "");
-      return acceptedNoPart(`${titles} ${accepted.length > 1 ? "were" : "was"} not accepted: ${failed}`);
-    }
-    if (unmatched.length) notice += ` No part of the plan is titled ${unmatched.map((title) => `“${title}”`).join(", ")}.`;
-    await publish(notice);
-    return [notice];
-  }
+  return [{ acceptedNoPart: notThePerson ? NOT_THE_PERSON : NO_PARTS }];
 }
 
 /** @typedef {import("./types.js").ServiceSessionAccess} ServiceSessionAccess */
@@ -537,13 +501,6 @@ function createServiceAgentConversations({
       if (page.current?.status === "active" && !(Number(input?.offset) > 0)) {
         page.current.changedSince = await planChangesSinceMark(context).catch(() => null);
       }
-      // The current deep run's counts, computed by Vibe64 from its agents' recorded reads.
-      if (page.available && !input?.archiveId && !input?.summary && !(Number(input?.offset) > 0)) {
-        page.deepRun = await readDeepRunStatus(
-          context,
-          async () => deepRunSources(context.session, deepRunHomes, sessionPaths(context))
-        );
-      }
       return { ok: true, sessionId, ...page };
     });
   }
@@ -552,7 +509,7 @@ function createServiceAgentConversations({
    * Read coverage for the editor: which files the session's agents read in full, partly or not at all, as they are at
    * a commit or in the working tree. Read only.
    * @param {string} sessionId
-   * @param {{ files: string, at?: string, sinceMarker?: string, sinceTime?: string, sinceTurn?: string, brief?: string }} input
+   * @param {{ files: string, at?: string, sinceMarker?: string, sinceTime?: string, sinceTurn?: string }} input
    */
   function readSessionReadCoverage(sessionId, input) {
     return vibe64Result(async () => {
@@ -566,8 +523,7 @@ function createServiceAgentConversations({
       const result = await coverage.read({
         files: String(input.files).split("\n").map((line) => line.trim()).filter(Boolean),
         ...(input.at ? { at: input.at } : {}),
-        ...(windows.length ? { since: Object.fromEntries(windows) } : {}),
-        agents: input.brief ? { briefIncludes: input.brief } : {}
+        ...(windows.length ? { since: Object.fromEntries(windows) } : {})
       });
       return { ok: true, sessionId, ...result };
     });
@@ -578,9 +534,9 @@ function createServiceAgentConversations({
     return context.runtime.store.paths(context.sessionId || context.session.sessionId);
   }
 
-  /** The person's answer accepting a deep run's part as it is, read before their message goes on (acceptPartsFromAnswer). */
+  /** The person's answer meaning to accept a part as it is, read before their message goes on (acceptPartsFromAnswer). */
   function acceptAnswerParts(sessionId, input, options) {
-    return acceptPartsFromAnswer({ assistantContext, deepRunHomes, publishAgentSessionChanged }, sessionId, input, options);
+    return acceptPartsFromAnswer({ assistantContext, publishAgentSessionChanged }, sessionId, input, options);
   }
 
   /** The person's Retry of an ended Master pass's record in its passes, which Genesis failed to make. */

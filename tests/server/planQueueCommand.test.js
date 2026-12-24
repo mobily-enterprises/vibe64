@@ -194,14 +194,13 @@ test("plan queue refuses a field it does not read and a missing text, changing n
 });
 
 // A queued plan passes the checks plan new runs on the AI's plan: it was built and proven nowhere yet, so no item is
-// ticked and no Checked line claims a pass, and a deep run, whose parts Vibe64 proves by their reads, is not queued.
+// ticked and no Checked line claims a pass. A pass's plan queues like any other (24 Dec 2026: its files are its ledger's).
 const unbuilt = (item, extra = "") => `# Registers, part 2\n\nWhat it does.\n${extra}\n${item}\n  Depends on: none\n  Tests: \`tests/server/a.test.js\`\n`;
 for (const [name, text, code, words] of [
   ["an item ticked proven", unbuilt("- [x] 1. First part"), "vibe64_work_plan_tick_unproven", /item 1, “1\. First part” is ticked/u],
   ["an item ticked built", unbuilt("- [~] 1. First part"), "vibe64_work_plan_tick_unproven", /item 1, “1\. First part” is ticked/u],
   ["a Checked line", unbuilt("- [ ] 1. First part\n  Checked: npm test passed"), "vibe64_work_plan_check_unrecorded", /Item 1 /u],
-  ["a by-hand Checked line", unbuilt("- [ ] 1. First part\n  Checked: by hand — looked at the form"), "vibe64_work_plan_check_unrecorded", /Item 1 /u],
-  ["a Deep run: line", unbuilt("- [ ] 1. The server\n  Files: src/", "\nDeep run: Review the whole app.\n"), "vibe64_assistant_plan_queue_deep_run", /deep run/u]
+  ["a by-hand Checked line", unbuilt("- [ ] 1. First part\n  Checked: by hand — looked at the form"), "vibe64_work_plan_check_unrecorded", /Item 1 /u]
 ]) {
   test(`a plan with ${name} is not queued, as plan new refuses it, and nothing changes`, async (t) => {
     const { f, plan } = await runningTurn(t, { planState: BUILDING });

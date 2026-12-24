@@ -159,7 +159,7 @@ test("a whole Progress written without readThrough from a first page that cuts i
 
 // A Review's reread (23 Dec 2026): the guard above counted every line ending within PAGE_LIMIT characters
 // as seen, but the plan command prints a shorter first page once its whole answer would pass 28,000 characters, and a
-// big plan's first page also carries its item checks, history and deep run parts. A Progress written from that printed
+// big plan's first page also carries its item checks, history and pass counts. A Progress written from that printed
 // page, dropping only the lines between its end and PAGE_LIMIT, went through. The agent's real command, against the
 // session command service, prints that page; the guard counts as seen only what it printed.
 async function printedFirstPage(t) {
