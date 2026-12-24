@@ -13,6 +13,21 @@ const masterPassReview = (base) => "The run's own changes are checked by one rev
   `run started from, diff by diff. That commit is ${base}: start from git diff ${base}.`;
 // The runs several passes take together, by Genesis's run id: the whole app, or the changes since each last completed.
 const RUN_SCOPES = Object.freeze({ whole: "whole app", "since-last": "since last completed" });
+// Passes' Read every file again (its whole run): a pass done before runs over what changed since its done commit,
+// whatever its request says (passLedgerStart.js), so the person's choice to read every file is told to the AI, whose
+// ledger start then counts from no commit (the owner's choice, 24 Dec 2026).
+const EVERY_FILE = "Read every file again, as the person chose: start each pass's ledger with vibe64-helper pass start " +
+  "--every-file, so it lists every file even where the pass was done before.";
+
+/**
+ * A Passes run's message as the AI receives it: with the line that has it read every file again when the person chose
+ * Passes' whole run, as it is otherwise.
+ * @param {string} message
+ * @param {unknown} passRun the run Passes sent
+ */
+function passRunMessage(message, passRun) {
+  return passRun === "whole" ? `${message}\n\n${EVERY_FILE}` : message;
+}
 // Why a plan with no recorded starting commit gets no Genesis request for its Review and Deslop.
 const NO_PLAN_BASE = "This plan has no recorded starting commit, so Vibe64 sends no Genesis request for its Review and " +
   "Deslop: run neither pass over the whole app, and say in your final reply that the plan had no starting commit.";
@@ -87,11 +102,13 @@ function passesRunRequest(input, listing) {
     if (!run) throw notSent(`${pass.title} has no ${RUN_SCOPES[input.passRun]} run.`, "vibe64_assistant_routing_pass_run_unavailable");
     return run.request;
   });
-  return ["Run these passes one after another, each to the end before the next, in this order:", ...requests].join("\n\n");
+  return passRunMessage(["Run these passes one after another, each to the end before the next, in this order:", ...requests]
+    .join("\n\n"), input.passRun);
 }
 
 export {
   listSessionPasses,
+  passRunMessage,
   passesRunRequest,
   planReviewRequests
 };

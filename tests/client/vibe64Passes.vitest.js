@@ -526,6 +526,9 @@ it("Run's dialog is named for what it runs", async () => {
   const dialog = menu.find((node) => node.props.role === "dialog");
   expect(menu.text(dialog)).toContain("Since it last ran");
   expect(dialog.props["aria-label"]).toBe("Run Quality pass");
+  // The owner's choice, 24 Dec 2026: the second choice reads every file again, even for a pass done before.
+  expect(menu.text(dialog)).toContain("Read every file again");
+  expect(menu.text(dialog)).not.toContain("The full codebase");
 });
 
 // The plan's review (23 Dec 2026, its screenshot at 400 px): Run Master pass's dialog cut its list of passes with an

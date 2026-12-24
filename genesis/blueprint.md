@@ -2028,7 +2028,7 @@ button that opens the pass's description and why it can't run. People select
 passes as they select emails, a line or its tick, with one tick that selects or
 clears them all, and one Run for those selected. Run asks one thing: since each
 pass last ran, chosen by default, where a pass that never ran covers the full
-codebase and says so, or the full codebase. One pass sends Genesis's own request
+codebase and says so, or every file again, even for a pass done before. One pass sends Genesis's own request
 for it as the person's message; several run one after another, in Genesis's
 order, in one request. Either is a request of its own on Senior (a Custom chat's
 on its Custom model, Fix it with AI's on its own); it does not change the

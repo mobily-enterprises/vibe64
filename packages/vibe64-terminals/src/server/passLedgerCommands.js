@@ -30,14 +30,15 @@ const APPENDED = Object.freeze({
 });
 
 const PASS_USAGE = [
-  "Usage: vibe64-helper pass start --pass <id> --request <the pass's request, word for word>",
+  "Usage: vibe64-helper pass start --pass <id> --request <the pass's request, word for word> [--every-file]",
   "       vibe64-helper pass tick [--pass <id>] [<file>...]",
   "       vibe64-helper pass status [--pass <id>]",
   "       vibe64-helper pass add [--pass <id>] [--person] <file>...",
   "       vibe64-helper pass leave-out [--pass <id>] [--person] --reason <why> <file>...",
   "A pass keeps its files in a ledger beside the plan, one line a file, and the plan holds only the work. start, before",
   "anything else, lists every file of the source (for a pass done before, only what changed since its done commit, with",
-  "the changed lines) and leaves out, with each reason, what no one reads line by line: tell the person at once what it",
+  "the changed lines; --every-file, when the person chose to read every file again, lists every file all the same) and",
+  "leaves out, with each reason, what no one reads line by line: tell the person at once what it",
   "printed, and never wait for an answer. tick checks the named unticked files (none named: every unread one) against",
   "the reads Vibe64 saw: a file any agent of this session received whole since the pass started, at one line count, is",
   "ticked, and a tick is never undone. Your word never ticks a file: read it first.",
@@ -200,7 +201,7 @@ function readPassCommandInput(args) {
   if (!OPERATIONS.includes(operation)) {
     throw usageError(`${operation || "Nothing"} is not a pass operation: use ${OPERATIONS.join(", ")}.`, "vibe64_pass_command_operation_invalid");
   }
-  const input = { operation, pass: "", request: "", files: [], reason: "", person: false };
+  const input = { operation, pass: "", request: "", files: [], reason: "", person: false, everyFile: false };
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
     if (arg === "--") {
@@ -209,6 +210,10 @@ function readPassCommandInput(args) {
     }
     if (arg === "--person" && ["add", "leave-out"].includes(operation)) {
       input.person = true;
+      continue;
+    }
+    if (arg === "--every-file" && operation === "start") {
+      input.everyFile = true;
       continue;
     }
     const option = ["--pass", ...(VALUE_OPTIONS[operation] || [])].find((name) => arg === name || arg.startsWith(`${name}=`));
@@ -349,7 +354,10 @@ function createAgentPassCommand({ runInSessionProject, coverageFor, ledgerChange
       if (query.operation === "start") {
         // The source and the Genesis listings a first run reads are the session's, as its record names them.
         const session = { ...bound.descriptor, ...await bound.store.readSession(sessionId), id: sessionId, sessionId };
-        const started = await startLedger({ ...context, session }, { pass: query.pass, request: query.request });
+        // --every-file (Passes' Read every file again, the owner's choice of 24 Dec 2026) counts from no commit, so even a
+        // pass done before lists every file.
+        const startOptions = { pass: query.pass, request: query.request, ...(query.everyFile ? { since: null } : {}) };
+        const started = await startLedger({ ...context, session }, startOptions);
         const result = { ...started, counts: countsOf(await readPassLedger(planDirectory(context), query.pass)) };
         void ledgerChanged({ sessionId, sourceRoot: bound.sourceRoot });
         return { ok: true, pass: result, text: passCommandText("start", result) };

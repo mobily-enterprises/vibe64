@@ -82,12 +82,11 @@ Select **Run**. A small dialog asks what the run covers:
   record names no saved commit in the app's history covers the full codebase
   too, and the dialog says **Vibe64 can't tell what changed since it last ran,
   so this covers the full codebase.**, or names it when you selected several.
-- **The full codebase**: sends the pass's whole-app request. A pass that has
-  never completed here then reads every file of the app, as it is now: the
-  project's own code and screens in every part of it, never generated, vendored
-  or dependency files. A pass done before still reads only what changed since
-  its done commit, as **Since it last ran** does (see [A pass reads every file
-  in full](#a-pass-reads-every-file-in-full)).
+- **Read every file again**: sends the pass's whole-app request and has the AI
+  start its file list with every file of the app, as it is now, even for a pass
+  done before: the project's own code and screens in every part of it, never
+  generated, vendored or dependency files (see [A pass reads every file in
+  full](#a-pass-reads-every-file-in-full)).
 
 Select **Run** in the dialog, or **Cancel**. The dialog and the list close and
 main chat sends the request as your message. One selected pass sends the

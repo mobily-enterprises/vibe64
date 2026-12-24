@@ -31,9 +31,8 @@ chat and starts nothing.
 
 In the chat's **Passes** list, select **UI pass** and **Run**: **Since it last
 ran** sends Genesis's request for the changes since the UI pass last
-completed, judged against the whole app, and **The full codebase** its
-whole-app request; a UI pass done before reads only what changed since its done
-commit either way. Only those runs finish the UI pass, once their plan is
+completed, judged against the whole app, and **Read every file again** its
+whole-app request, reading every file even when the UI pass was done before. Only those runs finish the UI pass, once their plan is
 archived completed. See [Run a pass on your app](passes.md) and [When a pass is
 finished](passes.md#when-a-pass-is-finished).
 

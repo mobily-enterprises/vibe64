@@ -1354,7 +1354,10 @@ test("Passes' Master pass and a typed Master pass are both Genesis's Master pass
   assert.equal(fromPasses.state().task, "master-pass");
   assert.equal(runningMasterPass(fromPasses.state()), true);
   assert.equal(fromPasses.sends[0].input.genesisTask, "master-pass");
-  assert.ok(fromPasses.sends[0].input.message.endsWith("\n\nMaster pass the whole app."), fromPasses.sends[0].input.message);
+  // Passes' whole run is Read every file again (the owner's choice, 24 Dec 2026): it has each pass's ledger list every file.
+  assert.ok(fromPasses.sends[0].input.message.endsWith("\n\nMaster pass the whole app.\n\nRead every file again, as the person " +
+    "chose: start each pass's ledger with vibe64-helper pass start --every-file, so it lists every file even where the pass " +
+    "was done before."), fromPasses.sends[0].input.message);
   // Typed: the same request, the chat showing the person's own words.
   for (const [message, expected, since] of [
     ["Master pass", "Master pass the whole app.", false],
@@ -1445,6 +1448,29 @@ test("several passes run over the whole app or since each last completed, in Gen
     "Security pass: the changes since commit abc1234, judged against the whole app.",
     "Deslop the whole app."
   ].join("\n\n")), f.sends[0].input.message);
+});
+
+// The owner's choice, 24 Dec 2026: a pass done before runs over what changed since its done commit, whatever its
+// request says, so Passes' "Read every file again" (the whole run) tells the AI to start each ledger with --every-file,
+// one pass or several; Since it last ran adds nothing.
+test("Read every file again tells the AI to start each pass's ledger with --every-file, one pass or several", async (t) => {
+  const EVERY_FILE = "Read every file again, as the person chose: start each pass's ledger with vibe64-helper pass start " +
+    "--every-file, so it lists every file even where the pass was done before.";
+  const runs = (f) => { f.genesis.passes = f.genesis.passes.map((pass) => ({ ...pass, runs: deepPassRuns(pass) })); };
+  const several = await fixture(t, { mode: "senior" });
+  runs(several);
+  await several.service.send("session-1", { ...request, passes: ["deslop", "security-pass"], passRun: "whole",
+    message: "Run Security pass and Deslop on the whole app." }, several.context);
+  assert.ok(several.sends[0].input.message.endsWith(`Deslop the whole app.\n\n${EVERY_FILE}`), several.sends[0].input.message);
+  const one = await fixture(t, { mode: "senior" });
+  runs(one);
+  await one.service.send("session-1", { ...request, genesisTask: "deslop", passRun: "whole", message: "Deslop the whole app." }, one.context);
+  assert.ok(one.sends[0].input.message.endsWith(`Deslop the whole app.\n\n${EVERY_FILE}`), one.sends[0].input.message);
+  assert.equal(one.sends[0].input.displayMessage ?? "Deslop the whole app.", "Deslop the whole app.", "the chat shows the person's run");
+  const since = await fixture(t, { mode: "senior" });
+  runs(since);
+  await since.service.send("session-1", { ...request, genesisTask: "deslop", passRun: "since-last", message: "Deslop the whole app." }, since.context);
+  assert.ok(!since.sends[0].input.message.includes("--every-file"), "Since it last ran adds nothing");
 });
 
 test("a pass the Genesis serving the project cannot run is refused by name with Genesis's reason; a typed Deslop still runs as its own turn", async (t) => {

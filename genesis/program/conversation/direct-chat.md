@@ -8258,15 +8258,19 @@ Passes are selected as emails are: the tick or the line (`toggle`); a pass with 
 run, or a one-off pass, can't be. The bar above the list keeps one line: its tick selects every pass
 of Genesis's order when none is selected and clears the selection otherwise
 (`toggleAll`), then `N selected` and Run. Run opens a dialog with two choices:
-**Since it last ran**, the default, and **The full codebase**. One pass sends its
+**Since it last ran**, the default, and **Read every file again**. One pass sends its
 `since-last` run, or its `whole` run when it has none (it never completed, or
-its last record names no commit in the app's history) or the full codebase is
+its last record names no commit in the app's history) or Read every file again is
 chosen; the dialog says such a pass covers the full codebase (it never ran, or
 Vibe64 can't tell what changed since it last ran), and with several names each
 (`wholeApp` in `Vibe64PassesMenu.vue`). Which files the run reads is its
 ledger's, from the pass's done commit (`runFrom` in `passLedgerStart.js`), not
-the request's: a pass done before reads only its changes since then with The
-full codebase too. The dialog has no option
+the request's: a pass done before reads only its changes since then, unless the
+person chose Read every file again, whose whole run carries a line
+(`EVERY_FILE`, `passRunMessage` in `planPasses.js`, for one pass in
+`explicitPass` and for several in `passesRunRequest`) that has the AI start each
+ledger with `vibe64-helper pass start --every-file`, which counts from no
+commit (`since: null`). The dialog has no option
 of its own for a `deep` run and labels nothing Deep: it sends Genesis's
 `since-last` and `whole` runs as Genesis gives them. `passRun` takes only
 `whole` and `since-last` (`inputSchemas.js`, `RUN_SCOPES` in `planPasses.js`); any

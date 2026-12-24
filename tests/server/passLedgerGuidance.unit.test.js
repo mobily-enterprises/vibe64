@@ -154,12 +154,16 @@ test("vibe64-helper pass start starts the ledger with the pass and its request, 
   // --request=… reads as --request …; the pass and its request are both needed, and start takes no files.
   await command("session-1", { args: ["start", "--pass=data-pass", "--request=Data pass the whole app."] });
   assert.deepEqual(started[1].options, { pass: "data-pass", request: "Data pass the whole app." });
+  // The owner's choice, 24 Dec 2026: Passes' "Read every file again" is a real full read, even for a pass done before:
+  // --every-file starts the ledger with no commit to count from (since: null), so it lists every file.
+  await command("session-1", { args: ["start", "--pass", "ux-pass", "--request", "UX pass the whole app.", "--every-file"] });
+  assert.deepEqual(started[2].options, { pass: "ux-pass", request: "UX pass the whole app.", since: null });
   for (const [args, code] of [[["start", "--request", "Review the whole app."], "vibe64_pass_command_pass_required"],
     [["start", "--pass", "review"], "vibe64_pass_command_request_required"],
     [["start", "--pass", "review", "--request", "Review the whole app.", "src/a.js"], "vibe64_pass_command_files_unread"],
     [["start", "--pass", "review", "--request", "Review the whole app.", "--person"], "vibe64_pass_command_option_unknown"]]) {
     await assert.rejects(command("session-1", { args }), { code }, args.join(" "));
   }
-  assert.equal(started.length, 2, "a refused start starts nothing");
-  assert.match(PASS_USAGE, /^Usage: vibe64-helper pass start --pass <id> --request <the pass's request, word for word>$/mu);
+  assert.equal(started.length, 3, "a refused start starts nothing");
+  assert.match(PASS_USAGE, /^Usage: vibe64-helper pass start --pass <id> --request <the pass's request, word for word> \[--every-file\]$/mu);
 });

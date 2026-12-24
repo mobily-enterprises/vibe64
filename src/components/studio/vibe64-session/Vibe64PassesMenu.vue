@@ -151,7 +151,7 @@
         </template>
       </div>
     </v-card>
-    <!-- Run asks one thing: since each pass last ran (the default), or the full codebase. Named for what it runs. -->
+    <!-- Run asks one thing: since each pass last ran (the default), or every file again. Named for what it runs. -->
     <v-dialog v-model="choosing" :aria-label="runTitle" max-width="400">
       <v-card :title="runTitle" rounded="lg">
         <v-card-text class="pt-2">
@@ -169,8 +169,8 @@
             <v-radio value="whole">
               <template #label>
                 <span class="vibe64-passes__option">
-                  <span class="text-body-large">The full codebase</span>
-                  <span class="text-body-small vibe64-passes__muted">Every file of the app, as it is now.</span>
+                  <span class="text-body-large">Read every file again</span>
+                  <span class="text-body-small vibe64-passes__muted">Every file of the app as it is now, even what hasn't changed since it last ran.</span>
                 </span>
               </template>
             </v-radio>
@@ -193,7 +193,7 @@
 // The chat's Passes: one line per pass Genesis offers, with when it last completed in this project (date and time) and
 // the files changed since, a tick to select it and an info button for its description and why it can't run. Selected passes, as emails are selected, run from
 // the bar above the list: its Run asks whether they cover their changes since each last ran (the default; a pass that
-// never ran, or one Genesis offers no since-last run for, covers the full codebase) or the full codebase, which are Genesis's own since-last and whole runs, sent as
+// never ran, or one Genesis offers no since-last run for, covers the full codebase) or every file again, which are Genesis's own since-last and whole runs (the whole run has the AI read every file even for a pass done before), sent as
 // Genesis gives them. One selected runs as itself, several one after another in one request. The one pass
 // suggested now heads the list with Run, Later and Dismiss; the full test suite does when it is the suggestion ("Full
 // test suite is due"), and otherwise has its own row above the passes with when it last passed and its Run. Every run
@@ -256,7 +256,7 @@ const masterRun = computed(() => (!oneOff.value && allSelected.value && runnable
   ? props.passes.master.value : null));
 // What Run's dialog runs: the one-off pass alone, the Master pass, or the selected passes.
 const runPasses = computed(() => (oneOff.value ? [oneOff.value] : masterRun.value ? [masterRun.value] : selectedPasses.value));
-// Run's dialog: open, and what the run covers, since each pass last ran unless the person picks the full codebase.
+// Run's dialog: open, and what the run covers, since each pass last ran unless the person picks every file again.
 const choosing = ref(false);
 const scope = ref(/** @type {"since-last" | "whole"} */ ("since-last"));
 // The passes Since it last ran gives the full codebase: those that never ran, and those whose last record names no commit
@@ -307,7 +307,7 @@ function openRun(pass = null) {
 
 /**
  * Runs the selected passes over what the dialog chose. One pass runs Genesis's own request for it: since its last run, or
- * the whole app when it never ran or the full codebase is chosen; every pass selected runs Genesis's Master pass so too.
+ * the whole app when it never ran or Read every file again is chosen; every pass selected runs Genesis's Master pass so too.
  * Several run one after another in one request.
  */
 async function runChosen() {

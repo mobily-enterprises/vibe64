@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { currentPlanStep, manageWorkPlan, planChecking, readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { workPlanWork } from "../shared/assistantWorkPlan.js";
 import { planRunState, workPlanState } from "../shared/planState.js";
-import { listSessionPasses, passesRunRequest } from "./planPasses.js";
+import { listSessionPasses, passRunMessage, passesRunRequest } from "./planPasses.js";
 import {
   VIBE64_ASSISTANT_SELECTION_METADATA,
   sameVibe64AssistantSelection,
@@ -64,7 +64,7 @@ import { stopFinishedTurnBackground } from "./backgroundItemStop.js";
  * as Run in Passes sends it) or a typed Master pass of a pass the Genesis serving the project cannot
  * run, with Genesis's reason. A typed Master pass is Genesis's Master pass request, as Colleague and
  * Passes send it: `sends` is the input it sends, its run's request named by genesisTask.
- * @param {{ genesisTask?: string, message?: string }} input
+ * @param {{ genesisTask?: string, message?: string, passRun?: string }} input
  * @param {string} task
  * @param {object} context
  * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} listPasses
@@ -85,6 +85,10 @@ async function explicitPass(input, task, context, listPasses) {
     throw Object.assign(failure(pass.unavailable, "vibe64_assistant_routing_pass_unavailable"), { delivery: "not-sent" });
   }
   const explicit = { name: pass.title, code: assistantTaskPurpose(task) };
+  // Run in Passes sends its run's request; Read every file again has the AI start each ledger with --every-file.
+  if (input.genesisTask && input.passRun === "whole" && typeof input.message === "string") {
+    return { ...explicit, sends: { message: passRunMessage(input.message, input.passRun), genesisTask: input.genesisTask } };
+  }
   if (!typedMaster) return explicit;
   const run = pass.runs?.find(({ id }) => id === masterPassScope(input.message)) || pass.runs?.find(({ id }) => id === "whole");
   if (!run?.request) throw Object.assign(failure(`${pass.title} has no run here.`, "vibe64_assistant_routing_pass_run_unavailable"), { delivery: "not-sent" });
