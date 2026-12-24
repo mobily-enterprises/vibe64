@@ -11,6 +11,7 @@ import {
 import { workPlanStep } from "../shared/assistantWorkPlan.js";
 import { deepRunSources } from "./deepRunSources.js";
 import { coverageCommandSource, createAgentCoverageCommand } from "./readCoverage/agentCoverageCommand.js";
+import { createAgentPassCommand, passCommandSource } from "./passLedgerCommands.js";
 import { recordHookEvent } from "./readCoverage/readCoverageHooks.js";
 import { sessionReadCoverage, sessionReadCoverageDirectory } from "./readCoverage/sessionReadCoverage.js";
 import { createAgentReplyCommand, replyCommandSource } from "./agentReplyCommand.js";
@@ -141,6 +142,7 @@ const commandServers = createSessionCommandServers({
     "/agent-session-command/raise-problem": controlRoute("raiseProblem"),
     "/agent-session-command/secret": controlRoute("manageSecrets"),
     "/agent-session-command/coverage": controlRoute("readSessionCoverage"),
+    "/agent-session-command/pass": controlRoute("managePass"),
     "/agent-session-command/read-hook": controlRoute("recordAgentRead"),
     "/agent-session-command/reply": controlRoute("replyToSteer"),
     [HELPER_GROUP_ROUTE]: { handle: streamHelperGroup, token: "controlToken" },
@@ -817,15 +819,16 @@ function createAgentSessionCommandService({
 
   const raiseProblem = createAgentRaiseProblemCommand({ readProblemReports, runInSessionProject, requestActor });
   const manageSecrets = createAgentSecretCommand({ readSecretQuestions, runInSessionProject, requestActor });
-  // vibe64-helper coverage: what the session's agents received, judged by read coverage.
-  const readSessionCoverage = createAgentCoverageCommand({
-    runInSessionProject,
-    coverageFor: async ({ store, descriptor }, sessionId) => sessionReadCoverage({
-      session: { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId },
-      sessionRoot: store.paths(sessionId).sessionRoot,
-      homes: deepRunHomes
-    })
+  // The session's read coverage, for its agents' commands: what they received, judged by the reads the editor saw.
+  const coverageFor = async ({ store, descriptor }, sessionId) => sessionReadCoverage({
+    session: { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId },
+    sessionRoot: store.paths(sessionId).sessionRoot,
+    homes: deepRunHomes
   });
+  // vibe64-helper coverage: what the session's agents received, judged by read coverage.
+  const readSessionCoverage = createAgentCoverageCommand({ runInSessionProject, coverageFor });
+  // vibe64-helper pass: a pass's ledger beside the plan, ticked by the reads read coverage saw.
+  const managePass = createAgentPassCommand({ runInSessionProject, coverageFor });
 
   // The engines' hooks: every Read and shell command an agent ran, with what it returned, recorded in the session's read
   // log as what it proves (readCoverage/readCoverageHooks.js).
@@ -1029,6 +1032,7 @@ function createAgentSessionCommandService({
     raiseProblem,
     manageSecrets,
     readSessionCoverage,
+    managePass,
     recordAgentRead,
     replyToSteer,
     run,
@@ -1068,6 +1072,7 @@ async function prepareAgentSessionCommand({
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-raise-problem"), raiseProblemCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-secret"), secretCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-coverage"), coverageCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
+    writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-pass"), passCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-reply"), replyCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-session"), sessionRenameCommandSource(controlFilePath)),
     writeExecutableFileIfChanged(wrapperHostPath(normalizedWrapperHostDir), commandWrapperSource()),

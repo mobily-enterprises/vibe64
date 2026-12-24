@@ -15,7 +15,7 @@ import { endChildInput } from "./childInputTestHelpers.js";
 // (vibe64-<group>); the routed ones do not: staging is the Env command asked for staging, training and spec run
 // vibe64's, and services runs through the session command. Each has its own test below.
 const HELPER_GROUPS = ["preview", "playwright", "env", "database", "github", "pages", "session", "reply", "browser", "plan",
-  "passes", "coverage", "raise-problem", "secret"];
+  "passes", "pass", "coverage", "raise-problem", "secret"];
 const ROUTED_GROUPS = ["staging", "services", "training", "spec"];
 
 test("this file covers every group vibe64-helper has", () => {

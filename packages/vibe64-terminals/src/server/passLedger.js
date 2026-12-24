@@ -273,6 +273,27 @@ async function addPassLedgerLines(planFolder, pass, lines) {
 }
 
 /**
+ * Leaves files of a pass's ledger out, each as one more line (left-out, its info the reason), in one append: only
+ * listed files still unread (as this process last read the ledger), each once. A file already read stays read: the
+ * person leaves out what the pass has yet to read (the owner's design, 24 Dec 2026). Answers the paths it left out.
+ * @param {string} planFolder
+ * @param {string} pass
+ * @param {string[]} files paths from the source's root
+ * @param {string} info the reason, and who gave it
+ * @returns {Promise<string[]>}
+ */
+async function leavePassLedgerFilesOut(planFolder, pass, files, info) {
+  const added = await appendTo(planFolder, pass, LEDGER, (state) => {
+    const seen = new Set();
+    return files.filter((file) => {
+      const entry = state.files.get(file);
+      return entry && countOf(entry) === "unread" && !seen.has(file) && seen.add(file);
+    }).map((file) => [file, "left-out", info]);
+  });
+  return added.map(([file]) => file);
+}
+
+/**
  * Ticks files of a pass's ledger, in one append of one line each: only unread listed paths not yet ticked (as this
  * process last read the ledger), each once. Two writers ticking one path at once both append; the first line wins.
  * Answers the ticks it appended.
@@ -316,4 +337,4 @@ async function currentPass(planFolder) {
   return started[0]?.pass || null;
 }
 
-export { addPassLedgerLines, appendPassTicks, createPassLedger, currentPass, passLedgerFolder, readPassLedger };
+export { addPassLedgerLines, appendPassTicks, createPassLedger, currentPass, leavePassLedgerFilesOut, passLedgerFolder, readPassLedger };

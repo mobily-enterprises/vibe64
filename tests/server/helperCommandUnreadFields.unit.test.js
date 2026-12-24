@@ -72,6 +72,8 @@ const OPERATIONS = [
   { name: "session save-message", fields: ["message"], send: session("saveMessage") },
   { name: "raise-problem", fields: ["title", "details"], required: ["title", "details"],
     base: { title: "The database is locked", details: "It stays locked; I need it cleared." }, send: raiseProblem },
+  // Its command line's own options and arguments are refused by name in passLedgerTick.unit.test.js.
+  { name: "pass", fields: ["args"], required: ["args"], base: { args: ["status"] }, send: session("managePass") },
   // The command line's own options, arguments and stdin are refused by name in secretQuestions.unit.test.js.
   { name: "secret", fields: ["args", "stdin"], required: ["args"], base: { args: ["list"], stdin: false }, send: secret },
   // A host's group refuses before its folder is checked or its run is called.

@@ -2014,6 +2014,7 @@ shown and its queue read, whichever host showed the snackbar.
 - `packages/vibe64-terminals/src/server/readCoverage/readCoverageReads.js`
 - `packages/vibe64-terminals/src/server/readCoverage/sessionReadCoverage.js`
 - `packages/vibe64-terminals/src/server/readCoverage/agentCoverageCommand.js`
+- `packages/vibe64-terminals/src/server/passLedgerCommands.js`
 - `packages/vibe64-terminals/src/server/readCoverage/sourceGit.js`
 - `packages/vibe64-terminals/src/server/deepRunCoverage.js`
 - `packages/vibe64-terminals/src/server/deepRunOwnChanges.js`
@@ -3630,6 +3631,24 @@ state folder and timeline). Agents ask with `vibe64-helper coverage read
 <path|glob>...` and `coverage mark` (`agentCoverageCommand.js`); the editor
 with the read-only `GET sessions/:sessionId/read-coverage` (action
 `read-coverage.read`, no assistant tool).
+
+Pass ledgers. A pass keeps its files beside the plan, in
+`plans/passes/<pass>/` (`passLedger.js`): `ledger.tsv` one line a file,
+`ticks.tsv` one appended line a tick, `pass.json` its run. A file is read when
+the session's agents received it whole since the pass started, at one line
+count, whatever it holds now (`passLedgerReads.js`). Agents work through it
+with `vibe64-helper pass` (`passLedgerCommands.js`, the session control's
+`pass` route): `tick [--pass <id>] [<file>...]` asks read coverage
+(`readsOf`) about the named unticked files only, or every unread line for a
+sweep, 300 to a query, and appends one tick line per file newly read whole,
+with that read's time, agent and transcript, never checking the whole plan;
+`status` gives the counts and up to 50 unread files from the ledger alone;
+`add <file>...` appends an unread line for each file of the source not listed
+yet (the person asks; nothing waits for them); `leave-out --reason <why>
+<file>...` appends a left-out line for each listed unread file, its info the
+reason and who gave it (`--person`, else the AI). The pass is the one named,
+or the one started last (`currentPass`).
+
 Legacy current.md and archive/<planRevision>.md remain readable unchanged. Mutation
 requires the stopped-writer 20261008-plan-progress upgrade, which reuses the original
 Runtime session/archive/prepared-renewal inventory and Core verified backup publisher.
